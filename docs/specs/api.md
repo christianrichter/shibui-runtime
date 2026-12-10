@@ -34,13 +34,15 @@ the status stream included (D24, D27).
   the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
 - **D4** The API's commands go through the outbox ([store](store.md) D3, D4) and are published with confirms until the
   broker has them. A command can go out twice; the orchestrator's contracts R10 makes it take effect once (proposed
-  with this spec; Christian, Nov 2 2026).
+  with this spec; Christian, Nov 2 2026). From M9 a task with a run takes no command (D24), and from M9's cleanup no
+  task does.
 - **D5** The API refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`) (Christian, Nov 2
   2026); the limit is 256 KiB since M7 (D22). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's
   inputs, which the API puts into S3 with the workers' identity, and by D21 for sessions, which it reads with the same
   identity.
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
-  state; no replay (proposed with this spec; Christian, Nov 2 2026).
+  state; no replay (proposed with this spec; Christian, Nov 2 2026). From M9 the binding carries the job events
+  alone, and the status events come from the record (D27).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
   `default`, a time limit above 3 hours (a worker's deadline is 4.5, [operator](operator.md) D9), a job spec above
   its limit (D5, D22) (proposed with this spec; Christian, Nov 2 2026).
@@ -148,7 +150,9 @@ the status stream included (D24, D27).
 - **D28** (M9) The API makes the workers' broker account at its start (R31), with the admin account and the management
   API's client it holds (D20; [contracts](contracts.md) R5a), the rule [orchestrator](orchestrator.md) R45 has
   (Christian, Dec 10 2026). Why: the orchestrator keeps no broker access after M9's cleanup
-  ([orchestrator](orchestrator.md) D49). Until then both make it, with the same idempotent `PUT`s.
+  ([orchestrator](orchestrator.md) D49). Until then both make it, with the same idempotent `PUT`s. Accepted, as
+  [orchestrator](orchestrator.md) D38 accepted it: from M9's cleanup a broker whose volume is replaced while the API
+  runs has no workers' account until the API restarts, which [RUNTIME.md](../RUNTIME.md) says to do.
 - **D29** (M9) The API reaches the Kubernetes API with httpx and the token of its own ServiceAccount, `factory-api`
   ([k8s](k8s.md) D43), read from its file for each call, as [orchestrator](orchestrator.md) D39 has it; its Role
   allows `create` and `get` on `playbookruns` and `runmessages` and nothing else ([k8s](k8s.md) R2) (Christian, Dec 9
@@ -338,7 +342,9 @@ the status stream included (D24, D27).
   the task and whose `type` is the route's kind, another `run` or `type` getting the 422 above. The lookup reads
   Postgres, then the cluster (a `get`, which fails as R29's does), and a create answered "already exists" (R27, R28)
   is looked up the same way and answered as a repeat, so a repeat sent while the first is still under way gets the
-  first answer.
+  first answer; a repeat of `POST /tasks` whose run is `Refused` ([operator](operator.md) R29) gets 422 with the
+  run's `message`, as its `GET` gets R29's answer. A `request_id` on `POST /tasks` that names a recorded message gets
+  422 saying so, since a run's prompt message takes the task's ID ([orchestrator](orchestrator.md) R48).
 
 ### Sessions
 
@@ -377,10 +383,13 @@ the status stream included (D24, D27).
   the run and creates in its namespace a `RunMessage` ([operator](operator.md) R24) named by the message's ID, with
   `fieldValidation=Strict`: `run` the task's ID, `type` the route's (`reply`, `approval` or `cancel`), `text` (a
   cancel's `reason`), `approved` for an approval, `files` for a reply (as R27's), `source`; with the label
-  `shibui-runtime.crichter.io/run`, the task's ID, and an owner reference to the run, with its uid. It writes nothing in
-  Postgres, and answers 202 with the ID. A run the `get` doesn't find (deleted by hand, [operator](operator.md) D31):
-  409, saying that the task's run is gone. The create's answers are R27's. A task without a run takes R9 to R11's writes
-  and R13's outbox until M9's cleanup, and after it a 409 saying that the task was made before runs.
+  `shibui-runtime.crichter.io/run`, the task's ID, and an owner reference to the run, with its uid, `controller: true`
+  and no `blockOwnerDeletion`, as [operator](operator.md) R25 gives one. It writes nothing in Postgres, and answers 202
+  with the ID. A run the `get` doesn't find (deleted by hand, [operator](operator.md) D31), one whose uid isn't the
+  task's `run_uid` (a run applied again under its name, which [orchestrator](orchestrator.md) R49 refuses), or, for a
+  task Postgres doesn't hold, one that is `Refused`: 409, saying that the task's run is gone or was refused. The
+  create's answers are R27's. A task without a run takes R9 to R11's writes and R13's outbox until M9's cleanup, and
+  after it a 409 saying that the task was made before runs.
 - **R29** (M9, D26) A task Postgres doesn't hold is looked for as a run of its ID (a `get`). Found, and its status not
   `Refused` ([operator](operator.md) R29), `GET /tasks/{id}` and R15's `state` answer it from the run: its ID, repo,
   ref, playbook, `linear_issue`, template and source from its spec; state `running`, no phase, question or job, cost

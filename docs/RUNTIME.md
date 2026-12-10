@@ -83,11 +83,13 @@ No command here prints a value or reads one back to check it.
 
 RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
 start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the
-orchestrator's, which makes it at its start ([specs/orchestrator.md](specs/orchestrator.md) R45). So after RabbitMQ's
-volume is replaced, restart the orchestrator (orchestrator D38):
+orchestrator's, which makes it at its start ([specs/orchestrator.md](specs/orchestrator.md) R45), and from M9's step 3
+the API's too ([specs/api.md](specs/api.md) D28). So after RabbitMQ's volume is replaced, restart the orchestrator
+(orchestrator D38), and from M9's cleanup, which leaves the account to the API alone, the API:
 
 ```bash
 kubectl -n factory rollout restart statefulset/orchestrator
+kubectl -n factory rollout restart deployment/api
 ```
 
 Removing the volume loses the commands and results waiting in its queues; the jobs waiting to start are `FactoryJob`s,
@@ -147,16 +149,17 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
   }
   ```
 
-- **EKS:** the role holds the policy above and reaches the pods of `api` and, until M8b's step 2, the workers through
-  the chart's ServiceAccount, and from M8b's step 2 the workers' through theirs, `factory-worker`; each carries the same
+- **EKS:** the role holds the policy above and reaches the pods of `api` (until M9's step 3) and, until M8b's step 2,
+  the workers through the chart's ServiceAccount, from M8b's step 2 the workers' through theirs, `factory-worker`, and
+  from M9's step 3 the API's through its own, `factory-api` ([specs/k8s.md](specs/k8s.md) D43); each carries the same
   `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, its name
   `serviceAccount.name` (default `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
   `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
     and the ServiceAccount, `NAMESPACE` and `NAME` (the `sub` condition a list of every ServiceAccount above:
-    `system:serviceaccount:NAMESPACE:NAME`, and `system:serviceaccount:NAMESPACE:factory-worker` from M8b's step 2,
-    added before its deploy):
+    `system:serviceaccount:NAMESPACE:NAME`, `system:serviceaccount:NAMESPACE:factory-worker` from M8b's step 2, and
+    `system:serviceaccount:NAMESPACE:factory-api` from M9's step 3, each added before its deploy):
 
     ```json
     {
@@ -168,7 +171,8 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
         "Condition": {"StringEquals": {
           "OIDC_PROVIDER:aud": "sts.amazonaws.com",
           "OIDC_PROVIDER:sub": ["system:serviceaccount:NAMESPACE:NAME",
-                                "system:serviceaccount:NAMESPACE:factory-worker"]
+                                "system:serviceaccount:NAMESPACE:factory-worker",
+                                "system:serviceaccount:NAMESPACE:factory-api"]
         }}
       }]
     }
@@ -176,8 +180,9 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
 
   - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
     release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
-    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, and from M8b's step 2 a second one with
-    `--service-account factory-worker`, made before its deploy), and the role's trust policy:
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, from M8b's step 2 a second one with
+    `--service-account factory-worker`, and from M9's step 3 a third with `--service-account factory-api`, each made
+    before its deploy), and the role's trust policy:
 
     ```json
     {

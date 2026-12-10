@@ -206,15 +206,15 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `contracts.py`, their JSON Schemas generated with `make schemas`, and the operator's Java classes generated from them
   ([operator](operator.md) R22) (Christian, Dec 10 2026). They come into `contracts.py` with M9's first step, the
   operator's (D28), which sends `RunObserved`; the orchestrator, which serves the call, takes them in the second, and
-  before the switch (D28's step 5) no run exists to call it for. Why: the shapes keep one home in two languages, as the
-  per-job call's do (D17).
+  before the switch (D28's step 5) the API makes no run to call it for, only a run applied by hand
+  ([operator](operator.md) I16) does. Why: the shapes keep one home in two languages, as the per-job call's do (D17).
 - **D26** (M9) `Source` gains `kubectl`, the source of a run or a message made without one, with `kubectl` or another
   client of the cluster, which the orchestrator records so ([operator](operator.md) R23, R24;
   [orchestrator](orchestrator.md) R48, R50) (Christian, Dec 10 2026). A value added to a field is more than an added
-  optional field, so as D7 asks, every reader of the record has it before anything records it: it comes with D28's
-  step 1, into the image every component runs from that step's deploy, while the orchestrator records runs from step 2
-  and runs exist only from step 5; `version` stays 1. Why: a task's and a message's source stays one of the contracts'
-  values, and one that no client of the API made says so.
+  optional field, so as D7 asks, every reader of the record has it before anything records it: it comes with D28's step
+  1, into the image every component runs from that step's deploy, while the orchestrator records runs from step 2 and
+  the API makes them only from step 5; `version` stays 1. Why: a task's and a message's source stays one of the
+  contracts' values, and one that no client of the API made says so.
 - **D27** (M9) A task's status events are kept in the record: from D28's step 2 the orchestrator writes each
   `task_status` and `job_status`, with its `seq` (R16), into `status_events` ([store](store.md) R34) in the
   transaction of the change it reports ([orchestrator](orchestrator.md) D47, R54), and from step 3 the API sends a
@@ -410,17 +410,27 @@ can't express: how messages move, when they are acknowledged, how they may chang
   consumer, and the other way for the answer.
 - **R22** (M9, D25) The run call's request and answer ([orchestrator](orchestrator.md) R47, [operator](operator.md)
   R27):
-  - `RunObserved`, which the operator sends for a `PlaybookRun`: its `uid`; its `spec` as the resource holds it, an
-    object ([operator](operator.md) R23); `deleted`, true once the run is being deleted ([operator](operator.md) R31);
-    `messages`, its `RunMessage`s not yet `Accepted` or `Refused`, each with its `name`, `type`, `text`, `approved`,
-    `files`, `source` and `created_at` ([operator](operator.md) R24); and `factory_jobs`: each of its `FactoryJob`s
-    with its `name` and `phase`, and each create of one the cluster refused, with the `FactoryJob`'s `name` and
-    `refused`, the API server's message ([operator](operator.md) R28);
-  - `RunAnswer`, which the orchestrator gives: `recorded`, true once the call's unit has committed; `refused`, a
-    refused run's reason, none otherwise; the task's `state`, `phase`, `question` and `cost_usd`; `messages`, each
-    message the call brought, with its `name`, its `verdict`, `accepted` or `refused`, and the `reason` of a refusal;
-    `factory_jobs`, each `queued` job of the task whose `FactoryJob` the request didn't list, with its `FactoryJob`'s
-    `name` and its `job`, the `ClaudeJob`; and `deciding`, true while the task has a decision due.
+  - `RunObserved`, which the operator sends for a `PlaybookRun`: its `uid`; its `spec` as the resource holds it, a
+    `RunSpec` with the definition's field names ([operator](operator.md) R23); `deleted`, true once the run is being
+    deleted ([operator](operator.md) R31); `messages`, its `RunMessage`s not yet `Accepted` or `Refused`, each with its
+    `name`, `type`, `text`, `approved`, `files`, `source` and `created_at` ([operator](operator.md) R24); and
+    `factory_jobs`: each of its `FactoryJob`s with its `name` and `phase`, and each create of one the cluster refused,
+    with the `FactoryJob`'s `name` and `refused`, the API server's message ([operator](operator.md) R28);
+  - `RunAnswer`, which the orchestrator gives: `recorded`, true when the record holds the run's task after the call's
+    unit, or the call said `deleted` and its unit has committed, and false in a refused answer; `refused`, a refused
+    run's reason, none otherwise, and a refused answer carries nothing else; the task's `state`, `phase`, `question`
+    and `cost_usd`; `messages`, each message the call brought, with its `name`, its `verdict`, `accepted` or `refused`,
+    and the `reason` of a refusal; `factory_jobs`, each `queued` job of the task whose `FactoryJob` the request didn't
+    list, with its `FactoryJob`'s `name` and its `job`, the stored `ClaudeJob`; and `deciding`, true while the task has
+    a decision due.
+
+  `RunObserved`'s fields have plain JSON types, the ones the definitions give the resources' fields (strings, a
+  boolean, numbers, lists and objects), and none of the contracts' constraints: no `Source` or `type` value list, no
+  `InputFile` pattern, no size. So a body the operator builds from a resource the API server took always validates
+  ([orchestrator](orchestrator.md) R47's 422 is for a body that isn't that shape), and every rule of the values is the
+  orchestrator's, which refuses an input that breaks one ([orchestrator](orchestrator.md) R48, R50; [inputs](inputs.md)
+  R23). `RunAnswer`'s `job` is an object in the JSON Schema, without its fields, so the operator's generated class
+  keeps it whole, as `FactoryJob`'s `spec.job` is kept ([operator](operator.md) D5, R28).
 
   R9's rules for changing a field hold for both, as for R19's.
 
@@ -446,7 +456,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **A6** (M8b) `tests/test_factory_contracts.py`: R19's `result` and D23, the schemas current, offline.
 - **A7** (M9) `tests/test_factory_contracts.py`: R22, D25 and D26, the schemas current, offline.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
-- **I2** R5a on a real RabbitMQ 4.4, by hand: the account refused for the default
+- **I2** R5a on a real RabbitMQ 4.4, by hand (and again after M9's cleanup, D29, with the account's narrower rights:
+  also refused reading `factory.events` and binding `task.<id>.status`; and `factory.commands` gone from the broker):
+  the account refused for the default
   exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the
   commands, results and dead-letter queues, deleting queues, declaring outside its prefix, a dead-letter or alternate
   route to the default exchange or `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its

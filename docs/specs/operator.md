@@ -425,6 +425,12 @@ annotations read in their jar on Dec 10 2026.
   A 200 whose `JobObservedAnswer` says `recorded` sets the condition `Reported` true. Anything else (no answer within
   300 seconds, a refusal, a 503) is logged with an event, and the call is tried again, at growing intervals of at most
   a minute, until it is recorded. A `FactoryJob` that is `Reported` is never reported again.
+  (M9, D29, D30) The end report of a `FactoryJob` owned by a run waits while that run has a `cancel` message without a
+  `phase` yet (R30), or is being deleted and no call saying `deleted` has been answered `recorded` (R31): the
+  `FactoryJob`'s reconcile tries again after 2 seconds, and its finalizer (R17b) holds it meanwhile. So the
+  orchestrator has taken the cancel or the delete before the end, and records the job `cancelled`
+  ([orchestrator](orchestrator.md) R55) rather than `deleted` with a decision due; the delete and its SIGTERM aren't
+  held.
 - **R17a** (M8, D22) The start report: once the worker container of a `Running` `FactoryJob` is ready (its status's
   `ready` true, which the template's readiness probe gives, [k8s](k8s.md) R4), the operator sends `JobObserved` as
   R17 does, with the phase `Running`, `reason` `Started`, `restarts`, `pod` and `started_at`, and no exit code or
@@ -485,20 +491,23 @@ annotations read in their jar on Dec 10 2026.
 
 - **R23** (D27) A `PlaybookRun` has the `status` subresource, the short name `pbr` and the printer columns Playbook,
   Repo, Phase, Step (`status.playbookPhase`), Cost and Age. Its name is a UUID in its lower-case form, the task's ID,
-  and the definition refuses another name and any change of the spec after the run's creation (O5). Its spec, the
-  fields of [api](api.md) R4's `POST /tasks`, which the operator passes on without reading them
+  and the definition refuses another name and any change of the spec after the run's creation (O5). Its spec, the fields
+  of [api](api.md) R4's `POST /tasks`, which the operator passes on without reading them
   ([orchestrator](orchestrator.md) R48 checks them): `playbook`, required; `repo`, `ref`, `prompt`; `template`, an
   object kept whole under `x-kubernetes-preserve-unknown-fields`, for a playbook with `task_template`; `linearIssue`;
-  `source`; `files`, each with `name`, `key`, `sha256` and `bytes`. Its status, which only the operator writes (R29):
-  `phase`, `Pending` until the task is recorded, then the task's state, `Running`, `Waiting`, `Done`, `Failed` or
-  `Cancelled`, or `Refused` for a run the orchestrator refused; `playbookPhase`, `question` and `costUsd`; `reason`
-  and `message`, a refusal's; `observedGeneration`; and `conditions`, `Recorded` and `Deciding`.
+  `source`, a string; `files`, each with `name`, `key`, `sha256` and `bytes`. The definition gives each of these fields
+  its JSON type and no constraint on its value; the values' rules are the orchestrator's ([contracts](contracts.md)
+  R22). Its status, which only the operator writes (R29): `phase`, `Pending` until the task is recorded, then the task's
+  state, `Running`, `Waiting`, `Done`, `Failed` or `Cancelled`, or `Refused` for a run the orchestrator refused;
+  `playbookPhase`, `question` and `costUsd`; `reason` and `message`, a refusal's; `observedGeneration`; and
+  `conditions`, `Recorded` and `Deciding`.
 - **R24** (D27) A `RunMessage` has the `status` subresource, the short name `rmsg` and the printer columns Run, Type,
   Phase and Age. Its name is a UUID in its lower-case form, the message's ID, and the definition refuses another name
-  and any change of the spec after the message's creation (O5). Its spec: `run`, the run's name, and `type`, `reply`,
-  `approval` or `cancel`, both required; `text`; `approved`, an approval's; `files`, a reply's, as a run's are; and
-  `source`. Its label `shibui-runtime.crichter.io/run` is its run's name. Its status, which only the operator writes
-  (R29): `phase`, `Pending`, `Accepted` or `Refused`, and `reason`, a refusal's.
+  and any change of the spec after the message's creation (O5). Its spec: `run`, the run's name, and `type`, one of
+  `reply`, `approval` and `cancel` (an enum in the definition), both required; `text`; `approved`, an approval's;
+  `files`, a reply's, as a run's are; and `source`, a string. Its label `shibui-runtime.crichter.io/run` is its run's
+  name. Its status, which only the operator writes (R29): `phase`, `Pending`, `Accepted` or `Refused`, and `reason`, a
+  refusal's.
 - **R25** (D26) The run controller reconciles `PlaybookRun`s; a `RunMessage` maps to the run its `spec.run` names, and
   a `FactoryJob` to the run that owns it, so a new message, and every change of a run's `FactoryJob` (its status and
   its conditions, `Reported` included), reconciles the run. A run's messages are those whose `spec.run` is its name.
@@ -511,9 +520,13 @@ annotations read in their jar on Dec 10 2026.
      has none (D30);
   2. R25's label and owner reference for its messages;
   3. for a run with a `cancel` message that isn't `Refused`, R30's deletes;
-  4. the call (R27);
+  4. the call (R27), skipped for a run whose `phase` is `Done`, `Failed`, `Cancelled` or `Refused`, that isn't being
+     deleted and has no message without a `phase`: nothing is left for the orchestrator to record, so the reconciles
+     of every run at the operator's start or a Lease's handover call only for the runs that have something; such a
+     run's status keeps its last answer (a late job's cost isn't shown there, only in the record);
   5. the answer made real: R28's creates, then R29's statuses;
-  6. while the answer says `deciding`, the run is reconciled again after 2 seconds.
+  6. while the answer says `deciding`, or a refused create is held (R28), the run is reconciled again after 2
+     seconds.
 
   A step that fails ends the reconcile, which JOSDK retries; nothing of an answer is made real before the call has
   answered 200.
@@ -526,9 +539,11 @@ annotations read in their jar on Dec 10 2026.
   event on the run and fails the reconcile, which is retried at growing intervals of at most a minute, as R17's are.
 - **R28** (D26) For each `FactoryJob` the answer names that doesn't exist, unless the run is being deleted or has a
   `cancel` message that isn't `Refused` (R30), the operator creates it as [orchestrator](orchestrator.md) R20 has the
-  orchestrator create one: the name, `spec.job` the answer's `job`, `taskId`, `jobId`, `attempt`, `repo` and `pool` from
+  orchestrator create one: the name, `spec.job` the answer's `job` copied as the JSON tree it came as
+  ([contracts](contracts.md) R22), `taskId`, `jobId`, `attempt`, `repo` and `pool` from
   it, the finalizer `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to
-  the run, with `controller: true`. "Already exists" counts as created. A 400 or 422 is a refused create, which the
+  the run, with `controller: true` and without `blockOwnerDeletion`, as R8's and R9's are. "Already exists" counts as
+  created. A 400 or 422 is a refused create, which the
   operator holds in its memory and sends with the next call (R27); a restarted operator creates it again. Any other
   failure fails the reconcile. A `FactoryJob` that exists and that the answer doesn't name is left as it is.
 - **R29** From each 200 the operator writes the run's status: `phase` from the answer's `state` (`running` gives
@@ -584,7 +599,10 @@ annotations read in their jar on Dec 10 2026.
   `self.metadata.name`, refusing a name that isn't a UUID, beside the spec's `self == oldSelf`. How: the files
   `make operator-crd` writes, and I16 on a deployment. If the root rule can't be written or isn't taken, the
   definitions keep the spec's rule alone, and the orchestrator refuses a run or a message whose name isn't a UUID
-  ([orchestrator](orchestrator.md) R48, R50). It can change R23 and R24.
+  ([orchestrator](orchestrator.md) R48, R50). Also whether `self == oldSelf` sees a change inside a run's `template`,
+  which the definition keeps under `x-kubernetes-preserve-unknown-fields` (CEL may not see such fields, as far as I
+  know Kubernetes' docs, unchecked); if it doesn't, a change there is taken and changes nothing, and "Not in scope"
+  says so. It can change R23 and R24.
 
 ## Acceptance
 
@@ -599,8 +617,9 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
   D23, with the sync call's server stubbed, offline.
 - **A6** (M8b) `operator/src/test/`: R2's token check, R2a and R3's readiness after it, R7, R8 and R10's `JobResult`,
   R9's image on the sidecar, R17's `result` and R18, D24 and D25, with the sync call's server stubbed, offline.
-- **A7** (M9) `operator/src/test/`: R23 to R31 and D26 to D31, with the run call's server stubbed, and the rules of
-  R23 and R24 in the generated definitions (the mock server doesn't run them), offline.
+- **A7** (M9) `operator/src/test/`: R23 to R31 and D26 to D31, R17's held end report, R19's and R20's M9 parts (both
+  controllers only in the Lease's holder, the two routes with one token), with the run call's server stubbed, and the
+  rules of R23 and R24 in the generated definitions (the mock server doesn't run them), offline.
 
 Integration runs on a deployment, by hand:
 
@@ -660,7 +679,8 @@ M8b's ([contracts](contracts.md) D24):
 M9's ([contracts](contracts.md) D28), I16 after its second step, the rest after the switch:
 
 - **I16** O5, with the definitions of `PlaybookRun` and `RunMessage` applied by hand before the first step: a run
-  applied with a name that isn't a UUID is refused, and so is a change of a message's spec with `kubectl edit`; a
+  applied with a name that isn't a UUID is refused, and so is a change of a message's spec with `kubectl edit`, and a
+  change of a run's `template` is refused or taken as O5 found; a
   `job` run applied with `kubectl apply` gets the finalizer, goes `Running`, then `Done`, its `FactoryJob` owned by
   it.
 - **I17** M9's first acceptance line: a `software-change` task delegated in Linear runs end to end as a run: each

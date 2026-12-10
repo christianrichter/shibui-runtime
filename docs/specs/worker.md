@@ -932,7 +932,8 @@ Offline, in CI:
   D49, with the Kubernetes API faked, offline.
 - **A26** (M9) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R41 (a SIGTERM before the
   job is read, during a setup command, during the run, after a valid `success`, after the run, and a second SIGTERM),
-  R22's 143, R36's emptied file and D50, offline.
+  R22's 143, R36's emptied file and D50; and D51's worker, without the status subscription (R30) and with R38's
+  ready file once the job is read, offline.
 
 Integration runs with Haiku, by hand:
 

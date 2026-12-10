@@ -217,12 +217,13 @@ R18, R20 and R22 rest on, which a job can't look up.
 - **R23** (M9, D18) When the orchestrator records a run's prompt or a message ([orchestrator](orchestrator.md) R48,
   R50), it checks the spec's `files`, in their order: each `name` R4's pattern and not one of D10's, no name twice,
   `sha256` 64 lower-case hex digits, `bytes` 0 to 20 MiB, and `key` exactly `input_key(task, message, name)`, the
-  message's ID being the task's for a run's prompt and the `RunMessage`'s name for a reply; at most 20 files and
-  20 MiB in sum; then R5's two checks against the task's inputs, refused messages' included. A file a check refuses
-  refuses the run or the message, its reason naming the first such file and the check, as R5's detail does, and
-  nothing of it is written; otherwise one `inputs` row per file, in the transaction that records its message. An
-  approval or a cancel with `files` is refused. It reads nothing from S3: an object that isn't there, or holds other
-  bytes, fails the job that downloads it with `setup` (R13).
+  message's ID being the task's for a run's prompt and the `RunMessage`'s name for a reply; at most 20 files and 20 MiB
+  in sum; then R5's two checks against the task's inputs, refused messages' included. A file a check refuses refuses the
+  run or the message, its reason naming the first such file and the check, as R5's detail does, and no `inputs` row is
+  written: a refused run isn't recorded, and a refused message is recorded refused, without its files' rows
+  ([orchestrator](orchestrator.md) R50); otherwise one `inputs` row per file, in the transaction that records its
+  message. An approval or a cancel with `files` is refused. It reads nothing from S3: an object that isn't there, or
+  holds other bytes, fails the job that downloads it with `setup` (R13).
 
 ### The job spec and the router
 
