@@ -1,8 +1,8 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes): what `helm template` renders of the chart
-charts/factory/ with the test values (D35), and with other values, checked directly; the Dockerfile and the workflows
-.github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build in operator/ and its
-definition in charts/factory/crds/ (operator R21, R22), which the orchestrator's `FactoryJob` validates against
-(orchestrator A19). Nothing reaches a cluster."""
+"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes, A12's operator Role): what `helm template`
+renders of the chart charts/factory/ with the test values (D35), and with other values, checked directly; the
+Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
+in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, which the orchestrator's
+`FactoryJob` validates against (orchestrator A19), and `JobResult`'s (operator D24). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -1198,7 +1198,7 @@ def claims(name: str) -> list[dict[str, Any]]:
 def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list[dict[str, Any]]) -> None:
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; A10: the operator's
-    and the orchestrator's Roles and RoleBindings (R2; orchestrator D39)."""
+    and the orchestrator's Roles and RoleBindings (R2; orchestrator D39); A12: the operator's `jobresults`."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1231,6 +1231,7 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
             },
             {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': [''], 'resources': ['configmaps'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
+            {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['jobresults'], 'verbs': ['create', 'get']},
             {'apiGroups': [''], 'resources': ['pods'], 'verbs': ['get', 'list', 'watch']},
             {
                 'apiGroups': ['coordination.k8s.io'],
@@ -1380,6 +1381,7 @@ def test_without_helm_the_charts_tests_fail_naming_it(monkeypatch: pytest.Monkey
 OPERATOR = ROOT / 'operator'
 CRDS = CHART / 'crds'
 CRD = 'factoryjobs.shibui-runtime.crichter.io'
+JOB_RESULT_CRD = 'jobresults.shibui-runtime.crichter.io'
 
 
 def test_the_operators_build_is_pinned() -> None:
@@ -1432,9 +1434,9 @@ def test_the_operators_check_runs_its_gates() -> None:
 
 
 def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
-    """k8s A10, D40; operator D4, R4's `job` (D5), R5's `outcome` (D21), R22: the one committed definition, which
-    `helm template` doesn't render."""
-    assert [path.name for path in CRDS.iterdir()] == [f'{CRD}-v1.yml']
+    """k8s A10, D40; operator D4, R4's `job` (D5), R5's `outcome` (D21), R22: the committed definitions, `FactoryJob`'s
+    and from M8b `JobResult`'s (D24), which `helm template` doesn't render."""
+    assert sorted(path.name for path in CRDS.iterdir()) == [f'{CRD}-v1.yml', f'{JOB_RESULT_CRD}-v1.yml']
     [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
     assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
         'apiextensions.k8s.io/v1',
@@ -1457,6 +1459,31 @@ def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
     assert properties['status']['properties']['outcome'] == any_object
     assert 'outcome' not in properties['status'].get('required', [])
     assert not by_kind(rendered, 'CustomResourceDefinition')
+
+
+def test_the_jobresult_definition() -> None:
+    """operator D24, R22: `JobResult`'s committed definition, namespaced in `FactoryJob`'s group and version, its spec's
+    one field `result` an optional string, without a status or printer columns."""
+    [crd] = [document for document in yaml.safe_load_all((CRDS / f'{JOB_RESULT_CRD}-v1.yml').read_text()) if document]
+    assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
+        'apiextensions.k8s.io/v1',
+        'CustomResourceDefinition',
+        JOB_RESULT_CRD,
+    )
+    spec = crd['spec']
+    assert (spec['group'], spec['scope']) == ('shibui-runtime.crichter.io', 'Namespaced')
+    assert (spec['names']['kind'], spec['names']['plural'], spec['names']['shortNames']) == (
+        'JobResult',
+        'jobresults',
+        ['jr'],
+    )
+    [version] = spec['versions']
+    assert (version['name'], version['served'], version['storage']) == ('v1alpha1', True, True)
+    assert not version.get('subresources')
+    assert not version.get('additionalPrinterColumns')
+    properties = version['schema']['openAPIV3Schema']['properties']
+    assert properties['spec'] == {'properties': {'result': {'type': 'string'}}, 'type': 'object'}
+    assert properties['status'] == {'type': 'object'}  # the generator's for a `Void` status: no field
 
 
 def undeclared(value: Any, schema: dict[str, Any], path: str) -> list[str]:

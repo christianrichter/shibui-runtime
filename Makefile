@@ -56,8 +56,9 @@ operator-check:
 operator-format:
 	cd operator && ./gradlew spotlessApply
 
-# the definition of FactoryJob (charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml), generated from the
-# operator's Java classes; `make operator-check` fails when it is stale (operator R22)
+# the definitions of FactoryJob and JobResult (charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml and
+# jobresults.shibui-runtime.crichter.io-v1.yml), generated from the operator's Java classes; `make operator-check` fails
+# when one is stale (operator R22)
 .PHONY: operator-crd
 operator-crd:
 	cd operator && ./gradlew writeCrd
