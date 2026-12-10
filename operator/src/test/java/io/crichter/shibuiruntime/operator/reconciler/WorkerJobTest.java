@@ -206,6 +206,18 @@ class WorkerJobTest {
         return pod.build();
     }
 
+    /** A pod whose worker container waits with `PodInitializing` beside the init container `result-sidecar`. */
+    private static Pod initializing(ContainerState sidecar) {
+        return new PodBuilder(pod(MockCluster.waiting("PodInitializing"), null, null))
+                .editStatus()
+                .addToInitContainerStatuses(new ContainerStatusBuilder()
+                        .withName("result-sidecar")
+                        .withState(sidecar)
+                        .build())
+                .endStatus()
+                .build();
+    }
+
     /** Operator R12: a worker that never started, in each of its pod's states, and without a pod. */
     @Test
     void theNotStartedMessage() {
@@ -221,6 +233,16 @@ class WorkerJobTest {
         assertEquals("Unschedulable", WORKER_JOB.notStartedMessage(Optional.of(pod(null, null, "Unschedulable"))));
         assertEquals("", WORKER_JOB.notStartedMessage(Optional.of(pod(null, null, null))));
         assertEquals("no pod", WORKER_JOB.notStartedMessage(Optional.empty()));
+        assertEquals(
+                "result-sidecar: ImagePullBackOff",
+                WORKER_JOB.notStartedMessage(Optional.of(initializing(MockCluster.waiting("ImagePullBackOff")))));
+        assertEquals(
+                "PodInitializing",
+                WORKER_JOB.notStartedMessage(
+                        Optional.of(initializing(MockCluster.running(Instant.parse("2026-12-10T10:00:00Z"))))));
+        assertEquals(
+                "PodInitializing",
+                WORKER_JOB.notStartedMessage(Optional.of(pod(MockCluster.waiting("PodInitializing"), null, null))));
     }
 
     /** Operator R5: the pods of two Jobs. */
