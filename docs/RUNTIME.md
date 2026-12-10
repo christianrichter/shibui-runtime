@@ -497,8 +497,9 @@ kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results
 ```
 
 After the deploy of M8b's cleanup ([specs/contracts.md](specs/contracts.md) D24), the orchestrator uses no AWS
-identity: on EKS, the role's trust may drop `factory-orchestrator` (above, "The S3 bucket and the workers' identity").
-Its mounted `.env.docker` still holds the workers' AWS keys where they use keys (orchestrator D44).
+identity: on EKS, IRSA's trust policy may drop `factory-orchestrator`, and Pod Identity's association with it may be
+deleted (above, "The S3 bucket and the workers' identity"). Its mounted `.env.docker` still holds the workers' AWS
+keys where they use keys (orchestrator D44).
 
 ## Build
 

@@ -450,8 +450,8 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
   (the wrapper's checksum, Java 25, fixed versions, the image): [k8s](k8s.md) A10.
 - **A5** (M8) `operator/src/test/`: R5's `outcome` and `StartReported`, R15's `Hung`, R15b, R17 to R17b and D21 to
   D23, with the sync call's server stubbed, offline.
-- **A6** (M8b) `operator/src/test/`: R2's token check, R2a, R7, R8 and R10's `JobResult`, R9's image on the sidecar,
-  R17's `result` and R18, D24 and D25, with the sync call's server stubbed, offline.
+- **A6** (M8b) `operator/src/test/`: R2's token check, R2a and R3's readiness after it, R7, R8 and R10's `JobResult`,
+  R9's image on the sidecar, R17's `result` and R18, D24 and D25, with the sync call's server stubbed, offline.
 
 Integration runs on a deployment, by hand:
 

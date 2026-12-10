@@ -179,21 +179,22 @@ Christian's, Nov 30 2026:
   - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example: the
     image (`image.repository`, by default the published image `ghcr.io/christianrichter/shibui-runtime`, and
     `image.tag`, by default the chart's `appVersion`, which only the published chart has, D37; both required), the
-    workspace (`workspace`), `awsRegion` (the `AWS_REGION` of `api`, from M8 of `orchestrator`, and of the workers,
-    default `eu-central-1`), `git.name` and `git.email` (the workers' `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, left
-    out when empty, the worker's defaults then applying, [worker](worker.md) D40), the Secrets' names (`secrets`, their
-    keys fixed, R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector`
-    (D13), each workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its
-    `FACTORY_LINEAR_KEYS`, left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md)
-    D34), `operator.maxRunning` (the operator's `FACTORY_OPERATOR_MAX_RUNNING`, default 4, [operator](operator.md) D10),
-    `operator.image.repository` and `operator.image.tag` (the operator's image, by default
-    `ghcr.io/christianrichter/shibui-runtime-operator` and `image.tag`'s value, R5), `linear.enabled` (the Linear
-    adapter, off by default, D36) and `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations`
-    (the ServiceAccount of `api`, and until M8b's step 2 the workers', off by default, below). What R2 to R6 fix besides
-    is no value. The render fails with a message naming the value without `workspace.repos` (or with it empty), with
-    `image.repository` set empty, without `image.tag` in a chart without an `appVersion` (a chart rendered from a clone:
-    `Chart.yaml` has none), for an enabled Ingress without its `className` or `host`, for an enabled `ingress.hooks`
-    without `linear.enabled`, naming both (D36), and for an enabled `serviceAccount` without its `name`.
+    workspace (`workspace`), `awsRegion` (the `AWS_REGION` of `api`, from M8 until M8b's cleanup of `orchestrator`, and
+    of the workers, default `eu-central-1`), `git.name` and `git.email` (the workers' `FACTORY_GIT_NAME` and
+    `FACTORY_GIT_EMAIL`, left out when empty, the worker's defaults then applying, [worker](worker.md) D40), the
+    Secrets' names (`secrets`, their keys fixed, R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s
+    and `rabbitmq`'s `nodeSelector` (D13), each workload's and the workers' `resources` (R6's by default),
+    `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`, left out when empty, and the orchestrator then has no keys,
+    [orchestrator](orchestrator.md) D34), `operator.maxRunning` (the operator's `FACTORY_OPERATOR_MAX_RUNNING`, default
+    4, [operator](operator.md) D10), `operator.image.repository` and `operator.image.tag` (the operator's image, by
+    default `ghcr.io/christianrichter/shibui-runtime-operator` and `image.tag`'s value, R5), `linear.enabled` (the
+    Linear adapter, off by default, D36) and `serviceAccount.enabled`, `serviceAccount.name` and
+    `serviceAccount.annotations` (the ServiceAccount of `api`, and until M8b's step 2 the workers', off by default,
+    below). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
+    `workspace.repos` (or with it empty), with `image.repository` set empty, without `image.tag` in a chart without an
+    `appVersion` (a chart rendered from a clone: `Chart.yaml` has none), for an enabled Ingress without its `className`
+    or `host`, for an enabled `ingress.hooks` without `linear.enabled`, naming both (D36), and for an enabled
+    `serviceAccount` without its `name`.
   - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): with
     `serviceAccount.enabled` (default `false`), the chart renders one ServiceAccount named `serviceAccount.name`
     (default `factory`) in the release's namespace, with `serviceAccount.annotations` (default `{}`: IRSA's
@@ -337,15 +338,14 @@ Christian's, Dec 7 2026, with M7's spec:
   through a projected volume of the token, the cluster's CA and the namespace; the pod keeps
   `automountServiceAccountToken: false`. The workers run as one ServiceAccount the chart makes, `factory-worker`, whose
   Role allows `patch` on `jobresults` and nothing else, not one per job (Christian, Dec 10 2026). It reverses, for the
-  sidecar, the design's choice of Dec 6 2026 to put no token in a worker's pod or a sidecar, and D8's "the workers
-  still get none". Why: the result reaches the operator without S3 ([operator](operator.md) D24); the token stays out
-  of job code's reach in a container of its own, as another user, without a shared process namespace (from a worker's
-  container on a deployment's microk8s 1.36.2, also as root through its `sudo`, no file, mount or process of it was
-  found, Dec 10 2026); a job
-  could change another job's `JobResult` only through its own sidecar, which takes the name from its pod, and the
-  orchestrator's hash check would then fail that job without a forged result ([orchestrator](orchestrator.md) R46);
-  and a Role per job would cost three objects per job and the operator's right to make Roles, while Kubernetes lets an
-  identity make a Role only for rights it holds, so the operator would hold `patch` on every `JobResult` anyway.
+  sidecar, D8's "The workers still get none" (Dec 6 2026). Why: the result reaches the operator without S3
+  ([operator](operator.md) D24); the token stays out of job code's reach in a container of its own, as another user,
+  without a shared process namespace (from a worker's container on a deployment's microk8s 1.36.2, also as root
+  through its `sudo`, no file, mount or process of it was found, Dec 10 2026); a job could change another job's
+  `JobResult` only through its own sidecar, which takes the name from its pod, and the orchestrator's hash check would
+  then fail that job without a forged result ([orchestrator](orchestrator.md) R46); and a Role per job would cost
+  three objects per job and the operator's right to make Roles, while Kubernetes lets an identity make a Role only for
+  rights it holds, so the operator would hold `patch` on every `JobResult` anyway.
 
 ## Requirements
 
@@ -355,8 +355,8 @@ Christian's, Dec 7 2026, with M7's spec:
   template and claim template the chart renders carries the label `app.kubernetes.io/part-of: factory` and the label
   `app.kubernetes.io/name`, and no other: on the objects of a workload (R3) and on what only it uses (its Services,
   ConfigMap, ServiceAccount, Role and binding, and the Ingress whose backend it is), the workload's name
-  (`factory-worker` for R4's Jobs); on `factory-conf` and on the ServiceAccount of `api` and the workers (D35), which
-  they share, `factory`. The release's namespace and its `default`
+  (`factory-worker` for R4's Jobs); on `factory-conf` and on the ServiceAccount of `api` and, until M8b's step 2, the
+  workers (D35), which they share, `factory`. The release's namespace and its `default`
   ServiceAccount aren't the chart's: the deployment makes them (R9), and they are asked no labels. The playbooks'
   ConfigMaps a deployment makes for the chart are asked no labels, and neither is the definition in `crds/`, which
   Helm installs as the operator's build wrote it ([operator](operator.md) R22).
@@ -422,8 +422,8 @@ Christian's, Dec 7 2026, with M7's spec:
   `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
   `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an hour after it ended
   ([operator](operator.md) D8); R2's pod settings, `automountServiceAccountToken: false` among them (the operator
-  refuses a template without it, [operator](operator.md) R2), and with `serviceAccount.enabled` the `serviceAccountName`
-  of D35's ServiceAccount; no image (the operator sets it, [operator](operator.md) R9);
+  refuses a template without it, [operator](operator.md) R2), and until M8b's step 2, with `serviceAccount.enabled`,
+  the `serviceAccountName` of D35's ServiceAccount; no image (the operator sets it, [operator](operator.md) R9);
   `terminationMessagePolicy: FallbackToLogsOnError` on the worker's container, so a worker that fails leaves the end of
   its log as its terminated message ([operator](operator.md) R5); the command
   `tini -- python3 -m shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of
@@ -511,8 +511,8 @@ Christian's, Dec 7 2026, with M7's spec:
     `FACTORY_API_TOKEN` ([api](api.md) R24) and from M7 `FACTORY_OPERATOR_TOKEN` (the sync call's, D40), the four
     variables of `docker/.env`;
   - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, of
-    whose keys `api`, and from M8 `orchestrator`, read the bucket's and, when the Secret holds them, the workers' AWS
-    keys and their role
+    whose keys `api`, and from M8 until M8b's cleanup `orchestrator`, read the bucket's and, when the Secret holds
+    them, the workers' AWS keys and their role
     ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s four;
   - `factory-env-docker-file` holds the same content as one file under the key `.env.docker`, for the orchestrator's
     mount ([orchestrator](orchestrator.md) R40 reads a file);

@@ -165,7 +165,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   sends `upload` in its `failed` and the orchestrator that records it, on one image; `version` stays 1 (Christian,
   Dec 8 2026). From M8b's step 2 (D24) `upload` is also a `finished` job's result that the worker couldn't hand to
   its sidecar, or one above 512 KiB ([worker](worker.md) D48), and from M8b's cleanup a failed upload of `result.json`
-  to S3 is no longer one ([worker](worker.md) D47).
+  to S3 is no longer one ([worker](worker.md) D47), while a `result.json` the worker couldn't write still is
+  ([worker](worker.md) R20).
 - **D22** (M8) `JobObserved` gains the phase `Running`, for the operator's start report ([operator](operator.md)
   R17a); the `reason`s `Started` (the start report's), `Hung` (a liveness probe's kill, [operator](operator.md)
   R15) and `Deleted` ([operator](operator.md) R15b); and three optional fields, `pod` (the worker's pod),
@@ -190,11 +191,12 @@ can't express: how messages move, when they are acknowledged, how they may chang
   3. the cleanup: the orchestrator takes the result from the end report and reads nothing from S3, without its S3
      client, bucket, AWS settings and bucket check; the chart gives it no key of `factory-env-docker` and its
      ServiceAccount no AWS annotations; a failed upload of `result.json` is a warning again
-     ([orchestrator](orchestrator.md) D43, D44, R1, R43, R46; [k8s](k8s.md) D35, R10; [worker](worker.md) D47); and
-     every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M8b's cleanup goes. It is
-     merged only when no `FactoryJob` is `Pending`, `Starting` or `Running`, nor without a phase yet
-     (`kubectl get fj`), and, as in D20's condition, no job in the record is `running`, and its MR's description
-     gives the commands that check it, so that no job a worker without a sidecar ran is recorded after it.
+     ([orchestrator](orchestrator.md) D43, D44, R1, R43, R46; [k8s](k8s.md) D35, R9, R10; [worker](worker.md)
+     D47); and every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M8b's cleanup
+     goes. It is merged after step 2's deploy, and only when every `FactoryJob` is `Reported` ([operator](operator.md)
+     R17): none is `Pending`, `Starting` or `Running`, without a phase yet, or ended with its report not yet recorded.
+     Its MR's description gives the command that checks it, so that no job a worker without a sidecar ran is recorded
+     after it.
 
   Steps 1 and 2 deploy while jobs run: the orchestrator ignores step 1's `result` (R9), and an operator of step 1
   sends none while the `JobResult` holds no text, as without a sidecar. Why three steps, not D20's four, each consumer

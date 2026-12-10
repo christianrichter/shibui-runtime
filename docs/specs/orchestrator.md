@@ -270,12 +270,13 @@ M7's decisions:
   non-zero; after the `FactoryJob`s, once the consumer runs, the decisions due (R38, D29). Between the consumer and the
   decisions due it writes its ready file (R42). From M8 until M8b's cleanup (D44) also `FACTORY_S3_BUCKET`, required,
   `AWS_REGION` and the AWS credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to
-  assume with them, optional, as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, once its ready
-  file is written (R42), it checks its bucket once with a `HeadBucket`, in the background, and logs the result: the INFO
-  line `S3 bucket check passed` when the `HeadBucket` succeeds, an ERROR line `S3 bucket check failed: <error>` with any
-  error, which covers building the client and its credentials; nothing waits for the check or depends on it (D43).
+  assume with them, optional, as the worker reads them ([worker](worker.md) R1, D41; D43); and in that time, once its
+  ready file is written (R42), it checks its bucket once with a `HeadBucket`, in the background, and logs the result:
+  the INFO line `S3 bucket check passed` when the `HeadBucket` succeeds, an ERROR line
+  `S3 bucket check failed: <error>` with any error, which covers building the client and its credentials; nothing
+  waits for the check or depends on it (D43).
   Nothing of S3 is built before the ready file: the check builds its own client, and R46 builds the one it reads with at
-  its first read, and again at the next read after a build that failed, that read answered 503 (R43). The cleanup's
+  its first read, and again at the next read after a build that failed, that read answered 503 (R43). M8's cleanup's
   merge looks for the INFO line since the orchestrator's last start ([contracts](contracts.md) D20).
 - **R2** One change at a time (D1). Handling a command, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
