@@ -398,7 +398,7 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   ([orchestrator](orchestrator.md) R44), which a start at the container's start wouldn't: the worker's
   configuration check comes first (R2).
 - **D47** (M8) A `finished` needs its `result.json` in S3: when that upload still fails after its three tries
-  (R20), or the artifacts weren't written (R20), the job is `failed` with the reason `upload`
+  (R20), or a write of the artifacts failed (R20), the job is `failed` with the reason `upload`
   ([contracts](contracts.md) D21), its `detail` naming the error (Christian, Dec 8 2026; for `result.json` it replaces
   R20's warning). Why: the structured result reaches the record only from there ([orchestrator](orchestrator.md)
   R46). Until M8b's cleanup, which replaces it with D48.
@@ -411,7 +411,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   M8b's cleanup; from it such a template's `finished` jobs end `result_mismatch`, since their reports carry no
   `result` ([orchestrator](orchestrator.md) R46). From M8b's cleanup ([contracts](contracts.md) D24) it replaces D47:
   a failed upload of `result.json` to S3 is a warning on a `finished`, as any other file's (R20) (Christian, Dec 10
-  2026); artifacts the worker couldn't write still fail it (R20). Why: the record takes the result from the
+  2026); artifacts the worker couldn't write still fail it, as they have since M8, so that the worker keeps writing
+  them in one step (R20; from the spec check, Dec 10 2026). Why: the record takes the result from the
   operator's end report, not from S3 ([orchestrator](orchestrator.md) D44), and S3 stays the archive; 512 KiB is six
   times the largest `result.json` in a deployment's bucket (84 KB, Dec 6 2026), and keeps a `JobResult` below the
   limit of the API server's store on one write (1.5 MiB, etcd's default request limit; which store a deployment's
@@ -602,7 +603,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   After a `result` event the worker waits up to `FACTORY_STOP_GRACE_S` for Claude Code to exit, then kills it; that
   doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text (its first 500 characters)
   whenever the job fails, a `success` included (the text says why there's no valid result, O1), and the last 2,000
-  characters of stderr. `finished` carries the result event's `num_turns` and `duration_ms` (as seconds), and its
+  characters of stderr; a `failed` that R20, D47 or R39 makes of a `finished` carries theirs instead. `finished`
+  carries the result event's `num_turns` and `duration_ms` (as seconds), and its
   `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output` staying
   in `result.json` (R20, D45); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when
   its transcript exists. For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs
@@ -626,12 +628,12 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
   a failed one, but for `result.json`'s from M8 until M8b's cleanup (D47, D48). The worker writes the artifacts in one
   step: a write that fails leaves the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the
-  reason `upload`, its `detail` `writing the artifacts: <error>`, until M8b's cleanup as D47's and from it on its own,
-  with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each file of the session
-  is uploaded (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets
-  become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back only when it changed. A
-  file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or
-  part of `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
+  reason `upload`, its `detail` `writing the artifacts: <error>` and then the warnings, until M8b's cleanup as D47's and
+  from it on its own, with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each
+  file of the session is uploaded (the transcript, then each file under its directory), the worker redacts it in place
+  (D33): R19's secrets become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back
+  only when it changed. A file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a
+  warning on `finished`, or part of `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
 - **R21** Removed (M8's cleanup, [contracts](contracts.md) D20): no final message; the outcome (R36) is the job's end.
 - **R22** Exit codes:
 

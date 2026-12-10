@@ -276,7 +276,7 @@ M7's decisions:
   `S3 bucket check failed: <error>` with any error, which covers building the client and its credentials; nothing
   waits for the check or depends on it (D43).
   In that time nothing of S3 is built before the ready file: the check builds its own client, and R46 builds the one it
-  reads with at its first read, and again at the next read after a build that failed, that read answered 503 (R43).
+  reads with at its first read, and again at the next read after a build that failed, that read answered 503 (R43);
   M8's cleanup's merge looked for the INFO line since the orchestrator's last start ([contracts](contracts.md) D20).
 - **R2** One change at a time (D1). Handling a command, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the

@@ -587,11 +587,11 @@ Christian's, Dec 7 2026, with M7's spec:
   rollout wait fails, which `linear` and `orchestrator` can, having a readiness probe (D24, D29), wasn't tried: its pod
   is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again on the current
   template. A deploy that brings a new or changed definition of `FactoryJob` needs it applied by hand first, and the
-  deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40). M8's cleanup is merged
-  only when no `FactoryJob` is without a phase, `Pending`, `Starting` or `Running` and no job in the record is
-  `running`, or `queued` with a lease or with its `FactoryJob` not yet created, and the orchestrator's log shows its
-  bucket check passed since its last start ([orchestrator](orchestrator.md) R1) ([contracts](contracts.md) D20, which
-  accepts the window up to the end of its deploy).
+  deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40). M8's cleanup was merged
+  only when no `FactoryJob` was without a phase, `Pending`, `Starting` or `Running` and no job in the record was
+  `running`, or `queued` with a lease or with its `FactoryJob` not yet created, and the orchestrator's log showed its
+  bucket check passed since its last start ([contracts](contracts.md) D20, which accepts the window up to the end of
+  its deploy).
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11) and M8b's cleanup's ([contracts](contracts.md)
   D24): a worker's Job doesn't depend on the operator's pod, and a restarted operator reconciles the `FactoryJob`s as
   it finds them ([operator](operator.md) D2). Running workers keep their image to the end; the next ones take the new
