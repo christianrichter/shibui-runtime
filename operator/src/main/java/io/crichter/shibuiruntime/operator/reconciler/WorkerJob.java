@@ -214,7 +214,10 @@ final class WorkerJob {
 
     /**
      * R12's message for a worker container that never started: its waiting reason, its terminated reason, the pod's
-     * reason, the reason of the pod's `PodScheduled` condition while it isn't true, or "no pod".
+     * reason, the reason of the pod's `PodScheduled` condition while it isn't true, or "no pod". A waiting reason
+     * `PodInitializing`, which the worker container has until its pod's init containers have started, gives way to the
+     * first init container in the pod's `initContainerStatuses` that waits with a reason, as its name, a colon and its
+     * reason, such as `result-sidecar: ImagePullBackOff`.
      */
     String notStartedMessage(Optional<Pod> pod) {
         if (pod.isEmpty()) {
@@ -230,6 +233,10 @@ final class WorkerJob {
                         Stream.of(
                                 state.map(ContainerState::getWaiting)
                                         .map(ContainerStateWaiting::getReason)
+                                        .map(reason -> "PodInitializing".equals(reason)
+                                                ? initContainerWaiting(pod.get())
+                                                        .orElse(reason)
+                                                : reason)
                                         .orElse(null),
                                 state.map(ContainerState::getTerminated)
                                         .map(ContainerStateTerminated::getReason)
@@ -241,5 +248,17 @@ final class WorkerJob {
                 .filter(reason -> reason != null && !reason.isEmpty())
                 .findFirst()
                 .orElse("");
+    }
+
+    /** R12: the first init container, in list order, that waits with a reason, as `name: reason`. */
+    private static Optional<String> initContainerWaiting(Pod pod) {
+        return Optional.ofNullable(pod.getStatus()).map(PodStatus::getInitContainerStatuses).orElse(List.of()).stream()
+                .flatMap(status -> Optional.ofNullable(status.getState())
+                        .map(ContainerState::getWaiting)
+                        .map(ContainerStateWaiting::getReason)
+                        .filter(reason -> !reason.isEmpty())
+                        .map(reason -> status.getName() + ": " + reason)
+                        .stream())
+                .findFirst();
     }
 }
