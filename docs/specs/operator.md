@@ -62,6 +62,9 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   worker exited 0 and whose sidecar exited 0 on that SIGTERM is `Succeeded`, its Job `Complete`. The sidecar's status
   is in `initContainerStatuses`, the worker's stays in `containerStatuses`. At a deadline both get SIGTERM, the
   worker's container first, and the pod goes as without a sidecar (Dec 10 2026).
+- Until a pod's native sidecar runs with `started` true, the pod's containers wait with the reason `PodInitializing`
+  (`hasPodInitialized` in `pkg/kubelet/status/status_manager.go`, release 1.36, and a deployment's run whose sidecar's
+  image couldn't be pulled, Dec 10 2026).
 - The API server answers a merge patch of about 100 KB into an object in 48 milliseconds, and refuses a ConfigMap
   above 1 MiB with 422 `Invalid` (Dec 10 2026).
 
@@ -312,9 +315,12 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   can't be pulled, no node takes the pod, or the Job made no pod), which the operator deletes in the foreground after
   it has written `reason` `NotStarted` and the `message` below into the status, its end taken once the Job is gone, so
   that an operator restarted during the delete finishes R12 rather than apply R15a, unless R15a's exception for a
-  started container holds. Its `message` is the worker container's waiting reason (such as `ImagePullBackOff`), its
-  terminated reason (such as `ContainerStatusUnknown`), the pod's reason (such as `Evicted`), the reason of the pod's
-  `PodScheduled` condition (such as `Unschedulable`), or "no pod".
+  started container holds. Its `message` is the worker container's waiting reason (such as `ImagePullBackOff`; when
+  that is `PodInitializing`, which it shows while its pod's sidecar hasn't started, as found, the first entry of the
+  pod's `initContainerStatuses` that waits with a reason, as `<name>: <reason>`, such as
+  `result-sidecar: ImagePullBackOff`, if there is one), its terminated reason (such as `ContainerStatusUnknown`), the
+  pod's reason (such as `Evicted`), the reason of the pod's `PodScheduled` condition (such as `Unschedulable`), or "no
+  pod".
 - **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
   `TooManyRestarts` and as `message` the last end's `reason` and `message`: at most 10 new pods after the first
   (D7).
