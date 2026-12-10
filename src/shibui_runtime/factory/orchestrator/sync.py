@@ -3,8 +3,8 @@
 orchestrator's process, on its event loop, on all interfaces, on port 8020, with no other route (no docs pages, no
 health check). The `Authorization` header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before
 the body is read; no log line holds the token or the header, uvicorn's access log off. A valid report is a unit under
-the lock (R2, R44), after R46's read for a `finished` outcome: its transaction, its events, then the answer; the
-decisions due it marked follow the answer (R30, R38)."""
+the lock (R2, R44), R46's check of a `finished` outcome's result in it: its transaction, its events, then the answer;
+the decisions due it marked follow the answer (R30, R38)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ from starlette.background import BackgroundTask
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.playbooks import validation_errors
-from shibui_runtime.factory.storage import StorageError
 
 log = logging.getLogger(__name__)
 
@@ -59,9 +58,8 @@ def observed_report(name: str, body: bytes) -> c.JobObserved:
 
 def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
     """R43: the one route. A missing or wrong token: 401, nothing read or changed; a body that isn't a `JobObserved`
-    (contracts R19), an outcome that isn't one aside (`observed_report`): 422; a database failure (D9), or a read of S3
-    that fails other than by a missing object (R46): 503; any other error: 500, logged with its traceback; else 200
-    with `recorded` true."""
+    (contracts R19), an outcome that isn't one aside (`observed_report`): 422; a database failure (D9): 503; any other
+    error: 500, logged with its traceback; else 200 with `recorded` true."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     expected = f'Bearer {token}'.encode()
 
@@ -76,8 +74,6 @@ def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
             return JSONResponse({'detail': validation_errors(e)}, status_code=422)
         try:
             ended = await orchestrator.observe(name, report)
-        except StorageError:  # logged by `observe`
-            return JSONResponse({'detail': 'S3 failed'}, status_code=503)
         except Exception as e:
             if orchestrator.is_db_failure(e):
                 return JSONResponse({'detail': 'the database failed'}, status_code=503)
