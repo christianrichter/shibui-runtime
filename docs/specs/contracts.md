@@ -103,7 +103,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `message_id`, `sent_at` and the IDs, which the pod names) and `result`, the structured output, which stays in the
   job's `result.json` ([worker](worker.md) R20), and from M8b's step 2 in its `JobResult` too (D23); and
   `claude_version`, which `started` carried, and for a `finished` `result_sha256`, the SHA-256 of `result.json` as
-  uploaded: `version` 1, `state` (`finished` or `failed`), `reason` (a `failed`'s `FailureReason`), `detail`,
+  the worker wrote it ([worker](worker.md) R36): `version` 1, `state` (`finished` or `failed`), `reason` (a `failed`'s
+  `FailureReason`), `detail`,
   `session_id`, `cost_usd`, `own_cost_usd`, `num_turns`, `duration_s`,
   `artifact_keys`, `warnings`, `claude_version` and `result_sha256`. Its JSON is at most 3,072 bytes in UTF-8, which the
   worker keeps by cutting `detail` and the warnings ([worker](worker.md) R36) (Christian, Dec 8 2026). Why: the
@@ -190,9 +191,10 @@ can't express: how messages move, when they are acknowledged, how they may chang
      client, bucket, AWS settings and bucket check; the chart gives it no key of `factory-env-docker` and its
      ServiceAccount no AWS annotations; a failed upload of `result.json` is a warning again
      ([orchestrator](orchestrator.md) D43, D44, R1, R43, R46; [k8s](k8s.md) D35, R10; [worker](worker.md) D47); and
-     every item these specs, DESIGN.md and OVERVIEW.md mark as holding until M8b's cleanup goes. It is merged only
-     when no `FactoryJob` is `Pending`, `Starting` or `Running`, nor without a phase yet (`kubectl get fj`), and its
-     MR's description gives the command that checks it, so that no job a worker without a sidecar ran ends after it.
+     every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M8b's cleanup goes. It is
+     merged only when no `FactoryJob` is `Pending`, `Starting` or `Running`, nor without a phase yet
+     (`kubectl get fj`), and, as in D20's condition, no job in the record is `running`, and its MR's description
+     gives the commands that check it, so that no job a worker without a sidecar ran is recorded after it.
 
   Steps 1 and 2 deploy while jobs run: the orchestrator ignores step 1's `result` (R9), and an operator of step 1
   sends none while the `JobResult` holds no text, as without a sidecar. Why three steps, not D20's four, each consumer

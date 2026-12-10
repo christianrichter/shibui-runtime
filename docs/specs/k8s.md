@@ -337,7 +337,7 @@ Christian's, Dec 7 2026, with M7's spec:
   through a projected volume of the token, the cluster's CA and the namespace; the pod keeps
   `automountServiceAccountToken: false`. The workers run as one ServiceAccount the chart makes, `factory-worker`, whose
   Role allows `patch` on `jobresults` and nothing else, not one per job (Christian, Dec 10 2026). It reverses, for the
-  sidecar, DESIGN.md's "a token in the worker's pod, or in a sidecar" (not taken on Dec 6 2026), and D8's "the workers
+  sidecar, the design's choice of Dec 6 2026 to put no token in a worker's pod or a sidecar, and D8's "the workers
   still get none". Why: the result reaches the operator without S3 ([operator](operator.md) D24); the token stays out
   of job code's reach in a container of its own, as another user, without a shared process namespace (from a worker's
   container on a deployment's microk8s 1.36.2, also as root through its `sudo`, no file, mount or process of it was
@@ -365,9 +365,10 @@ Christian's, Dec 7 2026, with M7's spec:
   `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
   kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed against;
   k8s's default is 30). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false` too. With
-  `serviceAccount.enabled` (D35), `api`'s pod and the workers' Job template run as that ServiceAccount, still with
-  `automountServiceAccountToken: false`, which the ServiceAccount sets too; no other pod names it. From M8, with it, the
-  orchestrator's ServiceAccount carries its annotations (D35). The operator's pod runs as the ServiceAccount
+  `serviceAccount.enabled` (D35), `api`'s pod and, until M8b's step 2, the workers' Job template run as that
+  ServiceAccount, still with `automountServiceAccountToken: false`, which the ServiceAccount sets too; no other pod
+  names it. From M8 until M8b's cleanup, with it, the orchestrator's ServiceAccount carries its annotations (D35). The
+  operator's pod runs as the ServiceAccount
   `factory-operator`, with a Role in the release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get,
   list, watch, create, update, patch, delete), `jobs` and `configmaps` (get, list, watch, create, delete), from M8b
   `jobresults` (create, get), `pods` (get, list, watch), `leases` (get, create, update, patch: fabric8's leader election

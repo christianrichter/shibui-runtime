@@ -224,8 +224,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   message saying that the cluster lets the operator read Secrets its Role doesn't grant, so a worker's sidecar token
   would reach beyond its Role ([k8s](k8s.md) D1, D42); a review that fails (no answer within 30 seconds, a refusal)
   fails the start too, and k8s restarts the pod.
-- **R3** Once its start has succeeded (R1, R2), it answers `GET /ready` on port 8080 with 200, the chart's readiness
-  probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready too.
+- **R3** Once its start has succeeded (R1, R2, from M8b R2a), it answers `GET /ready` on port 8080 with 200, the
+  chart's readiness probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready too.
 
 ### The resource
 

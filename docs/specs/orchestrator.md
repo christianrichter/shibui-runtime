@@ -248,7 +248,8 @@ M7's decisions:
 - **D44** (M8b) From M8b's cleanup ([contracts](contracts.md) D24) the orchestrator takes a `finished` job's
   structured result from the operator's end report, `JobObserved`'s `result` ([contracts](contracts.md) D23), checks
   it against the outcome's `result_sha256` (R46), and reads nothing from S3: it has no S3 client, bucket, AWS settings
-  or AWS identity, and no bucket check (Christian, Dec 9 and 10 2026). It replaces D43. Why: its decisions no longer
+  or bucket check, and uses no AWS identity, though the env file it reads for Claude Code's credential alone (R40) may
+  still hold the workers' AWS keys (Christian, Dec 9 and 10 2026). It replaces D43. Why: its decisions no longer
   depend on S3, which stays the archive of every artifact ([worker](worker.md) D48); the hash, not the way the bytes
   come, makes the result the job's own, and the orchestrator checks it as it checks every rule of an outcome
   ([contracts](contracts.md) D19).
@@ -688,7 +689,7 @@ M7's decisions:
   orchestrator restarts (D38).
 - Deleting a cancelled task's `FactoryJob`s (D17), and the sync call's token rotated without a restart of the
   orchestrator and the operator.
-- A read-only S3 identity of the orchestrator's own (D43); from M8b's cleanup it has none (D44).
+- A read-only S3 identity of the orchestrator's own (D43); from M8b's cleanup it uses none (D44).
 
 ## Open checks
 
@@ -736,7 +737,8 @@ M7's, with a fake of the Kubernetes client (D39) and of the management API:
   `apiVersion`, `kind` and `metadata` aside (a JSON Schema check alone allows such fields), offline.
 - **A20** (M8) `tests/test_factory_orchestrator.py`: R1's S3 settings and bucket check, R44's start report, outcomes,
   `Deleted` and ends without an outcome, R46 and D43, with S3 faked, offline.
-- **A21** (M8b) `tests/test_factory_orchestrator.py`: R46 from the report's `result`, R1 without S3, and D44, offline.
+- **A21** (M8b) `tests/test_factory_orchestrator.py`: R46 from the report's `result`, R43 without the 503 for S3, R1
+  without S3, and D44, offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 

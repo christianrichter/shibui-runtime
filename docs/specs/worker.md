@@ -411,8 +411,10 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   cleanup ([contracts](contracts.md) D24) it replaces D47: a failed upload of `result.json` to S3 is a warning on a
   `finished`, as any other file's (R20) (Christian, Dec 10 2026). Why: the record takes the result from the operator's
   end report, not from S3 ([orchestrator](orchestrator.md) D44), and S3 stays the archive; 512 KiB is six times the
-  largest `result.json` in a deployment's bucket (84 KB, Dec 6 2026) and keeps the `JobResult` well below the limit of
-  the API server's store on one object (etcd's default, 1.5 MiB); the 90 seconds cover the sidecar's 60 of retries.
+  largest `result.json` in a deployment's bucket (84 KB, Dec 6 2026), and keeps a `JobResult` below the limit of the
+  API server's store on one write (etcd's default request limit, 1.5 MiB, not checked on a deployment) unless most of
+  the text is characters that JSON escapes, since the object holds the text as a JSON string; the 90 seconds cover
+  the sidecar's 60 of retries and its last try's 10.
 - **D49** (M8b) The result sidecar: a native sidecar of the worker's pod ([k8s](k8s.md) D42), `python3 -m
   shibui_runtime.factory.sidecar` from the workers' image, the only container of the pod that mounts its
   ServiceAccount's token. It waits for the worker's `result.json` in the directory they share, writes it into the
@@ -656,8 +658,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   328 jobs (Nov 16 2026).
 - **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the operator fills and creates
   ([operator](operator.md) R9): the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11)
-  after `tini --`, and no volumes but the workspace's files ([k8s](k8s.md) D34), the job file's ConfigMap and, from
-  M8b, the directory it shares with its sidecar (R39). Its
+  after `tini --`, and its container mounts no volume but the workspace's files ([k8s](k8s.md) D34), the job file's
+  ConfigMap and, from M8b, the directory it shares with its sidecar (R39). Its
   environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
   `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_JOB_FILE` (the operator's) and
   `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL` from the chart's `git.name` and
@@ -760,7 +762,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 - **R36** The outcome (D45): after the uploads (R20) and, from M8b, the handover (R39), the worker writes R19's
   outcome to `/dev/termination-log` as a
   `JobOutcome` ([contracts](contracts.md) D19), replacing what the file holds, with its Claude Code version (R13's) and,
-  for a `finished`, `result_sha256`, the SHA-256 of `result.json`'s bytes as uploaded. When its JSON in UTF-8 is longer
+  for a `finished`, `result_sha256`, the SHA-256 of `result.json`'s bytes as the worker wrote them (R20), from M8b's
+  cleanup also when their upload failed (D48). When its JSON in UTF-8 is longer
   than 3,072 bytes, the worker cuts `detail` in its middle, keeping its start and its end and marking the cut with
   ` […] `, and then, if it still doesn't fit, drops warnings from the last, until it fits. A write that fails is logged,
   and the exit code stays R22's; the operator then finds no outcome ([operator](operator.md) R17). A worker that exits
@@ -775,8 +778,9 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 
 ### M8b: the result's handover
 
-- **R39** The handover (D48): when `FACTORY_RESULT_DIR` is set and R19's outcome is a `finished`, after the uploads
-  (R20) and before the outcome (R36), the worker takes `result.json`'s bytes as uploaded (R20), and:
+- **R39** The handover (D48): when `FACTORY_RESULT_DIR` is set and R19's outcome is a `finished` (after D47's check,
+  until M8b's cleanup), after the uploads (R20) and before the outcome (R36), the worker takes `result.json`'s bytes
+  as it wrote them (R20), and:
   - when they are more than 524,288, the outcome is `failed`, with the reason `upload` and the `detail`
     `result.json is <n> bytes, above 524288`;
   - otherwise it writes them to `<dir>/result.json`, through a file of another name in the same directory and a rename,
@@ -787,24 +791,26 @@ starts it and delivers the job (D42), and `srt` shows what it does.
     - an `ack` with another `sha256` or none, an `error`, or neither within the 90 seconds: the outcome is `failed`,
       with the reason `upload` and a `detail` that names the cause, with the text of `error` when there is one.
 
-  A `failed` it makes so carries the run's session ID, costs and warnings, as any `failed` after a run (R19). A write
-  into the directory that fails is such a `failed` too, its `detail` naming the error. Without `FACTORY_RESULT_DIR`,
-  or for a `failed`, the worker hands nothing over.
+  A `failed` it makes so carries the run's session ID, costs and warnings, as any `failed` after a run (R19). A
+  `result.json` it couldn't write (R20), or a write into the directory that fails, is such a `failed` too, its `detail`
+  naming the error. Without `FACTORY_RESULT_DIR`, or for a `failed`, the worker hands nothing over.
 - **R40** The sidecar (D49): `python3 -m shibui_runtime.factory.sidecar` after `tini --`, configured by
   `FACTORY_RESULT_DIR` and `FACTORY_RESULT_NAME` (the `JobResult`'s name, from its pod's label
-  `shibui-runtime.crichter.io/factoryjob`, [k8s](k8s.md) R4), both required: a missing one exits non-zero, which the
-  kubelet answers by starting it again. It reads the token, the cluster's CA and the namespace from
+  `shibui-runtime.crichter.io/factoryjob`, [k8s](k8s.md) R4), both required: a missing or empty one exits non-zero,
+  which the kubelet answers by starting it again. It reads the token, the cluster's CA and the namespace from
   `/var/run/secrets/kubernetes.io/serviceaccount/` ([k8s](k8s.md) R4), and:
-  - waits for `<dir>/result.json`, looking every 100 milliseconds, and reads it once;
+  - waits for `<dir>/result.json`, looking every 100 milliseconds, and reads it once, opened without following a
+    symbolic link and without blocking, and only when it is a regular file of at most 524,288 bytes, so that job code
+    can't point it at the token or stall it;
   - sends `PATCH /apis/shibui-runtime.crichter.io/v1alpha1/namespaces/<namespace>/jobresults/<name>` to
     `https://kubernetes.default.svc`, verified against the CA, with the token read from its file at each try,
     `Content-Type: application/merge-patch+json` and the body `{"spec": {"result": <the file's text>}}`;
-  - tries again after no answer within 10 seconds, a 429 or a 5xx, at growing intervals, for at most 60 seconds from
-    its first try;
+  - tries again after a call that gets no answer (a connection that fails, or no answer within 10 seconds), a 429 or a
+    5xx, at growing intervals, for at most 60 seconds from its first try;
   - after a 2xx, writes `<dir>/ack`, a JSON object with `sha256`, the SHA-256 of the bytes it read; after any other
-    answer, after the 60 seconds, or for a file that isn't UTF-8, writes `<dir>/error`, a JSON object with the
-    answer's status and its body, or the error, cut at 2,000 characters; either through a file of another name and a
-    rename;
+    answer, after the 60 seconds, or for a file it doesn't take (above) or that isn't UTF-8, writes `<dir>/error`, a
+    JSON object with the answer's status and its body, or the error, cut at 2,000 characters; either through a file
+    of another name and a rename;
   - then waits, and at any point exits 0 on SIGTERM.
 
   It logs each try's status and duration, and never writes or logs the token or the `Authorization` header. It writes
@@ -868,7 +874,8 @@ Offline, in CI:
 - **A24** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`,
   `tests/test_factory_worker_start.py`: R20, R22, R36 to R38 and D45 to D47, offline.
 - **A25** (M8b) `tests/test_factory_worker_outcome.py`, `tests/test_factory_sidecar.py`: R1's `FACTORY_RESULT_DIR`,
-  R20, R39, R40, D48 and D49, with the Kubernetes API faked, offline.
+  R20, R36's hash, R39, R40 (with a symbolic link, a FIFO and a file above 524,288 bytes at `result.json`), D48 and
+  D49, with the Kubernetes API faked, offline.
 
 Integration runs with Haiku, by hand:
 
