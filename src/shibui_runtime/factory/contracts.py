@@ -278,7 +278,9 @@ FailureReason = Literal[
     'invalid_result',  # structured_output that doesn't match the result_schema
     'claude_error',  # error_during_execution, no result event, or a crash
     'cancelled',  # the task was cancelled and the worker stopped the job (contracts D7, worker R30)
-    'upload',  # result.json couldn't be uploaded (contracts D21, worker D47)
+    # a finished whose artifacts the worker couldn't write, or whose result it couldn't hand to its sidecar or was above
+    # 512 KiB (contracts D21, worker D48, R20)
+    'upload',
     'result_mismatch',  # result.json missing or not matching the outcome's hash (contracts D21, orchestrator R46)
     'deleted',  # the job's FactoryJob was deleted before its end (contracts D21, orchestrator R44)
 ]
@@ -303,7 +305,7 @@ class JobOutcome(_Model):
     result_sha256: str | None = Field(
         default=None,
         pattern=r'^[0-9a-f]{64}$',
-        description="A `finished`'s: the SHA-256 of `result.json`'s bytes as uploaded.",
+        description="A `finished`'s: the SHA-256 of `result.json`'s bytes as the worker wrote them.",
     )
 
 

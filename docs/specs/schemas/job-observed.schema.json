@@ -129,7 +129,7 @@
             }
           ],
           "default": null,
-          "description": "A `finished`'s: the SHA-256 of `result.json`'s bytes as uploaded.",
+          "description": "A `finished`'s: the SHA-256 of `result.json`'s bytes as the worker wrote them.",
           "title": "Result Sha256"
         },
         "session_id": {

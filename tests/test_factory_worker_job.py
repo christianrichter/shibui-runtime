@@ -1,6 +1,6 @@
 """The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), the cancel (A10, R30),
-a job without credentials (A12, R32), the job file (A23, D42), and the outcome and the ready file (A24, R36, R38,
-D45 to D47)."""
+a job without credentials (A12, R32), the job file (A23, D42), and the outcome and the ready file (A24, R20, R36, R38,
+D45, D46 and D48)."""
 
 from __future__ import annotations
 
@@ -1197,7 +1197,7 @@ async def test_by_default_the_tokens_stay(tmp_path: Path) -> None:
     assert (claude_env['GITHUB_TOKEN'], claude_env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
 
 
-# --- A24: the outcome and the ready file (R36, R38, D45 to D47) ---
+# --- A24: the outcome and the ready file (R20, R36, R38, D45, D46 and D48) ---
 
 
 def written(tmp_path: Path) -> tuple[bytes, c.JobOutcome]:
@@ -1312,36 +1312,45 @@ async def test_many_warnings_are_dropped_from_the_last(tmp_path: Path) -> None:
     assert outcome.result_sha256 == hashlib.sha256(s3.objects[result_key(spec)]).hexdigest()
 
 
-@pytest.mark.parametrize('where', ['upload', 'write'])
-async def test_a_result_json_that_does_not_reach_s3_fails_with_upload(
-    tmp_path: Path, where: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A24, D47: result.json's upload failing three times, or the artifacts not written: `failed` with `upload`, its
-    detail the error, the costs and the session as any `failed`, and no hash; exit 1."""
+async def test_artifacts_that_are_not_written_fail_with_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A24, R20, D48: a write of the artifacts that fails: `failed` with `upload`, its detail the error, the costs and
+    the session as any `failed`, and no hash; exit 1."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+
+    def full(self: Any) -> list[Path]:
+        raise OSError(28, 'No space left on device')
+
+    monkeypatch.setattr(job_module.JobRun, 'write_artifacts', full)
+    code, _, s3, _ = await run(tmp_path, spec, lines=success(sid))
+    assert code == EXIT_FAILED
+    failed = outcome_of(tmp_path)
+    error = 'writing the artifacts: [Errno 28] No space left on device'
+    assert (failed.state, failed.reason, failed.detail, failed.result_sha256) == ('failed', 'upload', error, None)
+    assert (failed.session_id, failed.cost_usd) == (UUID(sid), 0.0062)
+    assert failed.artifact_keys == ()
+    assert c.session_key(UUID(sid)) in s3.objects
+
+
+async def test_a_result_json_whose_upload_fails_is_a_warning(tmp_path: Path) -> None:
+    """A24, R20, R36, D48: result.json's upload failing three times leaves the `finished`, with the failure among its
+    warnings, its key not among the artifact keys, and the hash of the bytes the worker wrote; exit 0."""
     spec = job_spec()
     sid = spec['session']['session_id']
     s3 = FakeS3()
     key = result_key(spec)
-    if where == 'upload':
-        s3.failing_uploads.add(key)
-        error = f'upload of {key} failed 3 times: An error occurred (500)'
-    else:
-
-        def full(self: Any) -> list[Path]:
-            raise OSError(28, 'No space left on device')
-
-        monkeypatch.setattr(job_module.JobRun, 'write_artifacts', full)
-        error = 'writing the artifacts: [Errno 28] No space left on device'
+    s3.failing_uploads.add(key)
     code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(sid))
-    assert code == EXIT_FAILED
-    failed = outcome_of(tmp_path)
-    assert (failed.state, failed.reason, failed.detail, failed.result_sha256) == ('failed', 'upload', error, None)
-    assert (failed.session_id, failed.cost_usd) == (UUID(sid), 0.0062)
-    assert key not in failed.artifact_keys
-    assert c.session_key(UUID(sid)) in s3.objects
-    if where == 'upload':
-        assert s3.uploaded().count(key) == 3
-        assert len(failed.artifact_keys) == len(ARTIFACTS) - 1
+    assert code == EXIT_FINISHED
+    finished = outcome_of(tmp_path)
+    assert finished.state == 'finished'
+    assert finished.warnings == (f'upload of {key} failed 3 times: An error occurred (500)',)
+    body = (paths(tmp_path).scratch / 'artifacts' / 'result.json').read_bytes()
+    assert finished.result_sha256 == hashlib.sha256(body).hexdigest()
+    assert s3.uploaded().count(key) == 3
+    assert key not in s3.objects
+    assert key not in finished.artifact_keys
+    assert len(finished.artifact_keys) == len(ARTIFACTS) - 1
 
 
 async def test_the_outcome_is_written_after_the_uploads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

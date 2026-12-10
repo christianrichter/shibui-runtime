@@ -1,8 +1,8 @@
 """One job, from its job file to the exit code (worker R5 to R22, D42), and from M3 its task's
 cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
 line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14); from M8 the ready file
-(R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `result.json` not in S3 (D47); from
-M8b the result's handover to the pod's sidecar before the outcome (R39, D48)."""
+(R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `finished` whose artifacts weren't
+written (R20, D48); from M8b the result's handover to the pod's sidecar before the outcome (R39, D48)."""
 
 from __future__ import annotations
 
@@ -174,9 +174,9 @@ class JobRun:
         )
         self.stream_log = StreamLog(self.redactor)
         self.stderr: bytes | None = None  # None: claude never ran
-        self.result_sha256: str | None = None  # R36: of `result.json` as uploaded; None while it isn't in S3
+        # R36: of `result.json` as the worker wrote it (R20, D48); None until the artifacts are written
+        self.result_sha256: str | None = None
         self.result_bytes: bytes | None = None  # R39: those bytes, which the handover writes
-        self.result_problem: str | None = None  # D47: what kept `result.json` out of S3
         self.scratch = paths.scratch or Path(tempfile.mkdtemp(prefix=f'factory-{job.job_id}-'))
 
     # --- the job's own session: R17, R20 ---
@@ -342,10 +342,12 @@ class JobRun:
     # --- end: R20 ---
 
     def write_artifacts(self) -> list[Path]:
-        """R20: every artifact redacted (R19, D33); `stream.jsonl` line by line as it was read."""
+        """R20: every artifact redacted (R19, D33), in one step; `stream.jsonl` line by line as it was read. Once every
+        one is written, `result.json`'s bytes as the worker wrote them and their SHA-256 (R36, R39, D48)."""
         out = self.scratch / 'artifacts'
         out.mkdir(parents=True, exist_ok=True)
         files = []
+        result = None
         if self.prompt is not None:
             files.append(out / 'prompt.md')
             files[-1].write_text(self.redactor.text(self.prompt))
@@ -353,37 +355,36 @@ class JobRun:
         files[-1].write_text(self.redactor.text(json.dumps(self.context, indent=2) + '\n'))
         if self.parser.state.result is not None:
             files.append(out / 'result.json')
-            files[-1].write_text(self.redactor.text(json.dumps(self.parser.state.result, indent=2) + '\n'))
+            result = self.redactor.text(json.dumps(self.parser.state.result, indent=2) + '\n').encode()
+            files[-1].write_bytes(result)
         if self.stderr is not None:
             files.append(out / 'stderr.log')
             files[-1].write_text(self.redactor.text(self.stderr.decode(errors='replace')))
         if self.stderr is not None or self.stream_log.lines:  # the lines read before a crash, too
             files.append(out / 'stream.jsonl')
             self.stream_log.write(files[-1])
+        if result is not None:
+            self.result_bytes = result
+            self.result_sha256 = hashlib.sha256(result).hexdigest()
         return files
 
     async def upload(self) -> tuple[list[str], list[str]]:
         """R20: the artifacts and the job's own session, its files redacted (D33), never the source of a fork. Returns
-        (keys, problems); `result.json`'s SHA-256 once it is uploaded (R36), or what kept it out of S3 (D47)."""
+        (keys, problems), a failed write of the artifacts the first problem; `result.json`'s hash is the write's, whether
+        or not its upload succeeds (R36, D48)."""
         keys, problems = [], []
         try:
             files = self.write_artifacts()
         except OSError as e:
             files = []
             problems.append(f'writing the artifacts: {e}')
-            self.result_problem = problems[-1]
         for path in files:
             key = c.artifact_key(self.job.task_id, self.job.job_id, path.name)
             problem = await self.storage.upload(path, key)
             if problem:
                 problems.append(problem)
-                if path.name == 'result.json':
-                    self.result_problem = problem
             else:
                 keys.append(key)
-                if path.name == 'result.json':
-                    self.result_bytes = path.read_bytes()
-                    self.result_sha256 = hashlib.sha256(self.result_bytes).hexdigest()
         session_id = self.own_session_id()
         if session_id is not None:
             problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
@@ -409,8 +410,8 @@ class JobRun:
 
     async def execute(self) -> c.JobOutcome:
         """R19's outcome after R20's uploads and, with `FACTORY_RESULT_DIR`, R39's handover, as the `JobOutcome` R36
-        writes (contracts D19): a `finished` with the SHA-256 of `result.json` as uploaded, a `failed` with the session
-        only when its transcript exists."""
+        writes (contracts D19): a `finished` with the SHA-256 of `result.json` as the worker wrote it, a `failed` with
+        the session only when its transcript exists."""
         stage = 'setup'
         try:
             mcp_config = await self.prepare_unless_cancelled()
@@ -426,12 +427,10 @@ class JobRun:
         await self.events.close()
 
         keys, problems = await self.upload()
-        if outcome.finished and self.result_sha256 is None:  # D47: a `finished` needs its `result.json` in S3
-            assert self.result_problem is not None
-            problems.remove(self.result_problem)
-            outcome = Outcome('upload', self.result_problem)
-        if outcome.finished and self.config.result_dir is not None:  # R39, D48: after the uploads and D47's check
-            assert self.result_bytes is not None  # D47: a `finished` has its `result.json` in S3 here
+        if outcome.finished and self.result_bytes is None:  # R20, D48: artifacts not written fail a `finished`
+            outcome = Outcome('upload', problems.pop(0))  # the write's problem, the first (`upload`)
+        if outcome.finished and self.config.result_dir is not None:  # R39, D48: after the uploads
+            assert self.result_bytes is not None  # R20: a `finished` whose artifacts weren't written failed above
             problem = await hand_over(self.config.result_dir, self.result_bytes)
             if problem is not None:
                 outcome = Outcome('upload', problem)
@@ -443,7 +442,7 @@ class JobRun:
         session_id = self.own_session_id()
         if outcome.finished:
             assert session_id is not None  # R17: session_problem() fails a run without its own session
-            assert self.result_sha256 is not None  # D47: a `finished` without `result.json` in S3 failed above
+            assert self.result_sha256 is not None  # R20: a `finished` whose artifacts weren't written failed above
             duration_ms = result_event.get('duration_ms')
             return c.JobOutcome(
                 version=1,
@@ -456,7 +455,7 @@ class JobRun:
                 artifact_keys=tuple(keys),
                 warnings=tuple(warnings),
                 claude_version=self.claude_version,
-                result_sha256=self.result_sha256,  # R36: of `result.json` as uploaded
+                result_sha256=self.result_sha256,  # R36, D48: of `result.json` as the worker wrote it
             )
         transcript_exists = session_id is not None and (self.project_dir / f'{session_id}.jsonl').is_file()
         detail = self.redactor.text('\n'.join([outcome.detail, *warnings]))
