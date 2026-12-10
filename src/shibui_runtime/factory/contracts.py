@@ -469,6 +469,11 @@ class JobObserved(_Message):
     outcome: JobOutcome | None = Field(
         default=None, description="The worker's outcome, when its termination message is one (D19, D22)."
     )
+    result: str | None = Field(
+        default=None,
+        description="The text the job's `JobResult` holds, sent with an end whose outcome is a `finished` with "
+        '`result_sha256` (D23).',
+    )
 
 
 class JobObservedAnswer(_Message):
