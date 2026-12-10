@@ -1,5 +1,5 @@
 // The operator (docs/specs/operator.md): `./gradlew check` runs its tests, its static checks (Spotless with
-// palantir-java-format, javac's -Xlint:all -Werror, Error Prone) and the check of the committed definition (R21, R22,
+// palantir-java-format, javac's -Xlint:all -Werror, Error Prone) and the check of the committed definitions (R21, R22,
 // D19). Every version is in gradle/libs.versions.toml; the locks and gradle/verification-metadata.xml pin what resolves.
 import net.ltgt.gradle.errorprone.errorprone
 
@@ -35,7 +35,7 @@ application {
     mainClass = "io.crichter.shibuiruntime.operator.Main"
 }
 
-// fabric8's CRD generator (operator D16, R22), run from its CLI on the operator's own classpath, so the definition is
+// fabric8's CRD generator (operator D16, R22), run from its CLI on the operator's own classpath, so the definitions are
 // generated with the fabric8 the operator runs on
 val crdGenerator = configurations.create("crdGenerator") {
     extendsFrom(configurations.runtimeClasspath.get())
@@ -147,14 +147,14 @@ tasks.jacocoTestReport { dependsOn(tasks.test) }
 
 tasks.check { dependsOn(tasks.jacocoTestReport) }
 
-// The definition of FactoryJob (operator R22): generated into build/crd/, written into the chart by `make operator-crd`
-// (writeCrd), and checked against the committed file by `./gradlew check` (checkCrd)
-val crdFile = "factoryjobs.shibui-runtime.crichter.io-v1.yml"
+// The definitions of FactoryJob and JobResult (operator R22, D24): generated into build/crd/, written into the chart by
+// `make operator-crd` (writeCrd), and checked against the committed files by `./gradlew check` (checkCrd)
+val crdFiles = listOf("factoryjobs.shibui-runtime.crichter.io-v1.yml", "jobresults.shibui-runtime.crichter.io-v1.yml")
 val crdDir = layout.buildDirectory.dir("crd")
 val chartCrds = layout.projectDirectory.dir("../charts/factory/crds")
 
 val generateCrd = tasks.register<JavaExec>("generateCrd") {
-    description = "Generates the definition of FactoryJob into build/crd/ (operator R22)."
+    description = "Generates the definitions of FactoryJob and JobResult into build/crd/ (operator R22)."
     classpath = crdGenerator + sourceSets.main.get().output
     mainClass = "io.fabric8.crd.generator.cli.CRDGeneratorCLI"
     maxHeapSize = "256m"
@@ -166,20 +166,24 @@ val generateCrd = tasks.register<JavaExec>("generateCrd") {
                 "--output-dir",
                 crdDir.get().asFile.path,
                 "io.crichter.shibuiruntime.operator.resource.FactoryJob",
+                "io.crichter.shibuiruntime.operator.resource.JobResult",
             )
         },
     )
 }
 
 val checkCrd = tasks.register("checkCrd") {
-    description = "Fails when the committed definition of FactoryJob isn't the generated one (operator R22)."
+    description = "Fails when a committed definition isn't the generated one (operator R22)."
     group = LifecycleBasePlugin.VERIFICATION_GROUP
-    val generated = crdDir.map { it.file(crdFile).asFile }
-    val committed = chartCrds.file(crdFile).asFile
+    val generated = crdDir.map { dir -> crdFiles.map { dir.file(it).asFile } }
+    val committed = crdFiles.map { chartCrds.file(it).asFile }
     inputs.files(generateCrd)
     doLast {
-        if (!committed.isFile || !generated.get().readBytes().contentEquals(committed.readBytes())) {
-            throw GradleException("charts/factory/crds/$crdFile is stale or missing: run `make operator-crd` (operator R22)")
+        val stale = crdFiles.indices.filter {
+            !committed[it].isFile || !generated.get()[it].readBytes().contentEquals(committed[it].readBytes())
+        }.map { "charts/factory/crds/${crdFiles[it]}" }
+        if (stale.isNotEmpty()) {
+            throw GradleException("${stale.joinToString()} stale or missing: run `make operator-crd` (operator R22)")
         }
     }
 }
@@ -187,7 +191,7 @@ val checkCrd = tasks.register("checkCrd") {
 tasks.check { dependsOn(checkCrd) }
 
 tasks.register<Copy>("writeCrd") {
-    description = "Writes the definition of FactoryJob into charts/factory/crds/ (operator R22, `make operator-crd`)."
+    description = "Writes the definitions into charts/factory/crds/ (operator R22, `make operator-crd`)."
     from(generateCrd)
     into(chartCrds)
 }

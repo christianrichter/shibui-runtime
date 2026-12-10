@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.crichter.shibuiruntime.operator.resource.JobResult;
 import io.fabric8.kubernetes.api.model.ConfigMap;
+import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerState;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
@@ -17,6 +19,7 @@ import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.Volume;
 import io.fabric8.kubernetes.api.model.VolumeMount;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.time.Instant;
 import java.util.List;
@@ -25,7 +28,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** Operator R5, R8, R9 and R12: the objects of a FactoryJob's pod, and what its worker container shows. */
+/** Operator R5, R8, R9, R12 and D24: the objects of a FactoryJob's pod, and what its worker container shows. */
 class WorkerJobTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     private static final Settings SETTINGS = new Settings(4, 16_200, "registry/runtime:abc", MockCluster.template());
@@ -91,6 +94,59 @@ class WorkerJobTest {
         assertEquals(3600, job.getSpec().getTtlSecondsAfterFinished());
 
         assertEquals(before, SERIALIZATION.asJson(SETTINGS.template()));
+    }
+
+    /** Operator R9: the image on the worker's container and on every init container of the template (k8s R4). */
+    @Test
+    void theImageGoesOnEveryInitContainer() {
+        Job template = new JobBuilder(MockCluster.template())
+                .editSpec()
+                .editTemplate()
+                .editSpec()
+                .addNewInitContainer()
+                .withName("result-sidecar")
+                .withImage("registry/other:old")
+                .endInitContainer()
+                .addNewInitContainer()
+                .withName("setup")
+                .endInitContainer()
+                .endSpec()
+                .endTemplate()
+                .endSpec()
+                .build();
+        String before = SERIALIZATION.asJson(template);
+        WorkerJob workerJob = new WorkerJob(new Settings(4, 16_200, "registry/runtime:abc", template));
+        PodSpec pod = workerJob.job(factoryJob(), 0).getSpec().getTemplate().getSpec();
+        assertEquals("registry/runtime:abc", pod.getContainers().get(0).getImage());
+        assertEquals(
+                List.of("registry/runtime:abc", "registry/runtime:abc"),
+                pod.getInitContainers().stream().map(Container::getImage).toList());
+        assertEquals(before, SERIALIZATION.asJson(template));
+    }
+
+    /** Operator R8 and D24: the JobResult made for a FactoryJob. */
+    @Test
+    void theJobResultIsNamedAndOwnedWithoutAResult() {
+        FactoryJob factoryJob = factoryJob();
+        JobResult jobResult = WORKER_JOB.jobResult(factoryJob);
+        String name = factoryJob.getMetadata().getName();
+        assertEquals(
+                List.of(name, MockCluster.NAMESPACE),
+                List.of(
+                        jobResult.getMetadata().getName(),
+                        jobResult.getMetadata().getNamespace()));
+        OwnerReference owner = jobResult.getMetadata().getOwnerReferences().get(0);
+        assertEquals(
+                List.of("shibui-runtime.crichter.io/v1alpha1", "FactoryJob", name, "uid-1", true),
+                List.of(
+                        owner.getApiVersion(),
+                        owner.getKind(),
+                        owner.getName(),
+                        owner.getUid(),
+                        owner.getController()));
+        assertNull(jobResult.getSpec().getResult());
+        assertEquals("shibui-runtime.crichter.io/v1alpha1", jobResult.getApiVersion());
+        assertEquals("JobResult", jobResult.getKind());
     }
 
     /** Operator R8: the ConfigMap made for a FactoryJob. */

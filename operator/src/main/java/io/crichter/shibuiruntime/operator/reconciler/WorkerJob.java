@@ -1,12 +1,16 @@
 package io.crichter.shibuiruntime.operator.reconciler;
 
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.crichter.shibuiruntime.operator.resource.JobResult;
+import io.crichter.shibuiruntime.operator.resource.JobResultSpec;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
+import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerState;
 import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
 import io.fabric8.kubernetes.api.model.ContainerStateWaiting;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
@@ -27,9 +31,9 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * What a FactoryJob's pod is made of, its ConfigMap (operator R8) and its Job (R9), and what the worker container shows
- * in its pod (R5, R12). The worker container is the template's first container (decision 6 of the operator's second
- * task).
+ * What a FactoryJob's pod is made of, its ConfigMap and its JobResult (operator R8, D24) and its Job (R9), and what the
+ * worker container shows in its pod (R5, R12). The worker container is the template's first container (decision 6 of
+ * the operator's second task).
  */
 final class WorkerJob {
     static final String FACTORYJOB_LABEL = "shibui-runtime.crichter.io/factoryjob";
@@ -76,7 +80,22 @@ final class WorkerJob {
                 .build();
     }
 
-    /** R9: the template with the name, the labels, the owner, the image, the job file and the deadline. */
+    /** R8, D24: named after the FactoryJob, owned by it, without a `result`. */
+    JobResult jobResult(FactoryJob factoryJob) {
+        JobResult jobResult = new JobResult();
+        jobResult.setMetadata(new ObjectMetaBuilder()
+                .withName(factoryJob.getMetadata().getName())
+                .withNamespace(factoryJob.getMetadata().getNamespace())
+                .withOwnerReferences(owner(factoryJob))
+                .build());
+        jobResult.setSpec(new JobResultSpec());
+        return jobResult;
+    }
+
+    /**
+     * R9: the template with the name, the labels, the owner, the image (on the worker's container and every init
+     * container), the job file and the deadline.
+     */
     Job job(FactoryJob factoryJob, int restarts) {
         Map<String, String> labels = Map.of(
                 FACTORYJOB_LABEL,
@@ -85,7 +104,7 @@ final class WorkerJob {
                 factoryJob.getSpec().getTaskId(),
                 JOB_LABEL,
                 factoryJob.getSpec().getJobId());
-        return new JobBuilder(SERIALIZATION.clone(settings.template()))
+        Job job = new JobBuilder(SERIALIZATION.clone(settings.template()))
                 .editOrNewMetadata()
                 .withName(jobName(factoryJob, restarts))
                 .withGenerateName(null)
@@ -122,6 +141,12 @@ final class WorkerJob {
                 .withActiveDeadlineSeconds(settings.deadlineSeconds())
                 .endSpec()
                 .build();
+        // R9: the sidecar (k8s R4) runs the workers' image too
+        for (Container init : Objects.requireNonNullElse(
+                job.getSpec().getTemplate().getSpec().getInitContainers(), List.<Container>of())) {
+            init.setImage(settings.workerImage());
+        }
+        return job;
     }
 
     private static OwnerReference owner(FactoryJob factoryJob) {

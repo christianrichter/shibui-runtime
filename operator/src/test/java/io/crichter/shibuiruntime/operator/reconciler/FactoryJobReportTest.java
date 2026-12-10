@@ -26,14 +26,16 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A2 and A5: the report of a FactoryJob's start (R17a) and its end (R17), and its deletion a day later (R18),
- * the sync call stubbed.
+ * Operator A2, A5 and A6: the report of a FactoryJob's start (R17a) and its end (R17), the end with its JobResult's text
+ * (D24), and its deletion a day later (R18), the sync call stubbed.
  */
 class FactoryJobReportTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
@@ -44,6 +46,11 @@ class FactoryJobReportTest {
      * that adding the finalizer doesn't wake a retry before its time.
      */
     private static String ended(MockCluster cluster, int number) {
+        return ended(cluster, number, null);
+    }
+
+    /** As above, its status with `outcome`, when it isn't null: R17 reads the JobResult by the outcome alone. */
+    private static String ended(MockCluster cluster, int number, String outcome) {
         FactoryJob created = MockCluster.factoryJob(number);
         created.addFinalizer(FactoryJobReconciler.FINALIZER);
         String name = cluster.client.resource(created).create().getMetadata().getName();
@@ -54,9 +61,157 @@ class FactoryJobReportTest {
         status.setMessage(FactoryJobReconciler.JOB_GONE_MESSAGE);
         status.setRestarts(3);
         status.setFinishedAt(Instant.now());
+        if (outcome != null) {
+            status.setOutcome(SERIALIZATION.unmarshal(outcome, ObjectNode.class));
+        }
         factoryJob.setStatus(status);
         cluster.client.resource(factoryJob).updateStatus();
         return name;
+    }
+
+    /** The GETs of the FactoryJob's JobResult the API server has received. */
+    private static long jobResultReads(MockCluster cluster, String name) {
+        return cluster.received("GET").stream()
+                .filter((MockCluster.JOBRESULTS + "/" + name)::equals)
+                .count();
+    }
+
+    /** The `result` of each report the orchestrator received, "none" for a report without one, in order. */
+    private static List<String> results(MockCluster cluster) {
+        return cluster.orchestrator.requests().stream()
+                .map(request -> SERIALIZATION.unmarshal(request.body(), JsonNode.class))
+                .map(body -> body.has("result") ? body.get("result").asString() : "none")
+                .toList();
+    }
+
+    /**
+     * Operator R17, D24 and contracts D23: a worker whose end carries a `finished` outcome with `result_sha256`: the
+     * text its JobResult holds goes in the end report; neither the start nor the start report read it.
+     */
+    @Test
+    void theEndCarriesTheTextItsJobResultHolds() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            Pod pod = cluster.pod(job, running(startedAt));
+            cluster.state(pod, running(startedAt), true);
+            MockCluster.await(
+                    name + " " + FactoryJobReconciler.START_REPORTED,
+                    MockCluster.WAIT,
+                    () -> cluster.read(name),
+                    fj -> FactoryJobReconciler.trueSince(fj, FactoryJobReconciler.START_REPORTED)
+                            .isPresent());
+            assertEquals(0, jobResultReads(cluster, name));
+
+            String text = "{\"structured_output\": {\"verdict\": \"done\"}}\n";
+            cluster.patchJobResult(name, text);
+            long patchReads = jobResultReads(cluster, name);
+            cluster.state(pod, terminated(0, "Completed", TerminationMessageTest.FINISHED, startedAt.toString()));
+            cluster.condition(job, "Complete", "");
+            cluster.awaitReported(name);
+            assertEquals(List.of("none", text), results(cluster));
+            assertEquals(patchReads + 1, jobResultReads(cluster, name));
+        }
+    }
+
+    /**
+     * Operator R17: the JobResult read from the API server before each try of the report, so a text changed between two
+     * tries goes as changed; no list or watch of the JobResults. D24's default: a `Failed` end reads it too.
+     */
+    @Test
+    void theJobResultIsReadAfreshBeforeEachTry() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = ended(cluster, 1, TerminationMessageTest.FINISHED);
+            cluster.createJobResult(name, MockCluster.resultSpec("the first text"));
+            cluster.orchestrator.answer(Answer.of(503, UNAVAILABLE));
+            cluster.start();
+            MockCluster.await(
+                    "the first report", MockCluster.WAIT, () -> cluster.orchestrator.requests(), r -> !r.isEmpty());
+            // the first try's read, then the patch's own, if it reads
+            long firstTry = jobResultReads(cluster, name);
+            cluster.patchJobResult(name, "the second text");
+            long patchReads = jobResultReads(cluster, name) - firstTry;
+            cluster.awaitReported(name);
+
+            assertEquals(List.of("the first text", "the second text"), results(cluster));
+            assertEquals(1, firstTry);
+            assertEquals(firstTry + patchReads + 1, jobResultReads(cluster, name));
+            assertFalse(cluster.received("GET").contains(MockCluster.JOBRESULTS));
+        }
+    }
+
+    /**
+     * Operator R17: a JobResult that is missing (404), one without a spec, one without `result` and one with an empty
+     * one: each end reported without `result`.
+     */
+    @Test
+    void nothingToSendSendsNoResult() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            List<String> names = new ArrayList<>();
+            for (int number = 1; number <= 4; number++) {
+                names.add(ended(cluster, number, TerminationMessageTest.FINISHED));
+            }
+            cluster.createJobResult(names.get(1), null);
+            cluster.createJobResult(names.get(2), MockCluster.resultSpec(null));
+            cluster.createJobResult(names.get(3), MockCluster.resultSpec(""));
+            cluster.start();
+            for (String name : names) {
+                cluster.awaitReported(name);
+                assertEquals(1, jobResultReads(cluster, name), name);
+            }
+            assertEquals(List.of("none", "none", "none", "none"), results(cluster));
+        }
+    }
+
+    /**
+     * Operator R17 and R16: a get of the JobResult that fails sends no report, with a Warning event; the retry gets it
+     * and sends the report with its text.
+     */
+    @Test
+    void aFailedGetSendsNoReportUntilAGetSucceeds() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = ended(cluster, 1, TerminationMessageTest.FINISHED);
+            cluster.createJobResult(name, MockCluster.resultSpec("the text"));
+            cluster.answerNextGet(MockCluster.JOBRESULTS + "/" + name, 500, "InternalError");
+            cluster.start();
+            cluster.awaitReported(name);
+
+            assertEquals(List.of("the text"), results(cluster));
+            assertEquals(2, jobResultReads(cluster, name));
+            assertEquals(
+                    List.of("Warning the end wasn't sent: the JobResult " + name
+                            + " could not be read: 500 the test answers 500"),
+                    reportsFailed(cluster, name));
+        }
+    }
+
+    /**
+     * Operator R17: an end whose outcome is a `failed`, a `finished` with `result_sha256` null, one without it, and an
+     * end without an outcome: no JobResult read, though each holds a text, and no `result` sent.
+     */
+    @Test
+    void anEndWithoutAFinishedResultReadsNoJobResult() {
+        String sha256 = ",\"result_sha256\":\"" + "a".repeat(64) + "\"";
+        List<String> outcomes = Arrays.asList(
+                TerminationMessageTest.FAILED,
+                TerminationMessageTest.FINISHED.replace(sha256, ",\"result_sha256\":null"),
+                TerminationMessageTest.FINISHED.replace(sha256, ""),
+                null);
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < outcomes.size(); i++) {
+                String name = ended(cluster, i + 1, outcomes.get(i));
+                cluster.createJobResult(name, MockCluster.resultSpec("a text"));
+                names.add(name);
+            }
+            cluster.start();
+            for (String name : names) {
+                cluster.awaitReported(name);
+                assertEquals(0, jobResultReads(cluster, name), name);
+            }
+            assertEquals(List.of("none", "none", "none", "none"), results(cluster));
+        }
     }
 
     private static List<Event> events(MockCluster cluster) {

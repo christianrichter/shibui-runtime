@@ -96,6 +96,36 @@ class SyncCallReportTest {
         }
     }
 
+    /** Operator R17 and contracts R19, D23: an end with its JobResult's text, sent as it is; a start never with one. */
+    @Test
+    void sendsTheEndWithItsResultAsItIs() {
+        String text = "{\"structured_output\": {\"summary\": \"Grüße, \\\"quoted\\\"\\n\"}}\n";
+        try (StubOrchestrator orchestrator = new StubOrchestrator()) {
+            SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
+            assertEquals(
+                    Optional.empty(),
+                    call.report(NAME, status(FactoryJobPhase.Succeeded, 0, "Completed", null, 0), text));
+            assertJson(
+                    """
+                    {"version": 1, "phase": "Succeeded", "exit_code": 0, "reason": "Completed", "message": "",
+                     "restarts": 0, "result": %s}
+                    """.formatted(SERIALIZATION.asJson(text)),
+                    orchestrator.requests().getFirst().body());
+            assertEquals(
+                    text,
+                    SERIALIZATION
+                            .unmarshal(orchestrator.requests().getFirst().body(), JsonNode.class)
+                            .get("result")
+                            .asString());
+
+            assertEquals(
+                    Optional.empty(), call.report(NAME, status(FactoryJobPhase.Running, null, null, null, 0), text));
+            assertFalse(SERIALIZATION
+                    .unmarshal(orchestrator.requests().get(1).body(), JsonNode.class)
+                    .has("result"));
+        }
+    }
+
     /**
      * Operator R17a and contracts R19: a Running status that still holds R12's mark, its worker started during R12's
      * delete.

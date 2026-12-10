@@ -313,10 +313,12 @@ def test_a_report_takes_each_reason_of_the_set(reason: str) -> None:
         {'restarts': -1},
         {'started_at': 'yesterday'},
         {'outcome': {'state': 'finished'}},
+        {'result': 1},
+        {'result': {'structured_output': {}}},
     ],
 )
 def test_a_report_refuses_what_is_outside_its_shape(field: dict) -> None:
-    """contracts R19, D22."""
+    """contracts R19, D22, D23."""
     with pytest.raises(ValidationError):
         c.JobObserved.model_validate(observed(**field))
 
@@ -340,6 +342,18 @@ def test_a_start_report_with_pod_started_at_and_outcome_round_trips() -> None:
         assert c.JobObserved.model_validate_json(each.model_dump_json()) == each
     bare = c.JobObserved.model_validate(observed())
     assert (bare.pod, bare.started_at, bare.outcome, bare.version) == (None, None, None, 1)
+
+
+def test_a_report_takes_its_result_as_an_optional_string() -> None:
+    """contracts A6: R19's `result`, D23, R9."""
+    text = '{"structured_output": {"summary": "Grüße\\n"}}\n'
+    end = c.JobObserved.model_validate(
+        observed(phase='Succeeded', reason='Completed', exit_code=0, outcome=outcome(), result=text)
+    )
+    assert (end.result, end.version) == (text, 1)
+    assert c.JobObserved.model_validate_json(end.model_dump_json()) == end
+    assert c.JobObserved.model_validate(observed(result=None)).result is None
+    assert c.JobObserved.model_validate(observed()).result is None
 
 
 @pytest.mark.parametrize(

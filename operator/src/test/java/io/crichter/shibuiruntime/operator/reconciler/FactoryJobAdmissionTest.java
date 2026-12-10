@@ -5,13 +5,16 @@ import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.running;
 import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.terminated;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
+import io.crichter.shibuiruntime.operator.resource.JobResult;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
+import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
@@ -28,7 +31,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** Operator A1: admitting and starting a FactoryJob (R6 to R10, R16, D10, D11). */
+/** Operator A1 and A6: admitting and starting a FactoryJob (R6 to R10, R16, R18's owner, D10, D11, D24). */
 class FactoryJobAdmissionTest {
     private static final Duration FIVE_SECONDS = Duration.ofSeconds(5);
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
@@ -164,6 +167,85 @@ class FactoryJobAdmissionTest {
         }
     }
 
+    private static final List<String> CREATES =
+            List.of(MockCluster.CONFIGMAPS, MockCluster.JOBRESULTS, MockCluster.JOBS);
+
+    /**
+     * Operator R8, D24 and R18: the JobResult, created after the ConfigMap and before the Job, named after the
+     * FactoryJob, owned by it, without a `result`.
+     */
+    @Test
+    void theJobResultComesBetweenTheConfigMapAndTheJob() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            FactoryJob created = cluster.create(1);
+            String name = created.getMetadata().getName();
+            cluster.awaitPhase(name, FactoryJobPhase.Starting);
+            assertEquals(
+                    CREATES,
+                    cluster.received("POST").stream().filter(CREATES::contains).toList());
+            JobResult jobResult = cluster.jobResult(name);
+            OwnerReference owner = jobResult.getMetadata().getOwnerReferences().getFirst();
+            assertEquals(
+                    List.of(
+                            "shibui-runtime.crichter.io/v1alpha1",
+                            "FactoryJob",
+                            name,
+                            created.getMetadata().getUid()),
+                    List.of(owner.getApiVersion(), owner.getKind(), owner.getName(), owner.getUid()));
+            assertEquals(true, owner.getController());
+            assertEquals(1, jobResult.getMetadata().getOwnerReferences().size());
+            assertNull(jobResult.getSpec() == null ? null : jobResult.getSpec().getResult());
+        }
+    }
+
+    /** Operator R8: a JobResult of the FactoryJob's name that exists already (409), with a `result`. */
+    @Test
+    void anExistingJobResultIsUsedAsItIs() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = MockCluster.factoryJob(1).getMetadata().getName();
+            String version = cluster.createJobResult(name, MockCluster.resultSpec("{\"made\": \"earlier\"}"))
+                    .getMetadata()
+                    .getResourceVersion();
+            cluster.create(1);
+            cluster.awaitPhase(name, FactoryJobPhase.Starting);
+            String path = MockCluster.JOBRESULTS + "/" + name;
+            for (String method : List.of("GET", "PUT", "PATCH")) {
+                assertFalse(cluster.received(method).contains(path), method);
+            }
+            JobResult kept = cluster.jobResult(name);
+            assertEquals("{\"made\": \"earlier\"}", kept.getSpec().getResult());
+            assertEquals(version, kept.getMetadata().getResourceVersion());
+            assertEquals(1, cluster.jobs().size());
+        }
+    }
+
+    /** Operator R10, R7 and R16: the JobResult's create answered 403. */
+    @Test
+    void aRefusedJobResultLeavesItPendingAndPauses() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            cluster.answerNextCreate(MockCluster.JOBRESULTS, 403, "Forbidden");
+            String name = cluster.create(1).getMetadata().getName();
+            cluster.awaitEvents(name, "Refused", "Paused");
+            List<String> refusals =
+                    cluster.client.v1().events().inNamespace(MockCluster.NAMESPACE).list().getItems().stream()
+                            .filter(event -> "Refused".equals(event.getReason()))
+                            .map(event -> event.getType() + " " + event.getMessage())
+                            .toList();
+            assertEquals(
+                    List.of("Warning the cluster refused to create the JobResult " + name
+                            + ": 403 the test answers 403"),
+                    refusals);
+            afterARecheck();
+            assertEquals(FactoryJobPhase.Pending, cluster.read(name).getStatus().getPhase());
+            assertTrue(cluster.jobs().isEmpty());
+            assertNull(cluster.jobResult(name));
+
+            cluster.clock.advance(Duration.ofSeconds(61));
+            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 0), FIVE_SECONDS);
+            assertNotNull(cluster.jobResult(name));
+        }
+    }
+
     /** Operator R9 and R16: a Job of the FactoryJob's first Job name that exists already (409). */
     @Test
     void anExistingJobOfTheNameIsTaken() {
@@ -232,20 +314,22 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /** Operator R10: the Job's create answered 429, and then 503. */
+    /** Operator R10: the JobResult's create and the Job's, each answered 429, and then 503. */
     @Test
     void aTooManyRequestsOrAServerErrorIsRetried() {
         try (MockCluster cluster = MockCluster.started(4)) {
             int number = 0;
-            for (int code : List.of(429, 503)) {
-                cluster.answerNextCreate(
-                        MockCluster.JOBS, code, code == 429 ? "TooManyRequests" : "ServiceUnavailable");
-                String name = cluster.create(++number).getMetadata().getName();
-                cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 0));
-                cluster.awaitPhase(name, FactoryJobPhase.Starting);
-                List<String> events = cluster.events(name);
-                assertFalse(events.contains("Refused"), events.toString());
-                assertFalse(events.contains("Paused"), events.toString());
+            for (String path : List.of(MockCluster.JOBRESULTS, MockCluster.JOBS)) {
+                for (int code : List.of(429, 503)) {
+                    cluster.answerNextCreate(path, code, code == 429 ? "TooManyRequests" : "ServiceUnavailable");
+                    String name = cluster.create(++number).getMetadata().getName();
+                    cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 0));
+                    cluster.awaitPhase(name, FactoryJobPhase.Starting);
+                    assertNotNull(cluster.jobResult(name));
+                    List<String> events = cluster.events(name);
+                    assertFalse(events.contains("Refused"), events.toString());
+                    assertFalse(events.contains("Paused"), events.toString());
+                }
             }
         }
     }

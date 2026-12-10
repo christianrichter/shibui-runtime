@@ -3,6 +3,7 @@ package io.crichter.shibuiruntime.operator.reconciler;
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.crichter.shibuiruntime.operator.resource.JobResult;
 import io.fabric8.kubernetes.api.model.Condition;
 import io.fabric8.kubernetes.api.model.ConditionBuilder;
 import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
@@ -46,11 +47,12 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D23): holds it with its finalizer until its end is
- * reported, admits it within its pool's limit, starts its worker's Job, follows the Job and its pod, gives a worker
- * that ended before it began a new pod after the pause, writes the status and the events, reports the worker's start
- * and its end, the end with the worker's outcome, to the orchestrator, ends one deleted before its end as `Deleted`,
- * and deletes the FactoryJob a day after its end was reported. Its status is written from a fresh read with its
+ * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D24): holds it with its finalizer until its end is
+ * reported, admits it within its pool's limit, starts its worker's Job after its ConfigMap and its JobResult, follows
+ * the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status and the
+ * events, reports the worker's start and its end, the end with the worker's outcome and its JobResult's text, to the
+ * orchestrator, ends one deleted before its end as `Deleted`, and deletes the FactoryJob a day after its end was
+ * reported. Its status is written from a fresh read with its
  * resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what follows a write (the pause,
  * an event, a delete, the finalizer's removal) runs only once it has succeeded.
  */
@@ -188,10 +190,11 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * R17, R17b, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, then its finalizer is
-     * removed, and a day after that it is deleted, its ConfigMap and remaining Jobs with it by their owner references.
-     * One not yet reported stays; one the API server shows reported, though the cache doesn't yet, isn't reported
-     * again.
+     * R17, R17b, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, each try with its
+     * JobResult's text read afresh when its outcome is a `finished` with `result_sha256`, then its finalizer is removed,
+     * and a day after that it is deleted, its ConfigMap, its JobResult and remaining Jobs with it by their owner
+     * references. One not yet reported stays; one the API server shows reported, though the cache doesn't yet, isn't
+     * reported again.
      */
     UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
         String name = cached.getMetadata().getName();
@@ -211,7 +214,17 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if (factoryJob == null || reported(factoryJob).isPresent()) {
             return UpdateControl.noUpdate();
         }
-        Optional<String> failure = syncCall.report(name, factoryJob.getStatus());
+        String result;
+        try {
+            result = result(client, factoryJob);
+        } catch (KubernetesClientException e) {
+            String message = "the end wasn't sent: the JobResult " + name + " could not be read: "
+                    + (e.getCode() > 0 ? e.getCode() + " " : "") + why(e);
+            event(client, factoryJob, WARNING, "ReportFailed", message);
+            // the reconcile fails, and JOSDK's retry (register) reads it again
+            throw new IllegalStateException(name + ": " + message, e);
+        }
+        Optional<String> failure = syncCall.report(name, factoryJob.getStatus(), result);
         if (failure.isPresent()) {
             String message = "the orchestrator didn't record the end: " + failure.get();
             event(client, factoryJob, WARNING, "ReportFailed", message);
@@ -224,6 +237,34 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         // R15b, R17b: the end reported, then the finalizer removed
         release(client, written);
         return UpdateControl.noUpdate();
+    }
+
+    /**
+     * R17, D24: for an end whose outcome is a `finished` with `result_sha256`, the text of the FactoryJob's JobResult,
+     * read from the API server by its name, never from a cache, and sent as it is, unchecked (orchestrator R46); null
+     * for any other end, and for a JobResult that is missing (404), without a spec, or whose `result` is missing or
+     * empty. Any other failure of the get is raised.
+     */
+    private static String result(KubernetesClient client, FactoryJob factoryJob) {
+        if (!finishedWithResult(factoryJob.getStatus().getOutcome())) {
+            return null;
+        }
+        JobResult jobResult = client.resources(JobResult.class)
+                .inNamespace(factoryJob.getMetadata().getNamespace())
+                .withName(factoryJob.getMetadata().getName())
+                .get();
+        String text = jobResult == null || jobResult.getSpec() == null
+                ? null
+                : jobResult.getSpec().getResult();
+        return text == null || text.isEmpty() ? null : text;
+    }
+
+    /** R17: an outcome that is a `finished` with a `result_sha256` present and not null, whatever its value (D21). */
+    private static boolean finishedWithResult(ObjectNode outcome) {
+        return outcome != null
+                && outcome.path("state").isString()
+                && "finished".equals(outcome.path("state").asString())
+                && outcome.hasNonNull("result_sha256");
     }
 
     /** R17: when the condition `Reported` became true, if it is. */
@@ -335,7 +376,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         });
     }
 
-    // R8, R9, R10: the ConfigMap, then the Job, then Starting; under the launches' lock
+    // R8, R9, R10: the ConfigMap, then the JobResult (D24), then the Job, then Starting; under the launches' lock
     private void start(KubernetesClient client, FactoryJob factoryJob) {
         String name = factoryJob.getMetadata().getName();
         try {
@@ -344,6 +385,15 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             // R8: a ConfigMap that exists already is used as it is
             if (e.getCode() != HttpURLConnection.HTTP_CONFLICT) {
                 refused(client, factoryJob, "the ConfigMap " + name, e);
+                return;
+            }
+        }
+        try {
+            client.resource(workerJob.jobResult(factoryJob)).create();
+        } catch (KubernetesClientException e) {
+            // R8: a JobResult that exists already is used as it is, whatever it holds
+            if (e.getCode() != HttpURLConnection.HTTP_CONFLICT) {
+                refused(client, factoryJob, "the JobResult " + name, e);
                 return;
             }
         }
@@ -384,16 +434,20 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             throw e;
         }
         Instant until = launches.pause();
-        String why = e.getStatus() != null && e.getStatus().getMessage() != null
-                ? e.getStatus().getMessage()
-                : e.getMessage();
         event(
                 client,
                 factoryJob,
                 WARNING,
                 "Refused",
-                "the cluster refused to create " + what + ": " + code + " " + why);
+                "the cluster refused to create " + what + ": " + code + " " + why(e));
         paused(client, factoryJob, until, "the refused create of " + what);
+    }
+
+    // R10, R17: the API server's message for an answer it refused, else the client's
+    private static String why(KubernetesClientException e) {
+        return e.getStatus() != null && e.getStatus().getMessage() != null
+                ? e.getStatus().getMessage()
+                : e.getMessage();
     }
 
     // R7: the pause's event, on the FactoryJob whose end or refused start caused it

@@ -254,6 +254,19 @@
       "title": "Restarts",
       "type": "integer"
     },
+    "result": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The text the job's `JobResult` holds, sent with an end whose outcome is a `finished` with `result_sha256` (D23).",
+      "title": "Result"
+    },
     "started_at": {
       "anyOf": [
         {
