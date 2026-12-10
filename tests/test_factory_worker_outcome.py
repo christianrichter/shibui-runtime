@@ -452,6 +452,15 @@ async def test_an_ack_without_the_hash_fails_with_upload(tmp_path: Path, text: s
     assert_failed_with_upload(tmp_path, spec, f"the result sidecar's ack does not hold result.json's SHA-256: {text}")
 
 
+async def test_an_ack_that_is_not_utf8_fails_with_upload(tmp_path: Path) -> None:
+    """A25, R39, R19: an ack that isn't such an object, its bytes that aren't UTF-8 replaced in `detail`."""
+    spec = job_spec()
+    code, _, _ = await handed_over(tmp_path, spec, lambda body: ('ack', b'{"sha256": "\xff\xfe"}'))
+    assert code == EXIT_FAILED
+    detail = 'the result sidecar\'s ack does not hold result.json\'s SHA-256: {"sha256": "��"}'
+    assert_failed_with_upload(tmp_path, spec, detail)
+
+
 async def test_an_error_fails_with_upload_and_its_text(tmp_path: Path) -> None:
     """A25, R39, R19."""
     spec = job_spec()

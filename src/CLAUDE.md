@@ -18,7 +18,7 @@ api_models.py              The API's request and response models; the Linear ada
 api_client.py              The API's HTTP and SSE client: srt, the TUI, the Linear adapter
 worker/                    worker.md: one job per container, the image's entrypoint
 sidecar/                   worker.md D49: the result sidecar of each worker's pod, which patches the job's JobResult;
-                           the standard library and httpx, nothing of the factory
+                           the standard library and httpx, and nothing of the factory but contracts.py
 store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
 api/                       api.md
 orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
