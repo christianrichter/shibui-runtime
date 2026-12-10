@@ -6,6 +6,8 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobSpec;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.crichter.shibuiruntime.operator.resource.JobResult;
+import io.crichter.shibuiruntime.operator.resource.JobResultSpec;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ContainerState;
 import io.fabric8.kubernetes.api.model.ContainerStateBuilder;
@@ -368,6 +370,32 @@ public final class MockCluster implements AutoCloseable {
         return client.configMaps().inNamespace(NAMESPACE).withName(name).get();
     }
 
+    /** R8, D24: the FactoryJob's JobResult, null before it exists. */
+    JobResult jobResult(String name) {
+        return client.resources(JobResult.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .get();
+    }
+
+    /** A JobResult made by hand, as the sidecar fills it (D24), holding `result`, which may be null. */
+    JobResult writeJobResult(String name, String result) {
+        JobResultSpec spec = new JobResultSpec();
+        spec.setResult(result);
+        JobResult jobResult = jobResult(name);
+        if (jobResult == null) {
+            jobResult = new JobResult();
+            jobResult.setMetadata(new ObjectMetaBuilder()
+                    .withName(name)
+                    .withNamespace(NAMESPACE)
+                    .build());
+            jobResult.setSpec(spec);
+            return client.resource(jobResult).create();
+        }
+        jobResult.setSpec(spec);
+        return client.resource(jobResult).update();
+    }
+
     public Job job(String name) {
         return client.batch().v1().jobs().inNamespace(NAMESPACE).withName(name).get();
     }
@@ -568,6 +596,8 @@ public final class MockCluster implements AutoCloseable {
     }
 
     static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";
+    static final String JOBRESULTS =
+            "/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/" + NAMESPACE + "/jobresults";
     static final String JOBS = "/apis/batch/v1/namespaces/" + NAMESPACE + "/jobs";
 
     public static <T> T await(String what, Duration within, Supplier<T> read, Predicate<T> done) {

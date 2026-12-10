@@ -46,11 +46,12 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D23): holds it with its finalizer until its end is
- * reported, admits it within its pool's limit, starts its worker's Job, follows the Job and its pod, gives a worker
- * that ended before it began a new pod after the pause, writes the status and the events, reports the worker's start
- * and its end, the end with the worker's outcome, to the orchestrator, ends one deleted before its end as `Deleted`,
- * and deletes the FactoryJob a day after its end was reported. Its status is written from a fresh read with its
+ * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D24): holds it with its finalizer until its end is
+ * reported, admits it within its pool's limit, starts its worker's Job after its ConfigMap and its JobResult, follows
+ * the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status and the
+ * events, reports the worker's start and its end, the end with the worker's outcome and its JobResult's text, to the
+ * orchestrator, ends one deleted before its end as `Deleted`, and deletes the FactoryJob a day after its end was
+ * reported. Its status is written from a fresh read with its
  * resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what follows a write (the pause,
  * an event, a delete, the finalizer's removal) runs only once it has succeeded.
  */
@@ -335,7 +336,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         });
     }
 
-    // R8, R9, R10: the ConfigMap, then the Job, then Starting; under the launches' lock
+    // R8, R9, R10: the ConfigMap, then the JobResult (D24), then the Job, then Starting; under the launches' lock
     private void start(KubernetesClient client, FactoryJob factoryJob) {
         String name = factoryJob.getMetadata().getName();
         try {
@@ -344,6 +345,15 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             // R8: a ConfigMap that exists already is used as it is
             if (e.getCode() != HttpURLConnection.HTTP_CONFLICT) {
                 refused(client, factoryJob, "the ConfigMap " + name, e);
+                return;
+            }
+        }
+        try {
+            client.resource(workerJob.jobResult(factoryJob)).create();
+        } catch (KubernetesClientException e) {
+            // R8: a JobResult that exists already is used as it is, whatever it holds
+            if (e.getCode() != HttpURLConnection.HTTP_CONFLICT) {
+                refused(client, factoryJob, "the JobResult " + name, e);
                 return;
             }
         }
