@@ -3151,7 +3151,7 @@ NOT_AN_OBJECT = "the result's structured_output is not a JSON object"
     ],
 )
 async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: str, detail: str) -> None:
-    """A21: R46's five cases, R16, D42, D44; contracts D21."""
+    """A21: R46, R16, D42, D44; contracts D21."""
     task_id, job = await world.submit()
     await world.started(job)
     text = {
