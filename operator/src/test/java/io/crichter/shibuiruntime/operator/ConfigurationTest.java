@@ -162,7 +162,10 @@ class ConfigurationTest {
             .build();
 
     private static Container mounting(String name) {
-        return new ContainerBuilder().withName(name).withVolumeMounts(TOKEN_MOUNT).build();
+        return new ContainerBuilder()
+                .withName(name)
+                .withVolumeMounts(TOKEN_MOUNT)
+                .build();
     }
 
     /**

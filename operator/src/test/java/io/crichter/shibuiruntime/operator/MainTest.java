@@ -9,10 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.crichter.shibuiruntime.operator.reconciler.MockCluster;
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.fabric8.kubernetes.api.model.authorization.v1.ResourceAttributes;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.api.model.coordination.v1.Lease;
 import io.fabric8.kubernetes.api.model.coordination.v1.LeaseBuilder;
+import io.fabric8.kubernetes.client.Config;
+import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.javaoperatorsdk.operator.OperatorException;
@@ -30,15 +33,19 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Operator A3: the operator's start (R1, R2), its readiness (R3) and its leader election (R19). */
+/**
+ * Operator A3 and A6: the operator's start (R1, R2, R2a), its readiness (R3) and its leader election (R19).
+ */
 class MainTest {
     private static final String IDENTITY = "factory-operator-test";
     private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -120,7 +127,8 @@ class MainTest {
 
     /**
      * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
-     * 4xx; the reconcile threads Main.RECONCILE_THREADS sets for R17; R20: its CRD check off.
+     * 4xx; R2a: the access review asked before the leader election's; the reconcile threads Main.RECONCILE_THREADS sets
+     * for R17; R20: its CRD check off.
      */
     @Test
     void itIsReadyOnceStarted() throws Exception {
@@ -135,6 +143,21 @@ class MainTest {
         try (MockCluster cluster = MockCluster.stopped(4);
                 Main.Running running = Main.start(configuration(), client(cluster), port, election())) {
             assertEquals(200, status("GET", port, "/ready"));
+            List<String> posts = cluster.received("POST");
+            assertTrue(posts.contains(MockCluster.ACCESS_REVIEWS), posts.toString());
+            assertTrue(
+                    posts.indexOf(MockCluster.ACCESS_REVIEWS) < posts.indexOf(MockCluster.RULES_REVIEWS),
+                    posts.toString());
+            ResourceAttributes asked =
+                    cluster.accessReviews().getFirst().getSpec().getResourceAttributes();
+            assertEquals(
+                    List.of("get", "", "secrets", MockCluster.NAMESPACE),
+                    List.of(
+                            asked.getVerb(),
+                            Objects.requireNonNullElse(asked.getGroup(), ""),
+                            asked.getResource(),
+                            asked.getNamespace()));
+            assertEquals(1, cluster.accessReviews().size());
             assertEquals(404, status("GET", port, "/"));
             assertEquals(404, status("GET", port, "/ready/x"));
             assertEquals(404, status("POST", port, "/ready"));
@@ -142,6 +165,57 @@ class MainTest {
             assertEquals(50, service.concurrentReconciliationThreads());
             assertFalse(service.checkCRDAndValidateLocalModel());
             assertTrue(service.getLeaderElectionConfiguration().isPresent());
+        }
+    }
+
+    private static final String REVIEW = "the SelfSubjectAccessReview of get on secrets in the namespace test";
+
+    /** Starts the operator on `client` and returns the message of the start that fails. */
+    private String failedStart(KubernetesClient client, int port, Duration reviewLimit) {
+        return assertThrows(
+                        Configuration.Invalid.class,
+                        () -> Main.start(configuration(), client, port, election(), reviewLimit))
+                .getMessage();
+    }
+
+    /**
+     * Operator R2a, D25 and R3: a review answered `allowed` true, one refused, and one without an answer within its
+     * limit (30 seconds, here 1) each fail the start before its leader election, and nothing listens on the port.
+     */
+    @Test
+    void aStartFailsUnlessTheReviewKeepsSecretsOutOfReach() throws Exception {
+        assertEquals(Duration.ofSeconds(30), Main.REVIEW_LIMIT);
+        int port = freePort();
+        try (MockCluster cluster = MockCluster.stopped(4);
+                KubernetesClient client = client(cluster)) {
+            cluster.secretsReadable();
+            assertEquals(
+                    "the cluster lets the operator read the Secrets of its namespace test, which its Role doesn't"
+                            + " grant, so a worker's sidecar token would reach beyond its Role (operator R2a, D25)",
+                    failedStart(client, port, Main.REVIEW_LIMIT));
+            assertThrows(ConnectException.class, () -> status("GET", port, "/ready"));
+            assertFalse(cluster.received("POST").contains(MockCluster.RULES_REVIEWS));
+        }
+        try (MockCluster cluster = MockCluster.stopped(4);
+                KubernetesClient client = client(cluster)) {
+            cluster.refuseTheReview();
+            String refused = failedStart(client, port, Main.REVIEW_LIMIT);
+            assertTrue(refused.startsWith(REVIEW + " failed: "), refused);
+            assertTrue(refused.contains("the test refuses the review"), refused);
+            assertThrows(ConnectException.class, () -> status("GET", port, "/ready"));
+            assertFalse(cluster.received("POST").contains(MockCluster.RULES_REVIEWS));
+        }
+        // an API server that takes the connection and never answers
+        try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                KubernetesClient client = new KubernetesClientBuilder()
+                        .withConfig(new ConfigBuilder(Config.empty())
+                                .withMasterUrl("http://127.0.0.1:" + silent.getLocalPort())
+                                .withNamespace(MockCluster.NAMESPACE)
+                                .withRequestRetryBackoffLimit(0)
+                                .build())
+                        .build()) {
+            assertEquals(REVIEW + " got no answer within 1 s", failedStart(client, port, Duration.ofSeconds(1)));
+            assertThrows(ConnectException.class, () -> status("GET", port, "/ready"));
         }
     }
 

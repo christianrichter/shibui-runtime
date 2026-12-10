@@ -2,6 +2,8 @@ package io.crichter.shibuiruntime.operator;
 
 import com.sun.net.httpserver.HttpServer;
 import io.crichter.shibuiruntime.operator.reconciler.FactoryJobReconciler;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.javaoperatorsdk.operator.Operator;
@@ -9,16 +11,24 @@ import io.javaoperatorsdk.operator.api.config.LeaderElectionConfiguration;
 import io.javaoperatorsdk.operator.api.config.LeaderElectionConfigurationBuilder;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The operator's process (operator R1 to R3, R19): its configuration read (R1, R2), JOSDK's operator started with
- * leader election (R19), and only then its readiness served on port 8080 (R3). A start that fails exits non-zero.
+ * The operator's process (operator R1 to R3, R19): its configuration read (R1, R2), the cluster's authorization checked
+ * (R2a), JOSDK's operator started with leader election (R19), and only then its readiness served on port 8080 (R3). A
+ * start that fails exits non-zero.
  */
 public final class Main {
     static final String LEASE = "factory-operator";
     static final int PORT = 8080;
+    /** R2a: how long the start waits for the answer to its access review. */
+    static final Duration REVIEW_LIMIT = Duration.ofSeconds(30);
     /**
      * JOSDK's default, set here because a report may wait 300 seconds for the orchestrator (R17): the reconciles of the
      * few FactoryJobs whose ends wait for it leave the others' threads to admission and watching.
@@ -61,12 +71,25 @@ public final class Main {
     }
 
     /**
-     * Starts the operator on the client, its namespace the one it watches (R1), with leader election (R19), and once
-     * that has succeeded, the readiness on `port` (R3): a standby is ready too.
+     * Starts the operator on the client, its namespace the one it watches (R1), once the access review has passed
+     * (R2a), with leader election (R19), and once that has succeeded, the readiness on `port` (R3): a standby is ready
+     * too.
      */
     static Running start(
             Configuration configuration, KubernetesClient client, int port, LeaderElectionConfiguration election)
-            throws IOException {
+            throws IOException, Configuration.Invalid {
+        return start(configuration, client, port, election, REVIEW_LIMIT);
+    }
+
+    /** With a limit of its own for the access review, which only the tests give. */
+    static Running start(
+            Configuration configuration,
+            KubernetesClient client,
+            int port,
+            LeaderElectionConfiguration election,
+            Duration reviewLimit)
+            throws IOException, Configuration.Invalid {
+        secretsOutOfReach(client, reviewLimit);
         Operator operator = new Operator(o -> o.withKubernetesClient(client)
                 .withLeaderElectionConfiguration(election)
                 .withConcurrentReconciliationThreads(RECONCILE_THREADS)
@@ -81,6 +104,50 @@ public final class Main {
             operator.stop();
             throw e;
         }
+    }
+
+    /**
+     * R2a, D25: a SelfSubjectAccessReview of `get` on `secrets` in the client's namespace, the one the operator watches
+     * (R1). The start goes on only when the answer comes within `limit` and says it isn't allowed; R20: no rule of the
+     * Role, `system:basic-user` allows it.
+     */
+    private static void secretsOutOfReach(KubernetesClient client, Duration limit) throws Configuration.Invalid {
+        String namespace = client.getNamespace();
+        SelfSubjectAccessReview review = new SelfSubjectAccessReviewBuilder()
+                .withNewSpec()
+                .withNewResourceAttributes()
+                .withVerb("get")
+                .withGroup("")
+                .withResource("secrets")
+                .withNamespace(namespace)
+                .endResourceAttributes()
+                .endSpec()
+                .build();
+        String what = "the SelfSubjectAccessReview of get on secrets in the namespace " + namespace;
+        CompletableFuture<SelfSubjectAccessReview> call =
+                CompletableFuture.supplyAsync(() -> client.resource(review).create());
+        SelfSubjectAccessReview answer;
+        try {
+            answer = call.get(limit.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            call.cancel(true);
+            throw new Configuration.Invalid(what + " got no answer within " + limit.toSeconds() + " s");
+        } catch (ExecutionException e) {
+            throw new Configuration.Invalid(what + " failed: " + e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Configuration.Invalid(what + " was interrupted");
+        }
+        Boolean allowed = answer.getStatus() == null ? null : answer.getStatus().getAllowed();
+        if (Boolean.TRUE.equals(allowed)) {
+            throw new Configuration.Invalid("the cluster lets the operator read the Secrets of its namespace "
+                    + namespace + ", which its Role doesn't grant, so a worker's sidecar token would reach beyond its"
+                    + " Role (operator R2a, D25)");
+        }
+        if (allowed == null) {
+            throw new Configuration.Invalid(what + " answered without `allowed`");
+        }
+        log.info("{}: not allowed, as the Role says", what);
     }
 
     // R3: `GET /ready` answers 200, any other path or method 404

@@ -45,7 +45,10 @@ record Configuration(Settings settings, SyncCall syncCall) {
     static final int DEFAULT_DEADLINE_S = 16_200;
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
 
-    /** A start that can't go on (R1, R2): its message names the variable or the file, never the token's value. */
+    /**
+     * A start that can't go on (R1, R2, and Main's R2a): its message names the variable, the file or the access review,
+     * never the token's value.
+     */
     static final class Invalid extends Exception {
         private static final long serialVersionUID = 1L;
 

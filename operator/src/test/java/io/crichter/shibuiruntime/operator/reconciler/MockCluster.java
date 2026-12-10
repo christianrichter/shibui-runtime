@@ -15,6 +15,8 @@ import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectRulesReviewBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
@@ -30,7 +32,9 @@ import io.fabric8.mockwebserver.Context;
 import io.fabric8.mockwebserver.MockWebServer;
 import io.fabric8.mockwebserver.ServerRequest;
 import io.fabric8.mockwebserver.ServerResponse;
+import io.fabric8.mockwebserver.http.Headers;
 import io.fabric8.mockwebserver.http.RecordedRequest;
+import io.fabric8.mockwebserver.utils.ResponseProvider;
 import io.javaoperatorsdk.operator.Operator;
 import io.javaoperatorsdk.operator.RegisteredController;
 import io.javaoperatorsdk.operator.api.config.ControllerConfiguration;
@@ -42,6 +46,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -49,20 +54,30 @@ import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's, A2's and A5's cluster: fabric8's mock server in CRUD mode, with the committed definition of FactoryJob
- * applied, so its `status` subresource behaves as on a cluster, the orchestrator's sync call stubbed, and the operator on
- * it, registered as it runs (FactoryJobReconciler.register), with JOSDK's default concurrency and no leader election.
- * Nothing runs Jobs or pods: the tests play the Job controller and the kubelet.
+ * Operator A1's, A2's, A5's and A6's cluster: fabric8's mock server in CRUD mode, with the committed definitions of
+ * FactoryJob and JobResult applied, so FactoryJob's `status` subresource behaves as on a cluster, the operator's access
+ * review (R2a) answered, the orchestrator's sync call stubbed, and the operator on it, registered as it runs
+ * (FactoryJobReconciler.register), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods:
+ * the tests play the Job controller and the kubelet.
  */
 public final class MockCluster implements AutoCloseable {
     public static final String NAMESPACE = "test";
     public static final String CONTAINER = "factory-worker";
     public static final Duration WAIT = Duration.ofSeconds(10);
     static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
-    private static final File DEFINITION =
-            new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml");
+    private static final List<File> DEFINITIONS = List.of(
+            new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"));
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
-    private static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
+    public static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
+    public static final String ACCESS_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
+
+    /** How the cluster answers the operator's access review (R2a). */
+    enum Review {
+        NOT_ALLOWED,
+        ALLOWED,
+        REFUSED
+    }
 
     final TestClock clock = new TestClock();
     public final KubernetesClient client;
@@ -71,15 +86,24 @@ public final class MockCluster implements AutoCloseable {
     private final Settings settings;
     private final AtomicInteger pods = new AtomicInteger();
     private final List<RecordedRequest> received = new ArrayList<>();
+    private final List<SelfSubjectAccessReview> accessReviews = new CopyOnWriteArrayList<>();
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
     private volatile boolean leaseRights = true;
+    private volatile Review review = Review.NOT_ALLOWED;
 
     private MockCluster(int maxRunning) {
         Map<ServerRequest, Queue<ServerResponse>> responses = new HashMap<>();
         server = new KubernetesMockServer(
                 new Context(), new MockWebServer(), responses, new KubernetesMixedDispatcher(responses), false);
         server.init();
+        // the operator's access review at its start (operator R2a), which a cluster with RBAC on answers `allowed`
+        // false, unless a test answers otherwise
+        server.expect()
+                .post()
+                .withPath(ACCESS_REVIEWS)
+                .andReply(new AccessReview())
+                .always();
         // JOSDK's check of the rights on the Lease at the start of leader election (operator R19, R20), which asks for
         // get, create and update: k8s R2's Role gives `leases` those and patch in the namespace, unless a test takes
         // them away
@@ -108,8 +132,69 @@ public final class MockCluster implements AutoCloseable {
                         .withRequestRetryBackoffLimit(0)
                         .build())
                 .build();
-        client.apiextensions().v1().customResourceDefinitions().load(DEFINITION).create();
+        for (File definition : DEFINITIONS) {
+            client.apiextensions()
+                    .v1()
+                    .customResourceDefinitions()
+                    .load(definition)
+                    .create();
+        }
         settings = new Settings(maxRunning, 16_200, "ghcr.io/christianrichter/shibui-runtime:test", template());
+    }
+
+    /** R2a: the access review answered as the test set it, and recorded. */
+    private final class AccessReview implements ResponseProvider<Object> {
+        private Headers headers = Headers.builder().build();
+
+        @Override
+        public int getStatusCode(RecordedRequest request) {
+            return review == Review.REFUSED ? 403 : 201;
+        }
+
+        @Override
+        public Object getBody(RecordedRequest request) {
+            SelfSubjectAccessReview asked =
+                    SERIALIZATION.unmarshal(request.getUtf8Body(), SelfSubjectAccessReview.class);
+            accessReviews.add(asked);
+            if (review == Review.REFUSED) {
+                return new StatusBuilder()
+                        .withStatus("Failure")
+                        .withCode(403)
+                        .withReason("Forbidden")
+                        .withMessage("the test refuses the review")
+                        .build();
+            }
+            return new SelfSubjectAccessReviewBuilder(asked)
+                    .withNewStatus()
+                    .withAllowed(review == Review.ALLOWED)
+                    .endStatus()
+                    .build();
+        }
+
+        @Override
+        public Headers getHeaders() {
+            return headers;
+        }
+
+        @Override
+        public void setHeaders(Headers headers) {
+            this.headers = headers;
+        }
+    }
+
+    /** R2a: the access review answered `allowed` true, as by a cluster whose authorization allows everything. */
+    public void secretsReadable() {
+        review = Review.ALLOWED;
+    }
+
+    /** R2a: the access review refused. */
+    public void refuseTheReview() {
+        review = Review.REFUSED;
+    }
+
+    /** R2a: the access reviews the cluster was asked, in order. */
+    public List<SelfSubjectAccessReview> accessReviews() {
+        return List.copyOf(accessReviews);
     }
 
     /** The cluster with the operator started, `maxRunning` the limit per pool. */
@@ -447,7 +532,7 @@ public final class MockCluster implements AutoCloseable {
     }
 
     /** The paths, without their query, of the requests with `method` that the API server has received, in order. */
-    synchronized List<String> received(String method) {
+    public synchronized List<String> received(String method) {
         try {
             for (RecordedRequest next = server.takeRequest(0, TimeUnit.MILLISECONDS);
                     next != null;
