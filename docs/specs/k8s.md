@@ -644,8 +644,8 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   `running`, or `queued` with a lease or with its `FactoryJob` not yet created, and the orchestrator's log showed its
   bucket check passed since its last start ([contracts](contracts.md) D20, which accepts the window up to the end of
   its deploy). A deploy that brings M9's definitions needs them applied by hand first (D45); M9's cleanup is merged
-  only when no task without a run is `running` or `waiting` and `factory.commands` holds no message
-  ([contracts](contracts.md) D28).
+  only when no task without a run is `running` or `waiting`, no job of such a task is `queued` or `running`, and
+  `factory.commands` holds no message ([contracts](contracts.md) D28).
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11), M8b's cleanup's ([contracts](contracts.md) D24) and
   M9's cleanup's ([contracts](contracts.md) D28): a worker's Job doesn't depend on the operator's pod, and a restarted
   operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running workers keep their image

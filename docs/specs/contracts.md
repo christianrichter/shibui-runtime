@@ -253,9 +253,17 @@ can't express: how messages move, when they are acknowledged, how they may chang
   so the switch needs no quiet moment: a task in flight finishes on that path, its inputs through the outbox; and
   `api.runs` turned off again goes back, until the cleanup, as [api](api.md) D30 says. The cleanup is merged after step
   5, and only when no task without a run is `running` or `waiting` (`srt tasks`, each such task's run looked for with
-  `kubectl get pbr`) and `factory.commands` holds no message (`srt queues`); its MR's description gives the commands
-  that check it. Why: after it nothing takes the inputs of a task without a run or creates its `FactoryJob`s, so one
-  that runs or waits would stay so, while a `done` or `failed` one only refuses a reply ([api](api.md) D24). After its
+  `kubectl get pbr`), no job of a task without a run is `queued` or `running` (`srt tasks` gives each task's latest
+  job, and `kubectl get fj` each `FactoryJob` with its owner), and `factory.commands` holds no message (`srt
+  queues`) (Christian, Dec 10 and 11 2026); its MR's description gives the commands that check it, and they run again
+  after its deploy. Why: after it nothing takes the inputs of a task without a run or creates its `FactoryJob`s, so
+  one that runs or waits would stay so, while a `done` or `failed` one only refuses a reply ([api](api.md) D24); and a
+  cancelled task without a run can keep a `queued` job or a `Pending` `FactoryJob`, whose worker no repeated
+  `cancelled` stops after the cleanup ([orchestrator](orchestrator.md) R44), so it would run its whole job. Accepted
+  (Christian, Dec 11 2026): a reply to a `done` task without a run sent between the merge and the end of its deploy
+  goes through the old API's outbox, and its task's next job can stay `queued` for good, which the check after the
+  deploy shows; a `FactoryJob` of such a task that runs is stopped by deleting it by hand ([operator](operator.md)
+  R15b). After its
   deploy `factory.commands` is deleted by hand, as M7's jobs queue and M8's results queues were, with the commands in
   RUNTIME.md. Why this order: nothing goes through the new paths before step 5, so each step builds
   on the one before it (the orchestrator's call on the operator's shapes, the API's stream on the orchestrator's

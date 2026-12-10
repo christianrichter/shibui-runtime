@@ -525,13 +525,20 @@ A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case)
 ([specs/operator.md](specs/operator.md) R23); a `RunMessage` whose `spec.run` names the run, of `type` `reply`,
 `approval` or `cancel`, is a reply, an approval or a cancel (operator R24). Neither can be changed once created.
 
-Before M9's cleanup is merged, no task without a run is `running` or `waiting`
-([specs/contracts.md](specs/contracts.md) D28): `srt tasks --state running --state waiting` lists only tasks that
-`kubectl -n factory get pbr` lists too, and `factory.commands` is empty:
+Before M9's cleanup is merged, and again after its deploy, no task without a run is `running` or `waiting` and no
+job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): `srt tasks --state running --state
+waiting` lists only tasks that `kubectl -n factory get pbr` lists too; `srt tasks` shows no task outside that list
+whose latest job is `queued` or `running`; every `FactoryJob` that hasn't ended has a `PlaybookRun` as its owner; and
+`factory.commands` is empty:
 
 ```bash
+kubectl -n factory get fj -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,OWNER:.metadata.ownerReferences[0].kind
 kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
 ```
+
+Don't reply to a task from before M9 between the cleanup's merge and the end of its deploy: the old API still takes
+the reply, and its task's next job may never start. A `FactoryJob` of a task without a run that still runs after the
+deploy is stopped by deleting it (`kubectl -n factory delete fj NAME`).
 
 Once, after the deploy of M9's cleanup: delete the queue `factory.commands`, which nothing uses any more, and remove
 `api.runs` from the deployment's values, which the chart no longer reads:
