@@ -453,7 +453,7 @@ async def test_an_ack_without_the_hash_fails_with_upload(tmp_path: Path, text: s
 
 
 async def test_an_ack_that_is_not_utf8_fails_with_upload(tmp_path: Path) -> None:
-    """A25, R39, R19: an ack that isn't such an object, its bytes that aren't UTF-8 replaced in `detail`."""
+    """A25, R39, R19: an `ack` whose bytes aren't UTF-8, with another `sha256`."""
     spec = job_spec()
     code, _, _ = await handed_over(tmp_path, spec, lambda body: ('ack', b'{"sha256": "\xff\xfe"}'))
     assert code == EXIT_FAILED

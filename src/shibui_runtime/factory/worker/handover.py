@@ -33,16 +33,16 @@ async def hand_over(directory: Path, body: bytes) -> str | None:
     deadline = time.monotonic() + WAIT_S
     while True:
         try:
-            if (directory / ACK).exists():
-                text = (directory / ACK).read_bytes().decode(errors='replace')
-                if acknowledges(text, sha256):
-                    return None
-                return f"the result sidecar's ack does not hold result.json's SHA-256: {text}"
-            if (directory / ERROR).exists():
-                text = (directory / ERROR).read_bytes().decode(errors='replace')
-                return f'the result sidecar answered with an error: {text}'
+            name = next((name for name in (ACK, ERROR) if (directory / name).exists()), None)
+            text = (directory / name).read_bytes().decode(errors='replace') if name else ''
         except OSError as e:
             return f'handing result.json to the sidecar: {e}'
+        if name == ACK and acknowledges(text, sha256):
+            return None
+        if name == ACK:
+            return f"the result sidecar's ack does not hold result.json's SHA-256: {text}"
+        if name == ERROR:
+            return f'the result sidecar answered with an error: {text}'
         if time.monotonic() >= deadline:
             return f'the result sidecar did not answer within {WAIT_S:g} seconds'
         await asyncio.sleep(POLL_S)
