@@ -42,9 +42,7 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   `convertToAPIContainerStatuses` in `pkg/kubelet/kubelet_pods.go`, release 1.36). In a pod with init containers, as
   the worker's is from M8b (its sidecar), it does so for a regular container only once the pod has initialized, the
   worker's once its sidecar runs with `started` true (`hasPodInitialized`); before that the worker container keeps
-  its waiting state, `PodInitializing`, and the sidecar is the one reported `ContainerStatusUnknown`, exit 137. On a
-  deployment (Dec 10 2026), a sidecar whose image couldn't be pulled left the worker container waiting
-  `PodInitializing`, and R12's `NotStarted` came 5 minutes after the Job, with that `message`.
+  its waiting state (below), and the sidecar is the one reported `ContainerStatusUnknown`, exit 137.
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
   3.2 KB.
 - A container's terminated `message` is what it wrote to `/dev/termination-log`, which the worker image's user, uid
