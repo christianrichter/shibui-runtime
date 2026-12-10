@@ -526,11 +526,11 @@ annotations read in their jar on Dec 10 2026.
   event on the run and fails the reconcile, which is retried at growing intervals of at most a minute, as R17's are.
 - **R28** (D26) For each `FactoryJob` the answer names that doesn't exist, unless the run is being deleted or has a
   `cancel` message that isn't `Refused` (R30), the operator creates it as [orchestrator](orchestrator.md) R20 has the
-  orchestrator create one: the name, `spec.job` the answer's `job`, `taskId`, `jobId`, `attempt`, `repo` and `pool` from it, the finalizer
-  `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to the run, with
-  `controller: true`. "Already exists" counts as created. A 400 or 422 is a refused create, which the operator holds in
-  its memory and sends with the next call (R27); a restarted operator creates it again. Any other failure fails the
-  reconcile. A `FactoryJob` that exists and that the answer doesn't name is left as it is.
+  orchestrator create one: the name, `spec.job` the answer's `job`, `taskId`, `jobId`, `attempt`, `repo` and `pool` from
+  it, the finalizer `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to
+  the run, with `controller: true`. "Already exists" counts as created. A 400 or 422 is a refused create, which the
+  operator holds in its memory and sends with the next call (R27); a restarted operator creates it again. Any other
+  failure fails the reconcile. A `FactoryJob` that exists and that the answer doesn't name is left as it is.
 - **R29** From each 200 the operator writes the run's status: `phase` from the answer's `state` (`running` gives
   `Running`, and so on), or `Refused`, with `reason` `Refused` and the answer's `refused` as `message`, when the answer
   has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`; `Recorded`
