@@ -257,6 +257,10 @@ class WorkerJobTest {
                 "result-sidecar: ImagePullBackOff",
                 WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers(
                         "PodInitializing", sidecar, initStatus("setup", MockCluster.waiting("ErrImagePull"))))));
+        assertEquals(
+                "result-sidecar: ImagePullBackOff",
+                WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers(
+                        "PodInitializing", initStatus("setup", MockCluster.waiting(null)), sidecar))));
     }
 
     /** Operator R5: the pods of two Jobs. */
