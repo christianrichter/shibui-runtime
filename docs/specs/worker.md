@@ -1,21 +1,24 @@
 # Worker
 
 - **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job); M7 (the job
-  from a file the operator mounts, exit 5); M8 (the outcome as the termination message, the ready and alive files).
+  from a file the operator mounts, exit 5); M8 (the outcome as the termination message, the ready and alive files);
+  M8b (the result handed to the pod's sidecar, which writes it into the job's `JobResult`).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `topology.py`
   (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` (the conf directory, and the
   target repos, their context repos and their MCP servers from its `repos.toml`, D29 to D31; the clone paths, the forge,
   git's credential helper), `proc.py` (a setup command in its own process group, D19; shared with the router's call),
   `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude Code's credential, shared with the orchestrator
-  and `srt replay`) and `storage.py` (S3, shared with the API, [inputs](inputs.md) R6 and [api](api.md) R26).
+  and `srt replay`) and `storage.py` (S3, shared with the API, [inputs](inputs.md) R6 and [api](api.md) R26). From
+  M8b the result sidecar, `src/shibui_runtime/factory/sidecar/` (D49).
   Contracts: [contracts.md](contracts.md).
 
 ## The task
 
 The worker runs one job spec in one container and exits. It reads the spec from its job file, checks out the repo,
 restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens, uploads
-the session and the job's files to S3, and writes its outcome as its container's termination message (M8). It keeps
+the session and the job's files to S3, from M8b hands a finished job's result to its pod's sidecar, which writes it into
+the job's `JobResult`, and writes its outcome as its container's termination message (M8). It keeps
 nothing: no mounts but the workspace's files and its job file (R24), no memory, no database. The [operator](operator.md)
 starts it and delivers the job (D42), and `srt` shows what it does.
 
@@ -379,12 +382,13 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   - Not from apt: no apt repository and no signing key.
 - **D45** (M8) The worker writes its outcome, a `JobOutcome` ([contracts](contracts.md) D18, D19), as its container's
   termination message, after its uploads, and the structured result stays only in its `result.json` in S3 (R36;
-  Christian, Dec 8 2026). Why: the operator reads it from the pod's status, which no other job can write, and a message
-  keeps 4,096 bytes, less than a result needs (`result.json` had a median of 18 KB and a maximum of 84 KB in a
-  deployment's bucket, Dec 6 2026). A job runs as the worker's user and can write the file too; the worker's write at
-  its end replaces what the file holds, so only a worker that dies before it leaves a job's own text there. Accepted:
-  such a text, when it is an outcome ([contracts](contracts.md) D19), is the job's own outcome, made up by the job,
-  while the workers' broker account can send a result for any job whose IDs it knows ([contracts](contracts.md) R5a).
+  Christian, Dec 8 2026), and from M8b's step 2 in its `JobResult` too (D48). Why: the operator reads it from the pod's
+  status, which no other job can write, and a message keeps 4,096 bytes, less than a result needs (`result.json` had a
+  median of 18 KB and a maximum of 84 KB in a deployment's bucket, Dec 6 2026). A job runs as the worker's user and can
+  write the file too; the worker's write at its end replaces what the file holds, so only a worker that dies before it
+  leaves a job's own text there. Accepted: such a text, when it is an outcome ([contracts](contracts.md) D19), is the
+  job's own outcome, made up by the job, while the workers' broker account can send a result for any job whose IDs it
+  knows ([contracts](contracts.md) R5a).
 - **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
   file, which the worker touches from its start every `heartbeat_s` from a task of its event loop, so that a
   worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written
@@ -396,7 +400,26 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 - **D47** (M8) A `finished` needs its `result.json` in S3: when that upload still fails after its three tries
   (R20), the job is `failed` with the reason `upload` ([contracts](contracts.md) D21), its `detail` naming the
   upload's error (Christian, Dec 8 2026; for `result.json` it replaces R20's warning). Why: the structured result
-  reaches the record only from there ([orchestrator](orchestrator.md) R46).
+  reaches the record only from there ([orchestrator](orchestrator.md) R46). Until M8b's cleanup, which replaces it with
+  D48.
+- **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
+  the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
+  sidecar's answer, at most 90 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
+  `result.json` above 512 KiB makes the job `failed` with the reason `upload` ([contracts](contracts.md) D21), its
+  `detail` saying which (R39). It hands over only when its template gives it the shared directory
+  (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4), so that the image also runs with a template without the sidecar. From M8b's
+  cleanup ([contracts](contracts.md) D24) it replaces D47: a failed upload of `result.json` to S3 is a warning on a
+  `finished`, as any other file's (R20) (Christian, Dec 10 2026). Why: the record takes the result from the operator's
+  end report, not from S3 ([orchestrator](orchestrator.md) D44), and S3 stays the archive; 512 KiB is six times the
+  largest `result.json` in a deployment's bucket (84 KB, Dec 6 2026) and keeps the `JobResult` well below the limit of
+  the API server's store on one object (etcd's default, 1.5 MiB); the 90 seconds cover the sidecar's 60 of retries.
+- **D49** (M8b) The result sidecar: a native sidecar of the worker's pod ([k8s](k8s.md) D42), `python3 -m
+  shibui_runtime.factory.sidecar` from the workers' image, the only container of the pod that mounts its
+  ServiceAccount's token. It waits for the worker's `result.json` in the directory they share, writes it into the
+  `JobResult` its pod's `factoryjob` label names with one merge patch, and answers the worker with an acknowledgment or
+  the API's refusal (R40) (Christian, Dec 9 and 10 2026). Why: the operator can't read a file in a pod, and the token
+  stays out of job code's reach in another container, which runs as another user and shares no process namespace with
+  the worker's ([k8s](k8s.md) D42).
 
 ## Requirements
 
@@ -410,7 +433,9 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   file's interval, R37),
   `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
-  `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40).
+  `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40); from M8b
+  `FACTORY_RESULT_DIR`, optional, the directory the worker shares with its sidecar (R39, [k8s](k8s.md) R4), an empty
+  value counting as unset.
 - **R2** Before it reads its job, the worker checks that every required variable is set, and exactly one of
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never a
   value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are provided),
@@ -592,11 +617,11 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and no
   `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times. One
   that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
-  a failed one, but for `result.json`'s from M8 (D47). Just before each file of the session is uploaded (the transcript,
-  then each file under its directory), the worker redacts it in place (D33): R19's secrets become `***`, through a UTF-8
-  round trip with `surrogateescape`, and the file is written back only when it changed. A file whose read or write fails
-  isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of `detail` on `failed`, as a
-  failed upload does; the rest of the session is uploaded.
+  a failed one, but for `result.json`'s from M8 until M8b's cleanup (D47, D48). Just before each file of the session is
+  uploaded (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets
+  become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back only when it changed. A
+  file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or
+  part of `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
 - **R21** Removed (M8's cleanup, [contracts](contracts.md) D20): no final message; the outcome (R36) is the job's end.
 - **R22** Exit codes:
 
@@ -631,12 +656,14 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   328 jobs (Nov 16 2026).
 - **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the operator fills and creates
   ([operator](operator.md) R9): the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11)
-  after `tini --`, and no volumes but the workspace's files ([k8s](k8s.md) D34) and the job file's ConfigMap. Its
+  after `tini --`, and no volumes but the workspace's files ([k8s](k8s.md) D34), the job file's ConfigMap and, from
+  M8b, the directory it shares with its sidecar (R39). Its
   environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
   `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_JOB_FILE` (the operator's) and
   `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL` from the chart's `git.name` and
   `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25). From M8 its container has the
-  template's liveness and readiness probes (D46).
+  template's liveness and readiness probes (D46). From M8b its pod has the result sidecar (D49), and its environment
+  `FACTORY_RESULT_DIR` (R39).
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
@@ -730,7 +757,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 
 ### M8: the outcome and the probes
 
-- **R36** The outcome (D45): after the uploads (R20), the worker writes R19's outcome to `/dev/termination-log` as a
+- **R36** The outcome (D45): after the uploads (R20) and, from M8b, the handover (R39), the worker writes R19's
+  outcome to `/dev/termination-log` as a
   `JobOutcome` ([contracts](contracts.md) D19), replacing what the file holds, with its Claude Code version (R13's) and,
   for a `finished`, `result_sha256`, the SHA-256 of `result.json`'s bytes as uploaded. When its JSON in UTF-8 is longer
   than 3,072 bytes, the worker cuts `detail` in its middle, keeping its start and its end and marking the cut with
@@ -745,9 +773,49 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   creates `/tmp/factory-ready`, an empty file. It never removes it. A subscription that failed (R30) doesn't keep
   it from writing the file.
 
+### M8b: the result's handover
+
+- **R39** The handover (D48): when `FACTORY_RESULT_DIR` is set and R19's outcome is a `finished`, after the uploads
+  (R20) and before the outcome (R36), the worker takes `result.json`'s bytes as uploaded (R20), and:
+  - when they are more than 524,288, the outcome is `failed`, with the reason `upload` and the `detail`
+    `result.json is <n> bytes, above 524288`;
+  - otherwise it writes them to `<dir>/result.json`, through a file of another name in the same directory and a rename,
+    so that the sidecar never reads a part of it, and waits for `<dir>/ack` or `<dir>/error`, looking every 100
+    milliseconds, at most 90 seconds:
+    - an `ack` that is a JSON object whose `sha256` is the SHA-256 of the bytes it wrote: the outcome stays the
+      `finished`, with that `result_sha256` (R36);
+    - an `ack` with another `sha256` or none, an `error`, or neither within the 90 seconds: the outcome is `failed`,
+      with the reason `upload` and a `detail` that names the cause, with the text of `error` when there is one.
+
+  A `failed` it makes so carries the run's session ID, costs and warnings, as any `failed` after a run (R19). A write
+  into the directory that fails is such a `failed` too, its `detail` naming the error. Without `FACTORY_RESULT_DIR`,
+  or for a `failed`, the worker hands nothing over.
+- **R40** The sidecar (D49): `python3 -m shibui_runtime.factory.sidecar` after `tini --`, configured by
+  `FACTORY_RESULT_DIR` and `FACTORY_RESULT_NAME` (the `JobResult`'s name, from its pod's label
+  `shibui-runtime.crichter.io/factoryjob`, [k8s](k8s.md) R4), both required: a missing one exits non-zero, which the
+  kubelet answers by starting it again. It reads the token, the cluster's CA and the namespace from
+  `/var/run/secrets/kubernetes.io/serviceaccount/` ([k8s](k8s.md) R4), and:
+  - waits for `<dir>/result.json`, looking every 100 milliseconds, and reads it once;
+  - sends `PATCH /apis/shibui-runtime.crichter.io/v1alpha1/namespaces/<namespace>/jobresults/<name>` to
+    `https://kubernetes.default.svc`, verified against the CA, with the token read from its file at each try,
+    `Content-Type: application/merge-patch+json` and the body `{"spec": {"result": <the file's text>}}`;
+  - tries again after no answer within 10 seconds, a 429 or a 5xx, at growing intervals, for at most 60 seconds from
+    its first try;
+  - after a 2xx, writes `<dir>/ack`, a JSON object with `sha256`, the SHA-256 of the bytes it read; after any other
+    answer, after the 60 seconds, or for a file that isn't UTF-8, writes `<dir>/error`, a JSON object with the
+    answer's status and its body, or the error, cut at 2,000 characters; either through a file of another name and a
+    rename;
+  - then waits, and at any point exits 0 on SIGTERM.
+
+  It logs each try's status and duration, and never writes or logs the token or the `Authorization` header. It writes
+  nothing else into the directory. Started again after a crash, it begins again: a second patch with the same text
+  changes nothing.
+
 ## Not in scope
 
 - `command` jobs and pools other than `default` (M6); KEDA ([k8s](k8s.md) D5).
+- (M8b) The sidecar for anything but the result: the session, the artifacts and the outcome keep their ways; and
+  root in the worker's container, which the image's `sudo` gives job code (a follow-up, not M8b's).
 
 ## Open checks
 
@@ -799,6 +867,8 @@ Offline, in CI:
   `tests/test_factory_worker_broker.py`: R5, R6, R22 and D42, offline.
 - **A24** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`,
   `tests/test_factory_worker_start.py`: R20, R22, R36 to R38 and D45 to D47, offline.
+- **A25** (M8b) `tests/test_factory_worker_outcome.py`, `tests/test_factory_sidecar.py`: R1's `FACTORY_RESULT_DIR`,
+  R20, R39, R40, D48 and D49, with the Kubernetes API faked, offline.
 
 Integration runs with Haiku, by hand:
 
@@ -861,6 +931,10 @@ M8's check, after the deploy of its first step ([contracts](contracts.md) D20); 
 - **I15** A `job` probe: while it runs, `/tmp/factory-alive` is younger than `heartbeat_s` and `/tmp/factory-ready`
   exists (`kubectl exec`); after it, its pod's terminated `message` is a `JobOutcome` whose `result_sha256` is the
   SHA-256 of its `result.json` in S3.
+- **I16** (M8b, after step 2) A `job` probe: while it runs, from its worker's container (`kubectl exec`, as `factory`
+  and as root through `sudo`), no file named `token` or under a `serviceaccount` directory, no such mount in
+  `/proc/self/mountinfo`, none of the sidecar's processes, and a call to `https://kubernetes.default.svc` without a
+  token refused; after it, its sidecar's log shows one patch and no token.
 
 ## Stops
 
@@ -868,3 +942,4 @@ M8's check, after the deploy of its first step ([contracts](contracts.md) D20); 
   D4).
 - A contract change beyond an added optional field ([contracts](contracts.md) Stops).
 - Anything that needs the database, the API or the router.
+- A token in the worker's container, or a way for job code to reach the sidecar's (D49).
