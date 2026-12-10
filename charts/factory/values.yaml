@@ -30,12 +30,13 @@ git:
   name: ''
   email: ''
 
-# A ServiceAccount for api and the workers (k8s D35, R2), off by default. On EKS it carries their AWS role: IRSA's
+# A ServiceAccount for api (k8s D35, R2), off by default. On EKS it carries the workers' AWS role: IRSA's
 # `eks.amazonaws.com/role-arn: <the role's ARN>` in `annotations`, or no annotation and an EKS Pod Identity association
 # of the role with the release's namespace and `name` (docs/RUNTIME.md, "The S3 bucket and the workers' identity";
-# worker D41). On, the chart renders it with the annotations and without a token, and api and the workers run as it;
-# `name` is then required. The orchestrator's own ServiceAccount, factory-orchestrator, then carries the same
-# annotations (orchestrator D43). The chart names no ServiceAccount made outside it.
+# worker D41). On, the chart renders it with the annotations and without a token, and api runs as it; `name` is then
+# required. The workers' own ServiceAccount, factory-worker (k8s D42), and the orchestrator's, factory-orchestrator
+# (orchestrator D43), then carry the same annotations, and the role's trust or associations name them too
+# (docs/RUNTIME.md). The chart names no ServiceAccount made outside it.
 serviceAccount:
   enabled: false
   name: factory
