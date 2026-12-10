@@ -17,6 +17,8 @@ storage.py                 S3 (worker R2, R11, R12, R20; inputs R6, R13; api R26
 api_models.py              The API's request and response models; the Linear adapter reads its answers with them
 api_client.py              The API's HTTP and SSE client: srt, the TUI, the Linear adapter
 worker/                    worker.md: one job per container, the image's entrypoint
+sidecar/                   worker.md D49: the result sidecar of each worker's pod, which patches the job's JobResult;
+                           the standard library and httpx, nothing of the factory
 store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
 api/                       api.md
 orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
@@ -30,7 +32,7 @@ testing.py                 playbooks.md R19: what a workspace playbook's tests n
                            checks, RESTATED); it imports only contracts, playbooks and store, and no pytest
 ```
 
-The packages `api/`, `orchestrator/`, `worker/`, `linear/` and `client/` are leaves that nothing imports;
+The packages `api/`, `orchestrator/`, `worker/`, `sidecar/`, `linear/` and `client/` are leaves that nothing imports;
 what two parts share lives in a flat module of `factory/`, and `contracts.py` may be imported everywhere. The table of
 which module may import which has its one home in `tests/test_factory_imports.py`, which checks it. Nothing in the
 package imports `testing.py`: it is for the tests of a playbook, runtime's and a workspace's (no row of the table lists
