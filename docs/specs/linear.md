@@ -233,16 +233,16 @@ Christian's, Nov 22 and 24 2026:
   - the move is keyed per report job (R28 item 6), so a later stint whose report marks the MR ready checks the issue
     again.
 - **D30 Waiting for the task's record** (M9; Christian, Dec 11 2026). With the API's runs on, `POST /tasks` answers 201
-  before the orchestrator records the task ([api](api.md) D26, R27), and a cancel to a task not yet recorded answers
-  202 the same way ([api](api.md) R28), so the link to it (`linear_tasks`, whose `task_id` is a foreign key to
-  `tasks`, R38) can be refused for a task the record doesn't hold yet. That refusal fails for now (R8): the
-  transaction rolls back, the prompt stays unhandled, and the next try sends the same write with the same ID (R10),
-  which the API answers as a repeat ([api](api.md) R25): 201 or 202 until the task is recorded, and then the link
-  holds; 422 once its run is refused, which is an `error` activity as any 4xx is (R21). Why: a link to a task that
-  isn't recorded would otherwise count as a bug and set the prompt aside on the third try while the task runs
-  unlinked, and no run the orchestrator refuses is ever linked, so none blocks its issue. Not taken: dropping the
-  foreign keys (a refused run's link would hold up every later prompt of its issue), or the API answering only once
-  the task is recorded (`POST /tasks` would wait for the orchestrator).
+  before the orchestrator records the task ([api](api.md) D26, R27), and a cancel to a task not yet recorded answers 202
+  the same way ([api](api.md) R28), so the link to it (`linear_tasks`, whose `task_id` is a foreign key to `tasks`, R38)
+  can be refused for a task the record doesn't hold yet. That refusal fails for now (R8): the transaction rolls back,
+  the prompt stays unhandled, and the next try sends the same write with the same ID (R10), which the API answers as a
+  repeat ([api](api.md) R25): 201 or 202 until the task is recorded, and then the link holds; once its run is refused, a
+  start's repeat gets 422, an `error` activity as any 4xx is (R21), and a stop's cancel 404, which links nothing (R16).
+  Why: a link to a task that isn't recorded would otherwise count as a bug and set the prompt aside on the third try
+  while the task runs unlinked, and no run the orchestrator refuses is ever linked, so none blocks its issue. Not taken:
+  dropping the foreign keys (a refused run's link would hold up every later prompt of its issue), or the API answering
+  only once the task is recorded (`POST /tasks` would wait for the orchestrator).
 
 ## Requirements
 
@@ -728,7 +728,9 @@ against the in-memory record in CI and against Postgres in I1.
 - **A7** `tests/test_factory_linear_follow.py`: R30 to R32 and R34, offline.
 - **A8** `tests/test_factory_linear_sweep.py`: R11 and R35 to R37, offline.
 - **A9** `test_factory_linear_record.py`, `test_factory_store.py`, `test_factory_api.py`, `test_factory_srt.py`,
-  `test_factory_orchestrator.py` and `test_factory_playbooks.py` in `tests/`: R38 to R44, offline and on Postgres in CI.
+  `test_factory_orchestrator.py` and `test_factory_playbooks.py` in `tests/`: R38 to R44, offline and on Postgres in CI;
+  and (M9) D30 on Postgres in CI: a link to a task `tasks` doesn't hold fails for now, while a link whose session isn't
+  recorded stays a bug's error (both are SQLSTATE 23503).
 - **A10** `tests/test_factory_linear_service.py`, `tests/test_factory_k8s.py`: R45, R46 and [k8s](k8s.md) A2, A6,
   offline.
 - **A11** `tests/test_factory_linear_token.py`, `tests/test_factory_linear_service.py`,

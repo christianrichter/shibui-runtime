@@ -298,9 +298,9 @@ the status stream included (D24, D27).
 - **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and logged
   (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from anyone
   but the orchestrator (contracts R4a), and from M9 every status from the broker (R30). A stream ends only at R17's
-  `overflow`, from M9 at R30's close for a run refused or gone, when the client closes it, or at a stop of the API
-  (SIGTERM), which cuts the open streams after 3 seconds so that it exits within the pod's 10-second grace period
-  ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every stream.
+  `overflow`, from M9 at R30's close for a run refused or gone, when the client closes it or its connection fails (R18),
+  or at a stop of the API (SIGTERM), which cuts the open streams after 3 seconds so that it exits within the pod's
+  10-second grace period ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every stream.
 
 ### Deployment
 

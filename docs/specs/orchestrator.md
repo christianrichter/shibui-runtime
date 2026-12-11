@@ -735,21 +735,23 @@ which take R7 to R10a's rules for a run's task and messages.
   definition requires one too, [operator](operator.md) R23) and no recorded message's ID (its prompt message takes it,
   below; [api](api.md) R25 refuses such a `request_id` on `POST /tasks`), and its spec, read as [api](api.md) R4's body
   by the same model, validates as that body does: the body is the spec's fields but `files` and `template`,
-  `linearIssue` as `linear_issue`, and a `template`'s fields beside them, as the body carries a job template's fields
-  (the spec's own `repo`, `ref` and `prompt` over the template's); a null field counts as an absent one; the body's
-  defaults apply (`ref` `master`), but `source` is `kubectl` when the spec names none, and there is no default playbook
-  (an empty `playbook` names none loaded). So a run without a `repo` or a `prompt`, or with a `ref` the body's pattern
-  refuses, is refused with the validation's reason, and a `template` for a playbook without `task_template` is refused
-  as [api](api.md) R4 refuses a template's field. The spec then passes the checks [api](api.md) R5 makes of `POST
-  /tasks`, run by the same code: the playbook loaded; the repo known; for a playbook with `task_template` the template's
-  checks, for another a prompt of at most 64 KiB of UTF-8 and no template; a `linear_issue` of [api](api.md) R5's
-  pattern; a `source` that is one of the contracts' `Source` values; and its files' references as [inputs](inputs.md)
-  R23 checks them, without S3 (D44). A run that fails a check is refused: nothing is written, and the answer carries
-  `refused`, the first failed check's reason in the API's words. Otherwise the unit records the task as [api](api.md) R6
-  records one from `POST /tasks`, `running`: its ID the run's name, `run_uid` the run's uid ([store](store.md) R35), its
-  `ref` and `source` as read ([contracts](contracts.md) D26), its first message (`prompt`) with the task's ID as its
-  own, and an `inputs` row per file, with that message ([inputs](inputs.md) R8); then R7's first job in the same unit,
-  `queued`, without a `FactoryJob` from the orchestrator (R56).
+  `linearIssue` as `linear_issue`, and beside them the `template`'s fields that are [api](api.md) R4's template fields
+  (`repo`, `ref`, `prompt`, `result_schema`, `tools`, `model`, `effort`, `limits`, `pool`), as the body carries them,
+  the spec's own `repo`, `ref` and `prompt` over the template's, and the template's other keys ignored; a null field
+  counts as an absent one; the body's defaults apply (`ref` `master`), but `source` is `kubectl` when the spec names
+  none, and there is no default playbook (an empty `playbook` names none loaded). So a run without a `repo` or a
+  `prompt`, or with a `ref` the body's pattern refuses, is refused with the validation's reason. The spec then passes
+  the checks [api](api.md) R5 makes of `POST /tasks`, run by the same code: the playbook loaded; the repo known; for a
+  playbook with `task_template` the template's checks, for another a prompt of at most 64 KiB of UTF-8 and no template
+  (refused with [api](api.md) R4's 422 for a template's field, or as "a template for a playbook without `task_template`"
+  when it holds none of them); a `linear_issue` of [api](api.md) R5's pattern; a `source` that is one of the contracts'
+  `Source` values; and its files' references as [inputs](inputs.md) R23 checks them, without S3 (D44). A run that fails
+  a check is refused: nothing is written, and the answer carries `refused`, the first failed check's reason in the API's
+  words. Otherwise the unit records the task as [api](api.md) R6 records one from `POST /tasks`, `running`: its ID the
+  run's name, `run_uid` the run's uid ([store](store.md) R35), its `ref` and `source` as read ([contracts](contracts.md)
+  D26), its first message (`prompt`) with the task's ID as its own, and an `inputs` row per file, with that message
+  ([inputs](inputs.md) R8); then R7's first job in the same unit, `queued`, without a `FactoryJob` from the orchestrator
+  (R56).
 - **R49** (D50) A run whose name names a recorded task: when the task's `run_uid` is the run's uid, the run is that
   task, and its spec is neither checked nor recorded again (it can't change, [operator](operator.md) D27); when it is
   another uid, or none (a task without a run), the run is refused with the reason "the task `<name>` belongs to
