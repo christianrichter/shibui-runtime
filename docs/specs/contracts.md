@@ -2,7 +2,8 @@
 
 - **Milestone:** every milestone; first used by M1; M7 (no jobs queue, the sync call's shapes); M8 (a job's
   outcome as its termination message, its start and end through the sync call, no results queue); M8b (a job's
-  structured result through the operator's end report, not S3).
+  structured result through the operator's end report, not S3); M9 (the run call's shapes, the status events in the
+  record, no commands from its cleanup).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP properties),
   [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
@@ -10,9 +11,11 @@
 
 ## The task
 
-The messages between the API, the orchestrator and the workers, the shapes of the operator's sync call with the
-orchestrator (M7), the worker's outcome, which the operator reads from its pod (M8), the result the operator sends in
-its end report (M8b), and the names they use on the broker and in S3. Every component depends on them, so they come
+The messages between the API, the orchestrator and the workers, the shapes of the operator's sync calls with the
+orchestrator (M7; from M9 the run call's too), the worker's outcome, which the operator reads from its pod (M8), the
+result the operator sends in its end report (M8b), and the names they use on the broker and in S3. From M9's cleanup no
+command goes through the broker: a task and its inputs come as resources, which the operator brings to the
+orchestrator in the run call (D28, D29). Every component depends on them, so they come
 first, and their fields live in code. This document holds the rules the code
 can't express: how messages move, when they are acknowledged, how they may change.
 
@@ -199,6 +202,80 @@ can't express: how messages move, when they are acknowledged, how they may chang
   sends none while the `JobResult` holds no text, as without a sidecar. Why three steps, not D20's four, each consumer
   first: the orchestrator, the consumer, ignores the field until the cleanup, so it needs no S3 fallback that the
   cleanup would remove.
+- **D25** (M9) The run call's shapes, `RunObserved` and `RunAnswer` (R22), are contracts as D17's are: models in
+  `contracts.py`, their JSON Schemas generated with `make schemas`, and the operator's Java classes generated from them
+  ([operator](operator.md) R22) (Christian, Dec 10 2026). They come into `contracts.py` with M9's first step, the
+  operator's (D28), which sends `RunObserved`; the orchestrator, which serves the call, takes them in the second, and
+  before the switch (D28's step 5) the API makes no run to call it for, only a run applied by hand
+  ([operator](operator.md) I16) does. Why: the shapes keep one home in two languages, as the per-job call's do (D17).
+- **D26** (M9) `Source` gains `kubectl`, the source of a run or a message made without one, with `kubectl` or another
+  client of the cluster, which the orchestrator records so ([operator](operator.md) R23, R24;
+  [orchestrator](orchestrator.md) R48, R50) (Christian, Dec 10 2026). A value added to a field is more than an added
+  optional field, so as D7 asks, every reader of the record has it before anything records it: it comes with D28's step
+  1, into the image every component runs from that step's deploy, while the orchestrator records runs from step 2 and
+  the API makes them only from step 5; `version` stays 1. Why: a task's and a message's source stays one of the
+  contracts' values, and one that no client of the API made says so.
+- **D27** (M9) A task's status events are kept in the record: from D28's step 2 the orchestrator writes each
+  `task_status` and `job_status`, with its `seq` (R16), into `status_events` ([store](store.md) R34) in the
+  transaction of the change it reports ([orchestrator](orchestrator.md) D47, R54), and from step 3 the API sends a
+  followed task's status events from there ([api](api.md) D27, R30); until M9's cleanup the orchestrator publishes
+  them too (R4), for the workers' cancel ([worker](worker.md) R30). A job's events stay on the broker, never stored
+  (R17). The events keep their fields and their `seq`, so `srt`, the TUI and the API's other clients stay as they are
+  (Christian, Dec 10 2026). It replaces R17's "events are never stored" for the status events. Why: from M9's cleanup
+  the orchestrator holds no broker connection ([orchestrator](orchestrator.md) D49), and a resource's status can't
+  give each event its `seq`, since one write of it can stand for several changes.
+- **D28** (M9) M9 is deployed in six steps, the fifth by hand and each other a factory task and its own MR (Christian,
+  Dec 10 2026):
+  1. the operator: the definitions of `PlaybookRun` and `RunMessage`, applied by hand before its deploy
+     ([operator](operator.md) D15, [k8s](k8s.md) D45), and the run controller with its Role ([operator](operator.md)
+     D26 to D31, R23 to R31; [k8s](k8s.md) R2); `RunObserved`, `RunAnswer` (D25) and `Source`'s `kubectl` (D26) come
+     into `contracts.py`;
+  2. the orchestrator: the run call, which records runs and messages ([orchestrator](orchestrator.md) D45, D46, D48 to
+     D50, R47 to R56), the status events in the record (D27) and migration `0013` ([store](store.md) R34, R35); it
+     still consumes `factory.commands`, publishes the status events and creates the `FactoryJob`s of a task without a
+     run;
+  3. the API: its write path to runs and messages behind `FACTORY_API_RUNS`, off by default ([api](api.md) D24, D25,
+     D30, R27, R28; [k8s](k8s.md) D46), a task not yet recorded answered from its run ([api](api.md) D26, R29), the
+     status stream from the record ([api](api.md) D27, R30), the workers' broker account ([api](api.md) D28, R31), which
+     the orchestrator makes too until the cleanup, and its ServiceAccount, Role and Kubernetes client ([api](api.md)
+     D29, R32; [k8s](k8s.md) D43); the Linear adapter's link that waits for its task's record ([linear](linear.md) D30),
+     which must run before the switch;
+  4. the worker: its stop on SIGTERM ([worker](worker.md) D50, R41) and the template's grace period
+     ([k8s](k8s.md) D44);
+  5. the switch, by hand: the deployment's `api.runs` set to true ([k8s](k8s.md) D46), then the integration runs
+     ([operator](operator.md) I17 to I23);
+  6. the cleanup (D29), with every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M9's
+     cleanup.
+
+  Steps 1 to 4 deploy while jobs run: the API makes no run before step 5, so their new paths carry nothing until then
+  but a run applied by hand ([operator](operator.md) I16), and the operator of step 1 calls the run route only for a
+  run, whose reconcile it retries until the orchestrator of step 2 serves the route. A task without a run keeps the
+  commands' path until the cleanup ([orchestrator](orchestrator.md) D49, [api](api.md) D24), so the switch needs no
+  quiet moment: a task in flight finishes on that path, its inputs through the outbox; and `api.runs` turned off again
+  goes back, until the cleanup, as [api](api.md) D30 says. The cleanup is merged after step 5, and only when no task
+  without a run is `running` or `waiting` and no job of such a task is `queued` or `running` (two queries of the
+  record's `tasks.run_uid` and `jobs`, which RUNTIME.md gives), and `factory.commands` holds no message (`srt queues`)
+  (Christian, Dec 10 and 11 2026); its MR's description gives the commands that check it, and they run again after its
+  deploy. Why: after it nothing takes the inputs of a task without a run or creates its `FactoryJob`s, so one that runs
+  or waits would stay so, while a `done` or `failed` one only refuses a reply ([api](api.md) D24); and a cancelled task
+  without a run can keep a `queued` job or a `Pending` `FactoryJob`, whose worker no repeated `cancelled` stops after
+  the cleanup ([orchestrator](orchestrator.md) R44), so it would run its whole job. Accepted (Christian, Dec 11 2026): a
+  reply to a `done` task without a run sent between the merge and the end of its deploy goes through the old API's
+  outbox, and its task's next job can stay `queued` for good, which the check after the deploy shows; a `FactoryJob` of
+  such a task that runs is stopped by deleting it by hand ([operator](operator.md) R15b). After its deploy
+  `factory.commands` is deleted by hand, as M7's jobs queue and M8's results queues were, with the commands in
+  RUNTIME.md. Why this order: nothing goes through the new paths before step 5, so each step builds on the one before it
+  (the orchestrator's call on the operator's shapes, the API's stream on the orchestrator's table), and the chart's
+  parts go with the step that needs them, as M8b's did (D24).
+- **D29** (M9) What goes at M9's cleanup, D28's step 6 (Christian, Dec 10 2026): the commands `TaskCreated`,
+  `UserMessage`, `Approval` and `Cancel`, their queue `factory.commands` (R1), the API's outbox ([api](api.md) R13) and
+  the orchestrator's consumer ([orchestrator](orchestrator.md) R1); the status events on the broker, which the
+  orchestrator no longer publishes (D27), and with them R4's status key, R4a's stamp and the workers' binding of it;
+  and the workers' account's rights but its write of job events (R5a), since a worker declares no status queue any
+  more ([worker](worker.md) D51). What stays keeps its fields, so `version` stays 1, and a removed command has neither
+  producer nor consumer after it. Why: the inputs come as resources ([api](api.md) D24), the orchestrator holds no
+  broker connection ([orchestrator](orchestrator.md) D49), and a cancel reaches a worker as SIGTERM
+  ([worker](worker.md) D50).
 
 ## Requirements
 
@@ -208,36 +285,41 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
   | Name | Kind | Carries |
   |---|---|---|
-  | `factory.commands` | durable classic queue | commands, API to orchestrator |
+  | `factory.commands` | durable classic queue | commands, API to orchestrator, until M9's cleanup (D29) |
   | `factory.events` | durable topic exchange | events, workers and orchestrator to each API instance's own queue |
   | `factory.dlx`, `factory.dead-letters` | durable fanout exchange, durable classic queue | messages no consumer could take |
 
   The functions in `contracts.py` build the names (`job_event_key`, `task_status_key`, `events_key`). There are no jobs
-  queues (D16).
+  queues (D16), and from M9's cleanup no `factory.commands` (D29).
 - **R2** Every durable queue but `factory.dead-letters` is declared with `DURABLE_QUEUE_ARGUMENTS`: classic, dead-lettering
   to `factory.dlx`, with no TTL and no length limit.
 - **R3** The orchestrator and the API declare, at start, the queues and exchanges they use, and also `factory.dlx` and
-  `factory.dead-letters` bound to it. Declaring is idempotent; different arguments fail loudly, and that failure is
-  wanted. A worker declares only its own status queue ([worker](worker.md) R30): it looks up `factory.events`, and a
-  missing one fails its start ([worker](worker.md) R2).
+  `factory.dead-letters` bound to it; from M9's cleanup only the API does, since the orchestrator holds no broker
+  connection ([orchestrator](orchestrator.md) D49). Declaring is idempotent; different arguments fail loudly, and that
+  failure is wanted. Until M9's cleanup a worker declares only its own status queue ([worker](worker.md) R30), and from
+  it none ([worker](worker.md) D51): it looks up `factory.events`, and a missing one fails its start
+  ([worker](worker.md) R2).
 - **R4** Routing keys on `factory.events`: a worker publishes a job's events under `task.<task id>.job.<job id>.<kind>`;
-  the orchestrator publishes a task's status events, `task_status` and `job_status`, under `task.<task id>.status`. A
-  client that follows a task binds `task.<task id>.#`; from M3 a worker binds its own task's `task.<task id>.status`,
-  for a cancel ([worker](worker.md) R30).
-- **R4a** A status event counts only when its AMQP `user_id` is `ORCHESTRATOR_USER`, `admin`, the account the orchestrator
-  connects with, which it checks at its start (D12). The orchestrator sets `user_id` on every status event; the API and
-  the worker drop a `task_status` or `job_status` without it and log that ([api](api.md) R20, [worker](worker.md) R30).
-  So the stamp proves that the sender holds the admin password, which no job does (R5a): the API holds it too, and
-  only the orchestrator publishes a status.
+  until M9's cleanup the orchestrator publishes a task's status events, `task_status` and `job_status`, under
+  `task.<task id>.status` (D27, D29). A client that follows a task binds `task.<task id>.#`, from M9's step 3 the API
+  `task.<task id>.job.#`, since it takes the status events from the record ([api](api.md) R30); from M3 until M9's
+  cleanup a worker binds its own task's `task.<task id>.status`, for a cancel ([worker](worker.md) R30, D51).
+- **R4a** Until M9's cleanup (D29), a status event counts only when its AMQP `user_id` is `ORCHESTRATOR_USER`, `admin`,
+  the account the orchestrator connects with, which it checks at its start (D12). The orchestrator sets `user_id` on
+  every status event; the API and the worker drop a `task_status` or `job_status` without it and log that ([api](api.md)
+  R20, [worker](worker.md) R30). So the stamp proves that the sender holds the admin password, which no job does (R5a):
+  the API holds it too, and only the orchestrator publishes a status. From M9's step 3 the API takes no status event
+  from the broker ([api](api.md) R30), so until the cleanup the stamp guards the workers' cancel alone.
 - **R5** S3: the bucket named by `FACTORY_S3_BUCKET` (eu-central-1). The keys are `sessions/<session id>.jsonl`,
   `sessions/<session id>/…`, `artifacts/<task id>/<job id>/<name>` and `inputs/<task id>/<message id>/<name>`, built by
   `session_key`, `session_dir_prefix`, `artifact_key` and `input_key` ([inputs](inputs.md) R6). `project_dir_name`
   gives the directory under `~/.claude/projects/` that a session started in a working directory belongs to.
-- **R5a** The broker's accounts. `admin` is for the API and the orchestrator; its password comes from
-  `docker/.env` ([RUNTIME.md](../RUNTIME.md)), through the Secret made from it ([k8s](k8s.md) R9), and never from
+- **R5a** The broker's accounts. `admin` is for the API and, until M9's cleanup, the orchestrator; its password comes
+  from `docker/.env` ([RUNTIME.md](../RUNTIME.md)), through the Secret made from it ([k8s](k8s.md) R9), and never from
   `.env.docker`, which every job gets. It is the Erlang cookie too: RabbitMQ's distribution port answers every pod, and
   the cookie it generates is short. `factory-worker` is for the workers: no tags, so it can't log in to the management
-  API, made by the orchestrator ([orchestrator](orchestrator.md) R45). Its password, in the worker's Job template, is
+  API, made by the orchestrator ([orchestrator](orchestrator.md) R45), from M9's step 3 by the API too, and from the
+  cleanup by the API alone ([api](api.md) R31). Its password, in the worker's Job template, is
   no secret: a job
   can read it, and the permissions are what limit it. Those are
   `WORKER_*` in `contracts.py`:
@@ -248,13 +330,18 @@ can't express: how messages move, when they are acknowledged, how they may chang
     `task.<task id>.#` is the API's alone. The binding limit holds; the publishing limit only stops the direct way (D12),
     and R4a is what stops a forged status.
 
+  From M9's cleanup (D29) the account keeps only its write of `factory.events` and its topic permission to publish R4's
+  job event keys: no configure, no read and no binding, since a worker declares no status queue
+  ([worker](worker.md) D51).
+
   What that leaves a job holding the login:
   - it can send a job event for a task or job whose IDs it knows, which a stream shows;
-  - it can follow the status of a task whose ID it knows, questions included;
-  - it can replay such a status later, unchanged and still stamped, by dead-lettering it back onto `factory.events`, so
-    followers can see an old state; a `cancelled` exists only for a task that is over, so this can't stop a job;
-  - it can leave behind what nothing removes: queues and exchanges named `factory.worker.*`, durable ones too, which could
-    fill the broker's disk;
+  - until M9's cleanup, it can follow the status of a task whose ID it knows, questions included;
+  - until M9's cleanup, it can replay such a status later, unchanged and still stamped, by dead-lettering it back onto
+    `factory.events`, so followers can see an old state; a `cancelled` exists only for a task that is over, so this
+    can't stop a job;
+  - until M9's cleanup, it can leave behind what nothing removes: queues and exchanges named `factory.worker.*`,
+    durable ones too, which could fill the broker's disk;
   - it can read RabbitMQ's metrics on port 15692, which has no login: queue names and depths;
   - it can load the factory: the account has no limit on connections or messages, and each forged status the API drops
     writes a log line. The account limits what a job may do, not how much of it.
@@ -280,7 +367,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   field in an older message. The decision that removes it says what an older consumer does with a message without it
   (D15).
 - **R10** A message takes effect once. The orchestrator records the IDs of the messages it processed (`message_id`,
-  `command_id`) and ignores a repeat.
+  `command_id`) and ignores a repeat. From M9 a run and a message that the run call brings are recorded under their
+  resources' names, the task's and the message's IDs ([orchestrator](orchestrator.md) R48, R50), so a call that brings
+  one again changes nothing.
 
 ### A job's lifecycle
 
@@ -307,8 +396,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 - **R16** An event belongs to one stream: a job attempt's events, from its worker, or a task's status events, from the
   orchestrator. Within its stream `seq` starts at 0 and grows by one, so a client can tell when it missed events.
-- **R17** Events are never stored. A client that reconnects gets the state from the API and the live stream from then
-  on.
+- **R17** A job's events are never stored; from M9 a task's status events are, in the record (D27), and still not
+  replayed. A client that reconnects gets the state from the API and the live stream from then on.
 - **R18** Workers forward deltas as they arrive, one event per delta, which isn't too chatty (O1: with two clients on a
   long run none lagged more than a second behind the worker's `sent_at`, and the API stayed below 20 % of a core,
   Nov 2 2026). The worker redacts every job event ([worker](worker.md) D34), then
@@ -326,6 +415,34 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
   R9's rules for changing a field hold for both, the operator being `JobObserved`'s producer and the orchestrator its
   consumer, and the other way for the answer.
+- **R22** (M9, D25) The run call's request and answer ([orchestrator](orchestrator.md) R47, [operator](operator.md)
+  R27):
+  - `RunObserved`, which the operator sends for a `PlaybookRun`: its `uid`; its `spec` as the resource holds it, a
+    `RunSpec` with the definition's field names ([operator](operator.md) R23); `deleted`, true once the run is being
+    deleted ([operator](operator.md) R31); `messages`, its `RunMessage`s not yet `Accepted` or `Refused`, each with its
+    `name`, `type`, `text`, `approved`, `files`, `source` and `created_at` ([operator](operator.md) R24); and
+    `factory_jobs`: each of its `FactoryJob`s with its `name` and `phase`, and each create of one the cluster refused,
+    with the `FactoryJob`'s `name` and `refused`, the API server's message ([operator](operator.md) R28);
+  - `RunAnswer`, which the orchestrator gives: `recorded`, false in a refused answer, and otherwise true when the record
+    holds the run's task after the call's unit, or the call said `deleted` and its unit has committed; `refused`, a
+    refused run's reason, none otherwise, and a refused answer carries nothing else; the task's `state`, `phase`,
+    `question` and `cost_usd`; `messages`, each message the call brought, with its `name`, its `verdict`, `accepted` or
+    `refused`, and the `reason` of a refusal; `factory_jobs`, each `queued` job of the task whose `FactoryJob` the
+    request didn't list, with its `FactoryJob`'s `name` and its `job`, the stored `ClaudeJob`; and `deciding`, true
+    while the task has a decision due.
+
+  `RunObserved`'s fields have plain JSON types, the ones the definitions give the resources' fields (strings, a boolean,
+  numbers, lists and objects), and none of the contracts' constraints: no `Source` or `type` value list, no `InputFile`
+  pattern, no size; and every field of `spec`, of a message and of a file is optional (absent or null) but
+  `spec.playbook`, and a message's `name`, `type` and `created_at`, which the definition or the message's metadata
+  always gives (a message carries no `run`: the call is its run's), so a value missing from a resource fails the
+  orchestrator's checks, not the body's validation. So a body the operator builds from a resource the API server took
+  always validates ([orchestrator](orchestrator.md) R47's 422 is for a body that isn't that shape), and every rule of
+  the values is the orchestrator's, which refuses an input that breaks one ([orchestrator](orchestrator.md) R48, R50;
+  [inputs](inputs.md) R23). `RunAnswer`'s `job` is an object in the JSON Schema, without its fields, so the operator's
+  generated class keeps it whole, as `FactoryJob`'s `spec.job` is kept ([operator](operator.md) D5, R28).
+
+  R9's rules for changing a field hold for both, as for R19's.
 
 ## Not in scope
 
@@ -347,14 +464,16 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **A5** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R20 on the worker's side,
   offline.
 - **A6** (M8b) `tests/test_factory_contracts.py`: R19's `result` and D23, the schemas current, offline.
+- **A7** (M9) `tests/test_factory_contracts.py`: R22, D25 and D26, the schemas current, offline.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
-- **I2** R5a on a real RabbitMQ 4.4, by hand: the account refused for the default
-  exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the
-  commands, results and dead-letter queues, deleting queues, declaring outside its prefix, a dead-letter or alternate
-  route to the default exchange or `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its
-  own, `user_id` set to `admin`, and the management API; and `AmqpBroker`'s whole path working, also after a broker
-  restart, with `admin` unaffected by the worker's topic permissions; and over AMQP 1.0, which the port serves too, the
-  same refusals.
+- **I2** R5a on a real RabbitMQ 4.4, by hand (and again after M9's cleanup, D29, with the account's narrower rights:
+  also refused reading `factory.events`, binding `task.<id>.status` and declaring a `factory.worker.*` queue; and
+  `factory.commands` gone from the broker): the account refused for the default exchange, `amq.direct`, `amq.topic`, a
+  task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the commands, results and dead-letter
+  queues, deleting queues, declaring outside its prefix, a dead-letter or alternate route to the default exchange or
+  `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its own, `user_id` set to `admin`,
+  and the management API; and `AmqpBroker`'s whole path working, also after a broker restart, with `admin` unaffected by
+  the worker's topic permissions; and over AMQP 1.0, which the port serves too, the same refusals.
 
 ## Stops
 

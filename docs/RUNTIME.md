@@ -58,7 +58,7 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api` and `orchestrator` |
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api` and, until M9's cleanup, `orchestrator` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 | `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
@@ -83,11 +83,13 @@ No command here prints a value or reads one back to check it.
 
 RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
 start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the
-orchestrator's, which makes it at its start ([specs/orchestrator.md](specs/orchestrator.md) R45). So after RabbitMQ's
-volume is replaced, restart the orchestrator (orchestrator D38):
+orchestrator's, which makes it at its start ([specs/orchestrator.md](specs/orchestrator.md) R45), and from M9's step 3
+the API's too ([specs/api.md](specs/api.md) D28). So after RabbitMQ's volume is replaced, restart the orchestrator
+(orchestrator D38), and from M9's cleanup, which leaves the account to the API alone, the API:
 
 ```bash
 kubectl -n factory rollout restart statefulset/orchestrator
+kubectl -n factory rollout restart deployment/api
 ```
 
 Removing the volume loses the commands and results waiting in its queues; the jobs waiting to start are `FactoryJob`s,
@@ -147,16 +149,18 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
   }
   ```
 
-- **EKS:** the role holds the policy above and reaches the pods of `api` and, until M8b's step 2, the workers through
-  the chart's ServiceAccount, and from M8b's step 2 the workers' through theirs, `factory-worker`; each carries the same
-  `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, its name
-  `serviceAccount.name` (default `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
+- **EKS:** the role holds the policy above and reaches the pods of `api` (until M9's step 3) and, until M8b's step 2,
+  the workers through the chart's ServiceAccount, from M8b's step 2 the workers' through theirs, `factory-worker`, and
+  from M9's step 3 the API's through its own, `factory-api` ([specs/k8s.md](specs/k8s.md) D43); each carries the same
+  `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, the chart's
+  own named `serviceAccount.name` (default `factory`) until M9's step 3, which removes it and that value (k8s D43), in
+  the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
   `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
     and the ServiceAccount, `NAMESPACE` and `NAME` (the `sub` condition a list of every ServiceAccount above:
-    `system:serviceaccount:NAMESPACE:NAME`, and `system:serviceaccount:NAMESPACE:factory-worker` from M8b's step 2,
-    added before its deploy):
+    `system:serviceaccount:NAMESPACE:NAME` until M9's step 3, `system:serviceaccount:NAMESPACE:factory-worker` from
+    M8b's step 2, and `system:serviceaccount:NAMESPACE:factory-api` from M9's step 3, each added before its deploy):
 
     ```json
     {
@@ -168,7 +172,8 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
         "Condition": {"StringEquals": {
           "OIDC_PROVIDER:aud": "sts.amazonaws.com",
           "OIDC_PROVIDER:sub": ["system:serviceaccount:NAMESPACE:NAME",
-                                "system:serviceaccount:NAMESPACE:factory-worker"]
+                                "system:serviceaccount:NAMESPACE:factory-worker",
+                                "system:serviceaccount:NAMESPACE:factory-api"]
         }}
       }]
     }
@@ -176,8 +181,9 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
 
   - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
     release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
-    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, and from M8b's step 2 a second one with
-    `--service-account factory-worker`, made before its deploy), and the role's trust policy:
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, until M9's step 3, from M8b's step 2 a second
+    one with `--service-account factory-worker`, and from M9's step 3 a third with `--service-account factory-api`,
+    each made before its deploy), and the role's trust policy:
 
     ```json
     {
@@ -191,10 +197,10 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
     ```
 
   The factory relies on EKS mounting its AWS token into a pod that mounts no ServiceAccount token
-  (`automountServiceAccountToken: false`, k8s D8; from M8b a worker's pod mounts one into its sidecar alone, k8s
-  D42): that token's audience, `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for Pod Identity, isn't the
-  Kubernetes API's. This is unverified on a live cluster as of Dec 3 2026. The trust policies follow AWS's EKS user
-  guide as read on Dec 3 2026.
+  (`automountServiceAccountToken: false`, k8s D8; from M8b a worker's pod mounts one into its sidecar alone, k8s D42,
+  and from M9's step 3 the API's pod mounts its own, for the Kubernetes API, k8s D43): that token's audience,
+  `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for Pod Identity, isn't the Kubernetes API's. This is
+  unverified on a live cluster as of Dec 3 2026. The trust policies follow AWS's EKS user guide as read on Dec 3 2026.
 
 Leave a key's line out of `.env.docker` rather than set it empty: boto3 (botocore 1.43.123) takes an empty
 `AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3)
@@ -426,6 +432,12 @@ From M8b the chart's `crds/` also holds the definition of `JobResult`
 file's name in the command, before the deploy of M8b's step 1 ([specs/contracts.md](specs/contracts.md) D24), and
 again before any deploy that changes it.
 
+From M9 it also holds the definitions of `PlaybookRun` and `RunMessage`
+(`charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml` and
+`charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml`, operator D27), each applied the same way, with
+its file's name in the command, before the deploy of M9's step 1 ([specs/contracts.md](specs/contracts.md) D28,
+[specs/k8s.md](specs/k8s.md) D45), and again before any deploy that changes it.
+
 ## The operator
 
 The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which the orchestrator
@@ -492,6 +504,51 @@ After the deploy of M8b's cleanup ([specs/contracts.md](specs/contracts.md) D24)
 identity: on EKS, IRSA's trust policy may drop `factory-orchestrator`, and Pod Identity's association with it may be
 deleted (above, "The S3 bucket and the workers' identity"). Its mounted `.env.docker` still holds the workers' AWS
 keys where they use keys (orchestrator D44).
+
+## Runs and messages
+
+From M9 a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage` (DESIGN.md "Runs and messages"),
+deployed in six steps ([specs/contracts.md](specs/contracts.md) D28). Before the deploy of its step 1, both
+definitions are applied ("The definition of `FactoryJob`", above).
+
+The switch, M9's step 5, by hand: from its step 3 the chart's value `api.runs` (default `false`) chooses the API's
+write path ([specs/k8s.md](specs/k8s.md) D46). Set it to `true` in the deployment's values and deploy: from then on a
+new task is a `PlaybookRun`, and a reply, an approval or a cancel to a task with a run a `RunMessage`; a task from
+before goes on through the commands. `false` again switches back; the runs made meanwhile keep their path. The tasks
+on the cluster, and the input each run took:
+
+```bash
+kubectl -n factory get pbr
+kubectl -n factory get rmsg
+```
+
+A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case) is the task, and its ID
+([specs/operator.md](specs/operator.md) R23); a `RunMessage` whose `spec.run` names the run, of `type` `reply`,
+`approval` or `cancel`, is a reply, an approval or a cancel (operator R24). Neither can be changed once created.
+
+Before M9's cleanup is merged, and again after its deploy, no task without a run is `running` or `waiting` and no
+job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): both queries print no row (a task
+with a run has its `run_uid`, which exists from M9's step 2), and `factory.commands` is empty:
+
+```bash
+kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT id, state FROM tasks WHERE run_uid IS NULL AND state IN ('running', 'waiting')"
+kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT j.task_id, j.id, j.state FROM jobs j JOIN tasks t ON t.id = j.task_id WHERE t.run_uid IS NULL AND j.state IN ('queued', 'running')"
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
+```
+
+Don't reply to a task from before M9 between the cleanup's merge and the end of its deploy: the old API still takes
+the reply, and its task's next job may never start. A `FactoryJob` of a task without a run that still runs after the
+deploy is stopped by deleting it (`kubectl -n factory delete fj NAME`).
+
+Once, after the deploy of M9's cleanup: delete the queue `factory.commands`, which nothing uses any more, and remove
+`api.runs` from the deployment's values, which the chart no longer reads:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.commands --if-empty
+```
+
+From then on the orchestrator's pod holds no ServiceAccount token and no broker password, and a task from before M9
+takes no reply, approval or cancel (the API answers 409; [specs/api.md](specs/api.md) R28).
 
 ## Build
 
