@@ -297,9 +297,9 @@ the status stream included (D24, D27).
   `status_seq` (R30).
 - **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and logged
   (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from anyone
-  but the orchestrator (contracts R4a), and from M9 every status from the broker (R30). A stream doesn't end on its own
-  but at R17's `overflow` and, from M9, R30's close for a run refused or gone: the client closes it, or a stop of the
-  API (SIGTERM), which cuts the open streams after 3 seconds so that it exits within the pod's 10-second grace period
+  but the orchestrator (contracts R4a), and from M9 every status from the broker (R30). A stream ends only at R17's
+  `overflow`, from M9 at R30's close for a run refused or gone, when the client closes it, or at a stop of the API
+  (SIGTERM), which cuts the open streams after 3 seconds so that it exits within the pod's 10-second grace period
   ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every stream.
 
 ### Deployment
@@ -442,12 +442,12 @@ the status stream included (D24, D27).
 ## Acceptance
 
 Offline, in CI, with the in-memory store `MemoryStore` (`shibui_runtime.factory.store`) and the fake broker
-`FakeApiBroker` (`tests/test_factory_api.py`); the requests through httpx's ASGI
-transport, the event streams through uvicorn on `127.0.0.1:0` in the test's process, since httpx's ASGI transport
-returns a response only after the app has finished (httpx 0.28.1), and a stream doesn't finish (R20); and a few
-scenarios of A1, A2, A7 and A10 (a task created, a reply and a cancel taken, each repeated with its `request_id`,
-R8's timeline and R23's decisions read, one request after another, without the outbox's task) also over a `PgStore`
-on Postgres in CI, as [store](store.md) I2:
+`FakeApiBroker` (`tests/test_factory_api.py`); the requests through httpx's ASGI transport, the event streams through
+uvicorn on `127.0.0.1:0` in the test's process, since httpx's ASGI transport returns a response only after the app has
+finished (httpx 0.28.1), and a stream doesn't finish while it is followed (R20); and a few scenarios of A1, A2, A7 and
+A10 (a task created, a reply and a cancel taken, each repeated with its `request_id`, R8's timeline and R23's decisions
+read, one request after another, without the outbox's task) also over a `PgStore` on Postgres in CI, as
+[store](store.md) I2:
 
 - **A1** `tests/test_factory_api.py`: R4 to R6, offline and on Postgres in CI.
 - **A2** `tests/test_factory_api.py`: R9 to R12, offline and on Postgres in CI.

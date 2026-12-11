@@ -272,10 +272,11 @@ M9's decisions:
   the API published through its outbox (R3 to R10's path). Why: a run from the API and one applied with `kubectl` take
   one path, and the resource is the durable write, so neither an outbox nor a commands queue is needed.
 - **D46** (M9) Every input is checked again at the run call, with the code of the API's checks ([api](api.md) R5,
-  [api](api.md) R9 to R11's 422s), which both run from one module, and the state checks of R8 to R10; the orchestrator's
-  verdict counts, and the API's checks are advisory ([api](api.md) D24). A run that fails them is refused: answered with
-  the reason, and not recorded as a task (Christian, Dec 10 2026). Why: a run applied with `kubectl` passes no check of
-  the API's, and the API reads a record that may not hold an input made a moment before.
+  [api](api.md) R9 to R11's 422s) and its body's model ([api](api.md) R4), which both run from one module, and the state
+  checks of R8 to R10; the orchestrator's verdict counts, and the API's checks are advisory ([api](api.md) D24). A run
+  that fails them is refused: answered with the reason, and not recorded as a task (Christian, Dec 10 2026). Why: a run
+  applied with `kubectl` passes no check of the API's, and the API reads a record that may not hold an input made a
+  moment before.
 - **D47** (M9) Each status event (R22) is written into the table `status_events` ([store](store.md) R34) in the
   transaction of the change it reports, and the API sends it to its streams from there ([api](api.md) D27); until
   M9's cleanup it is also published to `factory.events`, from the cleanup only written (Christian, Dec 10 2026). It
@@ -733,19 +734,22 @@ which take R7 to R10a's rules for a run's task and messages.
 - **R48** (D46) A run whose name names no task (and whose call doesn't say `deleted`, R52): its name is a UUID (the
   definition requires one too, [operator](operator.md) R23) and no recorded message's ID (its prompt message takes it,
   below; [api](api.md) R25 refuses such a `request_id` on `POST /tasks`), and its spec, read as [api](api.md) R4's body
-  by the same model (the definition's names mapped to the body's, the body's defaults applied: `ref` `master`, and
-  `source` `kubectl` when it names none), validates as that body does (so a run without a `repo` or, for a playbook
-  without `task_template`, a `prompt`, or with a `ref` the body's pattern refuses, is refused with the validation's
-  reason) and passes the checks [api](api.md) R5 makes of `POST /tasks`, run by the same code: the playbook loaded; the
-  repo known; for a playbook with `task_template` the template's checks, for another a prompt of at most 64 KiB of UTF-8
-  and no template; a `linear_issue` of [api](api.md) R5's pattern; a `source` that is one of the contracts' `Source`
-  values; and its files' references as [inputs](inputs.md) R23 checks them, without S3 (D44). A run that fails a check
-  is refused: nothing is written, and the answer carries `refused`, the first failed check's reason in the API's words.
-  Otherwise the unit records the task as [api](api.md) R6 records one from `POST /tasks`, `running`: its ID the run's
-  name, `run_uid` the run's uid ([store](store.md) R35), its `ref` and `source` as read ([contracts](contracts.md) D26),
-  its first message (`prompt`) with the task's ID as its own, and an `inputs` row per file, with that message
-  ([inputs](inputs.md) R8); then R7's first job in the same unit, `queued`, without a `FactoryJob` from the orchestrator
-  (R56).
+  by the same model, validates as that body does: the body is the spec's fields but `files` and `template`,
+  `linearIssue` as `linear_issue`, and a `template`'s fields beside them, as the body carries a job template's fields
+  (the spec's own `repo`, `ref` and `prompt` over the template's); a null field counts as an absent one; the body's
+  defaults apply (`ref` `master`), but `source` is `kubectl` when the spec names none, and there is no default playbook
+  (an empty `playbook` names none loaded). So a run without a `repo` or a `prompt`, or with a `ref` the body's pattern
+  refuses, is refused with the validation's reason, and a `template` for a playbook without `task_template` is refused
+  as [api](api.md) R4 refuses a template's field. The spec then passes the checks [api](api.md) R5 makes of `POST
+  /tasks`, run by the same code: the playbook loaded; the repo known; for a playbook with `task_template` the template's
+  checks, for another a prompt of at most 64 KiB of UTF-8 and no template; a `linear_issue` of [api](api.md) R5's
+  pattern; a `source` that is one of the contracts' `Source` values; and its files' references as [inputs](inputs.md)
+  R23 checks them, without S3 (D44). A run that fails a check is refused: nothing is written, and the answer carries
+  `refused`, the first failed check's reason in the API's words. Otherwise the unit records the task as [api](api.md) R6
+  records one from `POST /tasks`, `running`: its ID the run's name, `run_uid` the run's uid ([store](store.md) R35), its
+  `ref` and `source` as read ([contracts](contracts.md) D26), its first message (`prompt`) with the task's ID as its
+  own, and an `inputs` row per file, with that message ([inputs](inputs.md) R8); then R7's first job in the same unit,
+  `queued`, without a `FactoryJob` from the orchestrator (R56).
 - **R49** (D50) A run whose name names a recorded task: when the task's `run_uid` is the run's uid, the run is that
   task, and its spec is neither checked nor recorded again (it can't change, [operator](operator.md) D27); when it is
   another uid, or none (a task without a run), the run is refused with the reason "the task `<name>` belongs to
