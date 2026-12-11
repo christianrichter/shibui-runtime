@@ -294,7 +294,8 @@ decision service the operator calls (Christian, Dec 6 and 10 2026; [specs/operat
 The job's own path, its start, end and result, stays the per-job report of "A job's start, liveness and end". The API
 answers a task the orchestrator hasn't recorded yet from its run, so a read right after a write finds it. The status
 stream comes from Postgres, where the orchestrator writes each status event with its change; `srt`, the TUI and the
-Linear adapter call the API as before. Runs stay until deleted by hand; a task from before M9 has none, and takes
+Linear adapter call the API as before, and the adapter's link to a new task waits until the task is recorded
+([specs/linear.md](specs/linear.md) D30). Runs stay until deleted by hand; a task from before M9 has none, and takes
 input through the commands until M9's cleanup.
 
 ### Checking the state

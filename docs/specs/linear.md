@@ -1,6 +1,6 @@
 # Linear adapter
 
-- **Milestone:** M4; M5 (the API's token, k8s).
+- **Milestone:** M4; M5 (the API's token, k8s); M9 (a link to a task not yet recorded waits for its record, D30).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the workload `linear`
   ([k8s](k8s.md) R3), migrations `0004`, `0005` and `0007` of the [store](store.md). It is a client of the
@@ -232,6 +232,17 @@ Christian's, Nov 22 and 24 2026:
     Review while its fix makes the MR a draft again, which is accepted;
   - the move is keyed per report job (R28 item 6), so a later stint whose report marks the MR ready checks the issue
     again.
+- **D30 Waiting for the task's record** (M9; Christian, Dec 11 2026). With the API's runs on, `POST /tasks` answers 201
+  before the orchestrator records the task ([api](api.md) D26, R27), and a cancel to a task not yet recorded answers
+  202 the same way ([api](api.md) R28), so the link to it (`linear_tasks`, whose `task_id` is a foreign key to
+  `tasks`, R38) can be refused for a task the record doesn't hold yet. That refusal fails for now (R8): the
+  transaction rolls back, the prompt stays unhandled, and the next try sends the same write with the same ID (R10),
+  which the API answers as a repeat ([api](api.md) R25): 201 or 202 until the task is recorded, and then the link
+  holds; 422 once its run is refused, which is an `error` activity as any 4xx is (R21). Why: a link to a task that
+  isn't recorded would otherwise count as a bug and set the prompt aside on the third try while the task runs
+  unlinked, and no run the orchestrator refuses is ever linked, so none blocks its issue. Not taken: dropping the
+  foreign keys (a refused run's link would hold up every later prompt of its issue), or the API answering only once
+  the task is recorded (`POST /tasks` would wait for the orchestrator).
 
 ## Requirements
 
@@ -296,20 +307,20 @@ item 4's options post again, keyed `options-again:<activity id>` (R25), when the
   first activity, and every call to Linear or the API times out after 5 seconds, so that a hung one can't either (a
   write with files has 10 minutes, and the loop does nothing else while a prompt's files download, [inputs](inputs.md)
   R21).
-- **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is
-  `RATELIMITED`, a 401 after a new token, a token request that fails, R24; M5: the API's 401, R48)
-  leaves its prompt unhandled, or its post unposted, and the loop tries again at the next pass. A prompt that fails
-  holds back the later prompts of its session, to keep their order, and no other session's; a stop, the signal or a
-  typed `/stop` (R16, D21), is never held back. A database failure is the same for every prompt and post: the loop
-  waits 5 seconds and goes on, as the orchestrator's D9 has it, while R3 and R6 say so to the outside. A prompt whose
-  handling raised a bug's exception, anything but these failures, is tried again at the next tick too, and counted,
-  per prompt and in memory since the start (D26); these failures neither count nor reset the count. On the third,
-  instead of a fourth try, the prompt gets an `error` activity, keyed `failed:<activity id>`, "The adapter failed three
-  times on this message and set it aside, so nothing came of it. Its log has the error.", and ends `refused`, so that
-  its session's later prompts are handled. The post is a prompt's own: Linear's error (R26) is logged and the prompt
-  still ends; a post that fails for now leaves the prompt for the next tick, which goes straight to the post; any
-  other exception while posting it is logged, and the prompt ends `refused` all the same. R18b's released IDs keep
-  their own handling of a bug. R10 says how a write to the API is repeated, and R25 keeps a post from doubling.
+- **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is `RATELIMITED`,
+  a 401 after a new token, a token request that fails, R24; M5: the API's 401, R48; M9: a link the record refuses
+  because its task isn't recorded yet, D30) leaves its prompt unhandled, or its post unposted, and the loop tries again
+  at the next pass. A prompt that fails holds back the later prompts of its session, to keep their order, and no other
+  session's; a stop, the signal or a typed `/stop` (R16, D21), is never held back. A database failure is the same for
+  every prompt and post: the loop waits 5 seconds and goes on, as the orchestrator's D9 has it, while R3 and R6 say so
+  to the outside. A prompt whose handling raised a bug's exception, anything but these failures, is tried again at the
+  next tick too, and counted, per prompt and in memory since the start (D26); these failures neither count nor reset the
+  count. On the third, instead of a fourth try, the prompt gets an `error` activity, keyed `failed:<activity id>`, "The
+  adapter failed three times on this message and set it aside, so nothing came of it. Its log has the error.", and ends
+  `refused`, so that its session's later prompts are handled. The post is a prompt's own: Linear's error (R26) is logged
+  and the prompt still ends; a post that fails for now leaves the prompt for the next tick, which goes straight to the
+  post; any other exception while posting it is logged, and the prompt ends `refused` all the same. R18b's released IDs
+  keep their own handling of a bug. R10 says how a write to the API is repeated, and R25 keeps a post from doubling.
 - **R9** A prompt is handled when its outcome (R38) is written, one of: `started`, `forwarded`, `noted` (a note was the
   whole answer), `refused` or `ignored`. Every path of R10 to R22 ends with one but R15, which goes on, and R8's, which
   comes back.
@@ -347,17 +358,17 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   task whose timeline holds this stop's own cancel, by its ID, was cancelled by it on a try whose answer was lost
   (R10; Christian, Nov 16 2026). An older prompt other than an approval (R18), which starts no task, may be a
   start whose answer was lost, its task linked nowhere (D25): before the older prompts end, the stop sends the same
-  cancel, with its own ID, to the task whose ID is each one's `api-task:<activity id>` ID (R10). A 202 or a 409 says
-  the task is there: the stop links it to the session, in the transaction that ends the older prompts, so that it
-  counts as a task to cancel and the pass posts its end (Christian, Nov 16 2026); a 404 means there is no such task,
-  and another 4xx is a refusal, as below, and links nothing. With a task to cancel or one cancelled so: `forwarded`,
-  and the pass posts the end (R29); a 409 counts, since it means the task is cancelled already. A cancel that fails
-  for now (R8) leaves the stop unhandled, and its next try cancels again, each with its own ID, the tasks that still
-  run or wait; one whose cancel landed gets its first 202 back. A cancel refused with another 4xx (R48's 401 fails for
-  now) gets, once the stop's other cancels went, R18's text, "The factory refused it: `<the API's detail>`", as a
-  `response`, keyed `note:` (R25), which takes the session out of `stopping`, and the stop is `refused`. With none of
-  these: a `response`, "Nothing is running here.", `noted`, since a session left in `stopping` waits for a
-  `response`.
+  cancel, with its own ID, to the task whose ID is each one's `api-task:<activity id>` ID (R10). A 202 or a 409 says the
+  task is there: the stop links it to the session, in the transaction that ends the older prompts (from M9 a link to a
+  task not yet recorded fails for now, D30), so that it counts as a task to cancel and the pass posts its end
+  (Christian, Nov 16 2026); a 404 means there is no such task, and another 4xx is a refusal, as below, and links
+  nothing. With a task to cancel or one cancelled so: `forwarded`, and the pass posts the end (R29); a 409 counts, since
+  it means the task is cancelled already. A cancel that fails for now (R8) leaves the stop unhandled, and its next try
+  cancels again, each with its own ID, the tasks that still run or wait; one whose cancel landed gets its first 202
+  back. A cancel refused with another 4xx (R48's 401 fails for now) gets, once the stop's other cancels went, R18's
+  text, "The factory refused it: `<the API's detail>`", as a `response`, keyed `note:` (R25), which takes the session
+  out of `stopping`, and the stop is `refused`. With none of these: a `response`, "Nothing is running here.", `noted`,
+  since a session left in `stopping` waits for a `response`.
 - **R17** A session waiting for a repo (R22): a body that, stripped, is one of `REPO_URLS` goes to R20 with that repo,
   and the request stays the one R22 stored; any other body gets R22's `elicitation` again, the request unchanged,
   `noted`.
@@ -424,10 +435,11 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 ### Starting a task
 
 - **R21** A task is started with `POST /tasks`: `playbook` `software-change`, `repo`, `ref` `master`, `prompt`,
-  `linear_issue` the issue's identifier, `source` `linear`, and the uploads of the description and the request as
-  files ([inputs](inputs.md) R18 to R22). The repo is R17's when the prompt chose one, or else the
-  issue's newest task's (D24), or else R22's. The answer's ID is linked in the record in the transaction that writes the
-  prompt's outcome, `started`, and the session stops waiting for a repo. A 4xx is an `error` activity with the API's
+  `linear_issue` the issue's identifier, `source` `linear`, and the uploads of the description and the request as files
+  ([inputs](inputs.md) R18 to R22). The repo is R17's when the prompt chose one, or else the issue's newest task's
+  (D24), or else R22's. The answer's ID is linked in the record in the transaction that writes the prompt's outcome,
+  `started`, and the session stops waiting for a repo; from M9 a link the record refuses because the task isn't recorded
+  yet fails for now, and the next try sends the same request again (D30). A 4xx is an `error` activity with the API's
   `detail`, and the prompt is `refused`. When the session waits for a repo (R22), the wait ends and the stored request
   goes, in the transaction that writes the outcome, and the `error` activity's text ends with " The request is dropped;
   send a new one." A call that fails for now (R8) leaves the wait and the request as they are, and the next try sends
@@ -707,7 +719,8 @@ against the in-memory record in CI and against Postgres in I1.
   offline.
 - **A3** `tests/test_factory_linear_prompts.py`, `tests/test_factory_linear_follow.py`,
   `tests/test_factory_linear_released.py`: R11 to R20, R22, R26, D6, D21, D22, D24 and D27, offline.
-- **A4** `tests/test_factory_linear_start.py`, `tests/test_factory_linear_prompts.py`: R17 and R21 to R23, offline.
+- **A4** `tests/test_factory_linear_start.py`, `tests/test_factory_linear_prompts.py`: R17 and R21 to R23, and (M9) D30
+  with a record that refuses a link to a task it doesn't hold, offline.
 - **A5** `test_factory_linear_client.py`, `test_factory_linear_follow.py`, `test_factory_linear_prompts.py` and
   `test_factory_linear_service.py` in `tests/`: R24 to R27, offline.
 - **A6** `tests/test_factory_linear_render.py`, `tests/test_factory_linear_follow.py`,

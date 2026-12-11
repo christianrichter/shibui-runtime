@@ -138,10 +138,10 @@ the status stream included (D24, D27).
   from the run (R29), so a read right after `POST /tasks` finds the task; a message not yet recorded isn't merged into a
   timeline (Christian, Dec 10 2026). Why: a run reaches the record only at the operator's next call, a second or so
   later; a write sent again is R25's repeat, and `srt reply --follow` waits for `taken_at` anyway ([clients](clients.md)
-  R2), while merging the run's messages would cost a Kubernetes list on every timeline read. Accepted (the API's checks
-  are advisory, D24): a run the orchestrator refuses after the API's 201, when their checks disagree during a deploy, is
-  never recorded, so the Linear adapter, which follows only the tasks `GET /tasks` lists ([linear](linear.md) R30),
-  shows nothing more of it; the issue is delegated again.
+  R2), while merging the run's messages would cost a Kubernetes list on every timeline read. A run the orchestrator
+  refuses after the API's 201 (their checks are advisory, D24, and may disagree during a deploy) is never recorded: the
+  Linear adapter, whose link to a task waits for the task's record and repeats its write until then ([linear](linear.md)
+  D30), then gets R25's 422 and shows the refusal, and `srt` R30's close.
 - **D27** (M9) The status stream comes from Postgres: the API sends a followed task's rows of `status_events`
   ([store](store.md) R34), which the orchestrator writes in the transaction of the change each reports
   ([orchestrator](orchestrator.md) D47), read at least once a second; the job events still come from RabbitMQ, and a

@@ -236,9 +236,10 @@ can't express: how messages move, when they are acknowledged, how they may chang
      run;
   3. the API: its write path to runs and messages behind `FACTORY_API_RUNS`, off by default ([api](api.md) D24, D25,
      D30, R27, R28; [k8s](k8s.md) D46), a task not yet recorded answered from its run ([api](api.md) D26, R29), the
-     status stream from the record ([api](api.md) D27, R30), the workers' broker account ([api](api.md) D28, R31),
-     which the orchestrator makes too until the cleanup, and its ServiceAccount, Role and Kubernetes client
-     ([api](api.md) D29, R32; [k8s](k8s.md) D43);
+     status stream from the record ([api](api.md) D27, R30), the workers' broker account ([api](api.md) D28, R31), which
+     the orchestrator makes too until the cleanup, and its ServiceAccount, Role and Kubernetes client ([api](api.md)
+     D29, R32; [k8s](k8s.md) D43); the Linear adapter's link that waits for its task's record ([linear](linear.md) D30),
+     which must run before the switch;
   4. the worker: its stop on SIGTERM ([worker](worker.md) D50, R41) and the template's grace period
      ([k8s](k8s.md) D44);
   5. the switch, by hand: the deployment's `api.runs` set to true ([k8s](k8s.md) D46), then the integration runs
