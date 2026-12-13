@@ -136,8 +136,8 @@ class PlaybookRunReconcilerTest {
             String message = MockCluster.messageName(1);
             cluster.orchestrator.runs(request -> new Answer(
                     200,
-                    "{\"recorded\": true, \"state\": \"running\", \"messages\": [{\"name\": \"%s\", \"verdict\": \"accepted\"}]}"
-                            .formatted(message),
+                    "{\"recorded\": true, \"state\": \"running\", \"messages\": [%s]}"
+                            .formatted("{\"name\": \"%s\", \"verdict\": \"accepted\"}".formatted(message)),
                     Duration.ofMillis(1500)));
             cluster.createMessage(1, run, RunMessageType.approval);
             MockCluster.await(

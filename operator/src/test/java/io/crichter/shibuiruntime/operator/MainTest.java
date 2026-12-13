@@ -133,7 +133,8 @@ class MainTest {
     /**
      * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
      * 4xx; R2a: the access review asked before the leader election's; the reconcile threads Main.RECONCILE_THREADS sets
-     * for R17 and R27; R20: its CRD check off; D26, R19: both controllers on the one operator, under its leader election.
+     * for R17 and R27; R20: its CRD check off; D26, R19: both controllers on the one operator, under its leader
+     * election.
      */
     @Test
     void itIsReadyOnceStarted() throws Exception {

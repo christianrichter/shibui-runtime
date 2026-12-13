@@ -90,8 +90,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     private final SyncCall syncCall;
     private final Clock clock;
     // R28: the creates the cluster refused, by run, each FactoryJob's name with the API server's message, held in
-    // memory
-    // until a call carrying them has been answered 200, so a restarted operator creates them again
+    // memory until a call carrying them has been answered 200, so a restarted operator creates them again
     private final Map<ResourceID, Map<String, String>> refused = new ConcurrentHashMap<>();
 
     public PlaybookRunReconciler(SyncCall syncCall) {
@@ -105,10 +104,10 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * Registers the reconciler with the operator as the FactoryJob controller is registered (FactoryJobReconciler.register):
-     * its pod's namespace alone, its retry (2 seconds, doubling up to a minute, without end) and its maximum
-     * reconciliation interval of a minute (R27), and called on every event, also while a run is being deleted, so that
-     * it manages its finalizer itself (R31).
+     * Registers the reconciler with the operator as the FactoryJob controller is registered
+     * (FactoryJobReconciler.register): its pod's namespace alone, its retry (2 seconds, doubling up to a minute, without
+     * end) and its maximum reconciliation interval of a minute (R27), and called on every event, also while a run is
+     * being deleted, so that it manages its finalizer itself (R31).
      */
     public static RegisteredController<PlaybookRun> register(Operator operator, PlaybookRunReconciler reconciler) {
         return operator.register(
@@ -120,8 +119,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R25: the RunMessages, each mapped to the run its `spec.run` names, and the FactoryJobs, each mapped to the run that
-     * owns it as its controller, so a new message and every change of a run's FactoryJob reconcile the run.
+     * R25: the RunMessages, each mapped to the run its `spec.run` names, and the FactoryJobs, each mapped to the run
+     * that owns it as its controller, so a new message and every change of a run's FactoryJob reconcile the run.
      */
     @Override
     public List<EventSource<?, PlaybookRun>> prepareEventSources(EventSourceContext<PlaybookRun> context) {
@@ -185,8 +184,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
             run = pending(client, run);
         }
         // R25: its messages, those whose `spec.run` is its name, and its FactoryJobs, those it owns as their
-        // controller,
-        // from the informers' caches, filtered here, since JOSDK gives a secondary resource without the mappers' index
+        // controller, from the informers' caches, filtered here, since JOSDK gives secondary resources without the
+        // mappers' index
         List<RunMessage> messages = context.getSecondaryResourcesAsStream(RunMessage.class, MESSAGES)
                 .filter(message -> runName(message).filter(name::equals).isPresent())
                 .toList();
@@ -197,8 +196,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                         factoryJob -> factoryJob.getMetadata().getName()))
                 .toList();
         // R30, R31: a cancel that isn't Refused, or the run's delete, deletes its FactoryJobs before the call, also
-        // when
-        // the orchestrator doesn't answer, and stops their creates
+        // when the orchestrator doesn't answer, and stops their creates
         boolean cancelled = messages.stream().anyMatch(PlaybookRunReconciler::openCancel);
         if (deleted || cancelled) {
             delete(client, name, factoryJobs, deleted ? "the run is being deleted" : "the run has a cancel");

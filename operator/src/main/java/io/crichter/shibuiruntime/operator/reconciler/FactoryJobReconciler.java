@@ -51,9 +51,9 @@ import tools.jackson.databind.node.ObjectNode;
  * the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status and the
  * events, reports the worker's start and its end, the end with the worker's outcome and its JobResult's text, to the
  * orchestrator, from M9 the end of a run's FactoryJob once its run's cancel or deletion is recorded, ends one deleted
- * before its end as `Deleted`, and deletes the FactoryJob a day after its end was reported. Its status is written from a fresh read with its
- * resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what follows a write (the pause,
- * an event, a delete, the finalizer's removal) runs only once it has succeeded.
+ * before its end as `Deleted`, and deletes the FactoryJob a day after its end was reported. Its status is written from
+ * a fresh read with its resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what
+ * follows a write (the pause, an event, a delete, the finalizer's removal) runs only once it has succeeded.
  */
 public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration RECHECK = Duration.ofSeconds(2);
@@ -249,11 +249,11 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * R17's M9 paragraph (D29, D30): whether the end report of a FactoryJob whose controller owner is a PlaybookRun waits:
-     * while that run is being deleted and still carries the finalizer `record`, which the run controller removes only
-     * after an answer to a call saying `deleted` says `recorded` or carries `refused` (R31), or while it has a `cancel`
-     * without a verdict (R30). The run and its messages are read from the API server, not a cache, so the wait never
-     * misses a cancel the run controller has acted on. A run that is gone holds nothing.
+     * R17's M9 paragraph (D29, D30): whether the end report of a FactoryJob whose controller owner is a PlaybookRun
+     * waits: while that run is being deleted and still carries the finalizer `record`, which the run controller removes
+     * only after an answer to a call saying `deleted` says `recorded` or carries `refused` (R31), or while it has a
+     * `cancel` without a verdict (R30). The run and its messages are read from the API server, not a cache, so the wait
+     * never misses a cancel the run controller has acted on. A run that is gone holds nothing.
      */
     static boolean held(KubernetesClient client, FactoryJob factoryJob) {
         Optional<String> owner = PlaybookRunReconciler.owner(factoryJob);

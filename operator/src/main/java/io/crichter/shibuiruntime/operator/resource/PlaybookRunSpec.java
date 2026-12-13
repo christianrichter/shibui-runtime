@@ -7,8 +7,9 @@ import java.util.List;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * A PlaybookRun's spec (operator R23): the fields of api R4's `POST /tasks`, each with its JSON type and no constraint on
- * its value, which the operator passes on without reading them (contracts R22); unchangeable after the run's creation.
+ * A PlaybookRun's spec (operator R23): the fields of api R4's `POST /tasks`, each with its JSON type and no constraint
+ * on its value, which the operator passes on without reading them (contracts R22); unchangeable after the run's
+ * creation.
  */
 @ValidationRule(value = PlaybookRun.SPEC_RULE, message = PlaybookRun.SPEC_MESSAGE)
 public class PlaybookRunSpec {

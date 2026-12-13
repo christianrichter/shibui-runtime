@@ -19,8 +19,8 @@ import java.util.Optional;
 /**
  * The small sync call (operator R17, R17a, D14; orchestrator R43): a FactoryJob's start or end, sent to the orchestrator
  * as the contracts' `JobObserved` with the sync call's token; and from M9 the run call (R27, D28; orchestrator R47): a
- * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`, with the same token (R20). The token is only ever in
- * the request's header, never in what a call returns, which the reconcilers log and put into an event.
+ * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`, with the same token (R20). The token is only ever
+ * in the request's header, never in what a call returns, which the reconcilers log and put into an event.
  */
 public final class SyncCall {
     /**
@@ -114,8 +114,8 @@ public final class SyncCall {
         }
     }
 
-    // R17, R27: a POST of `body` as JSON under the orchestrator's URL, with the token's header, HTTP/1.1 and the
-    // timeout
+    // R17, R27: a POST of `body` as JSON under the orchestrator's URL, with the token's header, over HTTP/1.1, within
+    // the timeout
     private HttpResponse<String> post(String path, Object body) throws Failed {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(orchestratorUrl + path))

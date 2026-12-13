@@ -64,8 +64,8 @@ import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's, A2's, A5's, A6's and A7's cluster: fabric8's mock server in CRUD mode, with the committed definitions of
- * FactoryJob, JobResult, PlaybookRun and RunMessage applied, so the `status` subresources behave as on a cluster (the
+ * Operator A1's, A2's, A5's, A6's and A7's cluster: fabric8's mock server in CRUD mode, with the committed definitions
+ * of FactoryJob, JobResult, PlaybookRun and RunMessage applied, so the `status` subresources behave as on a cluster (the
  * definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync call and run
  * call stubbed, and the operator on it, both controllers registered as it runs (FactoryJobReconciler.register,
  * PlaybookRunReconciler.register), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods,

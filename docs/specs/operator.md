@@ -502,17 +502,17 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   object kept whole under `x-kubernetes-preserve-unknown-fields`, for a playbook with `task_template`; `linearIssue`;
   `source`, a string; `files`, each with `name`, `key`, `sha256` and `bytes`. The definition gives each of these fields
   its JSON type and no constraint on its value; the values' rules are the orchestrator's ([contracts](contracts.md)
-  R22). Its status, which only the operator writes (R29): `phase`, `Pending` until the task is recorded, then the task's
-  state, `Running`, `Waiting`, `Done`, `Failed` or `Cancelled`, or `Refused` for a run the orchestrator refused;
-  `playbookPhase`, `question` and `costUsd`; `reason` and `message`, a refusal's; `observedGeneration`; and
-  `conditions`, `Recorded` and `Deciding`.
+  R22). Its status, which only the operator writes (R29): `phase`, `Pending` from the run's first reconcile, after its
+  finalizer and before its first call (R26), until the task is recorded, then the task's state, `Running`, `Waiting`,
+  `Done`, `Failed` or `Cancelled`, or `Refused` for a run the orchestrator refused; `playbookPhase`, `question` and
+  `costUsd`; `reason` and `message`, a refusal's; `observedGeneration`; and `conditions`, `Recorded` and `Deciding`.
 - **R24** (D27) A `RunMessage` has the `status` subresource, the short name `rmsg` and the printer columns Run, Type,
   Phase and Age. Its name is a UUID in its lower-case form, the message's ID, and the definition refuses another name
   and any change of the spec after the message's creation (O5). Its spec: `run`, the run's name, and `type`, one of
   `reply`, `approval` and `cancel` (an enum in the definition), both required; `text`; `approved`, an approval's;
   `files`, a reply's, as a run's are; and `source`, a string. Its label `shibui-runtime.crichter.io/run` is its run's
-  name. Its status, which only the operator writes (R29): `phase`, `Pending`, `Accepted` or `Refused`, and `reason`, a
-  refusal's.
+  name. Its status, which only the operator writes (R29): `phase`, none before its verdict, then `Accepted` or
+  `Refused`, and `reason`, a refusal's.
 - **R25** (D26) The run controller reconciles `PlaybookRun`s; a `RunMessage` maps to the run its `spec.run` names, and
   a `FactoryJob` to the run that owns it, so a new message, and every change of a run's `FactoryJob` (its status and
   its conditions, `Reported` included), reconciles the run. A run's messages are those whose `spec.run` is its name.
@@ -557,12 +557,13 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`; `Recorded`
   true once an answer says `recorded`; `Deciding` as `deciding` says. Then, once that write has succeeded, each message
   the answer names becomes `Accepted` or `Refused` with its `reason`, and for a refused answer each of the run's
-  messages without a `phase` becomes `Refused` with the run's `message`; a message keeps its `phase`: it never changes
-  after that. So a message without a `phase` always means that its run's call or that call's answer is still due: R26
-  calls again or, for a `Refused` run, marks it. A `Refused` run is final: it is called again only once it is being
-  deleted (R26, R31). Every change of a run's `phase`, and every refused run and message, has an event on it.
-- **R30** (D29) A run with a `RunMessage` of `type` `cancel` that isn't `Refused`, `Pending` included, has each of
-  its `FactoryJob`s that isn't being deleted deleted in each reconcile, before its call (R26), also when the
+  messages without a `phase` becomes `Refused` with the run's `message`; a message has no `phase` before its verdict,
+  and keeps its `phase`: it never changes after that. So a message without a `phase` always means that its run's call
+  or that call's answer is still due: R26 calls again or, for a `Refused` run, marks it. A `Refused` run is final: it
+  is called again only once it is being deleted (R26, R31). Every change of a run's `phase`, and every refused run and
+  message, has an event on it.
+- **R30** (D29) A run with a `RunMessage` of `type` `cancel` that isn't `Refused`, one without a `phase` included, has
+  each of its `FactoryJob`s that isn't being deleted deleted in each reconcile, before its call (R26), also when the
   orchestrator doesn't answer, and gets no `FactoryJob` while it has one (R28). Each ends and is reported as R15b says:
   one whose end carries the worker's outcome as R13 to R15 say, any other `Deleted`; one that had ended keeps its end.
   The orchestrator refuses a cancel of a task cancelled already, which needs no `FactoryJob` either, and one that fails

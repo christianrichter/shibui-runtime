@@ -101,7 +101,7 @@ public final class Main {
         FactoryJobReconciler.register(
                 operator, new FactoryJobReconciler(configuration.settings(), configuration.syncCall()));
         // D26, R19, R20: the run controller on the same operator, so only the Lease's holder runs it, with the one
-        // token
+        // token, the sync call's
         PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(configuration.syncCall()));
         operator.start();
         try {

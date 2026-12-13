@@ -41,7 +41,7 @@ val crdGenerator = configurations.create("crdGenerator") {
     extendsFrom(configurations.runtimeClasspath.get())
 }
 
-// jsonschema2pojo, which writes the sync call's classes from their JSON Schemas (operator R22)
+// jsonschema2pojo, which writes the sync call's and the run call's classes from their JSON Schemas (operator R22)
 val syncCallGenerator = configurations.create("syncCallGenerator")
 
 dependencies {
