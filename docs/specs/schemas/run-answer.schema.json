@@ -1,0 +1,172 @@
+{
+  "$defs": {
+    "FactoryJobToCreate": {
+      "description": "A `queued` job of the task whose `FactoryJob` the request didn't list: its `FactoryJob`'s name and its `job`, the\nstored `ClaudeJob`, an object without fields here so that the operator keeps it whole (operator D5, R28).",
+      "properties": {
+        "job": {
+          "additionalProperties": true,
+          "title": "Job",
+          "type": "object"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "job"
+      ],
+      "title": "FactoryJobToCreate",
+      "type": "object"
+    },
+    "MessageVerdict": {
+      "description": "The orchestrator's verdict on a message the call brought.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A refusal's reason.",
+          "title": "Reason"
+        },
+        "verdict": {
+          "enum": [
+            "accepted",
+            "refused"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "verdict"
+      ],
+      "title": "MessageVerdict",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The orchestrator's answer to a `RunObserved` (orchestrator R47); a refused answer carries nothing but `recorded`\nfalse and `refused`.",
+  "properties": {
+    "cost_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+    },
+    "deciding": {
+      "default": false,
+      "description": "True while the task has a decision due.",
+      "title": "Deciding",
+      "type": "boolean"
+    },
+    "factory_jobs": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FactoryJobToCreate"
+      },
+      "title": "Factory Jobs",
+      "type": "array"
+    },
+    "messages": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/MessageVerdict"
+      },
+      "title": "Messages",
+      "type": "array"
+    },
+    "phase": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A phase name from the task's playbook.",
+      "title": "Phase"
+    },
+    "question": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Question"
+    },
+    "recorded": {
+      "description": "False in a refused answer; otherwise true when the record holds the run's task after the call's unit, or the call said `deleted` and its unit has committed.",
+      "title": "Recorded",
+      "type": "boolean"
+    },
+    "refused": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A refused run's reason.",
+      "title": "Refused"
+    },
+    "state": {
+      "anyOf": [
+        {
+          "enum": [
+            "running",
+            "waiting",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "State"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "recorded"
+  ],
+  "title": "RunAnswer",
+  "type": "object"
+}

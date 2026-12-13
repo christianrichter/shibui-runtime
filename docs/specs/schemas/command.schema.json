@@ -23,7 +23,8 @@
             "tui",
             "web",
             "linear",
-            "api"
+            "api",
+            "kubectl"
           ],
           "title": "Source",
           "type": "string"
@@ -94,7 +95,8 @@
             "tui",
             "web",
             "linear",
-            "api"
+            "api",
+            "kubectl"
           ],
           "title": "Source",
           "type": "string"
@@ -146,7 +148,8 @@
             "tui",
             "web",
             "linear",
-            "api"
+            "api",
+            "kubectl"
           ],
           "title": "Source",
           "type": "string"
@@ -198,7 +201,8 @@
             "tui",
             "web",
             "linear",
-            "api"
+            "api",
+            "kubectl"
           ],
           "title": "Source",
           "type": "string"

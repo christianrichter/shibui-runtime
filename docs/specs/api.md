@@ -193,10 +193,10 @@ the status stream included (D24, D27).
 ### Tasks
 
 - **R4** (M3) `POST /tasks` takes `playbook` (D14; default `FACTORY_DEFAULT_PLAYBOOK`, `question` unless set) and
-  `source` (`tui`, `web`, `linear` or `api`, the contracts' values; default `api`; `linear` from M4, [linear](linear.md)
-  R40). M4: an optional `linear_issue`, for every playbook, `job` included ([linear](linear.md) D13, R40): the task's
-  Linear issue, stored on the task and never changed afterwards ([store](store.md) R21), and not a field of a job
-  template. For a playbook with `task_template` ([playbooks](playbooks.md) R2), the rest is a template (D3): `repo`,
+  `source` (`tui`, `web`, `linear`, `api` or `kubectl`, the contracts' values; default `api`; `linear` from M4,
+  [linear](linear.md) R40; `kubectl` from M9, [contracts](contracts.md) D26). M4: an optional `linear_issue`, for every
+  playbook, `job` included ([linear](linear.md) D13, R40): the task's Linear issue, stored on the task and never
+  changed afterwards ([store](store.md) R21), and not a field of a job template. For a playbook with `task_template` ([playbooks](playbooks.md) R2), the rest is a template (D3): `repo`,
   `ref` (default `master`), `prompt`, `result_schema`, `tools`, `model`, `effort`, `limits`, `pool` (default
   `default`); each field means what it means in `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`,
   `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and `prompt`; a template's field is

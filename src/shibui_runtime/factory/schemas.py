@@ -16,6 +16,8 @@ from shibui_runtime.factory.contracts import JobObserved
 from shibui_runtime.factory.contracts import JobObservedAnswer
 from shibui_runtime.factory.contracts import JobOutcome
 from shibui_runtime.factory.contracts import JobSpec
+from shibui_runtime.factory.contracts import RunAnswer
+from shibui_runtime.factory.contracts import RunObserved
 
 ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'job': TypeAdapter(JobSpec),
@@ -24,6 +26,8 @@ ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'job-observed': TypeAdapter(JobObserved),
     'job-observed-answer': TypeAdapter(JobObservedAnswer),
     'job-outcome': TypeAdapter(JobOutcome),  # contracts D19
+    'run-observed': TypeAdapter(RunObserved),  # contracts R22, D25
+    'run-answer': TypeAdapter(RunAnswer),
 }
 
 
