@@ -34,6 +34,10 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   asks the router, applies the decision, and creates a `FactoryJob` for each job. **Operator:** starts one worker
   container per `FactoryJob`, and reports its end with its outcome and, from M8b, its result, which the worker's
   sidecar wrote into the job's `JobResult`. **Worker:** runs one job and exits.
+- **From M9** a task is a `PlaybookRun` on the cluster, and each reply, approval or cancel a `RunMessage`: the API
+  creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates the
+  `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue goes at M9's
+  cleanup, and RabbitMQ keeps only the workers' live output (DESIGN.md "Runs and messages").
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
