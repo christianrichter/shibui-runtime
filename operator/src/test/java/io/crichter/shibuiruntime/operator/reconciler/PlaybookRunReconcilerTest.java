@@ -199,6 +199,46 @@ class PlaybookRunReconcilerTest {
         }
     }
 
+    /** R25, decision 12: a message with only one of the label and the owner reference gets the other. */
+    @Test
+    void aMessageWithOneOfThemGetsTheOther() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            PlaybookRun created = cluster.createRun(1);
+            String run = created.getMetadata().getName();
+            cluster.awaitRunPhase(run, PlaybookRunReconciler.PENDING);
+            OwnerReference reference = PlaybookRunReconciler.ownerReference(created);
+            RunMessage ownedOnly = MockCluster.message(1, run, RunMessageType.reply);
+            ownedOnly.getMetadata().setOwnerReferences(List.of(reference));
+            ownedOnly.getMetadata().setLabels(Map.of("app.kubernetes.io/part-of", "factory"));
+            String owned =
+                    cluster.client.resource(ownedOnly).create().getMetadata().getName();
+            RunMessage labelledOnly = MockCluster.message(2, run, RunMessageType.reply);
+            labelledOnly.getMetadata().setLabels(Map.of(PlaybookRunReconciler.RUN_LABEL, run));
+            String labelled =
+                    cluster.client.resource(labelledOnly).create().getMetadata().getName();
+
+            RunMessage labelledNow = MockCluster.await(
+                    owned + " labelled",
+                    MockCluster.WAIT,
+                    () -> cluster.readMessage(owned),
+                    message -> message.getMetadata().getLabels() != null
+                            && run.equals(message.getMetadata().getLabels().get(PlaybookRunReconciler.RUN_LABEL)));
+            assertEquals(
+                    Map.of("app.kubernetes.io/part-of", "factory", PlaybookRunReconciler.RUN_LABEL, run),
+                    labelledNow.getMetadata().getLabels());
+            assertEquals(List.of(reference), labelledNow.getMetadata().getOwnerReferences());
+            RunMessage ownedNow = MockCluster.await(
+                    labelled + " owned",
+                    MockCluster.WAIT,
+                    () -> cluster.readMessage(labelled),
+                    message -> !message.getMetadata().getOwnerReferences().isEmpty());
+            assertEquals(List.of(reference), ownedNow.getMetadata().getOwnerReferences());
+            assertEquals(
+                    Map.of(PlaybookRunReconciler.RUN_LABEL, run),
+                    ownedNow.getMetadata().getLabels());
+        }
+    }
+
     /** An ended FactoryJob owned by `run`, Reported, so the FactoryJob controller leaves it as it is. */
     static String ownedReported(MockCluster cluster, PlaybookRun run, int number, FactoryJobPhase phase) {
         FactoryJob factoryJob = MockCluster.factoryJob(number);
@@ -503,7 +543,10 @@ class PlaybookRunReconcilerTest {
         }
     }
 
-    /** D28, R26: while the answer says `deciding`, the run is called again after about 2 seconds. */
+    /**
+     * D28, R26: while the answer says `deciding`, the run is called again after about 2 seconds; R29: a condition's
+     * `lastTransitionTime` changes only when its status does (the plan).
+     */
     @Test
     void decidingBringsASecondCallAfterAbout2Seconds() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -511,9 +554,15 @@ class PlaybookRunReconcilerTest {
             List<Answer> answers = new ArrayList<>(List.of(
                     Answer.of(200, "{\"recorded\": true, \"state\": \"running\", \"deciding\": true}"),
                     Answer.of(200, "{\"recorded\": true, \"state\": \"waiting\", \"deciding\": false}")));
-            cluster.orchestrator.runs(request -> answers.isEmpty()
-                    ? Answer.of(200, "{\"recorded\": true, \"state\": \"waiting\"}")
-                    : answers.removeFirst());
+            cluster.orchestrator.runs(request -> {
+                if (answers.size() == 1) {
+                    // the second answer five minutes later by the operator's clock
+                    cluster.clock.advance(Duration.ofMinutes(5));
+                }
+                return answers.isEmpty()
+                        ? Answer.of(200, "{\"recorded\": true, \"state\": \"waiting\"}")
+                        : answers.removeFirst();
+            });
             cluster.createRun(1);
             PlaybookRun running = cluster.awaitRunPhase(run, "Running");
             assertEquals(
@@ -527,11 +576,44 @@ class PlaybookRunReconcilerTest {
                     condition(waiting, PlaybookRunReconciler.DECIDING)
                             .orElseThrow()
                             .getStatus());
+            Instant first = Instant.parse(condition(running, PlaybookRunReconciler.RECORDED)
+                    .orElseThrow()
+                    .getLastTransitionTime());
+            assertEquals(
+                    first,
+                    Instant.parse(condition(waiting, PlaybookRunReconciler.RECORDED)
+                            .orElseThrow()
+                            .getLastTransitionTime()));
+            assertTrue(Instant.parse(condition(waiting, PlaybookRunReconciler.DECIDING)
+                            .orElseThrow()
+                            .getLastTransitionTime())
+                    .isAfter(first.plus(Duration.ofMinutes(4))));
             List<StubOrchestrator.Request> calls = calls(cluster, run);
             long apart = Duration.between(calls.get(0).at(), calls.get(1).at()).toMillis();
             assertTrue(apart >= 1_500 && apart <= 5_000, apart + " ms");
             afterARecheck();
             assertEquals(2, calls(cluster, run).size());
+        }
+    }
+
+    /** R29: a run's phase events, `Failed` a Warning (the plan's events). */
+    @Test
+    void aFailedRunsEventIsAWarning() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String run = MockCluster.runName(1);
+            List<Answer> answers = new ArrayList<>(
+                    List.of(Answer.of(200, "{\"recorded\": true, \"state\": \"running\", \"deciding\": true}")));
+            cluster.orchestrator.runs(request -> answers.isEmpty()
+                    ? Answer.of(200, "{\"recorded\": true, \"state\": \"failed\"}")
+                    : answers.removeFirst());
+            cluster.createRun(1);
+            cluster.awaitRunPhase(run, "Failed");
+            MockCluster.await(
+                    "the phase events of " + run,
+                    MockCluster.WAIT,
+                    () -> cluster.typedEvents(run),
+                    seen -> seen.containsAll(List.of("Normal Pending", "Normal Running", "Warning Failed")));
+            assertFalse(cluster.typedEvents(run).contains("Normal Failed"));
         }
     }
 

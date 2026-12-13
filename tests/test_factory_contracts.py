@@ -472,8 +472,7 @@ def test_the_run_calls_shapes_round_trip() -> None:
 
 
 def test_a_run_observeds_required_and_optional_fields() -> None:
-    """contracts A7, R22: every field of `spec`, of a message and of a file optional (absent or null) but
-    `spec.playbook`, and a message's `name`, `type` and `created_at`; a `FactoryJob`'s `phase` and `refused` optional."""
+    """contracts A7: R22's required and optional fields of `RunObserved`."""
     definitions = schema_of('run-observed')['$defs']
     assert schema_of('run-observed')['required'] == ['uid', 'spec', 'deleted', 'messages', 'factory_jobs']
     assert definitions['RunSpec']['required'] == ['playbook']
@@ -510,8 +509,7 @@ def test_a_run_observeds_required_and_optional_fields() -> None:
 
 
 def test_a_run_observed_takes_any_value() -> None:
-    """contracts A7, R22: plain JSON types, none of the contracts' constraints: no `Source` or `type` value list, no
-    `InputFile` pattern, no size."""
+    """contracts A7: R22's values of `RunObserved`."""
     odd_file = {'name': '../CLAUDE.md', 'key': '', 'sha256': 'not a hash', 'bytes': -1}
     body = run_observed(
         spec={'playbook': 'no such playbook', 'source': 'carrier pigeon', 'ref': '-x', 'repo': 'Not A Repo!'},
@@ -535,8 +533,7 @@ def test_a_run_observed_takes_any_value() -> None:
 
 
 def test_a_run_answers_fields() -> None:
-    """contracts A7, R22: only `recorded` required; the task's `state` one of the five, a verdict `accepted` or
-    `refused`."""
+    """contracts A7: R22's fields of `RunAnswer`."""
     schema = schema_of('run-answer')
     assert schema['required'] == ['recorded']
     assert schema['$defs']['MessageVerdict']['required'] == ['name', 'verdict']
@@ -554,7 +551,7 @@ def test_a_run_answers_fields() -> None:
 
 
 def test_a_run_answers_job_is_an_object_without_fields() -> None:
-    """contracts A7, R22: `job` an object without its fields in the JSON Schema, kept whole (operator D5, R28)."""
+    """contracts A7: R22's `job` (operator D5, R28)."""
     job_schema = schema_of('run-answer')['$defs']['FactoryJobToCreate']['properties']['job']
     assert job_schema['type'] == 'object'
     assert 'properties' not in job_schema
@@ -564,8 +561,7 @@ def test_a_run_answers_job_is_an_object_without_fields() -> None:
 
 
 def test_source_takes_kubectl() -> None:
-    """contracts A7, D26: `Source` takes `kubectl`, so a command, and through api_models a client of the API (api R4),
-    may carry it."""
+    """contracts A7: D26; api R4's `source`."""
     assert 'kubectl' in get_args(c.Source)
     command = c.Cancel(command_id=uuid4(), task_id=uuid4(), sent_at=NOW, source='kubectl')
     assert command.source == 'kubectl'

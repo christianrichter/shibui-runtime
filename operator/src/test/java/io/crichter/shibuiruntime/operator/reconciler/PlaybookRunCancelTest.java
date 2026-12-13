@@ -104,6 +104,10 @@ class PlaybookRunCancelTest {
             cluster.createMessage(3, run, RunMessageType.reply);
             cluster.awaitMessagePhase(cancel, PlaybookRunReconciler.REFUSED);
             awaitCreated(cluster, factoryJobName(2));
+            // the writes that follow, the new FactoryJob's start and the first one's report, done before the cluster
+            // closes: a watch closed while the mock server still sends their events can block its close (10 s)
+            cluster.awaitPhase(factoryJobName(2), FactoryJobPhase.Starting);
+            cluster.awaitFactoryJobGone(factoryJobName(1));
         }
     }
 

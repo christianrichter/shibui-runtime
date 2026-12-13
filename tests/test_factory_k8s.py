@@ -1670,6 +1670,7 @@ def test_the_playbookrun_definition() -> None:
         'Age': ('.metadata.creationTimestamp', 'date'),
     }
     schema = version['schema']['openAPIV3Schema']
+    assert schema['required'] == ['spec']  # so `playbook` always (contracts R22)
     spec = schema['properties']['spec']
     string = {'type': 'string'}
     assert spec['properties'] == {

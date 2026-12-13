@@ -90,8 +90,11 @@ val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
                     "--package",
                     "io.crichter.shibuiruntime.operator.sync",
                     "--use-title-as-classname",
-                    // a type keeps the fields its schema doesn't name, so RunAnswer's `job`, an object without fields in
-                    // its schema, is read whole (contracts R22); the CLI's default, unlike the Maven plugin's, drops them
+                    // every generated class keeps the fields its schema doesn't name in a map (the CLI's default,
+                    // unlike the Maven plugin's, drops them), so RunAnswer's class keeps `job`, an object without
+                    // fields in its schema, whole (contracts R22); RunReply still takes each `job` from the answer's
+                    // JSON tree. The sync call's classes get the map too, which writes nothing while empty, so their
+                    // JSON is unchanged
                     "--enable-additional-properties",
                     "--annotation-style",
                     "JACKSON3",

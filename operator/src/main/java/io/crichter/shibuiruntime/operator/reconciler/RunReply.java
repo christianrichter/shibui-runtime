@@ -16,9 +16,12 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The orchestrator's answer to the run call (operator R27 to R29; contracts R22), read as the class generated from
- * `RunAnswer`'s schema. jsonschema2pojo types each field that may be null as an untyped object, so their JSON types are
- * checked here: an answer whose `state` isn't one of the five task states, or whose field has another type, isn't a
- * `RunAnswer`. Each `job` to create is taken as the JSON tree it came as (R28), never rebuilt from a Java class.
+ * `RunAnswer`'s schema. jsonschema2pojo types each field that may be null as an untyped object, so the JSON types of
+ * those fields are checked here: an answer whose `state` isn't one of the five task states, or whose `refused`,
+ * `phase`, `question`, `cost_usd` or a verdict's `reason` has another type, isn't a `RunAnswer`. The typed fields are
+ * read as Jackson reads the generated class, its scalar coercions included (a `recorded` of `0` reads as false, a
+ * `name` of `5` as "5"). Each `job` to create is taken as the JSON tree it came as (R28), never rebuilt from a Java
+ * class.
  *
  * @param recorded R29: the record holds the run's task, or a call saying `deleted` was recorded
  * @param refused a refused run's reason, null otherwise

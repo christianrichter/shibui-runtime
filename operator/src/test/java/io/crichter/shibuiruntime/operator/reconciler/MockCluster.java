@@ -554,6 +554,17 @@ public final class MockCluster implements AutoCloseable {
         return reasons;
     }
 
+    /** The events on a resource as `<type> <reason>` (R16, R29), in no order. */
+    List<String> typedEvents(String name) {
+        List<String> typed = new ArrayList<>();
+        for (Event event : client.v1().events().inNamespace(NAMESPACE).list().getItems()) {
+            if (name.equals(event.getInvolvedObject().getName())) {
+                typed.add(event.getType() + " " + event.getReason());
+            }
+        }
+        return typed;
+    }
+
     List<String> awaitEvents(String name, String... reasons) {
         return await(
                 "the events " + List.of(reasons) + " on " + name,

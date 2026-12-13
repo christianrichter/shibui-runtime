@@ -115,6 +115,8 @@ spec:
               reason:
                 type: "string"
             type: "object"
+        required:
+        - "spec"
         type: "object"
         x-kubernetes-validations:
         - message: "the name must be a UUID in its lower-case form"

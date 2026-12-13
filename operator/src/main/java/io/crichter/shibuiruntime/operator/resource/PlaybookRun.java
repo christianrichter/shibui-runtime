@@ -1,6 +1,7 @@
 package io.crichter.shibuiruntime.operator.resource;
 
 import io.fabric8.crd.generator.annotation.AdditionalPrinterColumn;
+import io.fabric8.generator.annotation.Required;
 import io.fabric8.generator.annotation.ValidationRule;
 import io.fabric8.kubernetes.api.model.Namespaced;
 import io.fabric8.kubernetes.client.CustomResource;
@@ -37,4 +38,11 @@ public class PlaybookRun extends CustomResource<PlaybookRunSpec, PlaybookRunStat
 
     public static final String SPEC_MESSAGE = "the spec can't change after the creation";
     private static final long serialVersionUID = 1L;
+
+    /** R23, contracts R22: required, so that a run the API server took always has its `playbook`. */
+    @Override
+    @Required
+    public PlaybookRunSpec getSpec() {
+        return super.getSpec();
+    }
 }
