@@ -50,8 +50,10 @@ annotations read in their jar on Dec 10 2026.
   as terminated, exit 137, reason `ContainerStatusUnknown`, without a `startedAt`: one that never started, or one the
   container runtime lost or reports as unknown after it ran. A container it stopped after a start keeps its own
   terminated state and its `startedAt` (`TerminatePod` in `pkg/kubelet/status/status_manager.go` and
-  `convertToAPIContainerStatuses` in `pkg/kubelet/kubelet_pods.go`, release 1.36, for a pod without init containers,
-  as the worker's is).
+  `convertToAPIContainerStatuses` in `pkg/kubelet/kubelet_pods.go`, release 1.36). In a pod with init containers, as
+  the worker's is from M8b (its sidecar), it does so for a regular container only once the pod has initialized, the
+  worker's once its sidecar runs with `started` true (`hasPodInitialized`); before that the worker container keeps
+  its waiting state (below), and the sidecar is the one reported `ContainerStatusUnknown`, exit 137.
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
   3.2 KB.
 - A container's terminated `message` is what it wrote to `/dev/termination-log`, which the worker image's user, uid
@@ -594,10 +596,8 @@ annotations read in their jar on Dec 10 2026.
 - **O1** Answered: see [k8s](k8s.md) R6.
 - **O2** Answered: see R4.
 - **O3** Answered: see R19.
-- **O4** (M8b) The kubelet's terminated states for a worker's pod with its sidecar: "as found" read them for a pod
-  without init containers, which the worker's pod has from M8b's step 2, so R5's start and R12's `NotStarted` may
-  differ for a worker container that never started beside a sidecar. How: I3a again after step 2's deploy, and the
-  kubelet's `TerminatePod` read for a pod with a sidecar. It can change R5 and R12.
+- **O4** Answered: see "Kubernetes, JOSDK and fabric8 as found" (the kubelet in a pod with init containers), R5 and
+  R12.
 - **O5** (M9) The definitions' rules (R23, R24): whether fabric8's generator writes a `@ValidationRule` set on a
   resource's class at the root of the definition's schema, and whether the API server takes there a rule that reads
   `self.metadata.name`, refusing a name that isn't a UUID, beside the spec's `self == oldSelf`. How: the files
