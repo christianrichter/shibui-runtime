@@ -147,14 +147,21 @@ tasks.jacocoTestReport { dependsOn(tasks.test) }
 
 tasks.check { dependsOn(tasks.jacocoTestReport) }
 
-// The definitions of FactoryJob and JobResult (operator R22, D24): generated into build/crd/, written into the chart by
-// `make operator-crd` (writeCrd), and checked against the committed files by `./gradlew check` (checkCrd)
-val crdFiles = listOf("factoryjobs.shibui-runtime.crichter.io-v1.yml", "jobresults.shibui-runtime.crichter.io-v1.yml")
+// The definitions of FactoryJob, JobResult (operator R22, D24), PlaybookRun and RunMessage (D27, M9): generated into
+// build/crd/, written into the chart by `make operator-crd` (writeCrd), and checked against the committed files by
+// `./gradlew check` (checkCrd)
+val crdFiles =
+    listOf(
+        "factoryjobs.shibui-runtime.crichter.io-v1.yml",
+        "jobresults.shibui-runtime.crichter.io-v1.yml",
+        "playbookruns.shibui-runtime.crichter.io-v1.yml",
+        "runmessages.shibui-runtime.crichter.io-v1.yml",
+    )
 val crdDir = layout.buildDirectory.dir("crd")
 val chartCrds = layout.projectDirectory.dir("../charts/factory/crds")
 
 val generateCrd = tasks.register<JavaExec>("generateCrd") {
-    description = "Generates the definitions of FactoryJob and JobResult into build/crd/ (operator R22)."
+    description = "Generates the definitions of FactoryJob, JobResult, PlaybookRun and RunMessage into build/crd/ (operator R22)."
     classpath = crdGenerator + sourceSets.main.get().output
     mainClass = "io.fabric8.crd.generator.cli.CRDGeneratorCLI"
     maxHeapSize = "256m"
@@ -167,6 +174,8 @@ val generateCrd = tasks.register<JavaExec>("generateCrd") {
                 crdDir.get().asFile.path,
                 "io.crichter.shibuiruntime.operator.resource.FactoryJob",
                 "io.crichter.shibuiruntime.operator.resource.JobResult",
+                "io.crichter.shibuiruntime.operator.resource.PlaybookRun",
+                "io.crichter.shibuiruntime.operator.resource.RunMessage",
             )
         },
     )

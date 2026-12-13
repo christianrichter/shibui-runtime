@@ -72,7 +72,9 @@ public final class MockCluster implements AutoCloseable {
     static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
     private static final List<File> DEFINITIONS = List.of(
             new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml"),
-            new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"));
+            new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml"));
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     public static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
     public static final String ACCESS_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";

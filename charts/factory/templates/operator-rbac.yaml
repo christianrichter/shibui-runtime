@@ -2,7 +2,12 @@
 # operator refuses to start where the cluster's RBAC is off (operator R2a); the Role says what it needs: the FactoryJobs
 # and their status, the workers' Jobs and their ConfigMaps, the jobs' JobResults (operator D24), their pods, its Lease
 # (operator R19) and its events. The Lease needs `patch` too: fabric8's leader election renews and takes it with PATCH,
-# though JOSDK's check at the start asks only get, create and update. Not the definitions, and not the
+# though JOSDK's check at the start asks only get, create and update. From M9 the runs (operator D26): `playbookruns`
+# for their finalizer (operator R26, R31); `runmessages` to patch the label and the owner reference of one made without
+# them (operator R25), and `delete`, which the admission plugin OwnerReferencesPermissionEnforcement, where a cluster
+# has it on, asks of whoever changes an object's owner references (the operator deletes no message); the status of
+# both (operator R29). No `playbookruns/finalizers`: the owner references it sets carry no `blockOwnerDeletion`
+# (operator R28), which the cluster checks only on such a reference. Not the definitions, and not the
 # SelfSubjectAccessReview of its start (operator R2a) or the SelfSubjectRulesReview of its leader election, which
 # `system:basic-user` allows (operator R20).
 apiVersion: v1
@@ -33,6 +38,15 @@ rules:
   - apiGroups: [shibui-runtime.crichter.io]
     resources: [jobresults]
     verbs: [create, get]
+  - apiGroups: [shibui-runtime.crichter.io]
+    resources: [playbookruns]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [shibui-runtime.crichter.io]
+    resources: [runmessages]
+    verbs: [get, list, watch, patch, delete]
+  - apiGroups: [shibui-runtime.crichter.io]
+    resources: [playbookruns/status, runmessages/status]
+    verbs: [update, patch]
   - apiGroups: ['']
     resources: [pods]
     verbs: [get, list, watch]

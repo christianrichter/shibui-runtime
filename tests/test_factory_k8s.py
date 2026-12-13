@@ -3,7 +3,8 @@ ServiceAccount and Role, and their result sidecar): what `helm template`
 renders of the chart charts/factory/ with the test values (D35), and with other values, checked directly; the
 Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, which the orchestrator's
-`FactoryJob` validates against (orchestrator A19), and `JobResult`'s (operator D24). Nothing reaches a cluster."""
+`FactoryJob` validates against (orchestrator A19), `JobResult`'s (operator D24), and from M9 `PlaybookRun`'s and
+`RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -1285,7 +1286,7 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; A10: the operator's
     and the orchestrator's Roles and RoleBindings (R2; orchestrator D39); A12: the operator's `jobresults`, and the
-    workers' Role and RoleBinding (R2, D42)."""
+    workers' Role and RoleBinding (R2, D42); A13: the operator's rights for the runs and their messages (R2)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1319,6 +1320,21 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
             {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': [''], 'resources': ['configmaps'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['jobresults'], 'verbs': ['create', 'get']},
+            {  # A13: R2, from M9
+                'apiGroups': ['shibui-runtime.crichter.io'],
+                'resources': ['playbookruns'],
+                'verbs': ['get', 'list', 'watch', 'update', 'patch'],
+            },
+            {
+                'apiGroups': ['shibui-runtime.crichter.io'],
+                'resources': ['runmessages'],
+                'verbs': ['get', 'list', 'watch', 'patch', 'delete'],
+            },
+            {
+                'apiGroups': ['shibui-runtime.crichter.io'],
+                'resources': ['playbookruns/status', 'runmessages/status'],
+                'verbs': ['update', 'patch'],
+            },
             {'apiGroups': [''], 'resources': ['pods'], 'verbs': ['get', 'list', 'watch']},
             {
                 'apiGroups': ['coordination.k8s.io'],
@@ -1472,6 +1488,8 @@ OPERATOR = ROOT / 'operator'
 CRDS = CHART / 'crds'
 CRD = 'factoryjobs.shibui-runtime.crichter.io'
 JOB_RESULT_CRD = 'jobresults.shibui-runtime.crichter.io'
+RUN_CRD = 'playbookruns.shibui-runtime.crichter.io'
+MESSAGE_CRD = 'runmessages.shibui-runtime.crichter.io'
 
 
 def test_the_operators_build_is_pinned() -> None:
@@ -1524,9 +1542,15 @@ def test_the_operators_check_runs_its_gates() -> None:
 
 
 def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
-    """k8s A10, D40; operator D4, R4's `job` (D5), R5's `outcome` (D21), R22: the committed definitions, `FactoryJob`'s
-    and from M8b `JobResult`'s (D24), which `helm template` doesn't render."""
-    assert sorted(path.name for path in CRDS.iterdir()) == [f'{CRD}-v1.yml', f'{JOB_RESULT_CRD}-v1.yml']
+    """k8s A10, D40; operator D4, R4's `job` (D5), R5's `outcome` (D21), R22: the committed definitions, `FactoryJob`'s,
+    from M8b `JobResult`'s (D24) and from M9 `PlaybookRun`'s and `RunMessage`'s (k8s A13, D45), which `helm template`
+    doesn't render."""
+    assert sorted(path.name for path in CRDS.iterdir()) == [
+        f'{CRD}-v1.yml',
+        f'{JOB_RESULT_CRD}-v1.yml',
+        f'{RUN_CRD}-v1.yml',
+        f'{MESSAGE_CRD}-v1.yml',
+    ]
     [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
     assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
         'apiextensions.k8s.io/v1',
@@ -1573,6 +1597,130 @@ def test_the_jobresult_definition() -> None:
     properties = version['schema']['openAPIV3Schema']['properties']
     assert properties['spec'] == {'properties': {'result': {'type': 'string'}}, 'type': 'object'}
     assert properties['status'] == {'type': 'object'}  # the generator's for a `Void` status: no field
+
+
+NAME_RULE = {
+    'message': 'the name must be a UUID in its lower-case form',
+    'rule': "self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",
+}
+SPEC_RULE = {'message': "the spec can't change after the creation", 'rule': 'self == oldSelf'}
+
+
+def run_definition(name: str, kind: str, plural: str, short: str) -> dict[str, Any]:
+    """k8s A13, D45; operator D27, R22, O5: a committed definition of M9's, its names, scope and version, the `status`
+    subresource, the spec's rule on `spec`, and the name rule at the root of the schema, where fabric8's generator
+    writes a rule on the resource's class (operator "as found", O5); its version returned."""
+    [crd] = [document for document in yaml.safe_load_all((CRDS / f'{name}-v1.yml').read_text()) if document]
+    assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
+        'apiextensions.k8s.io/v1',
+        'CustomResourceDefinition',
+        name,
+    )
+    spec = crd['spec']
+    assert (spec['group'], spec['scope']) == ('shibui-runtime.crichter.io', 'Namespaced')
+    assert (spec['names']['kind'], spec['names']['plural'], spec['names']['shortNames']) == (kind, plural, [short])
+    [version] = spec['versions']
+    assert (version['name'], version['served'], version['storage']) == ('v1alpha1', True, True)
+    assert version['subresources'] == {'status': {}}
+    schema = version['schema']['openAPIV3Schema']
+    assert schema['x-kubernetes-validations'] == [NAME_RULE]
+    assert schema['properties']['spec']['x-kubernetes-validations'] == [SPEC_RULE]
+    status = schema['properties']['status']['properties']
+    assert status['phase'] == {'type': 'string'}  # decision 7: no enum on a status phase
+    return version
+
+
+def columns(version: dict[str, Any]) -> dict[str, tuple[str, str]]:
+    return {column['name']: (column['jsonPath'], column['type']) for column in version['additionalPrinterColumns']}
+
+
+def enums(schema: Any) -> list[Any]:
+    """Every `enum` in a schema, at any depth."""
+    if isinstance(schema, dict):
+        return ([schema['enum']] if 'enum' in schema else []) + [e for value in schema.values() for e in enums(value)]
+    if isinstance(schema, list):
+        return [e for value in schema for e in enums(value)]
+    return []
+
+
+RUN_FILE_SCHEMA = {
+    'items': {
+        'properties': {
+            'bytes': {'format': 'int64', 'type': 'integer'},
+            'key': {'type': 'string'},
+            'name': {'type': 'string'},
+            'sha256': {'type': 'string'},
+        },
+        'type': 'object',
+    },
+    'type': 'array',
+}
+
+
+def test_the_playbookrun_definition() -> None:
+    """k8s A13, D45; operator D27, R23: `PlaybookRun`'s committed definition, its printer columns, its spec's fields
+    with their JSON types and no constraint, `template` kept whole, and no enum."""
+    version = run_definition(RUN_CRD, 'PlaybookRun', 'playbookruns', 'pbr')
+    assert columns(version) == {
+        'Playbook': ('.spec.playbook', 'string'),
+        'Repo': ('.spec.repo', 'string'),
+        'Phase': ('.status.phase', 'string'),
+        'Step': ('.status.playbookPhase', 'string'),
+        'Cost': ('.status.costUsd', 'number'),
+        'Age': ('.metadata.creationTimestamp', 'date'),
+    }
+    schema = version['schema']['openAPIV3Schema']
+    spec = schema['properties']['spec']
+    string = {'type': 'string'}
+    assert spec['properties'] == {
+        'playbook': string,
+        'repo': string,
+        'ref': string,
+        'prompt': string,
+        'template': {'type': 'object', 'x-kubernetes-preserve-unknown-fields': True},
+        'linearIssue': string,
+        'source': string,
+        'files': RUN_FILE_SCHEMA,
+    }
+    assert spec['required'] == ['playbook']
+    status = schema['properties']['status']['properties']
+    assert set(status) == {
+        'phase',
+        'playbookPhase',
+        'question',
+        'costUsd',
+        'reason',
+        'message',
+        'observedGeneration',
+        'conditions',
+    }
+    assert status['costUsd'] == {'type': 'number'}
+    assert enums(schema) == []
+
+
+def test_the_runmessage_definition() -> None:
+    """k8s A13, D45; operator D27, R24: `RunMessage`'s committed definition, its printer columns, `type` its one enum."""
+    version = run_definition(MESSAGE_CRD, 'RunMessage', 'runmessages', 'rmsg')
+    assert columns(version) == {
+        'Run': ('.spec.run', 'string'),
+        'Type': ('.spec.type', 'string'),
+        'Phase': ('.status.phase', 'string'),
+        'Age': ('.metadata.creationTimestamp', 'date'),
+    }
+    schema = version['schema']['openAPIV3Schema']
+    spec = schema['properties']['spec']
+    string = {'type': 'string'}
+    assert spec['properties'] == {
+        'run': string,
+        'type': {'enum': ['approval', 'cancel', 'reply'], 'type': 'string'},
+        'text': string,
+        'approved': {'type': 'boolean'},
+        'files': RUN_FILE_SCHEMA,
+        'source': string,
+    }
+    assert spec['required'] == ['run', 'type']
+    assert schema['properties']['status']['properties'] == {'phase': string, 'reason': string}
+    assert enums(schema) == [['approval', 'cancel', 'reply']]
 
 
 def undeclared(value: Any, schema: dict[str, Any], path: str) -> list[str]:

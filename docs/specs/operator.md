@@ -36,7 +36,7 @@ operator the only writer of the resources' status.
 Read in their documentation on Dec 6 2026, measured in a deployment's bucket the same day, read in the kubelet's
 source on Dec 7 2026, and tried with Jobs made from a deployment's worker template on microk8s 1.36.2 on Dec 8 2026;
 the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on; and, for D27, fabric8's generator
-annotations read in their jar on Dec 10 2026.
+annotations read in their jar on Dec 10 2026, and the definitions it wrote from them on Dec 13 2026.
 
 - JOSDK never reconciles one resource twice at once, and it may reconcile different resources at the same time. With
   `JOSDK_WATCH_CURRENT` an operator watches only its own namespace. JOSDK's CI tests it on Java 17, 21 and 25.
@@ -79,6 +79,9 @@ annotations read in their jar on Dec 10 2026.
 - fabric8 8.0.0's generator annotations hold `@ValidationRule`, a CEL rule with its message and `optionalOldSelf`,
   which may sit on a class, a field or a method (Dec 10 2026). Where the generator writes a class's rule, and what the
   API server takes there, is O5.
+- fabric8 8.0.0's generator writes a `@ValidationRule` on a resource's class (one extending `CustomResource`) into
+  `x-kubernetes-validations` at the root of the definition's `openAPIV3Schema`, and one on its spec's class into
+  `x-kubernetes-validations` on `spec`, each with its `message` (the files `make operator-crd` wrote, Dec 13 2026).
 
 ## Decisions
 
@@ -606,7 +609,9 @@ annotations read in their jar on Dec 10 2026.
   ([orchestrator](orchestrator.md) R48, R50). Also whether `self == oldSelf` sees a change inside a run's `template`,
   which the definition keeps under `x-kubernetes-preserve-unknown-fields` (CEL may not see such fields, as far as I
   know Kubernetes' docs, unchecked); if it doesn't, a change there is taken and changes nothing, and "Not in scope"
-  says so. It can change R23 and R24.
+  says so. It can change R23 and R24. The generator's part answered (Dec 13 2026, "as found"): it writes the class's
+  rule at the root, so both definitions carry the name rule there and the spec's rule on `spec`; what the API server
+  takes, and `template`, stay open for I16.
 
 ## Acceptance
 
