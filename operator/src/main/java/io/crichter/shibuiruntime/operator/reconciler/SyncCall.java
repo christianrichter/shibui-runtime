@@ -4,6 +4,7 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.sync.JobObserved;
 import io.crichter.shibuiruntime.operator.sync.JobObservedAnswer;
+import io.crichter.shibuiruntime.operator.sync.RunObserved;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.io.IOException;
 import java.net.URI;
@@ -17,11 +18,14 @@ import java.util.Optional;
 
 /**
  * The small sync call (operator R17, R17a, D14; orchestrator R43): a FactoryJob's start or end, sent to the orchestrator
- * as the contracts' `JobObserved` with the sync call's token. The token is only ever in the request's header, never in
- * what a call returns, which the reconciler logs and puts into an event.
+ * as the contracts' `JobObserved` with the sync call's token; and from M9 the run call (R27, D28; orchestrator R47): a
+ * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`, with the same token (R20). The token is only ever in
+ * the request's header, never in what a call returns, which the reconcilers log and put into an event.
  */
 public final class SyncCall {
-    /** D14: the call may wait for the orchestrator's lock, which a decision holds for about two minutes at most. */
+    /**
+     * D14, D28: either call may wait for the orchestrator's lock, which a decision holds for about two minutes at most.
+     */
     static final Duration TIMEOUT = Duration.ofMinutes(5);
 
     private static final int SHOWN = 200;
@@ -63,20 +67,9 @@ public final class SyncCall {
     Optional<String> report(String name, FactoryJobStatus status, String result) {
         HttpResponse<String> response;
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(orchestratorUrl + "/jobs/" + name + "/observed"))
-                    .timeout(timeout)
-                    .header("Authorization", "Bearer " + token)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(SERIALIZATION.asJson(observed(status, result))))
-                    .build();
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (HttpTimeoutException e) {
-            return Optional.of("no answer within " + timeout.toSeconds() + " s");
-        } catch (IOException | IllegalArgumentException e) {
-            return Optional.of("the call failed: " + e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Optional.of("the call was interrupted");
+            response = post("/jobs/" + name + "/observed", observed(status, result));
+        } catch (Failed e) {
+            return Optional.of(e.getMessage());
         }
         String body = shown(response.body());
         if (response.statusCode() != 200) {
@@ -95,6 +88,51 @@ public final class SyncCall {
             return Optional.of("200 with recorded " + answer.getRecorded());
         }
         return Optional.empty();
+    }
+
+    /**
+     * R27, D28: sends the run `name` as `RunObserved` to `POST /runs/<name>/sync` and reads the answer, a 200, as
+     * `RunAnswer`. Anything else, no answer within the timeout, another status or a 200 that isn't a `RunAnswer`, is
+     * raised with what came back instead.
+     */
+    RunReply run(String name, RunObserved observed) throws Failed {
+        HttpResponse<String> response = post("/runs/" + name + "/sync", observed);
+        String body = shown(response.body());
+        if (response.statusCode() != 200) {
+            throw new Failed(response.statusCode() + ": " + body);
+        }
+        return RunReply.read(response.body())
+                .orElseThrow(() -> new Failed("200 with an answer that isn't a RunAnswer: " + body));
+    }
+
+    /** A call that got no answer, or not the one it asks for: what came back instead, never the token. */
+    static final class Failed extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        Failed(String message) {
+            super(message);
+        }
+    }
+
+    // R17, R27: a POST of `body` as JSON under the orchestrator's URL, with the token's header, HTTP/1.1 and the
+    // timeout
+    private HttpResponse<String> post(String path, Object body) throws Failed {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(orchestratorUrl + path))
+                    .timeout(timeout)
+                    .header("Authorization", "Bearer " + token)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(SERIALIZATION.asJson(body)))
+                    .build();
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (HttpTimeoutException e) {
+            throw new Failed("no answer within " + timeout.toSeconds() + " s");
+        } catch (IOException | IllegalArgumentException e) {
+            throw new Failed("the call failed: " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Failed("the call was interrupted");
+        }
     }
 
     /**

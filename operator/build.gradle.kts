@@ -57,21 +57,27 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
-// The sync call's classes (operator R22, contracts R19): generated at build time from the JSON Schemas `make schemas`
-// writes, never committed, and compiled in a source set of their own, outside Spotless, Error Prone and -Werror
+// The classes of the sync call and, from M9, the run call (operator R22, contracts R19, R22): generated at build time
+// from the JSON Schemas `make schemas` writes, never committed, and compiled in a source set of their own, outside
+// Spotless, Error Prone and -Werror
 val syncCallSchemas = layout.projectDirectory.dir("../docs/specs/schemas")
 val syncCallDir = layout.buildDirectory.dir("generated/sources/syncCall/java")
 
 val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
-    description = "Generates the sync call's classes from docs/specs/schemas/ (operator R22)."
+    description = "Generates the sync call's and the run call's classes from docs/specs/schemas/ (operator R22)."
     classpath = syncCallGenerator
     mainClass = "org.jsonschema2pojo.cli.Jsonschema2PojoCLI"
     maxHeapSize = "256m"
-    // job-outcome's class reads the worker's termination message (operator D21, R22)
+    // job-outcome's class reads the worker's termination message (operator D21, R22); run-observed's and run-answer's
+    // are the run call's (M9, operator R27, contracts R22)
     val schemas =
-        listOf("job-observed.schema.json", "job-observed-answer.schema.json", "job-outcome.schema.json").map {
-            syncCallSchemas.file(it)
-        }
+        listOf(
+            "job-observed.schema.json",
+            "job-observed-answer.schema.json",
+            "job-outcome.schema.json",
+            "run-observed.schema.json",
+            "run-answer.schema.json",
+        ).map { syncCallSchemas.file(it) }
     inputs.files(schemas)
     outputs.dir(syncCallDir)
     argumentProviders.add(
@@ -84,6 +90,9 @@ val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
                     "--package",
                     "io.crichter.shibuiruntime.operator.sync",
                     "--use-title-as-classname",
+                    // a type keeps the fields its schema doesn't name, so RunAnswer's `job`, an object without fields in
+                    // its schema, is read whole (contracts R22); the CLI's default, unlike the Maven plugin's, drops them
+                    "--enable-additional-properties",
                     "--annotation-style",
                     "JACKSON3",
                     "--target-version",

@@ -4,10 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** Operator R22 and contracts R19: the sync call's classes, generated from the contracts' JSON Schemas. */
+/**
+ * Operator R22 and contracts R19, R22: the sync call's and the run call's classes, generated from the contracts' JSON
+ * Schemas.
+ */
 class SyncCallTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
 
@@ -25,6 +29,55 @@ class SyncCallTest {
                 """;
         assertEquals(
                 SERIALIZATION.unmarshal(expected, JsonNode.class), SERIALIZATION.convertValue(report, JsonNode.class));
+    }
+
+    /** Contracts R22: the run call's request with the contract's field names, `linearIssue` and `created_at`. */
+    @Test
+    void writesARunAsTheContractNamesItsFields() {
+        RunSpec spec = new RunSpec();
+        spec.setPlaybook("job");
+        spec.setLinearIssue("ABC-1");
+        ObservedMessage message = new ObservedMessage();
+        message.setName("m");
+        message.setType("reply");
+        message.setCreatedAt("2026-12-13T10:00:00Z");
+        ObservedFactoryJob factoryJob = new ObservedFactoryJob();
+        factoryJob.setName("f");
+        factoryJob.setRefused("spec.job: Required value");
+        RunObserved run = new RunObserved();
+        run.setUid("u");
+        run.setSpec(spec);
+        run.setDeleted(true);
+        run.setMessages(List.of(message));
+        run.setFactoryJobs(List.of(factoryJob));
+        String expected = """
+                {"version": 1, "uid": "u", "spec": {"playbook": "job", "linearIssue": "ABC-1"}, "deleted": true,
+                 "messages": [{"name": "m", "type": "reply", "created_at": "2026-12-13T10:00:00Z"}],
+                 "factory_jobs": [{"name": "f", "refused": "spec.job: Required value"}]}
+                """;
+        assertEquals(
+                SERIALIZATION.unmarshal(expected, JsonNode.class),
+                SERIALIZATION.unmarshal(SERIALIZATION.asJson(run), JsonNode.class));
+    }
+
+    /**
+     * Contracts R22: `RunAnswer`'s `job`, an object without fields in its schema, read whole by the generated class
+     * (the generator's `--enable-additional-properties`): nested objects, a float, a null, fields no schema names.
+     */
+    @Test
+    void readsARunAnswerWithItsJobWhole() {
+        String job = """
+                {"version": 1, "job_id": "j", "limits": {"timeout_s": 3600, "max_budget_usd": 2.5}, "prompt": null,
+                 "added_later": {"nested": [1, "two", null]}}
+                """;
+        RunAnswer answer = SERIALIZATION.unmarshal(
+                "{\"recorded\": true, \"factory_jobs\": [{\"name\": \"f\", \"job\": %s}]}".formatted(job),
+                RunAnswer.class);
+        assertTrue(answer.getRecorded());
+        Job read = answer.getFactoryJobs().getFirst().getJob();
+        assertEquals(
+                SERIALIZATION.unmarshal(job, JsonNode.class),
+                SERIALIZATION.unmarshal(SERIALIZATION.asJson(read.getAdditionalProperties()), JsonNode.class));
     }
 
     @Test
