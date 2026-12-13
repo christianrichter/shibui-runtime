@@ -4,15 +4,15 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.resource.JobResult;
+import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
+import io.crichter.shibuiruntime.operator.resource.RunMessage;
+import io.crichter.shibuiruntime.operator.resource.RunMessageType;
 import io.fabric8.kubernetes.api.model.Condition;
 import io.fabric8.kubernetes.api.model.ConditionBuilder;
 import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
-import io.fabric8.kubernetes.api.model.Event;
-import io.fabric8.kubernetes.api.model.EventBuilder;
 import io.fabric8.kubernetes.api.model.HasMetadata;
-import io.fabric8.kubernetes.api.model.ObjectReferenceBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobCondition;
@@ -39,7 +39,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -51,8 +50,8 @@ import tools.jackson.databind.node.ObjectNode;
  * reported, admits it within its pool's limit, starts its worker's Job after its ConfigMap and its JobResult, follows
  * the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status and the
  * events, reports the worker's start and its end, the end with the worker's outcome and its JobResult's text, to the
- * orchestrator, ends one deleted before its end as `Deleted`, and deletes the FactoryJob a day after its end was
- * reported. Its status is written from a fresh read with its
+ * orchestrator, from M9 the end of a run's FactoryJob once its run's cancel or deletion is recorded, ends one deleted
+ * before its end as `Deleted`, and deletes the FactoryJob a day after its end was reported. Its status is written from a fresh read with its
  * resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what follows a write (the pause,
  * an event, a delete, the finalizer's removal) runs only once it has succeeded.
  */
@@ -77,9 +76,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final String JOB_GONE_MESSAGE = "the Job was deleted before its end was seen";
     static final String DELETED = "Deleted";
     static final String DELETED_MESSAGE = "the FactoryJob was deleted before its end";
-    static final String COMPONENT = "factory-operator";
-    static final String NORMAL = "Normal";
-    static final String WARNING = "Warning";
+    static final String NORMAL = Events.NORMAL;
+    static final String WARNING = Events.WARNING;
     private static final String JOBS = "jobs";
     private static final String PODS = "pods";
     private static final Set<String> OWN_REASONS = Set.of("Error", "OOMKilled");
@@ -116,13 +114,18 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                 reconciler,
                 config -> config.watchingOnlyCurrentNamespace()
                         .withTriggerReconcilerOnAllEvents(true)
-                        .withRetry(GenericRetry.builder()
-                                .withInitialInterval(RETRY_FIRST)
-                                .withIntervalMultiplier(RETRY_GROWTH)
-                                .withMaxInterval(RETRY_LONGEST)
-                                .withoutMaxAttempts()
-                                .build())
+                        .withRetry(retry())
                         .withReconciliationMaxInterval(MAX_INTERVAL));
+    }
+
+    /** R17's retry (the comment on RETRY_FIRST), from M9 the run controller's too (R27). */
+    static GenericRetry retry() {
+        return GenericRetry.builder()
+                .withInitialInterval(RETRY_FIRST)
+                .withIntervalMultiplier(RETRY_GROWTH)
+                .withMaxInterval(RETRY_LONGEST)
+                .withoutMaxAttempts()
+                .build();
     }
 
     /** The Jobs and pods of the FactoryJobs, each mapped to its FactoryJob by the label R9 gives it. */
@@ -194,7 +197,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
      * JobResult's text read afresh when its outcome is a `finished` with `result_sha256`, then its finalizer is removed,
      * and a day after that it is deleted, its ConfigMap, its JobResult and remaining Jobs with it by their owner
      * references. One not yet reported stays; one the API server shows reported, though the cache doesn't yet, isn't
-     * reported again.
+     * reported again. From M9 the report of a run's FactoryJob waits while its run's cancel or deletion isn't recorded
+     * (held).
      */
     UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
         String name = cached.getMetadata().getName();
@@ -213,6 +217,11 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         FactoryJob factoryJob = client.resource(cached).get();
         if (factoryJob == null || reported(factoryJob).isPresent()) {
             return UpdateControl.noUpdate();
+        }
+        // R17 (M9): the end of a run's FactoryJob waits for its run's cancel or deletion to be recorded; meanwhile its
+        // finalizer holds it
+        if (held(client, factoryJob)) {
+            return recheck(RECHECK);
         }
         String result;
         try {
@@ -237,6 +246,37 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         // R15b, R17b: the end reported, then the finalizer removed
         release(client, written);
         return UpdateControl.noUpdate();
+    }
+
+    /**
+     * R17's M9 paragraph (D29, D30): whether the end report of a FactoryJob whose controller owner is a PlaybookRun waits:
+     * while that run is being deleted and still carries the finalizer `record`, which the run controller removes only
+     * after an answer to a call saying `deleted` says `recorded` or carries `refused` (R31), or while it has a `cancel`
+     * without a verdict (R30). The run and its messages are read from the API server, not a cache, so the wait never
+     * misses a cancel the run controller has acted on. A run that is gone holds nothing.
+     */
+    static boolean held(KubernetesClient client, FactoryJob factoryJob) {
+        Optional<String> owner = PlaybookRunReconciler.owner(factoryJob);
+        if (owner.isEmpty()) {
+            return false;
+        }
+        String namespace = factoryJob.getMetadata().getNamespace();
+        PlaybookRun run = client.resources(PlaybookRun.class)
+                .inNamespace(namespace)
+                .withName(owner.get())
+                .get();
+        if (run == null) {
+            return false;
+        }
+        if (run.isMarkedForDeletion() && run.hasFinalizer(PlaybookRunReconciler.RECORD)) {
+            return true;
+        }
+        return client.resources(RunMessage.class).inNamespace(namespace).list().getItems().stream()
+                .anyMatch(message -> PlaybookRunReconciler.runName(message)
+                                .filter(owner.get()::equals)
+                                .isPresent()
+                        && message.getSpec().getType() == RunMessageType.cancel
+                        && !PlaybookRunReconciler.hasVerdict(message));
     }
 
     /**
@@ -443,8 +483,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         paused(client, factoryJob, until, "the refused create of " + what);
     }
 
-    // R10, R17: the API server's message for an answer it refused, else the client's
-    private static String why(KubernetesClientException e) {
+    // R10, R17, R28: the API server's message for an answer it refused, else the client's
+    static String why(KubernetesClientException e) {
         return e.getStatus() != null && e.getStatus().getMessage() != null
                 ? e.getStatus().getMessage()
                 : e.getMessage();
@@ -775,47 +815,9 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         return client.resource(factoryJob).updateStatus();
     }
 
-    /**
-     * R16: an event on the FactoryJob, in the core group, created under a name of its own, and logged. An event that
-     * can't be written is logged and doesn't fail the reconcile, whose status write has happened.
-     */
+    /** R16: an event on the FactoryJob (Events). */
     private void event(KubernetesClient client, FactoryJob factoryJob, String type, String reason, String message) {
-        String name = factoryJob.getMetadata().getName();
-        if (WARNING.equals(type)) {
-            log.warn("{}: {}: {}", name, reason, message);
-        } else {
-            log.info("{}: {}: {}", name, reason, message);
-        }
-        String now = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString();
-        Event event = new EventBuilder()
-                .withNewMetadata()
-                .withName(name + "."
-                        + Long.toHexString(ThreadLocalRandom.current().nextLong()))
-                .withNamespace(factoryJob.getMetadata().getNamespace())
-                .endMetadata()
-                .withInvolvedObject(new ObjectReferenceBuilder()
-                        .withApiVersion(factoryJob.getApiVersion())
-                        .withKind(factoryJob.getKind())
-                        .withName(name)
-                        .withNamespace(factoryJob.getMetadata().getNamespace())
-                        .withUid(factoryJob.getMetadata().getUid())
-                        .build())
-                .withType(type)
-                .withReason(reason)
-                .withMessage(message)
-                .withFirstTimestamp(now)
-                .withLastTimestamp(now)
-                .withCount(1)
-                .withNewSource()
-                .withComponent(COMPONENT)
-                .endSource()
-                .withReportingComponent(COMPONENT)
-                .build();
-        try {
-            client.resource(event).create();
-        } catch (KubernetesClientException e) {
-            log.warn("{}: the event {} could not be written: {}", name, reason, e.getMessage());
-        }
+        Events.write(client, clock.instant(), factoryJob, type, reason, message);
     }
 
     /**
