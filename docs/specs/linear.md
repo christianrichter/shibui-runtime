@@ -240,9 +240,17 @@ Christian's, Nov 22 and 24 2026:
   repeat ([api](api.md) R25): 201 or 202 until the task is recorded, and then the link holds; once its run is refused, a
   start's repeat gets 422, an `error` activity as any 4xx is (R21), and a stop's cancel 404, which links nothing (R16).
   Why: a link to a task that isn't recorded would otherwise count as a bug and set the prompt aside on the third try
-  while the task runs unlinked, and no run the orchestrator refuses is ever linked, so none blocks its issue. Not taken:
-  dropping the foreign keys (a refused run's link would hold up every later prompt of its issue), or the API answering
-  only once the task is recorded (`POST /tasks` would wait for the orchestrator).
+  while the task runs unlinked, and no run the orchestrator refuses is ever linked, so none blocks its issue. Accepted
+  (Christian, Dec 13 2026): the adapter links milliseconds after the 201, and the task is recorded at the operator's
+  next call, a few seconds later, so a start's first link is usually refused and the start runs twice (R10's next try
+  reads the issue, downloads its uploads and sends them again, the loop doing nothing else meanwhile,
+  [inputs](inputs.md) D16), with nothing new in Linear until the link holds; a second session on the same issue during
+  the wait passes R20's gate, which sees only linked tasks, and its start can run unlinked (D19's "at most one
+  unfinished task" then doesn't hold for it), as can a start whose `repo:` label goes or whose upload is refused on the
+  next try, the gaps D25 and [inputs](inputs.md) R21 accept for a lost answer; and a run deleted by hand before its
+  record is made again by the next try, so a Linear start is stopped in Linear (R16). Not taken: dropping the foreign
+  keys (a refused run's link would hold up every later prompt of its issue), or the API answering only once the task is
+  recorded (`POST /tasks` would wait for the orchestrator).
 
 ## Requirements
 
