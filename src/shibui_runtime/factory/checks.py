@@ -217,12 +217,10 @@ def check_files(
 def check_message(message: c.ObservedMessage, task: TaskRow, held: Sequence[InputRow]) -> list[c.InputFile]:
     """orchestrator R50: a run's new message of a known `type`, checked as its route checks the API's request (api R9
     to R11), in its order: the route's body model (its fields, `source` one of the contracts' values; a reply's text,
-    an approval's `approved`; no files on an approval or a cancel), then the route's 422s, then a reply's files
-    (inputs R23). Returns a reply's files."""
+    an approval's `approved`, which a reply or a cancel doesn't take; no files on an approval or a cancel), then the
+    route's 422s, then a reply's files (inputs R23). Returns a reply's files."""
     text_name = 'reason' if message.type == 'cancel' else 'text'
-    body: dict[str, Any] = {text_name: message.text, 'source': message.source}
-    if message.type == 'approval':
-        body['approved'] = message.approved
+    body: dict[str, Any] = {text_name: message.text, 'source': message.source, 'approved': message.approved}
     if message.files and message.type != 'reply':
         body['files'] = [file.model_dump(exclude_none=True) for file in message.files]
     try:

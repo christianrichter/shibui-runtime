@@ -680,7 +680,7 @@ class Orchestrator:
                 task_id=task_id,
                 kind=kind,
                 text=cut_text(message.text or ''),
-                approved=message.approved,
+                approved=message.approved if message.type == 'approval' else None,  # an approval's (operator R24)
                 source=source,
                 refused=True,
                 created_at=self.now(),

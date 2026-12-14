@@ -20,6 +20,7 @@ from datetime import UTC
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from typing import get_args
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 from uuid import UUID
@@ -4110,6 +4111,22 @@ async def test_a_listed_factoryjob_sets_published_at_once(world: World) -> None:
     assert (await world.job(job.id)).state == 'queued'  # R51: a job's start comes from R43's reports alone
 
 
+async def test_a_listed_factoryjob_of_another_tasks_job_changes_nothing(world: World) -> None:
+    """A22: R51: a listed `FactoryJob` that names a `queued` job of another task, a run's or one without a run, listed
+    or refused, changes nothing of that job or its task."""
+    task_id, uid, _ = await world.new_run()
+    other_id, _, _ = await world.new_run()
+    [theirs] = await world.jobs(other_id)
+    world.cluster.down = True  # the job of a task without a run stays not created
+    plain_id, plain = await world.submit()
+    before = [await world.task(other_id), theirs, await world.task(plain_id), await world.job(plain.id)]
+    for job in (theirs, plain):
+        for listed in ({'name': fj(job), 'phase': 'Pending'}, {'name': fj(job), 'refused': 'no'}):
+            await world.run_call(task_id, uid=uid, factory_jobs=[listed])
+    assert [await world.task(other_id), await world.job(theirs.id)] == before[:2]
+    assert [await world.task(plain_id), await world.job(plain.id)] == before[2:]
+
+
 async def test_a_refused_factoryjob_fails_its_job_with_the_api_servers_message_and_r20s_question(world: World) -> None:
     """A22: R51, R20: a create the cluster refused fails its job, `invalid_spec` with the API server's message, and the
     running task waits with R20's question; the answer names no `FactoryJob` to create."""
@@ -4211,6 +4228,9 @@ async def test_messages_of_another_task_or_kind_or_name_or_type_are_refused_and_
 
 REFUSED_MESSAGES = [
     pytest.param('reply', {'text': None}, 'text: Field required', id='reply without text'),
+    pytest.param('reply', {'text': None, 'source': 'tui'}, 'text: Field required', id='reply from tui without text'),
+    pytest.param('reply', {'approved': True}, 'approved: Extra inputs are not permitted', id='reply approved'),
+    pytest.param('cancel', {'approved': False}, 'approved: Extra inputs are not permitted', id='cancel approved'),
     pytest.param('reply', {'text': 'x' + 'é' * 40_000}, 'the reply is above 64 KiB of UTF-8', id='reply size'),
     pytest.param('approval', {'approved': None}, 'approved: Field required', id='approval without approved'),
     pytest.param('approval', {'text': 'x' * (64 * 1024 + 1)}, 'the text is above 64 KiB of UTF-8', id='approval size'),
@@ -4234,9 +4254,10 @@ REFUSED_MESSAGES = [
 async def test_a_messages_422_checks_refuse_it_with_the_apis_reason(
     world: World, kind: str, fields: dict[str, Any], reason: str
 ) -> None:
-    """A22, inputs A7: R50, D46, R6a, inputs R23: a message that fails a check the API answers with 422 on its route,
-    run by the same code, is refused with its reason and recorded as refused: its text (cut to 64 KiB of UTF-8, no
-    character cut in two), `source` `kubectl` when its own isn't one, no files' rows; nothing else changes."""
+    """A22, inputs A7: R50, D46, R6a, inputs R23, operator R24: a message that fails a check the API answers with 422
+    on its route, run by the same code (its route's body model refuses `approved` on a reply or a cancel), is refused
+    with its reason and recorded as refused: its text (cut to 64 KiB of UTF-8, no character cut in two), its `source`,
+    `kubectl` when its own isn't one, an approval's `approved`, no files' rows; nothing else changes."""
     task_id, uid, _ = await done_run(world)
     async with world.store.transaction() as tx:  # the prompt's file, inputs D5
         await tx.insert_input(
@@ -4266,7 +4287,9 @@ async def test_a_messages_422_checks_refuse_it_with_the_apis_reason(
         text = 'x' * 64 * 1024 if text.startswith('xx') else 'x' + 'é' * 32_767
     assert (row.id, row.kind, row.refused, row.text, row.taken_at) == (name, kind, True, text, None)
     assert len(row.text.encode()) <= 64 * 1024
-    assert row.source == 'kubectl'
+    source = fields.get('source')
+    assert row.source == (source if source in get_args(c.Source) else 'kubectl')
+    assert row.approved == (message.get('approved') if kind == 'approval' else None)
     assert [i.name for i in await inputs(world, task_id)] == ['note.txt']
     assert await world.task(task_id) == before_task
 
