@@ -403,7 +403,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
             List<RunMessage> messages,
             List<FactoryJob> factoryJobs,
             Map<String, String> refused) {
-        PlaybookRunSpec given = Objects.requireNonNullElseGet(run.getSpec(), PlaybookRunSpec::new);
+        PlaybookRunSpec given = run.getSpec();
         RunSpec spec = new RunSpec();
         spec.setPlaybook(given.getPlaybook());
         spec.setRepo(given.getRepo());

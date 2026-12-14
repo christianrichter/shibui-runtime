@@ -543,26 +543,16 @@ public final class MockCluster implements AutoCloseable {
         return client.batch().v1().jobs().inNamespace(NAMESPACE).list().getItems();
     }
 
-    /** The reasons of the events on a FactoryJob (R16), in no order. */
-    List<String> events(String name) {
-        List<String> reasons = new ArrayList<>();
-        for (Event event : client.v1().events().inNamespace(NAMESPACE).list().getItems()) {
-            if (name.equals(event.getInvolvedObject().getName())) {
-                reasons.add(event.getReason());
-            }
-        }
-        return reasons;
+    /** The events on a resource (R16, R29), in no order. */
+    List<Event> eventsOn(String name) {
+        return client.v1().events().inNamespace(NAMESPACE).list().getItems().stream()
+                .filter(event -> name.equals(event.getInvolvedObject().getName()))
+                .toList();
     }
 
-    /** The events on a resource as `<type> <reason>` (R16, R29), in no order. */
-    List<String> typedEvents(String name) {
-        List<String> typed = new ArrayList<>();
-        for (Event event : client.v1().events().inNamespace(NAMESPACE).list().getItems()) {
-            if (name.equals(event.getInvolvedObject().getName())) {
-                typed.add(event.getType() + " " + event.getReason());
-            }
-        }
-        return typed;
+    /** The reasons of the events on a resource (R16), in no order. */
+    List<String> events(String name) {
+        return eventsOn(name).stream().map(Event::getReason).toList();
     }
 
     List<String> awaitEvents(String name, String... reasons) {

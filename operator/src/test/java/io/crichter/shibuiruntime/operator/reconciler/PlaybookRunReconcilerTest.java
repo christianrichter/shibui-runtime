@@ -544,8 +544,8 @@ class PlaybookRunReconcilerTest {
     }
 
     /**
-     * D28, R26: while the answer says `deciding`, the run is called again after about 2 seconds; R29: a condition's
-     * `lastTransitionTime` changes only when its status does (the plan).
+     * D28, R26: while the answer says `deciding`, the run is called again after about 2 seconds; R29's conditions'
+     * `lastTransitionTime`.
      */
     @Test
     void decidingBringsASecondCallAfterAbout2Seconds() {
@@ -596,7 +596,14 @@ class PlaybookRunReconcilerTest {
         }
     }
 
-    /** R29: a run's phase events, `Failed` a Warning (the plan's events). */
+    /** The events on `name` as `<type> <reason>`. */
+    private static List<String> typed(MockCluster cluster, String name) {
+        return cluster.eventsOn(name).stream()
+                .map(event -> event.getType() + " " + event.getReason())
+                .toList();
+    }
+
+    /** R29: a run's phase events and their types. */
     @Test
     void aFailedRunsEventIsAWarning() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -611,9 +618,9 @@ class PlaybookRunReconcilerTest {
             MockCluster.await(
                     "the phase events of " + run,
                     MockCluster.WAIT,
-                    () -> cluster.typedEvents(run),
+                    () -> typed(cluster, run),
                     seen -> seen.containsAll(List.of("Normal Pending", "Normal Running", "Warning Failed")));
-            assertFalse(cluster.typedEvents(run).contains("Normal Failed"));
+            assertFalse(typed(cluster, run).contains("Normal Failed"));
         }
     }
 

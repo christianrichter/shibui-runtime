@@ -555,13 +555,14 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R29** From each 200 the operator writes the run's status first: `phase` from the answer's `state` (`running` gives
   `Running`, and so on), or `Refused`, with `reason` `Refused` and the answer's `refused` as `message`, when the answer
   has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`; `Recorded`
-  true once an answer says `recorded`; `Deciding` as `deciding` says. Then, once that write has succeeded, each message
+  true once an answer says `recorded`; `Deciding` as `deciding` says; a condition's `lastTransitionTime` changes only
+  when its status does. Then, once that write has succeeded, each message
   the answer names becomes `Accepted` or `Refused` with its `reason`, and for a refused answer each of the run's
   messages without a `phase` becomes `Refused` with the run's `message`; a message has no `phase` before its verdict,
   and keeps its `phase`: it never changes after that. So a message without a `phase` always means that its run's call
   or that call's answer is still due: R26 calls again or, for a `Refused` run, marks it. A `Refused` run is final: it
   is called again only once it is being deleted (R26, R31). Every change of a run's `phase`, and every refused run and
-  message, has an event on it.
+  message, has an event on it, a Warning for a `Failed` or `Refused` run and a refused message, else a Normal one.
 - **R30** (D29) A run with a `RunMessage` of `type` `cancel` that isn't `Refused`, one without a `phase` included, has
   each of its `FactoryJob`s that isn't being deleted deleted in each reconcile, before its call (R26), also when the
   orchestrator doesn't answer, and gets no `FactoryJob` while it has one (R28). Each ends and is reported as R15b says:
