@@ -939,10 +939,11 @@ Offline, in CI:
   R20, R36's hash, R39, R40 (with a symbolic link, a FIFO and a file above 524,288 bytes at `result.json`), D48 and
   D49, with the Kubernetes API faked, offline.
 - **A26** (M9) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R41 (a SIGTERM before the
-  job is read, before the preparation, during a setup command, as the preparation succeeds, after a failed
-  preparation, during the run, after a valid or an invalid `success`, after the run, beside R30's cancel in the
-  preparation and in the run, and a second SIGTERM), R22's 143, R36's emptied file and D50; and D51's worker, without
-  the status subscription (R30) and with R38's ready file once the job is read, offline.
+  job is read, before the preparation, during a setup command, during a preparation that swallows its cancel and
+  then fails, as the preparation succeeds, after a failed preparation, during the run, after a valid or an invalid
+  `success`, after the run, beside R30's cancel in the preparation and in the run, and a second SIGTERM), R22's 143,
+  R36's emptied file and D50; and D51's worker, without the status subscription (R30) and with R38's ready file once
+  the job is read, offline.
 
 Integration runs with Haiku, by hand:
 
