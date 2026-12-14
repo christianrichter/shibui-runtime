@@ -412,30 +412,37 @@ class JobRun:
 
     async def prepare_unless_cancelled(self) -> Path | None:
         """R30: a cancel during the preparation kills the setup command that runs (the runner kills its process
-        group), and Claude Code doesn't start. R41: so does a SIGTERM, which raises TerminatedError; one that came before
-        the preparation keeps it from starting, and one after the preparation has ended, or after R30's cancel, leaves
-        that end."""
+        group), and Claude Code doesn't start. R41: so does a SIGTERM, which raises TerminatedError, also one that came
+        before the preparation or after it succeeded, unless the preparation had already ended in a failure, its own or
+        R30's cancel's, when the SIGTERM came."""
         if self.sigterm.is_set():
             log.warning('SIGTERM before the preparation: it does not start, and neither does claude')
             raise TerminatedError
-        preparing = asyncio.create_task(self.prepare())
+        failed_first = False
+
+        async def preparation() -> Path | None:
+            nonlocal failed_first
+            try:
+                return await self.prepare()
+            except BaseException:
+                failed_first = not self.sigterm.is_set()  # R41: by the order of arrival, at the preparation's end
+                raise
+
+        preparing = asyncio.create_task(preparation())
         cancelled = asyncio.create_task(self.cancelled.wait())
         terminated = asyncio.create_task(self.sigterm.wait())
         try:
-            done, _ = await asyncio.wait({preparing, cancelled, terminated}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({preparing, cancelled, terminated}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for waiter in (cancelled, terminated):
                 waiter.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await waiter
-        # R41: the SIGTERM stops the preparation only when its waiter ended the wait while the preparation still ran; a
-        # preparation that had ended, or R30's cancel that came first, ends as without it
-        stopped = terminated in done and preparing not in done
-        if stopped or self.cancelled.is_set():
+        if self.sigterm.is_set() or self.cancelled.is_set():
             preparing.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await preparing
-        if stopped:
+        if self.sigterm.is_set() and not failed_first:
             log.warning(
                 'SIGTERM during the preparation: stopped (a setup command that runs is killed with its process '
                 'group); claude does not start'

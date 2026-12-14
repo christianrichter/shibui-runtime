@@ -1669,12 +1669,37 @@ async def test_a_sigterm_as_the_preparation_fails_finishes_as_usual(
 
 
 @pytest.mark.parametrize('signals', [1, 2])
-async def test_a_sigterm_right_after_r30s_cancel_in_the_preparation_finishes_as_usual(
+async def test_a_sigterm_as_the_preparation_succeeds_ends_with_143(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41's preparation case, after the preparation succeeded, R20, R22, R36, D50: a SIGTERM sent as the
+    preparation returns, which the handler takes while the worker ends the preparation's wait, before claude starts;
+    with 2 `signals`, a second at once."""
+    prepare = job_module.JobRun.prepare
+
+    async def succeeding(self: job_module.JobRun) -> Path | None:
+        mcp_config = await prepare(self)
+        sigterm(signals)
+        return mcp_config
+
+    monkeypatch.setattr(job_module.JobRun, 'prepare', succeeding)
+    spec = job_spec()
+    code, _, s3, _ = await run(tmp_path, spec, start=True, lines=success(spec['session']['session_id']), sleep_s=30)
+    assert code == EXIT_SIGTERM
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+    assert 'stopping claude' not in caplog.text
+    assert uploaded(s3, spec, 'prompt.md', 'context.json')
+    assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_while_r30s_cancel_stops_the_preparation_ends_with_143(
     tmp_path: Path, signals: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41's sentence on R30's cancel, R30, R36, R22: R30's cancel during `make init`, and a SIGTERM sent
-    right after it, which the handler takes before the worker has ended the preparation's wait; with 2 `signals`, a
-    second at once."""
+    """Worker A26: R41's sentence on R30's cancel, R30, R20, R22, R36, D50: R30's cancel during `make init`, and a
+    SIGTERM sent right after it, which the handler takes before R30's cancel has ended the preparation; with 2
+    `signals`, a second at once."""
     spec = job_spec()
     broker = FakeBroker()
     runner = FakeRunner()
@@ -1683,10 +1708,11 @@ async def test_a_sigterm_right_after_r30s_cancel_in_the_preparation_finishes_as_
     await until(lambda: ['make', 'init'] in runner.commands())
     broker.deliver_status(status(spec['task_id'], 'cancelled'))
     sigterm(signals)
-    code, _, _, _ = await worker
-    assert code == EXIT_FAILED
-    assert outcome_of(tmp_path).reason == 'cancelled'
-    assert 'SIGTERM received' in caplog.text
+    code, _, s3, _ = await worker
+    assert code == EXIT_SIGTERM
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+    assert uploaded(s3, spec, 'context.json')
+    assert paths(tmp_path).termination_log.read_bytes() == b''
     assert again(caplog) == signals - 1
 
 
