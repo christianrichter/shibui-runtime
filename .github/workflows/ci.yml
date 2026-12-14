@@ -89,8 +89,8 @@ jobs:
       - run: make operator-check
 
   # The two images on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit>, then of
-  # ghcr.io/christianrichter/shibui-runtime-operator:<commit>, and the chart's publishing, once per Chart.yaml's version
-  # (k8s D37)
+  # ghcr.io/christianrichter/shibui-runtime-operator:<commit>, each push tried up to three times, and the chart's
+  # publishing, once per Chart.yaml's version (k8s D37)
   build:
     needs: [test, operator]
     runs-on: ubuntu-24.04
@@ -110,8 +110,19 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
-          make upload
-          make operator-upload
+          push() {
+            for try in 1 2 3; do
+              if make "$1"; then return 0; fi
+              echo "::warning::make $1 failed at try $try of 3"
+              case "$try" in
+                1) sleep 10 ;;
+                2) sleep 30 ;;
+              esac
+            done
+            exit 1
+          }
+          push upload
+          push operator-upload
       - name: Install helm
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
         run: |
