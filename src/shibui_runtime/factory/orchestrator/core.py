@@ -77,6 +77,7 @@ from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import ReceivedRow
+from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Trigger
@@ -493,7 +494,16 @@ class Orchestrator:
         level = logging.INFO if effect == 'applied' else logging.WARNING
         log.log(level, '%s %s of task %s: %s', command.type, command.command_id, command.task_id, effect)
 
-    # --- events (R22) ---
+    # --- events (R22, R54) ---
+
+    async def _status(self, tx: Tx, fx: Effects, event: c.JobStatus | c.TaskStatus) -> None:
+        """R54 (D47): the event into `status_events` in the unit's transaction, with its `seq`; R22: published after
+        the commit, the same JSON, until M9's cleanup."""
+        row = StatusEventRow(
+            task_id=event.task_id, seq=event.seq, event=event.model_dump(mode='json'), created_at=event.sent_at
+        )
+        await tx.insert_status_event(row)
+        fx.events.append((event, c.task_status_key(event.task_id)))
 
     async def _job_status(self, tx: Tx, fx: Effects, job: JobRow, state: c.JobState) -> None:
         event = c.JobStatus(
@@ -505,7 +515,7 @@ class Orchestrator:
             state=state,
             template=job.template,
         )
-        fx.events.append((event, c.task_status_key(job.task_id)))
+        await self._status(tx, fx, event)
 
     async def _task_status(self, tx: Tx, fx: Effects, task: TaskRow) -> None:
         event = c.TaskStatus(
@@ -516,7 +526,7 @@ class Orchestrator:
             phase=task.phase,
             question=task.question,
         )
-        fx.events.append((event, c.task_status_key(task.id)))
+        await self._status(tx, fx, event)
 
     async def _set_task(self, tx: Tx, fx: Effects, task: TaskRow, **fields: Any) -> TaskRow:
         """Changes the task; a change of its state, phase or question is a TaskStatus (R22)."""

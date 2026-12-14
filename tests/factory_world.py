@@ -246,6 +246,13 @@ class World:
             if key == c.task_status_key(task_id)
         ]
 
+    async def recorded_events(self, task_id: UUID) -> list[dict[str, Any]]:
+        """R54: the task's rows of `status_events`, each its event's JSON, by `seq`."""
+        async with self.store.transaction() as tx:
+            rows = await tx.status_events_of_task(task_id)
+        assert all(row.seq == row.event['seq'] for row in rows)
+        return [row.event for row in rows]
+
     # --- the operator's reports (R43, R44) ---
 
     async def observe(self, job: JobRow, observed: c.JobObserved, attempt: int | None = None) -> list[str]:

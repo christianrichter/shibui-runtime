@@ -3742,3 +3742,51 @@ async def test_the_start_needs_no_s3(
     await start.run(env)
     assert start.steps[-2:] == ['take_due: ready True', 'tick: ready True']
     assert not [r.getMessage() for r in caplog.records if 'bucket check' in r.getMessage()]
+
+
+# --- M9: the status events in the record (R22, R54, D47; A22) ---
+
+
+def published_json(world: World, task_id: UUID) -> list[dict[str, Any]]:
+    """The task's status events as they were published, each as its JSON (R22)."""
+    return [json.loads(e.model_dump_json()) for e, key in world.publisher.events if key == c.task_status_key(task_id)]
+
+
+async def test_every_status_event_is_recorded_with_its_seq_and_published_as_the_same_json(world: World) -> None:
+    """A22: R54, D47, R22: each `JobStatus` and `TaskStatus` of a task without a run, R44's repeated `cancelled`
+    included, is in `status_events` with its `seq`, without a gap, and is published as before, the same JSON."""
+    task_id, job = await world.submit()
+    await world.run_job(job, {'answer': 'heron'})
+    assert (await world.task(task_id)).state == 'done'
+    await world.reply(task_id)
+    second = (await world.jobs(task_id))[-1]
+    assert second.state == 'queued'
+    await world.command(c.Cancel(**world.cmd(task_id)))
+    await world.started(second)  # D17: the cancel once more
+    await world.failed(second, reason='cancelled')
+    recorded = await world.recorded_events(task_id)
+    assert recorded == published_json(world, task_id)
+    assert [e['seq'] for e in recorded] == list(range((await world.task(task_id)).status_seq))
+    assert [(e['kind'], e['state']) for e in recorded][-4:] == [
+        ('task_status', 'cancelled'),
+        ('job_status', 'running'),
+        ('task_status', 'cancelled'),
+        ('job_status', 'failed'),
+    ]
+
+
+async def test_a_rolled_back_unit_leaves_no_status_event(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A22: R54: a unit that fails after its `JobStatus` writes none, and publishes none."""
+    task_id, job = await world.submit()
+    await world.started(job)
+    before, published = await world.recorded_events(task_id), list(world.publisher.events)
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError('a bug')
+
+    monkeypatch.setattr(world.orch, '_mark_due', broken)
+    with pytest.raises(RuntimeError, match='a bug'):
+        await world.finished(job)
+    assert await world.recorded_events(task_id) == before
+    assert world.publisher.events == published
+    assert (await world.job(job.id)).state == 'running'

@@ -1,8 +1,9 @@
 """The in-memory store (store A3, D11): the API's and the orchestrator's tests use it, and the store suite runs against
 it and against Postgres. On the memory base (`database.py`), it behaves like Postgres wherever a caller can tell: a
 missing row raises `LookupError` (R25); every JSON column goes through `json`, and the foreign keys to `tasks` and
-`jobs` are checked (R26), and an input's to its task and its message, with its key, one name per task (inputs R8); a
-write in a read-only transaction is refused (R27)."""
+`jobs` are checked (R26), and an input's to its task and its message, with its key, one name per task (inputs R8), and
+a status event's to its task, with its key, one `seq` per task (R34); a write in a read-only transaction is refused
+(R27)."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import OutboxRow
 from shibui_runtime.factory.store.base import ReceivedRow
+from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.store.base import check_columns
 from shibui_runtime.factory.store.base import check_prefix
@@ -41,6 +43,7 @@ class _Tables:
     outbox: dict[UUID, OutboxRow] = field(default_factory=dict)
     decisions: dict[UUID, DecisionRow] = field(default_factory=dict)
     inputs: dict[tuple[UUID, str], InputRow] = field(default_factory=dict)  # by (task, name): 0010's key
+    status_events: dict[tuple[UUID, int], StatusEventRow] = field(default_factory=dict)  # by (task, seq): 0013's key
 
 
 def _order(row: Any) -> tuple[datetime, str]:
@@ -132,7 +135,9 @@ class MemoryTx:
         return [r.model_copy(deep=True) for r in sorted(self.t.jobs.values(), key=_order) if keep(r)]
 
     async def unpublished_jobs(self) -> list[JobRow]:
-        return self._jobs(lambda r: r.state == 'queued' and r.published_at is None)
+        return self._jobs(
+            lambda r: r.state == 'queued' and r.published_at is None and self.t.tasks[r.task_id].run_uid is None
+        )
 
     async def count_queued_jobs(self) -> int:
         return sum(1 for r in self.t.jobs.values() if r.state == 'queued')
@@ -197,6 +202,19 @@ class MemoryTx:
 
     async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
         rows = sorted((r for r in self.t.decisions.values() if r.task_id == task_id), key=_order)
+        return [r.model_copy(deep=True) for r in rows]
+
+    # --- status events ---
+
+    async def insert_status_event(self, row: StatusEventRow) -> None:
+        if row.task_id not in self.t.tasks:
+            raise ValueError(f'task {row.task_id} does not exist')  # the foreign key (R34)
+        if (row.task_id, row.seq) in self.t.status_events:
+            raise ValueError(f'task {row.task_id} has a status event {row.seq} already')  # 0013's key
+        self.t.status_events[row.task_id, row.seq] = stored_row(row)
+
+    async def status_events_of_task(self, task_id: UUID) -> list[StatusEventRow]:
+        rows = sorted((r for r in self.t.status_events.values() if r.task_id == task_id), key=lambda r: r.seq)
         return [r.model_copy(deep=True) for r in rows]
 
     # --- received ---
