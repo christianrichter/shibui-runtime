@@ -443,10 +443,13 @@ class JobRun:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await preparing
         if self.sigterm.is_set() and not failed_first:
-            log.warning(
-                'SIGTERM during the preparation: stopped (a setup command that runs is killed with its process '
-                'group); claude does not start'
-            )
+            if preparing.cancelled():
+                log.warning(
+                    'SIGTERM during the preparation: stopped (a setup command that runs is killed with its process '
+                    'group); claude does not start'
+                )
+            else:
+                log.warning('SIGTERM as the preparation ended: claude does not start')
             raise TerminatedError
         if self.cancelled.is_set():
             raise JobError('cancelled', 'the task was cancelled during the preparation; claude did not start')
@@ -455,8 +458,9 @@ class JobRun:
     async def execute(self) -> c.JobOutcome | None:
         """R19's outcome after R20's uploads and, with `FACTORY_RESULT_DIR`, R39's handover, as the `JobOutcome` R36
         writes (contracts D19): a `finished` with the SHA-256 of `result.json` as the worker wrote it, a `failed` with
-        the session only when its transcript exists. None after R41's SIGTERM stopped the preparation or the run before
-        a valid result: R20's uploads as after a failure, and no handover (D50)."""
+        the session only when its transcript exists. None after R41's SIGTERM came before the preparation had ended in a
+        failure (also after it succeeded, before claude starts), or in the run before a valid result: R20's uploads as
+        after a failure, and no handover (D50)."""
         stage = 'setup'
         outcome: Outcome | None
         try:

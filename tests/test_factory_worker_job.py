@@ -1688,6 +1688,7 @@ async def test_a_sigterm_as_the_preparation_succeeds_ends_with_143(
     assert code == EXIT_SIGTERM
     assert not (tmp_path / 'record.json').exists()  # claude never started
     assert 'stopping claude' not in caplog.text
+    assert 'SIGTERM as the preparation ended: claude does not start' in caplog.text
     assert uploaded(s3, spec, 'prompt.md', 'context.json')
     assert paths(tmp_path).termination_log.read_bytes() == b''
     assert again(caplog) == signals - 1
@@ -1713,6 +1714,37 @@ async def test_a_sigterm_while_r30s_cancel_stops_the_preparation_ends_with_143(
     assert not (tmp_path / 'record.json').exists()  # claude never started
     assert uploaded(s3, spec, 'context.json')
     assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_once_r30s_cancel_has_ended_the_preparation_finishes_as_usual(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41's sentence on R30's cancel, R30, R36, R22: R30's cancel during `make init` ends the
+    preparation, and the SIGTERM's handler, as `run_worker` installs it, runs as the preparation's task ends, before the
+    worker decides; with 2 `signals`, a second at once. A real signal's handler runs a loop iteration later, past that
+    point, so the handler is called from the task's done callback."""
+    prepare = job_module.JobRun.prepare
+
+    async def preparing(self: job_module.JobRun) -> Path | None:
+        task = asyncio.current_task()
+        assert task is not None
+        task.add_done_callback(lambda _: [main_module.on_sigterm(self.sigterm) for _ in range(signals)])
+        return await prepare(self)
+
+    monkeypatch.setattr(job_module.JobRun, 'prepare', preparing)
+    spec = job_spec()
+    broker = FakeBroker()
+    runner = FakeRunner()
+    runner.make_delay_s = 30
+    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, runner=runner, start=True, lines=success('x')))
+    await until(lambda: ['make', 'init'] in runner.commands())
+    broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    code, _, _, _ = await worker
+    assert code == EXIT_FAILED
+    assert outcome_of(tmp_path).reason == 'cancelled'
+    assert 'SIGTERM received' in caplog.text
     assert again(caplog) == signals - 1
 
 
