@@ -1197,6 +1197,16 @@ PUSH_CASES = {
         push_warnings('upload', 1, 2, 3),
         False,
     ),
+    'pushed-at-third-try-then-given-up': (
+        2,
+        3,
+        [
+            *('make upload', 'sleep 10', 'make upload', 'sleep 30', 'make upload'),
+            *('make operator-upload', 'sleep 10', 'make operator-upload', 'sleep 30', 'make operator-upload'),
+        ],
+        push_warnings('upload', 1, 2) + push_warnings('operator-upload', 1, 2, 3),
+        False,
+    ),
 }
 
 
