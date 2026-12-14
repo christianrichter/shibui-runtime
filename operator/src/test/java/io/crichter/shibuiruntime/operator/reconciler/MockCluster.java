@@ -234,6 +234,7 @@ public final class MockCluster implements AutoCloseable {
     }
 
     void stop() {
+        settle();
         operator.stop();
         operator = null;
     }
@@ -364,7 +365,6 @@ public final class MockCluster implements AutoCloseable {
     @Override
     public void close() {
         if (operator != null) {
-            settle();
             stop();
         }
         client.close();

@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -177,6 +176,9 @@ class PlaybookRunCancelTest {
             answer.set(request -> UNAVAILABLE);
             cluster.deleteRun(run);
             cluster.awaitPhase(name, FactoryJobPhase.Failed);
+            // its FactoryJob ended deleted, so a reconcile has seen the run's delete, and every later call says it (a
+            // reconcile that read the run before its delete calls before that one: one run's reconciles never overlap)
+            int before = calls(cluster, run).size();
             afterARecheck();
             assertEquals(List.of(), endReports(cluster, name));
             assertTrue(cluster.readRun(run).hasFinalizer(PlaybookRunReconciler.RECORD));
@@ -201,14 +203,8 @@ class PlaybookRunCancelTest {
             cluster.awaitFactoryJobGone(name);
             Instant recorded = calls(cluster, run).getLast().at();
             assertTrue(endReports(cluster, name).getFirst().at().isAfter(recorded));
-            // from the first call that says `deleted` on, every call says it: a reconcile that read the run before its
-            // delete may still call after it, and the reconciles of one run never overlap
             List<StubOrchestrator.Request> calls = calls(cluster, run);
-            int first = IntStream.range(0, calls.size())
-                    .filter(i -> json(calls.get(i).body()).path("deleted").asBoolean())
-                    .findFirst()
-                    .orElseThrow();
-            for (StubOrchestrator.Request call : calls.subList(first, calls.size())) {
+            for (StubOrchestrator.Request call : calls.subList(before, calls.size())) {
                 assertTrue(json(call.body()).path("deleted").asBoolean(), call.body());
             }
         }
