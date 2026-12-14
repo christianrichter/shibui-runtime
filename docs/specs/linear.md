@@ -75,7 +75,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   tables is a rule, not a permission: an accepted risk, since the service is reachable from the internet only through
   R4's signature check, and whoever passes it could call the unauthenticated API anyway (until M5; from then on the API
   asks for the token, which the adapter holds, D23).
-- **D15 Following a task.** The adapter polls, and doesn't hold streams open. Events are never stored (contracts R17),
+- **D15 Following a task.** The adapter polls, and doesn't hold streams open. Events are never replayed (contracts R17),
   so a restart has to read the timeline anyway; reading the timeline is then the one path, live and after a restart,
   with no stream to reconnect and no event to miss. What gets posted follows from the timeline and the record (R28), and
   `status_seq` says when to read it (R30). A stored position, the `status_seq` last worked through, is the whole state:
