@@ -1,0 +1,236 @@
+"""The checks the API and the orchestrator share (orchestrator D46): `POST /tasks`'s body and checks (api R4, R5), the
+422s of a reply, an approval and a cancel (api R9 to R11) and a task's files (inputs R5); and for the run call, a run's
+spec read as `POST /tasks`'s body (orchestrator R48), its messages checked as their routes check a request
+(orchestrator R50), and the references to their files (inputs R23). A refusal is a `CheckError`, its text the reason in
+the API's words; the API answers it with a 422 (`api/app.py`), and the orchestrator refuses the run or the message
+with it."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+from uuid import uuid4
+
+from pydantic import BaseModel
+from pydantic import ValidationError
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.api_models import MAX_REQUEST_FILE_BYTES
+from shibui_runtime.factory.api_models import MAX_REQUEST_FILES
+from shibui_runtime.factory.api_models import TEMPLATE_FIELDS
+from shibui_runtime.factory.api_models import NewApproval
+from shibui_runtime.factory.api_models import NewCancel
+from shibui_runtime.factory.api_models import NewMessage
+from shibui_runtime.factory.api_models import NewTask
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import validation_errors
+from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.store import InputRow
+from shibui_runtime.factory.store import TaskRow
+from shibui_runtime.factory.template import JobTemplate
+from shibui_runtime.factory.template import job_spec
+
+MAX_TEXT_BYTES = 64 * 1024  # api R5 (M3), R9, R10, R11
+MAX_TASK_FILES = 50  # inputs D7: a task's files, refused messages' included, at most 50 ...
+MAX_TASK_FILE_BYTES = 100 * 1024 * 1024  # ... and at most 100 MiB in all
+# orchestrator R48: the fields of a run's `template` read as `POST /tasks`'s body, api R4's template fields
+RUN_TEMPLATE_FIELDS = ('repo', 'ref', 'prompt', *TEMPLATE_FIELDS)
+# orchestrator R50: each type of a run's message, and the body model of its route (api R9 to R11)
+MESSAGE_BODIES: dict[str, type[BaseModel]] = {'reply': NewMessage, 'approval': NewApproval, 'cancel': NewCancel}
+
+
+class CheckError(Exception):
+    """A check refused the input; the text is its reason, in the API's words."""
+
+
+def check_repo(repo: str) -> None:
+    """api R5: the repo is in the factory's map."""
+    if repo not in REPO_URLS:
+        raise CheckError(f'repo {repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
+
+
+def check_template(template: JobTemplate, prompt: str | None = None) -> None:
+    """api R5 (and R9 for a reply, whose text is the prompt). The time limit of 3 hours is `Limits`'s, so the
+    template's validation refuses it (api D7)."""
+    check_repo(template.repo)
+    if template.pool != c.DEFAULT_POOL:
+        raise CheckError(f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists before M6')
+    try:
+        job = job_spec(
+            template,
+            job_id=uuid4(),
+            task_id=uuid4(),
+            session=c.SessionSpec(mode='resume', source_session_id=uuid4()),
+            created_at=datetime.now().astimezone(),
+            prompt=prompt,
+        )
+    except ValidationError as e:
+        raise CheckError(f'the job spec does not validate: {e.errors()[0]["msg"]}') from e
+    size = len(job.model_dump_json().encode())
+    if size > c.MAX_SPEC_BYTES:  # api D7, D22, R5
+        raise CheckError(f'the job spec is {size} bytes, above 256 KiB')
+
+
+def check_text(text: str | None, what: str) -> None:
+    """api R5, R9 to R11: a text at most 64 KiB of UTF-8."""
+    if text is not None and len(text.encode()) > MAX_TEXT_BYTES:
+        raise CheckError(f'{what} is above 64 KiB of UTF-8')
+
+
+def check_inputs(held: Sequence[InputRow], files: Sequence[tuple[str, int]]) -> None:
+    """inputs R5: the files, each its name and its size in bytes, against the task's inputs (`held`, refused messages'
+    included), each refusal naming the first of the files the check refuses: first a name the task holds (inputs D5),
+    then the task's limits (inputs D7), the 50 files before the 100 MiB."""
+    names = {row.name for row in held}
+    taken = next((name for name, _ in files if name in names), None)
+    if taken is not None:
+        raise CheckError(f'file {taken}: the task holds a file of that name already')
+    count, total = len(held), sum(row.bytes for row in held)
+    for name, size in files:
+        count, total = count + 1, total + size
+        if count > MAX_TASK_FILES:
+            raise CheckError(f'file {name}: a task holds at most {MAX_TASK_FILES} files')
+        if total > MAX_TASK_FILE_BYTES:
+            raise CheckError(f'file {name}: a task holds at most 100 MiB of files')
+
+
+def check_playbook(
+    name: str | None, playbooks: Mapping[str, Playbook], *, default: str | None, loader: str
+) -> Playbook:
+    """api R4, R5 (orchestrator R48): the playbook named, or the default one, is one `loader` loaded; the orchestrator
+    has no default, so an empty name names none."""
+    chosen = name or default or ''
+    playbook = playbooks.get(chosen)
+    if playbook is None:
+        raise CheckError(f'no playbook {chosen!r}: {loader} loaded {", ".join(sorted(playbooks))}')
+    return playbook
+
+
+def task_template_of(
+    new: NewTask, playbook: Playbook, run_template: Mapping[str, Any] | None = None
+) -> JobTemplate | None:
+    """api R4, R5: the job template of a playbook with `task_template`, validated by the template's model; for any
+    other playbook, none, and a template's field is refused (its templates declare them), and so is a run's `template`
+    that holds none of api R4's template fields (orchestrator R48)."""
+    if not playbook.front.task_template:
+        given = new.template_fields()
+        if given:
+            raise CheckError(
+                f"playbook {playbook.name} declares its templates: {', '.join(given)} is a job template's field"
+            )
+        if run_template is not None and all(run_template.get(name) is None for name in RUN_TEMPLATE_FIELDS):
+            raise CheckError('a template for a playbook without task_template')
+        check_text(new.prompt, 'the prompt')
+        return None
+    # the playbook, the source, the Linear issue (linear R40), the request's ID (api R25) and the files (inputs R1) are
+    # the task's, not its job template's
+    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue', 'request_id', 'files'}, exclude_none=True)
+    try:
+        template = JobTemplate.model_validate(data)
+    except ValidationError as e:
+        problems = '; '.join(f'{".".join(map(str, err["loc"]))}: {err["msg"]}' for err in e.errors())
+        raise CheckError(f'the job template does not validate: {problems}') from None
+    check_template(template)
+    return template
+
+
+def check_task(
+    new: NewTask,
+    playbooks: Mapping[str, Playbook],
+    *,
+    default: str | None,
+    loader: str,
+    run_template: Mapping[str, Any] | None = None,
+) -> tuple[Playbook, JobTemplate | None]:
+    """api R5's checks of `POST /tasks`, in its order: the playbook, the repo, then the template's or the prompt's."""
+    playbook = check_playbook(new.playbook, playbooks, default=default, loader=loader)
+    check_repo(new.repo)
+    return playbook, task_template_of(new, playbook, run_template)
+
+
+def check_reply(task: TaskRow, text: str) -> None:
+    """api R9's 422 for the reply's text: for a task with a job template, the job it would start passes api R5 (the
+    reply is its prompt); for any other, the reply is at most 64 KiB of UTF-8."""
+    if task.template is not None:
+        check_template(JobTemplate.model_validate(task.template), prompt=text)
+    else:
+        check_text(text, 'the reply')
+
+
+# --- the run call (orchestrator R48, R50; inputs R23) ---
+
+
+def run_task(spec: c.RunSpec) -> NewTask:
+    """orchestrator R48: a run's spec read as `POST /tasks`'s body, by its model: the spec's fields but `files` and
+    `template`, `linearIssue` as `linear_issue`, and beside them the `template`'s fields that are api R4's template
+    fields, the spec's own over the template's; a null counts as absent; `source` is `kubectl` when none is named."""
+    template = spec.template or {}
+    data = {name: template[name] for name in RUN_TEMPLATE_FIELDS if template.get(name) is not None}
+    own = {
+        'playbook': spec.playbook,
+        'repo': spec.repo,
+        'ref': spec.ref,
+        'prompt': spec.prompt,
+        'linear_issue': spec.linearIssue,
+        'source': spec.source,
+    }
+    data |= {name: value for name, value in own.items() if value is not None}
+    data.setdefault('source', 'kubectl')
+    try:
+        return NewTask.model_validate(data)
+    except ValidationError as e:
+        raise CheckError(validation_errors(e)) from None
+
+
+def check_files(
+    files: Sequence[c.RunFile], *, task_id: UUID, message_id: UUID, held: Sequence[InputRow]
+) -> list[c.InputFile]:
+    """inputs R23: the references, in their order: each a valid `InputFile` (its name, its SHA-256, its size), no name
+    twice, its key exactly `input_key(task, message, name)`; at most 20 files and 20 MiB in sum; then inputs R5's two
+    checks against the task's inputs. Each refusal names the first file it refuses."""
+    checked: list[c.InputFile] = []
+    for i, file in enumerate(files):
+        try:
+            ref = c.InputFile.model_validate(file.model_dump(exclude_none=True))
+        except ValidationError as e:
+            raise CheckError(f'file {file.name or f"#{i + 1}"}: {validation_errors(e)}') from None
+        if any(earlier.name == ref.name for earlier in checked):
+            raise CheckError(f'file {ref.name}: the name is given twice')
+        key = c.input_key(task_id, message_id, ref.name)
+        if ref.key != key:
+            raise CheckError(f'file {ref.name}: its key is not {key}')
+        checked.append(ref)
+    total = 0
+    for count, ref in enumerate(checked, start=1):
+        total += ref.bytes
+        if count > MAX_REQUEST_FILES:
+            raise CheckError(f'file {ref.name}: a request holds at most {MAX_REQUEST_FILES} files')
+        if total > MAX_REQUEST_FILE_BYTES:
+            raise CheckError(f'file {ref.name}: the files are above 20 MiB in all')
+    check_inputs(held, [(ref.name, ref.bytes) for ref in checked])
+    return checked
+
+
+def check_message(message: c.ObservedMessage, task: TaskRow, held: Sequence[InputRow]) -> list[c.InputFile]:
+    """orchestrator R50: a run's new message of a known `type`, checked as its route checks the API's request (api R9
+    to R11), in its order: the route's body model (its fields, `source` one of the contracts' values; a reply's text,
+    an approval's `approved`; no files on an approval or a cancel), then the route's 422s, then a reply's files
+    (inputs R23). Returns a reply's files."""
+    text_name = 'reason' if message.type == 'cancel' else 'text'
+    body: dict[str, Any] = {text_name: message.text, 'source': message.source}
+    if message.type == 'approval':
+        body['approved'] = message.approved
+    if message.files and message.type != 'reply':
+        body['files'] = [file.model_dump(exclude_none=True) for file in message.files]
+    try:
+        MESSAGE_BODIES[message.type].model_validate({k: v for k, v in body.items() if v is not None})
+    except ValidationError as e:
+        raise CheckError(validation_errors(e)) from None
+    if message.type == 'reply':
+        check_reply(task, message.text or '')
+        return check_files(message.files or (), task_id=task.id, message_id=UUID(message.name), held=held)
+    check_text(message.text, 'the text' if message.type == 'approval' else 'the reason')
+    return []

@@ -36,7 +36,6 @@ from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.sse import ServerSentEvent
 from pydantic import BaseModel
-from pydantic import ValidationError
 from starlette.datastructures import Secret
 
 from shibui_runtime.factory import contracts as c
@@ -63,11 +62,15 @@ from shibui_runtime.factory.api_models import QueueView
 from shibui_runtime.factory.api_models import SessionFile
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
+from shibui_runtime.factory.checks import CheckError
+from shibui_runtime.factory.checks import check_inputs
+from shibui_runtime.factory.checks import check_reply
+from shibui_runtime.factory.checks import check_task
+from shibui_runtime.factory.checks import check_text
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
@@ -83,14 +86,10 @@ from shibui_runtime.factory.store import Tx
 from shibui_runtime.factory.store import busy
 from shibui_runtime.factory.store import newest_question
 from shibui_runtime.factory.template import JobTemplate
-from shibui_runtime.factory.template import job_spec
 
 log = logging.getLogger(__name__)
 
-MAX_TEXT_BYTES = 64 * 1024  # R5 (M3), R9, R10, R11
 QUEUES = (c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14: from the management API
-MAX_TASK_FILES = 50  # inputs D7: a task's files, refused messages' included, at most 50 ...
-MAX_TASK_FILE_BYTES = 100 * 1024 * 1024  # ... and at most 100 MiB in all
 
 
 class ApiBroker(Protocol):
@@ -117,29 +116,6 @@ class Deps:
     storage: Storage = field(kw_only=True)  # inputs R2, R6; R26: the bucket, with the workers' identity
 
 
-def check_template(template: JobTemplate, prompt: str | None = None) -> None:
-    """R5 (and R9 for a reply, whose text is the prompt): each a 422 with its reason. The time limit of 3 hours is
-    `Limits`'s, so the template's validation refuses it (D7)."""
-    if template.repo not in REPO_URLS:
-        raise HTTPException(422, f'repo {template.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
-    if template.pool != c.DEFAULT_POOL:
-        raise HTTPException(422, f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists before M6')
-    try:
-        job = job_spec(
-            template,
-            job_id=uuid4(),
-            task_id=uuid4(),
-            session=c.SessionSpec(mode='resume', source_session_id=uuid4()),
-            created_at=datetime.now().astimezone(),
-            prompt=prompt,
-        )
-    except ValidationError as e:
-        raise HTTPException(422, f'the job spec does not validate: {e.errors()[0]["msg"]}') from e
-    size = len(job.model_dump_json().encode())
-    if size > c.MAX_SPEC_BYTES:  # D7, D22, R5
-        raise HTTPException(422, f'the job spec is {size} bytes, above 256 KiB')
-
-
 @contextlib.contextmanager
 def session_answers() -> Iterator[None]:
     """R26: a missing session or file is a 404, a failing S3 a 503 naming the call; anything else, a bug, is not
@@ -152,49 +128,14 @@ def session_answers() -> Iterator[None]:
         raise HTTPException(503, str(e)) from e
 
 
-def check_text(text: str | None, what: str) -> None:
-    if text is not None and len(text.encode()) > MAX_TEXT_BYTES:
-        raise HTTPException(422, f'{what} is above 64 KiB of UTF-8')
-
-
-def check_inputs(held: Sequence[InputRow], files: Sequence[NewFile]) -> None:
-    """inputs R5: against the task's inputs (`held`, refused messages' included), each a 422 naming the first of the
-    request's files the check refuses: first a name the task holds (inputs D5), then the task's limits (inputs D7),
-    the 50 files before the 100 MiB."""
-    names = {row.name for row in held}
-    taken = next((file for file in files if file.name in names), None)
-    if taken is not None:
-        raise HTTPException(422, f'file {taken.name}: the task holds a file of that name already')
-    count, total = len(held), sum(row.bytes for row in held)
-    for file in files:
-        count, total = count + 1, total + len(file.content)
-        if count > MAX_TASK_FILES:
-            raise HTTPException(422, f'file {file.name}: a task holds at most {MAX_TASK_FILES} files')
-        if total > MAX_TASK_FILE_BYTES:
-            raise HTTPException(422, f'file {file.name}: a task holds at most 100 MiB of files')
-
-
-def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
-    """R4, R5: the job template of a playbook with `task_template`, validated by the template's model; for any other
-    playbook, none, and a template's field is refused (its templates declare them)."""
-    if not playbook.front.task_template:
-        given = new.template_fields()
-        if given:
-            raise HTTPException(
-                422, f"playbook {playbook.name} declares its templates: {', '.join(given)} is a job template's field"
-            )
-        check_text(new.prompt, 'the prompt')
-        return None
-    # the playbook, the source, the Linear issue (linear R40), the request's ID (R25) and the files (inputs R1) are the
-    # task's, not its job template's
-    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue', 'request_id', 'files'}, exclude_none=True)
+@contextlib.contextmanager
+def as_422() -> Iterator[None]:
+    """A refusal of the checks the API shares with the orchestrator (orchestrator D46, `checks.py`) is a 422 with its
+    reason (R5, R9 to R11; inputs R5)."""
     try:
-        template = JobTemplate.model_validate(data)
-    except ValidationError as e:
-        problems = '; '.join(f'{".".join(map(str, err["loc"]))}: {err["msg"]}' for err in e.errors())
-        raise HTTPException(422, f'the job template does not validate: {problems}') from None
-    check_template(template)
-    return template
+        yield
+    except CheckError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 def task_summary(task: TaskRow, latest: JobRow | None) -> TaskSummary:
@@ -386,15 +327,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                 return await tx.get_task(new.request_id) is not None
 
         def checked() -> tuple[Playbook, JobTemplate | None]:
-            name = new.playbook or deps.default_playbook
-            playbook = deps.playbooks.get(name)
-            if playbook is None:
-                raise HTTPException(422, f'no playbook {name!r}: the API loaded {", ".join(sorted(deps.playbooks))}')
-            if new.repo not in REPO_URLS:
-                raise HTTPException(
-                    422, f'repo {new.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}'
-                )
-            return playbook, task_template_of(new, playbook)
+            with as_422():
+                return check_task(new, deps.playbooks, default=deps.default_playbook, loader='the API')
 
         rows: list[InputRow] = []
         if new.files:
@@ -476,12 +410,11 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             if task.state not in ('done', 'failed', 'waiting'):
                 raise HTTPException(409, f'task {task_id} is {task.state}: a reply waits for its end')
             await check_idle(task, tx)
-            if task.template is not None:
-                check_template(JobTemplate.model_validate(task.template), prompt=new.text)
-            else:
-                check_text(new.text, 'the reply')
-            if new.files:
-                check_inputs(await tx.inputs_of_task(task_id), new.files)
+            with as_422():
+                check_reply(task, new.text)
+                if new.files:
+                    files = [(file.name, len(file.content)) for file in new.files]
+                    check_inputs(await tx.inputs_of_task(task_id), files)
 
         message_id = await store_command(
             task_id,
@@ -504,7 +437,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         to approve; the orchestrator hands it to the router (orchestrator R9)."""
 
         async def check(task: TaskRow, tx: Tx) -> None:
-            check_text(new.text, 'the text')
+            with as_422():
+                check_text(new.text, 'the text')
             if task.state != 'waiting':
                 raise HTTPException(409, f'task {task_id} is {task.state}: an approval answers a question it waits on')
             await check_idle(task, tx)
@@ -544,7 +478,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         """R11."""
 
         async def check(task: TaskRow, tx: Tx) -> None:
-            check_text(new.reason, 'the reason')
+            with as_422():
+                check_text(new.reason, 'the reason')
             if task.state == 'cancelled':
                 raise HTTPException(409, f'task {task_id} is cancelled already')
 

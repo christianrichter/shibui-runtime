@@ -15,7 +15,7 @@
   From M7 its Kubernetes client and the sync call's server in `orchestrator/` (D39, R43), and the RabbitMQ management
   API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py` (R45). From M9 the run
   call's route beside the sync call's (R47), and the checks it shares with the API in a module of
-  `src/shibui_runtime/factory/` both import (D46); its Kubernetes client and the management API's client only until
+  `src/shibui_runtime/factory/` both import, `checks.py` (D46); its Kubernetes client and the management API's client only until
   M9's cleanup (D49). The operator:
   [operator.md](operator.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker:
   [worker.md](worker.md); the playbooks: [playbooks.md](playbooks.md).
