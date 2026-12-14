@@ -173,12 +173,13 @@ class PlaybookRunCancelTest {
             cluster.createRun(1);
             awaitCreated(cluster, name);
 
+            // deleted while the operator is stopped, so that every call from its start on comes after the delete
+            cluster.stop();
             answer.set(request -> UNAVAILABLE);
             cluster.deleteRun(run);
-            cluster.awaitPhase(name, FactoryJobPhase.Failed);
-            // its FactoryJob ended deleted, so a reconcile has seen the run's delete, and every later call says it (a
-            // reconcile that read the run before its delete calls before that one: one run's reconciles never overlap)
             int before = calls(cluster, run).size();
+            cluster.start();
+            cluster.awaitPhase(name, FactoryJobPhase.Failed);
             afterARecheck();
             assertEquals(List.of(), endReports(cluster, name));
             assertTrue(cluster.readRun(run).hasFinalizer(PlaybookRunReconciler.RECORD));
@@ -189,6 +190,7 @@ class PlaybookRunCancelTest {
                     "{\"recorded\": false, \"factory_jobs\": [{\"name\": \"%s\", \"job\": %s}]}"
                             .formatted(factoryJobName(2), PlaybookRunReconcilerTest.job(run, 2))));
             int failed = calls(cluster, run).size();
+            assertTrue(failed > before, "no call while the orchestrator didn't answer");
             cluster.createMessage(1, run, RunMessageType.reply);
             MockCluster.await(
                     "a call answered", MockCluster.WAIT, () -> calls(cluster, run), calls -> calls.size() > failed);
