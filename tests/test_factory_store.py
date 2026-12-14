@@ -18,9 +18,11 @@ import pytest
 from shibui_runtime.factory.store import InputNameTakenError
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import MemoryStore
+from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store import Tx
+from shibui_runtime.factory.store.database import insert_sql
 from shibui_runtime.factory.store.migrate import LOCK_KEY
 from shibui_runtime.factory.store.migrate import Migration
 from shibui_runtime.factory.store.migrate import MigrationError
@@ -253,11 +255,13 @@ def test_migration_0002_adds_the_decisions_and_a_tasks_playbook() -> None:
 
 def test_the_rows_hold_the_migrations_columns() -> None:
     """R26: the rows (store/base.py) hold the columns every migration creates or adds, less those they drop, so both
-    stores read and write them, and the memory store's rows hold no dropped column (A15: 0012's three)."""
+    stores read and write them, and the memory store's rows hold no dropped column (A15: 0012's three; A16: 0013's
+    `status_events` and `tasks.run_uid`)."""
     from shibui_runtime.factory.store.base import DECISION_COLUMNS
     from shibui_runtime.factory.store.base import JOB_COLUMNS
     from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
     from shibui_runtime.factory.store.base import TASK_COLUMNS
+    from shibui_runtime.factory.store.base import StatusEventRow
 
     texts = [m.sql for m in package_migrations()]
     tables: dict[str, list[str]] = {}
@@ -274,6 +278,8 @@ def test_the_rows_hold_the_migrations_columns() -> None:
         columns = set(tables[table]) | {column for t, column in added if t == table}
         assert columns - {column for t, column in dropped if t == table} == set(rows), table
     assert set(tables['decisions']) == set(DECISION_COLUMNS)
+    assert set(tables['status_events']) - {'PRIMARY'} == set(StatusEventRow.model_fields)
+    assert 'run_uid' in TASK_COLUMNS
 
 
 # --- A6: migration 0004's text (R21, linear R39) ---
@@ -419,6 +425,56 @@ async def test_migration_0012_on_postgres() -> None:
     assert 'jobs_running_by_lease' not in {r['indexname'] for r in indexes}
 
 
+# --- A16 (M9): migration 0013's text (R34, R35, D16), and on Postgres ---
+
+
+def test_migration_0013_adds_the_status_events_and_a_tasks_run() -> None:
+    """store A16, R34, R35, D16: `status_events` with the row's columns, its task a foreign key, unique on the task and
+    the `seq`; `tasks.run_uid`, a nullable `uuid`; and no row changed."""
+    from shibui_runtime.factory.store.base import StatusEventRow
+
+    migration = package_migrations()[12]
+    assert migration.filename == '0013_runs.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md D16, R34, R35' in header
+    tables = table_columns(sql)
+    assert list(tables) == ['status_events']
+    assert set(tables['status_events']) - {'PRIMARY'} == set(StatusEventRow.model_fields)
+    assert re.search(r'task_id\s+uuid NOT NULL REFERENCES tasks \(id\)', sql)
+    assert re.search(r'event\s+jsonb NOT NULL', sql)
+    assert 'PRIMARY KEY (task_id, seq)' in sql
+    assert re.findall(r'ALTER TABLE (\w+) ADD COLUMN (.+);', sql) == [('tasks', 'run_uid uuid')]
+    assert not re.search(r'UPDATE |INSERT |DELETE |DROP |DEFAULT|BEGIN;|COMMIT', sql)
+
+
+async def test_migration_0013_on_the_tasks_before_it() -> None:
+    """store A16, R35, I2: 0001 to 0012 in a schema of their own, inside the test's transaction, with a task; then 0013:
+    the task reads an empty `run_uid`, and `status_events` holds none of its events."""
+    from shibui_runtime.factory.store.postgres import PgStore
+
+    migrations = package_migrations()
+    async with postgres_connection() as conn:
+        await conn.execute('CREATE SCHEMA migration_0013')
+        await conn.execute('SET LOCAL search_path TO migration_0013')
+        for migration in migrations[:12]:
+            await conn.execute(migration.sql)
+        task = task_row(status_seq=3)
+        sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid'}))
+        await conn.execute(sql, *args)
+        await conn.execute(migrations[12].sql)
+        columns = await conn.fetch(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'migration_0013'"
+            " AND table_name = 'status_events'"
+        )
+        assert {r['column_name'] for r in columns} == {'task_id', 'seq', 'event', 'created_at'}
+        async with PgStore(connection=conn).transaction() as tx:
+            row = await tx.get_task(task.id)
+            assert row is not None
+            assert (row.run_uid, row.status_seq) == (None, 3)
+            assert await tx.status_events_of_task(task.id) == []
+
+
 async def test_migration_0008_on_the_rows_0007_left() -> None:
     """store A11, R29, I2: 0001 to 0007 in a schema of their own, inside the test's transaction, with a decision and a
     task due for each stored kind; then 0008: `message` reads as `reply`, an `approval` whose message has `approved`
@@ -445,9 +501,10 @@ async def test_migration_0008_on_the_rows_0007_left() -> None:
             {'kind': 'approval', 'received_id': received, 'message_id': str(yes.id)},
             {'kind': 'result', 'received_id': received, 'job_id': str(job.id), 'attempt': 1},
         ]
+        for task in tasks:  # without 0013's `run_uid` (R35), which this schema doesn't have
+            sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid'}))
+            await conn.execute(sql, *args)
         async with store.transaction() as tx:
-            for task in tasks:
-                await tx.insert_task(task)
             for message in (reply, no, yes):
                 await tx.insert_message(message)
         await conn.execute(
@@ -563,6 +620,93 @@ async def test_the_unpublished_jobs_oldest_first(store: Store) -> None:
         await tx.update_job(older.id, published_at=later(9))
     async with store.transaction() as tx:
         assert [j.id for j in await tx.unpublished_jobs()] == [newer.id]
+
+
+async def test_the_unpublished_jobs_leave_out_a_runs_tasks(store: Store) -> None:
+    """orchestrator R56: a task with a run gets its `FactoryJob`s from the operator, so R21's round leaves its jobs."""
+    plain = await add_task(store)
+    run = await add_task(store, run_uid=uuid4())
+    mine, theirs = job_row(plain, later(1)), job_row(run, later(0))
+    async with store.transaction() as tx:
+        await tx.insert_job(mine)
+        await tx.insert_job(theirs)
+    async with store.transaction() as tx:
+        assert [j.id for j in await tx.unpublished_jobs()] == [mine.id]
+        assert await tx.count_queued_jobs() == 2
+
+
+async def test_a_tasks_run_uid_is_written_with_it_and_no_update_takes_it(store: Store) -> None:
+    """store A16, R35: written with the task, read back by every read, never taken by an update; a task without one
+    reads empty."""
+    uid = uuid4()
+    run = await add_task(store, run_uid=uid)
+    plain = await add_task(store, later(1))
+    async with store.transaction() as tx:
+        assert (await tx.get_task(run)).run_uid == uid  # type: ignore[union-attr]
+        assert (await tx.get_task(plain)).run_uid is None  # type: ignore[union-attr]
+        assert [(t.id, t.run_uid) for t in await tx.list_tasks()] == [(plain, None), (run, uid)]
+    with pytest.raises(ValueError, match='run_uid'):
+        async with store.transaction() as tx:
+            await tx.update_task(plain, run_uid=uuid4())
+    async with store.transaction() as tx:
+        await tx.update_task(run, state='done')
+        row = await tx.get_task(run)
+        assert row is not None
+        assert (row.run_uid, row.state) == (uid, 'done')
+        assert (await tx.get_task(plain)).run_uid is None  # type: ignore[union-attr]
+
+
+def status_event(task: UUID, seq: int, at: datetime = T0, **fields: Any) -> StatusEventRow:
+    event = {'version': 1, 'kind': 'task_status', 'task_id': str(task), 'seq': seq, 'state': 'running'} | fields
+    return StatusEventRow(task_id=task, seq=seq, event=event, created_at=at)
+
+
+async def test_status_events_are_written_and_read_back_by_seq(store: Store) -> None:
+    """store A16, R34, R12a: by `seq`, a task's own, a NUL replaced; the tasks before them read none."""
+    task, other = await add_task(store), await add_task(store)
+    rows = [status_event(task, 1, later(2)), status_event(task, 0, later(1), question='why\x00')]
+    async with store.transaction() as tx:
+        assert await tx.status_events_of_task(task) == []
+        for row in rows:
+            await tx.insert_status_event(row)
+        await tx.insert_status_event(status_event(other, 0))
+    async with store.transaction() as tx:
+        found = await tx.status_events_of_task(task)
+    assert [r.seq for r in found] == [0, 1]
+    assert found[0].event['question'] == 'why�'
+    assert found[1] == rows[0]
+
+
+async def test_a_tasks_seq_twice_is_refused(store: Store) -> None:
+    """store A16, R34: unique on the task and the `seq`, in both stores; nothing of the transaction is written."""
+    import asyncpg
+
+    task, other = await add_task(store), await add_task(store)
+    async with store.transaction() as tx:
+        await tx.insert_status_event(status_event(task, 0))
+        await tx.insert_status_event(status_event(other, 0))  # the same `seq` in another task
+
+    async def both(tx: Tx) -> None:
+        await tx.insert_status_event(status_event(task, 1))
+        await tx.insert_status_event(status_event(task, 0, later(1), state='done'))
+
+    with pytest.raises((ValueError, asyncpg.UniqueViolationError)):
+        async with store.transaction() as tx:
+            await both(tx)
+    async with store.transaction() as tx:
+        assert [(r.seq, r.event['state']) for r in await tx.status_events_of_task(task)] == [(0, 'running')]
+
+
+async def test_a_status_event_of_an_unknown_task_is_refused(store: Store) -> None:
+    """store A16, R34: the foreign key to `tasks`, in both stores."""
+    import asyncpg
+
+    missing = uuid4()
+    with pytest.raises((ValueError, asyncpg.ForeignKeyViolationError)):
+        async with store.transaction() as tx:
+            await tx.insert_status_event(status_event(missing, 0))
+    async with store.transaction() as tx:
+        assert await tx.status_events_of_task(missing) == []
 
 
 async def test_status_seq_is_incremented_in_the_changes_transaction(store: Store) -> None:

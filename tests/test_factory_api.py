@@ -542,7 +542,7 @@ async def test_a_state_shows_the_timeline(api: Api) -> None:
 
 async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
     """R16, contracts R17: a reconnecting client's `Last-Event-ID` changes nothing (a new `state`, then the live
-    stream), and no event carries an `id:`: events are never stored."""
+    stream), and no event carries an `id:`: events are never replayed."""
     task_id = await api.task(status_seq=3)
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         headers = {'Last-Event-ID': '2'}

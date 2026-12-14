@@ -47,9 +47,10 @@ TriggerKind = Literal['reply', 'approval', 'rejection', 'result', 'lost']
 
 
 class Trigger(BaseModel):
-    """R18 (orchestrator R8, R9, R15, R16, R19, R30, R44): a decision's trigger: a reply, an approval or a rejection
-    names the received command and its message; a result the received message, its job and the attempt, or, when a
-    `FactoryJob`'s report ended the job, its job and the attempt alone; a loss the job and its attempt."""
+    """R18 (orchestrator R8, R9, R15, R16, R19, R30, R44, R50): a decision's trigger: a reply, an approval or a
+    rejection names the received command and its message, or, for a run's message (orchestrator R50), which no command
+    brought, its message alone; a result the received message, its job and the attempt, or, when a `FactoryJob`'s
+    report ended the job, its job and the attempt alone; a loss the job and its attempt."""
 
     model_config = ConfigDict(extra='ignore', frozen=True)
 
@@ -69,7 +70,7 @@ class Trigger(BaseModel):
 class TaskRow(_Row):
     """store R6; from M3 (R18) its playbook, its spec and the decision due; from 0004 (R21) its
     Linear issue, which the API writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
-    and cost base (orchestrator R41)."""
+    and cost base (orchestrator R41); from 0013 (R35) its run's uid, written with the task and never changed."""
 
     id: UUID
     repo: str
@@ -88,6 +89,7 @@ class TaskRow(_Row):
     linear_issue: str | None = None  # R21, linear R39
     stint_started_at: datetime | None = None  # R24: empty in the first stint
     stint_base_cost_usd: float = 0.0  # R24: the task's cost when its stint started
+    run_uid: UUID | None = None  # R35: its `PlaybookRun`'s uid; none for a task without a run
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None = None
@@ -187,6 +189,15 @@ class InputRow(_Row):
     created_at: datetime
 
 
+class StatusEventRow(_Row):
+    """R34 (orchestrator R54): a task's status event, a `TaskStatus` or a `JobStatus` as JSON, by its `seq`."""
+
+    task_id: UUID
+    seq: int
+    event: dict[str, Any]
+    created_at: datetime
+
+
 class ReceivedRow(_Row):
     """store R9: a command or result message the orchestrator took, by its ID."""
 
@@ -223,7 +234,7 @@ def newest_question(messages: Sequence[MessageRow]) -> MessageRow | None:
 
 
 TASK_COLUMNS = frozenset(TaskRow.model_fields)
-TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue'}  # R21: written with the task, never changed
+TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue', 'run_uid'}  # R21, R35: written with the task, never changed
 JOB_COLUMNS = frozenset(JobRow.model_fields)
 MESSAGE_COLUMNS = frozenset(MessageRow.model_fields)
 DECISION_COLUMNS = frozenset(DecisionRow.model_fields)
@@ -249,7 +260,8 @@ def check_prefix(prefix: str) -> str:
 
 
 def check_columns(columns: frozenset[str], fields: dict[str, Any]) -> None:
-    """An update sets only the columns its table's update takes (R21: never a task's `linear_issue`)."""
+    """An update sets only the columns its table's update takes (R21, R35: never a task's `linear_issue` or
+    `run_uid`)."""
     unknown = set(fields) - columns
     if unknown:
         raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
@@ -293,7 +305,8 @@ class Tx(Protocol):
 
     async def unpublished_jobs(self) -> list[JobRow]:
         """Queued jobs not yet published, oldest first (orchestrator R21): with the operator, those whose `FactoryJob`
-        isn't created yet (orchestrator D35)."""
+        isn't created yet (orchestrator D35); a task with a run's left out, since the operator creates them
+        (orchestrator R56)."""
         ...
 
     async def count_queued_jobs(self) -> int:
@@ -321,6 +334,15 @@ class Tx(Protocol):
     async def insert_decision(self, row: DecisionRow) -> None: ...
     async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
         """In the order they were written."""
+        ...
+
+    # status events (R34): written by the orchestrator in the change's transaction, never changed
+    async def insert_status_event(self, row: StatusEventRow) -> None:
+        """Raises for a task's `seq` twice, or a task that doesn't exist."""
+        ...
+
+    async def status_events_of_task(self, task_id: UUID) -> list[StatusEventRow]:
+        """By `seq`."""
         ...
 
     # received

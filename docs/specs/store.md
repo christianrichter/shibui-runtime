@@ -176,7 +176,8 @@ M2's first migration creates them. Each holds at least:
   `task_template`, [playbooks](playbooks.md) R2). An index on the tasks with a decision due. A trigger (D15) is a JSON
   object with its `kind` and, as text, the IDs it names, and no key for one it doesn't name: `reply` (R8 of the
   orchestrator), `approval` or `rejection` (orchestrator R9, by the message's `approved`), each with `received_id` (the
-  command) and `message_id`; `result` (orchestrator R15, R16) with `received_id`, `job_id` and `attempt`, and with
+  command) and `message_id`, and from M9 a run's message's with `message_id` alone (orchestrator R50), since no
+  command was received; `result` (orchestrator R15, R16) with `received_id`, `job_id` and `attempt`, and with
   `job_id` and `attempt` alone when a `FactoryJob`'s report ended the job (orchestrator R44), since no message was
   received; `lost` (orchestrator R19) with `job_id` and `attempt`.
 - **R19** `messages` gains `taken_at`, when the orchestrator took a reply or an approval as a decision's trigger

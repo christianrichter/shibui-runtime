@@ -21,6 +21,7 @@ from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import OutboxRow
 from shibui_runtime.factory.store.base import ReceivedRow
+from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import StoreUnavailableError
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.store.base import check_columns
@@ -131,7 +132,9 @@ class PgTx:
         return {r['task_id']: JobRow.model_validate(dict(r)) for r in records}
 
     async def unpublished_jobs(self) -> list[JobRow]:
-        return await self._jobs("state = 'queued' AND published_at IS NULL")
+        return await self._jobs(
+            "state = 'queued' AND published_at IS NULL AND task_id IN (SELECT id FROM tasks WHERE run_uid IS NULL)"
+        )
 
     async def count_queued_jobs(self) -> int:
         return int(await self.conn.fetchval("SELECT count(*) FROM jobs WHERE state = 'queued'"))
@@ -172,6 +175,15 @@ class PgTx:
     async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
         records = await self.conn.fetch('SELECT * FROM decisions WHERE task_id = $1 ORDER BY created_at, id', task_id)
         return [DecisionRow.model_validate(dict(r)) for r in records]
+
+    # --- status events ---
+
+    async def insert_status_event(self, row: StatusEventRow) -> None:
+        await self._insert('status_events', row.model_dump())
+
+    async def status_events_of_task(self, task_id: UUID) -> list[StatusEventRow]:
+        records = await self.conn.fetch('SELECT * FROM status_events WHERE task_id = $1 ORDER BY seq', task_id)
+        return [StatusEventRow.model_validate(dict(r)) for r in records]
 
     # --- received ---
 

@@ -11,7 +11,8 @@
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
   reads the API's answers with them), and the RabbitMQ management API client it shares with the
   [orchestrator](orchestrator.md), `src/shibui_runtime/factory/management.py`; from M9 its Kubernetes client in `api/`
-  (R32). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its clients:
+  (R32), and its checks of R5 and R9 to R11's 422s in `src/shibui_runtime/factory/checks.py`, which the
+  orchestrator's run call runs too ([orchestrator](orchestrator.md) D46). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its clients:
   [clients.md](clients.md).
 
 ## The task

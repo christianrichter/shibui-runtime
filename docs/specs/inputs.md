@@ -7,7 +7,7 @@
   ([playbooks](playbooks.md), [orchestrator](orchestrator.md)), software-change's `playbook.md`, the
   [worker](worker.md) (`worker/job.py`, `storage.py`), `srt` ([clients](clients.md)), the [Linear adapter](linear.md)
   (`linear/`), `docker/workspace.md` and the chart's `charts/factory/templates/api.yaml`; from M9 the orchestrator's
-  record of a run's and a message's files (R23). This
+  record of a run's and a message's files (R23), checked by `checks.py`, which also holds R5's checks. This
   spec is the one home of the inputs' rules (D13): the docs of those parts point here where they would otherwise say
   something else, as found when it was agreed:
   - [api](api.md) D5, [api](api.md) D9, [api](api.md) R1's variables, [api](api.md) R4's and [api](api.md) R9's
