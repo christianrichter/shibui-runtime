@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -174,7 +175,6 @@ class PlaybookRunCancelTest {
             awaitCreated(cluster, name);
 
             answer.set(request -> UNAVAILABLE);
-            int before = calls(cluster, run).size();
             cluster.deleteRun(run);
             cluster.awaitPhase(name, FactoryJobPhase.Failed);
             afterARecheck();
@@ -201,8 +201,14 @@ class PlaybookRunCancelTest {
             cluster.awaitFactoryJobGone(name);
             Instant recorded = calls(cluster, run).getLast().at();
             assertTrue(endReports(cluster, name).getFirst().at().isAfter(recorded));
-            for (StubOrchestrator.Request call :
-                    calls(cluster, run).subList(before, calls(cluster, run).size())) {
+            // from the first call that says `deleted` on, every call says it: a reconcile that read the run before its
+            // delete may still call after it, and the reconciles of one run never overlap
+            List<StubOrchestrator.Request> calls = calls(cluster, run);
+            int first = IntStream.range(0, calls.size())
+                    .filter(i -> json(calls.get(i).body()).path("deleted").asBoolean())
+                    .findFirst()
+                    .orElseThrow();
+            for (StubOrchestrator.Request call : calls.subList(first, calls.size())) {
                 assertTrue(json(call.body()).path("deleted").asBoolean(), call.body());
             }
         }

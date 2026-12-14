@@ -624,6 +624,30 @@ class PlaybookRunReconcilerTest {
         }
     }
 
+    /** R29: a refused run's and a refused message's events and their types. */
+    @Test
+    void aRefusedRunsAndMessagesEventsAreWarnings() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String run = cluster.createRun(1).getMetadata().getName();
+            String message = cluster.createMessage(1, run, RunMessageType.reply)
+                    .getMetadata()
+                    .getName();
+            cluster.orchestrator.runs(
+                    request -> Answer.of(200, "{\"recorded\": false, \"refused\": \"no playbook named x\"}"));
+            cluster.start();
+            cluster.awaitRunPhase(run, PlaybookRunReconciler.REFUSED);
+            cluster.awaitMessagePhase(message, PlaybookRunReconciler.REFUSED);
+            for (String name : List.of(run, message)) {
+                MockCluster.await(
+                        "the refusal's event on " + name,
+                        MockCluster.WAIT,
+                        () -> typed(cluster, name),
+                        seen -> seen.contains("Warning " + PlaybookRunReconciler.REFUSED));
+                assertFalse(typed(cluster, name).contains("Normal " + PlaybookRunReconciler.REFUSED), name);
+            }
+        }
+    }
+
     /**
      * R27: a failed call (503) changes no status, gets a Warning event on the run, and is retried, here after about 2
      * seconds, JOSDK's first retry.

@@ -75,6 +75,8 @@ public final class MockCluster implements AutoCloseable {
     public static final String NAMESPACE = "test";
     public static final String CONTAINER = "factory-worker";
     public static final Duration WAIT = Duration.ofSeconds(10);
+    private static final Duration QUIET = Duration.ofMillis(300);
+    private static final List<String> WRITES = List.of("POST", "PUT", "PATCH", "DELETE");
     static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
     private static final List<File> DEFINITIONS = List.of(
             new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml"),
@@ -362,11 +364,41 @@ public final class MockCluster implements AutoCloseable {
     @Override
     public void close() {
         if (operator != null) {
+            settle();
             stop();
         }
         client.close();
         server.destroy();
         orchestrator.close();
+    }
+
+    /**
+     * Waits, at most WAIT, until the API server has taken no write for QUIET, so that the operator's stop closes its
+     * watches only once their events are sent: fabric8's mock server holds its event loop while it closes a watch that
+     * still has an event to send (WatchEventsListener.onClosed waits for the sender, which waits for that loop), and
+     * its own close then fails after 10 seconds.
+     */
+    private void settle() {
+        Instant end = Instant.now().plus(WAIT);
+        int writes = writes();
+        Instant last = Instant.now();
+        while (Instant.now().isBefore(end) && Instant.now().isBefore(last.plus(QUIET))) {
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            int now = writes();
+            if (now != writes) {
+                writes = now;
+                last = Instant.now();
+            }
+        }
+    }
+
+    private int writes() {
+        return WRITES.stream().mapToInt(method -> received(method).size()).sum();
     }
 
     /** The worker's Job template as k8s R4 has it, in short: its first container is the worker's. */
@@ -543,14 +575,14 @@ public final class MockCluster implements AutoCloseable {
         return client.batch().v1().jobs().inNamespace(NAMESPACE).list().getItems();
     }
 
-    /** The events on a resource (R16, R29), in no order. */
+    /** The events on a resource (R16, R27, R29), in no order. */
     List<Event> eventsOn(String name) {
         return client.v1().events().inNamespace(NAMESPACE).list().getItems().stream()
                 .filter(event -> name.equals(event.getInvolvedObject().getName()))
                 .toList();
     }
 
-    /** The reasons of the events on a resource (R16), in no order. */
+    /** The reasons of the events on a resource (R16, R27, R29), in no order. */
     List<String> events(String name) {
         return eventsOn(name).stream().map(Event::getReason).toList();
     }
