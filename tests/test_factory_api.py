@@ -772,6 +772,23 @@ async def test_a_failed_first_read_keeps_the_stream_of_a_recorded_task(
     assert f'the run of task {task_id}' not in caplog.text
 
 
+async def test_a_run_not_yet_recorded_is_got_while_its_rows_cant_be_read(
+    api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
+) -> None:
+    """R30: while the followed task isn't in Postgres, its run is got once a second, also while the read of its rows
+    fails; the stream closes once the run is refused."""
+    task_id = api.run()
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+            events = Events(response.aiter_lines())
+            assert (await events.next())[0] == 'state'
+            api.store.unavailable = StoreUnavailableError('down')
+            await wait_for(lambda: f'the status events of task {task_id} could not be read' in caplog.text)
+            api.cluster.set_status(RUNS, task_id, phase='Refused', reason='Refused', message='no playbook')
+            with pytest.raises(EOFError):
+                await events.next()
+
+
 @pytest.mark.parametrize('end', ['refused', 'gone'])
 async def test_a_stream_of_a_run_not_yet_recorded(api: Api, end: str, poll_s: float) -> None:
     """R29, R30: a task not yet recorded opens with its run's `state`; once recorded, its status events come from
