@@ -409,11 +409,11 @@ the status stream included (D24, D27).
   whose `seq` is at least that `state`'s `status_seq`, in `seq` order and each once, as R15 sends an event (`event: <the
   event's kind>`, `data: <the event's JSON>`); the API reads the rows of every task with an open stream at least once a
   second. A new `state` (R19) moves the stream on to that state's `status_seq`. While the followed task isn't in
-  Postgres, the API also gets its run once a second, with its read of the rows, and closes the stream once the run is
-  `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it again gets R29's 404 (`srt submit
-  --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged and tried again a second later, and
-  the streams stay open. Every `task_status` or `job_status` from the broker is dropped and logged (R20), whoever sent
-  it.
+  Postgres, the API also gets its run once a second, with its read of the rows, when the read of the rows succeeds, and
+  closes the stream once the run is `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it
+  again gets R29's 404 (`srt submit --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged
+  and tried again a second later, and the streams stay open. Every `task_status` or `job_status` from the broker is
+  dropped and logged (R20), whoever sent it.
 - **R31** (M9, D28) At start, after its declarations (R2), the API makes sure the workers' broker account exists, as
   [orchestrator](orchestrator.md) R45 does until M9's cleanup: three idempotent `PUT`s to the management API at
   `RABBITMQ_MANAGEMENT_URL`, through the client it shares with the orchestrator (D20): the user and password of

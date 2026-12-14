@@ -772,21 +772,34 @@ async def test_a_failed_first_read_keeps_the_stream_of_a_recorded_task(
     assert f'the run of task {task_id}' not in caplog.text
 
 
-async def test_a_run_not_yet_recorded_is_got_while_its_rows_cant_be_read(
-    api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
+async def test_a_failed_read_keeps_the_stream_of_a_task_recorded_after_its_state(
+    api: Api, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, poll_s: float
 ) -> None:
-    """R30: while the followed task isn't in Postgres, its run is got once a second, also while the read of its rows
-    fails; the stream closes once the run is refused."""
+    """R30: a task recorded after its stream's `state`, which came from its run; then its reads of the rows fail and
+    its run is gone."""
     task_id = api.run()
+    real = api.store.transaction
+    failing: list[bool] = []
+
+    def transaction(*, read_only: bool = False) -> Any:
+        if read_only and failing:
+            raise StoreUnavailableError('down')
+        return real(read_only=read_only)
+
+    monkeypatch.setattr(api.store, 'transaction', transaction)
+    failed = f'the status events of task {task_id} could not be read'
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             events = Events(response.aiter_lines())
             assert (await events.next())[0] == 'state'
-            api.store.unavailable = StoreUnavailableError('down')
-            await wait_for(lambda: f'the status events of task {task_id} could not be read' in caplog.text)
-            api.cluster.set_status(RUNS, task_id, phase='Refused', reason='Refused', message='no playbook')
-            with pytest.raises(EOFError):
-                await events.next()
+            failing.append(True)
+            await api.record(task_id)
+            del api.cluster.objects[RUNS][str(task_id)]
+            await wait_for(lambda: caplog.text.count(failed) >= 3)  # three failed reads, the run gone
+            assert task_id in api.hub.streams
+            failing.clear()
+            await api.status(task_id)
+            assert await seqs(events, 1) == [('task_status', 0)]
 
 
 @pytest.mark.parametrize('end', ['refused', 'gone'])

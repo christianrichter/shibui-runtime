@@ -333,14 +333,12 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         """R29: a task Postgres doesn't hold, looked for as a run of its ID."""
         return run_answer(task_id, await get_object(RUNS, task_id))
 
-    async def current(task_id: UUID, cursor: Cursor | None = None) -> TaskDetail:
+    async def current(task_id: UUID) -> TaskDetail:
         """R8, R29: the task and its timeline in one read-only transaction, one snapshot (store R27); a task Postgres
-        doesn't hold, from its run. R30: a stream's `cursor` learns that Postgres holds the task."""
+        doesn't hold, from its run."""
         async with deps.store.transaction(read_only=True) as tx:
             task = await tx.get_task(task_id)
             if task is not None:
-                if cursor is not None:
-                    cursor.recorded = True
                 return await timeline(tx, task)
         return (await unrecorded(task_id)).detail
 
@@ -797,8 +795,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     async def status_items(task_id: UUID, cursor: Cursor) -> list[Item] | None:
         """R30: one read of a followed task's rows of `status_events` from the cursor's `seq` on, each a valid event
         once (R20), and while Postgres doesn't hold the task one `get` of its run; None once the run is refused or
-        gone, which ends the stream. A read that fails is logged, and the next one tries again. The task counts as in
-        Postgres once a `state` or a read of the rows found it there (`current`)."""
+        gone, which ends the stream. A read that fails is logged, and the next one tries again; a read of the rows that
+        fails gets no run (R30)."""
         items: list[Item] = []
         try:
             async with deps.store.transaction(read_only=True) as tx:
@@ -806,7 +804,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                 rows = await tx.status_events_of_task(task_id, cursor.next_seq) if cursor.recorded else []
         except Exception as e:
             log.warning('the status events of task %s could not be read, again in 1 s: %r', task_id, e)
-            rows = []
+            return items
         for row in rows:
             item = status_item(row)
             if item is not None:
@@ -844,7 +842,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                     return
                 if item is STATE:
                     try:
-                        state = await current(task_id, cursor)
+                        state = await current(task_id)
                     except HTTPException as e:
                         if e.status_code != 404:
                             raise
