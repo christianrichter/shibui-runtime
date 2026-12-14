@@ -455,8 +455,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                 return repeat_of(held)
             if await message_repeat(request_id, task_id, kind):
                 return request_id
-            if not recorded or task.run_uid is not None:
-                return await run_command(task, recorded, message_id, kind, check, spec, files)
+            if not recorded:  # a task with a run that Postgres holds: `checked` raises `TakesRun`
+                return await run_command(task, False, message_id, kind, check, spec, files)
         rows: list[InputRow] = []
         try:
             if files:
@@ -798,7 +798,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     async def status_items(task_id: UUID, cursor: Cursor) -> list[Item] | None:
         """R30: one read of a followed task's rows of `status_events` from the cursor's `seq` on, each a valid event
         once (R20), and while Postgres doesn't hold the task one `get` of its run; None once the run is refused or
-        gone, which ends the stream. A read that fails is logged, and the next one tries again."""
+        gone, which ends the stream. A read that fails is logged, and the next one tries again; one of the rows that
+        fails gets no run either, since it can't tell whether Postgres holds the task."""
         items: list[Item] = []
         try:
             async with deps.store.transaction(read_only=True) as tx:
@@ -806,7 +807,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                 rows = await tx.status_events_of_task(task_id, cursor.next_seq) if cursor.recorded else []
         except Exception as e:
             log.warning('the status events of task %s could not be read, again in 1 s: %r', task_id, e)
-            rows = []
+            return items
         for row in rows:
             item = status_item(row)
             if item is not None:

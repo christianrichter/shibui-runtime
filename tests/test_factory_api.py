@@ -695,8 +695,9 @@ async def test_an_invalid_status_row_is_dropped_and_skipped(
     api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
 ) -> None:
     """R30, R20: each row is validated against the contracts' `Event` before it is sent; an invalid one is dropped,
-    logged, and the stream goes on after it."""
+    logged once, and the stream goes on after it: the next reads, while it is the task's last row, start after it."""
     task_id = await api.task()
+    dropped = f'status event 0 of task {task_id} is invalid and dropped'
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             events = Events(response.aiter_lines())
@@ -706,9 +707,11 @@ async def test_an_invalid_status_row_is_dropped_and_skipped(
                 await tx.insert_status_event(
                     StatusEventRow(task_id=task_id, seq=seq, event={'kind': 'task_status'}, created_at=api.clock())
                 )
+            await wait_for(lambda: dropped in caplog.text)
+            await asyncio.sleep(3 * poll_s)  # three more reads, the invalid row still the last
             await api.status(task_id, 'done')
             assert await seqs(events, 1) == [('task_status', 1)]
-    assert f'status event 0 of task {task_id} is invalid and dropped' in caplog.text
+    assert caplog.text.count(dropped) == 1
 
 
 async def test_a_failed_read_is_retried_and_the_streams_stay_open(
@@ -725,11 +728,12 @@ async def test_a_failed_read_is_retried_and_the_streams_stay_open(
         ):
             one, two = Events(first.aiter_lines()), Events(second.aiter_lines())
             assert ((await one.next())[0], (await two.next())[0]) == ('state', 'state')
-            api.store.unavailable = StoreUnavailableError('down')
             api.cluster.down = True
-            await wait_for(lambda: caplog.text.count('could not be read, again in 1 s') >= 4)
+            await wait_for(lambda: caplog.text.count(f'the run of task {unrecorded} could not be read') >= 2)
+            api.store.unavailable = StoreUnavailableError('down')
+            await wait_for(lambda: caplog.text.count('the status events of task') >= 4)
             assert f'the status events of task {task_id} could not be read' in caplog.text
-            assert f'the run of task {unrecorded} could not be read' in caplog.text
+            assert f'the status events of task {unrecorded} could not be read' in caplog.text
             api.hub.dispatch(text_delta(task_id, 0))
             assert (await one.next())[0] == 'text'
             api.store.unavailable = None
@@ -739,6 +743,33 @@ async def test_a_failed_read_is_retried_and_the_streams_stay_open(
             await api.record(unrecorded)
             await api.status(unrecorded)
             assert await seqs(two, 1) == [('task_status', 0)]
+
+
+async def test_a_failed_first_read_keeps_the_stream_of_a_recorded_task(
+    api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
+) -> None:
+    """R30: the first read of a task Postgres holds, without a run, fails right after its `state`: it is logged and
+    tried again, and the stream stays open; the failure is no sign of a run refused or gone."""
+    task_id = await api.task()
+    real = api.store.transaction
+    reads: list[bool] = []
+
+    def transaction(*, read_only: bool = False) -> Any:
+        if read_only:
+            reads.append(True)
+            if len(reads) == 2:  # the first read of the rows, right after the state's
+                raise StoreUnavailableError('a blip')
+        return real(read_only=read_only)
+
+    api.store.transaction = transaction
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+            events = Events(response.aiter_lines())
+            assert (await events.next())[0] == 'state'
+            await wait_for(lambda: f'the status events of task {task_id} could not be read' in caplog.text)
+            await api.status(task_id)
+            assert await seqs(events, 1) == [('task_status', 0)]
+    assert f'the run of task {task_id}' not in caplog.text
 
 
 @pytest.mark.parametrize('end', ['refused', 'gone'])
