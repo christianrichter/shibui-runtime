@@ -754,3 +754,27 @@ async def test_a_sweep_that_linear_refuses_is_a_warning_and_the_loop_goes_on(
     [record] = [r for r in caplog.records if r.name.endswith('worker')]
     assert (record.levelno, record.exc_info) == (logging.WARNING, None)
     assert 'the sweep fails for now' in record.getMessage()
+
+
+async def test_d30_a_stops_link_of_a_lost_start_fails_for_now_until_recorded(world: World) -> None:
+    """R16, D30, R8: a stop's link of a lost start's task that the record refuses, its task not yet recorded, fails
+    for now: nothing of its transaction is written (no link, the older prompt not ended) and nothing is counted; once
+    the task is recorded, a tick links it, and the stop is forwarded."""
+    worker = await world.started()
+    world.session()
+    world.record.tables.tasks = set()
+    world.api.fail('submit', api_lost())
+    start = world.prompt('Fix it')
+    await worker.round()
+    [task_id] = world.api.tasks
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert (world.outcome(start.id), world.outcome(stop.id)) == (None, None)
+    assert world.record.tables.links == {}
+    assert worker._bugs == {}
+    world.record.tables.tasks.add(task_id)
+    await worker.tick()
+    assert world.outcome(stop.id) == 'forwarded'
+    assert world.outcome(start.id) in ('started', 'ignored')
+    assert world.record.tables.links[task_id].session_id == SESSION
+    assert worker._bugs == {}

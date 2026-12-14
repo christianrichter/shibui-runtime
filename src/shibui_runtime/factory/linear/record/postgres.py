@@ -18,11 +18,13 @@ from shibui_runtime.factory.linear.record.base import LinearPromptRow
 from shibui_runtime.factory.linear.record.base import LinearSessionRow
 from shibui_runtime.factory.linear.record.base import LinearStateRow
 from shibui_runtime.factory.linear.record.base import Outcome
+from shibui_runtime.factory.linear.record.base import TaskNotRecordedError
 from shibui_runtime.factory.linear.record.base import check_update
 from shibui_runtime.factory.store.database import PgDatabase
 from shibui_runtime.factory.store.database import insert_sql
 from shibui_runtime.factory.store.database import update_by_key
 
+TASK_KEY = 'linear_tasks_task_id_fkey'  # D30: 0005's foreign key to `tasks`, by Postgres's default name
 _LINKS = 'SELECT * FROM linear_tasks'
 _LINK_ORDER = 'ORDER BY linked_at, task_id'
 
@@ -108,8 +110,15 @@ class PgLinearTx:
     # --- links ---
 
     async def link_task(self, row: LinearLinkRow) -> None:
+        """D30: a violation of the foreign key to `tasks` (SQLSTATE 23503, its constraint `TASK_KEY`) is
+        `TaskNotRecordedError`; one of the key to `linear_sessions`, the same SQLSTATE, stays asyncpg's."""
         sql, args = _insert('linear_tasks', row.model_dump())
-        await self.conn.execute(sql, *args)
+        try:
+            await self.conn.execute(sql, *args)
+        except asyncpg.ForeignKeyViolationError as e:
+            if e.constraint_name != TASK_KEY:
+                raise
+            raise TaskNotRecordedError(f'task {row.task_id} is not recorded yet') from e
 
     async def get_link(self, task_id: UUID) -> LinearLinkRow | None:
         record = await self.conn.fetchrow(f'{_LINKS} WHERE task_id = $1', task_id)

@@ -32,6 +32,11 @@ CameBy = Literal['webhook', 'sweep']  # R38: how a prompt came (R6, R35)
 Outcome = Literal['started', 'forwarded', 'noted', 'refused', 'ignored']  # R9
 
 
+class TaskNotRecordedError(Exception):
+    """D30, R8: a link refused because the store's `tasks` doesn't hold its task yet (its run is recorded at the
+    operator's next call, api D26); it fails for now, and a link refused for any other reason stays a bug's error."""
+
+
 class _Row(BaseModel):
     model_config = ConfigDict(extra='ignore', validate_assignment=False)
 
@@ -165,7 +170,10 @@ class LinearTx(Protocol):
     async def set_waiting(self, session_id: str, waits_for_repo: bool, request: str | None) -> None: ...
 
     # links (R21, R30)
-    async def link_task(self, row: LinearLinkRow) -> None: ...
+    async def link_task(self, row: LinearLinkRow) -> None:
+        """Raises `TaskNotRecordedError` for a task the store's `tasks` doesn't hold yet (D30)."""
+        ...
+
     async def get_link(self, task_id: UUID) -> LinearLinkRow | None: ...
     async def links(self) -> list[LinearLinkRow]:
         """Every link, oldest first by `(linked_at, task_id)` (R30)."""

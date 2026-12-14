@@ -1554,3 +1554,32 @@ async def test_d27_linears_error_on_the_options_is_logged(
     assert [r for r in caplog.records if f'its post {OPTIONS_AGAIN_POST} was dropped (R26)' in r.getMessage()]
     await worker.tick()
     assert len(buttons_calls(world)) == 1
+
+
+async def test_d30_a_start_whose_link_is_refused_fails_for_now_and_links_once_recorded(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D30, R8, R21, A4: a start whose link the record refuses, its task not yet recorded: the transaction rolls back,
+    the prompt stays unhandled and uncounted, R8 logs it; each next try sends the same request with the same ID, the
+    third sets nothing aside, and once the task is recorded the link holds and the prompt is `started`."""
+    worker = await world.started()
+    world.session()
+    world.record.tables.tasks = set()  # the store's tasks: none yet
+    start = world.prompt('Fix it')
+    await worker.round()
+    for _ in range(3):
+        await worker.tick()
+    assert world.outcome(start.id) is None
+    [task_id] = world.api.tasks
+    assert world.record.tables.links == {}
+    assert worker._bugs == {}
+    assert not [post for post in world.posts() if post.startswith('error:')]
+    first, *others = world.api.bodies('submit')
+    assert len(others) == 3
+    assert all(body == first for body in others)  # the same request, with the same ID (R10)
+    assert f'task {task_id} is not recorded yet' in caplog.text
+    world.record.tables.tasks.add(task_id)  # the orchestrator recorded the run
+    await worker.tick()
+    assert world.outcome(start.id) == 'started'
+    assert world.record.tables.links[task_id].session_id == SESSION
+    assert world.stored(start.id).task_id == task_id
