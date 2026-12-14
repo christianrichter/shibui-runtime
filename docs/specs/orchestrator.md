@@ -765,11 +765,12 @@ which take R7 to R10a's rules for a run's task and messages.
   - a new one whose name isn't a UUID is refused, with that reason, and not recorded; a new one that fails a check the
     API answers with 422 on its route ([api](api.md) R9 to R11, run by the same code: a text above 64 KiB of UTF-8, a
     reply without a text, a reply whose job fails [api](api.md) R5's checks for a playbook with `task_template`, an
-    approval without `approved`; a `source` that isn't one of the contracts' `Source` values; its files' references as
-    [inputs](inputs.md) R23 checks them) is refused with that check's reason and recorded as refused (R6a), with its
-    text (empty when it has none, and cut to its first 64 KiB of UTF-8, no character cut in two), `source` `kubectl`
-    when its own isn't one of the contracts' values, and without its files' rows, so that the timeline shows it and `srt
-    reply --follow` ends ([clients](clients.md) R2);
+    approval without `approved`, a reply or a cancel with one (`approved` is an approval's, [operator](operator.md)
+    R24); a `source` that isn't one of the contracts' `Source` values; its files' references as [inputs](inputs.md)
+    R23 checks them) is refused with that check's reason and recorded as refused (R6a), with its text (empty when it
+    has none, and cut to its first 64 KiB of UTF-8, no character cut in two), `source` `kubectl` when its own isn't
+    one of the contracts' values, `approved` only for an approval, and without its files' rows, so that the timeline
+    shows it and `srt reply --follow` ends ([clients](clients.md) R2);
   - any other is recorded as a message of the task: its ID the name, its kind the `type` (`reply`, `approval` or
     `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none), and a reply's
     `inputs` rows ([inputs](inputs.md) R8). Then a reply is taken as R8 takes a `message`, an approval as R9, a cancel

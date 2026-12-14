@@ -4254,10 +4254,7 @@ REFUSED_MESSAGES = [
 async def test_a_messages_422_checks_refuse_it_with_the_apis_reason(
     world: World, kind: str, fields: dict[str, Any], reason: str
 ) -> None:
-    """A22, inputs A7: R50, D46, R6a, inputs R23, operator R24: a message that fails a check the API answers with 422
-    on its route, run by the same code (its route's body model refuses `approved` on a reply or a cancel), is refused
-    with its reason and recorded as refused: its text (cut to 64 KiB of UTF-8, no character cut in two), its `source`,
-    `kubectl` when its own isn't one, an approval's `approved`, no files' rows; nothing else changes."""
+    """A22, inputs A7: R50's 422 checks of a message and its row recorded as refused (D46, R6a, inputs R23)."""
     task_id, uid, _ = await done_run(world)
     async with world.store.transaction() as tx:  # the prompt's file, inputs D5
         await tx.insert_input(
