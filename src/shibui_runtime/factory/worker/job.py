@@ -49,7 +49,7 @@ from shibui_runtime.factory.worker.handover import hand_over
 from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.outcome import outcome_json
-from shibui_runtime.factory.worker.outcome import valid_success
+from shibui_runtime.factory.worker.outcome import success_problems
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
 from shibui_runtime.factory.worker.repo import LOCAL_STATE
@@ -314,7 +314,7 @@ class JobRun:
         result = self.parser.state.result
         if result is not None and last is None:
             control.result_seen.set()
-        if result is not last and before_sigterm and valid_success(result, self.job.result_schema):
+        if result is not last and before_sigterm and success_problems(result, self.job.result_schema) == []:  # R19
             self.valid_before_sigterm = True
 
     async def run(self, mcp_config: Path | None) -> Outcome:
@@ -413,7 +413,7 @@ class JobRun:
     async def prepare_unless_cancelled(self) -> Path | None:
         """R30: a cancel during the preparation kills the setup command that runs (the runner kills its process
         group), and Claude Code doesn't start. R41: so does a SIGTERM, which raises TerminatedError; one that came before
-        the preparation keeps it from starting."""
+        the preparation keeps it from starting, and one after the preparation has failed leaves that failure."""
         if self.sigterm.is_set():
             log.warning('SIGTERM before the preparation: it does not start, and neither does claude')
             raise TerminatedError
@@ -421,17 +421,20 @@ class JobRun:
         cancelled = asyncio.create_task(self.cancelled.wait())
         terminated = asyncio.create_task(self.sigterm.wait())
         try:
-            await asyncio.wait({preparing, cancelled, terminated}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({preparing, cancelled, terminated}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for waiter in (cancelled, terminated):
                 waiter.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await waiter
-        if self.sigterm.is_set() or self.cancelled.is_set():
+        # R41: a preparation that had failed when the wait returned ends as it failed, whatever SIGTERM the handler
+        # takes while the waiters are cleaned up
+        stopped = self.sigterm.is_set() and not (preparing in done and preparing.exception() is not None)
+        if stopped or self.cancelled.is_set():
             preparing.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await preparing
-        if self.sigterm.is_set():
+        if stopped:
             log.warning(
                 'SIGTERM during the preparation: stopped (a setup command that runs is killed with its process '
                 'group); claude does not start'

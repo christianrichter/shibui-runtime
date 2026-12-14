@@ -27,6 +27,7 @@ from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker import job as job_module
+from shibui_runtime.factory.worker import main as main_module
 from shibui_runtime.factory.worker import process as process_module
 from shibui_runtime.factory.worker import stream as stream_module
 from shibui_runtime.factory.worker.job import ARTIFACTS
@@ -38,9 +39,11 @@ from shibui_runtime.factory.worker.job import Worker
 from shibui_runtime.factory.worker.outcome import CUT
 from shibui_runtime.factory.worker.outcome import OUTCOME_MAX_BYTES
 from shibui_runtime.factory.worker.process import Control
+from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import NO_SECRETS
 from tests.factory_fakes import NOW
 from tests.factory_fakes import WORKSPACE_RULES_TEXT
 from tests.factory_fakes import WORKSPACE_TEXT
@@ -63,6 +66,7 @@ from tests.factory_fakes import run
 from tests.factory_fakes import scenario_env
 from tests.factory_fakes import sigterm
 from tests.factory_fakes import sigterm_at_the_uploads
+from tests.factory_fakes import stub_claude
 from tests.factory_fakes import success
 from tests.factory_fakes import until
 
@@ -1547,6 +1551,33 @@ async def test_a_sigterm_during_the_check_exits_143_without_an_outcome(
 
 
 @pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_as_the_check_ends_exits_143_before_the_job_is_read(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41, R22, D50: a SIGTERM sent as R2's check returns, which the handler takes once the check has
+    passed and before the job is read, exits with 143: no subscription (R30), nothing uploaded, no outcome (the
+    termination file untouched), no ready file. A second changes nothing."""
+    check = main_module.check_configuration
+
+    async def checking(*args: Any) -> Any:
+        checked = await check(*args)
+        sigterm(signals)
+        return checked
+
+    monkeypatch.setattr(main_module, 'check_configuration', checking)
+    code, broker, s3, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
+    assert code == EXIT_SIGTERM
+    assert broker.log == []
+    assert broker.closed
+    assert [call for call in s3.calls if call[0] in ('upload_file', 'put_object')] == []
+    p = paths(tmp_path)
+    assert not p.termination_log.exists()
+    assert not p.ready_file.exists()
+    assert 'SIGTERM before the job was read: exiting with 143, without an outcome' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
 async def test_a_sigterm_before_the_preparation_ends_with_143(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1618,6 +1649,26 @@ async def test_a_sigterm_after_a_failed_preparation_finishes_as_usual(
     code, _, _, _ = await worker
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == failure
+    assert 'SIGTERM received' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_as_the_preparation_fails_finishes_as_usual(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41 (a SIGTERM once the preparation has ended in a failure), R36, R22: sent as the preparation
+    fails, the handler takes it while the worker ends the preparation's wait; the `failed` outcome with `setup` is
+    written, exit 1."""
+
+    async def failing(self: job_module.JobRun) -> None:
+        sigterm(signals)
+        raise SetupError('make init exited 2')
+
+    monkeypatch.setattr(job_module.JobRun, 'prepare', failing)
+    code, _, _, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
+    assert code == EXIT_FAILED
+    assert outcome_of(tmp_path).reason == 'setup'
     assert 'SIGTERM received' in caplog.text
     assert again(caplog) == signals - 1
 
@@ -1715,3 +1766,29 @@ async def test_a_sigterm_after_r30s_stopped_run_finishes_as_usual(
     assert (failed.state, failed.reason) == ('failed', 'cancelled')
     assert 'SIGTERM received' in caplog.text
     assert again(caplog) == signals - 1
+
+
+async def test_a_stop_both_ask_for_is_the_sigterms(tmp_path: Path) -> None:
+    """Worker A26: R41, R30, R18: a stop that R30's cancel and the SIGTERM both ask for when it starts is the
+    SIGTERM's, which `run_claude`'s result reports neither as R30's (`stopped_on_cancel`) nor as the limit's. Only its
+    RunResult shows it, so the events are set here as the handlers set them."""
+    cancel, terminated = asyncio.Event(), asyncio.Event()
+    cancel.set()
+    terminated.set()
+
+    async def ignore(line: bytes | Any, control: Control) -> None:
+        return None
+
+    result = await process_module.run_claude(
+        [str(stub_claude(tmp_path))],
+        prompt='',
+        cwd=tmp_path,
+        env=scenario_env(tmp_path, sleep_s=30, stop_exit_code=0),
+        timeout_s=60,
+        grace_s=1,
+        on_line=ignore,
+        redactor=NO_SECRETS,
+        cancel=cancel,
+        sigterm=terminated,
+    )
+    assert (result.stopped_on_cancel, result.stopped_at_limit) == (False, False)

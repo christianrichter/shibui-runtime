@@ -347,7 +347,9 @@ def on_signal(signum, frame):
         f.write(f'{signum}\\n')
     if scenario.get('ignore_signals'):
         return
-    emit(scenario.get('on_stop', []))
+    # os.write, not emit: the handler can run inside sys.stdout's flush, where a write raises (a reentrant call)
+    for line in scenario.get('on_stop', []):
+        os.write(1, ((line if isinstance(line, str) else json.dumps(line)) + '\\n').encode())
     sys.exit(scenario.get('stop_exit_code', 130))
 signal.signal(signal.SIGINT, on_signal)
 signal.signal(signal.SIGTERM, on_signal)
