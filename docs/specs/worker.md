@@ -850,15 +850,22 @@ it when the operator deletes its `FactoryJob` (D50).
 - **R41** (D50) From its start the worker handles SIGTERM; a second SIGTERM changes nothing. Its log names the
   SIGTERM and what it stopped. On it:
   - before its job is read and validated (R2, R5, R6): it exits with 143 (R22), and writes no outcome;
-  - during the preparation (R9 to R13): the setup command that runs is killed with its process group (D19), and Claude
-    Code doesn't start;
+  - during the preparation (R9 to R13), or once its job is validated and before the preparation starts (R30's
+    subscription, R38's ready file), when the preparation doesn't start: the setup command that runs is killed with
+    its process group (D19), and Claude Code doesn't start;
   - during the run, before a `success` with a valid `structured_output` (R19): it stops the run as at the limit (R18);
   - in these two cases it then uploads what R20 uploads after a failure (the session when its transcript exists, and
     the artifacts, `result.json` without a `result` event), hands nothing over (R39), writes nothing to
     `/dev/termination-log`, leaving the file empty (a text a job wrote there before is removed, D45), and exits with
     143, whatever the run's last `result` event says;
-  - once such a `success` came, or the run has ended (R19): it finishes as without the SIGTERM, with R20's uploads,
-    R39's handover, R36's outcome and R22's exit code.
+  - once such a `success` came, the run has ended (R19), or the preparation has ended in a failure (`setup`,
+    `session_restore`, or R30's `cancelled`): it finishes as without the SIGTERM, with R20's uploads, R39's handover,
+    R36's outcome and R22's exit code.
+
+  Until M9's cleanup (D51), R30's cancel and the SIGTERM each take effect when they arrive: a SIGTERM while R30's
+  cancel stops the run is one during the run, and a cancel after the SIGTERM changes nothing more; a SIGTERM once a run
+  that R30 stopped has ended, or once R30's cancel has ended the preparation, finishes as without it, with R30's
+  `failed` and `cancelled`.
 
   The uploads, the handover and the outcome keep their own limits; what the pod's grace period ([k8s](k8s.md) D44)
   leaves undone, the kubelet's SIGKILL cuts, and the operator then finds no outcome, as for any end without one

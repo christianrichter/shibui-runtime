@@ -1,4 +1,4 @@
-"""A command in its own process group (worker D19, R30): `Runner`, for the worker's setup commands, and `spawn` and
+"""A command in its own process group (worker D19, R30, R41): `Runner`, for the worker's setup commands, and `spawn` and
 `supervise`, which `Runner` shares with the router's call (orchestrator R32). `send_signal` and `wait_exit` are
 `run_claude`'s too (worker R18, R19)."""
 
@@ -97,7 +97,8 @@ async def supervise(
       once, without the output.
     - After the exit: up to `pipe_wait_s` for the pipes' end, then SIGKILL to the process group (logged with the
       command's `name` when given), and with `rewait_s` up to that long again.
-    - A cancel kills the process group (R30) and is raised again. The readers and the writer are always cleaned up.
+    - A cancel kills the process group (R30; R41's SIGTERM) and is raised again. The readers and the writer are always
+      cleaned up.
     """
     assert proc.stdout is not None
     assert proc.stderr is not None
@@ -171,9 +172,13 @@ class Runner:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(wait_exit(process), KILL_WAIT_S)
 
-        exited = await supervise(
-            proc, timeout_s=timeout_s, on_timeout=kill, pipe_wait_s=PIPE_WAIT_S, rewait_s=KILL_WAIT_S, name=args[0]
-        )
+        try:
+            exited = await supervise(
+                proc, timeout_s=timeout_s, on_timeout=kill, pipe_wait_s=PIPE_WAIT_S, rewait_s=KILL_WAIT_S, name=args[0]
+            )
+        except asyncio.CancelledError:  # R30's cancel, R41's SIGTERM: the log names what was stopped
+            log.warning('%s stopped: its process group killed', ' '.join(args[:2]))
+            raise
         if exited.returncode is None:
             return CmdResult(-9, '', f'{args[0]} killed after {timeout_s:.0f} s')
         return CmdResult(exited.returncode, exited.stdout, exited.stderr)

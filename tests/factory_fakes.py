@@ -1,5 +1,6 @@
 """Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A18): no network. Also the
-helpers the worker's test modules share: one worker run (`run`), real git in a temporary repo, the fixture workspace's
+helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which installs the
+SIGTERM's handler), a real SIGTERM to it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's
 repos.toml read apart from the loader. And the orchestrator's Kubernetes client and RabbitMQ's management API
 (orchestrator A16 to A18)."""
 
@@ -29,6 +30,7 @@ from uuid import UUID
 from uuid import uuid4
 
 import httpx
+import pytest
 from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
@@ -40,9 +42,11 @@ from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.storage import Storage
+from shibui_runtime.factory.worker import job as job_module
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import Paths
 from shibui_runtime.factory.worker.job import Worker
+from shibui_runtime.factory.worker.main import run_worker
 
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 COMMIT = '3e1f2a9c0d4b5e6f708192a3b4c5d6e7f8091a2b'
@@ -318,7 +322,7 @@ class FakeRunner:
             if candidate in refs:
                 return CmdResult(0, refs[candidate] + '\n', '')
             return CmdResult(128, '', 'fatal: Needed a single revision')
-        elif args[0] == 'claude':
+        elif Path(args[0]).name == 'claude':  # R2's `claude --version`, also of the stub's path (`run`'s `start`)
             return CmdResult(0, '2.1.316 (Claude Code)\n', '')
         return CmdResult(0, '', '')
 
@@ -497,10 +501,12 @@ async def run(
     workspace_rules: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
+    start: bool = False,
     **scenario: Any,
 ) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
     """One worker run on `spec`, its job file (worker R5, D42); the stub claude prints `lines` and does what `scenario`
-    says (STUB)."""
+    says (STUB). With `start`, through `run_worker` (R2's check with the fakes, then the job), which installs the
+    SIGTERM's handler (R41): `cfg`'s grace and result directory go into its environment."""
     body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
     path = tmp_path / 'job.json'
     path.write_bytes(body)
@@ -514,10 +520,28 @@ async def run(
         own = session.get('session_id') or session.get('source_session_id')
         scenario.setdefault('write_files', {str(project_dir(p, spec['repo']) / f'{own}.jsonl'): '{"type":"user"}\n'})
     env = scenario_env(tmp_path, lines=lines or [], **scenario)
+    storage = Storage(s3, 'factory-test', retry_pause_s=0)
+    if start:
+        given = {'FACTORY_JOB_FILE': str(path), 'FACTORY_STOP_GRACE_S': str(cfg.stop_grace_s)}
+        if cfg.result_dir is not None:
+            given['FACTORY_RESULT_DIR'] = str(cfg.result_dir)
+
+        async def connect(_: Config) -> FakeBroker:
+            return broker
+
+        code = await run_worker(
+            env | given,
+            storage_factory=lambda _: storage,
+            broker_factory=connect,
+            runner=runner,  # type: ignore[arg-type]
+            paths=p,
+            claude_bin=str(stub_claude(tmp_path)),
+        )
+        return code, broker, s3, runner
     worker = Worker(
         cfg,
         broker,
-        Storage(s3, 'factory-test', retry_pause_s=0),
+        storage,
         claude_version='2.1.316',
         runner=runner,  # type: ignore[arg-type]
         paths=p,
@@ -526,6 +550,43 @@ async def run(
     )
     code = await worker.run()
     return code, broker, s3, runner
+
+
+# --- a real SIGTERM to the worker (worker A26) ---
+
+
+def sigterm(count: int = 1) -> None:
+    """`count` real SIGTERMs to this process, which the handler `run_worker` installs takes (worker R41); without a
+    handler the test fails here, instead of the test run ending."""
+    assert signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None), 'no SIGTERM handler is installed'
+    for _ in range(count):
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
+def sigterm_at_the_uploads(monkeypatch: pytest.MonkeyPatch, count: int = 1) -> None:
+    """`count` SIGTERMs as the end's uploads start (worker R20, R41)."""
+    upload = job_module.JobRun.upload
+
+    async def uploading(self: job_module.JobRun) -> tuple[list[str], list[str]]:
+        sigterm(count)
+        return await upload(self)
+
+    monkeypatch.setattr(job_module.JobRun, 'upload', uploading)
+
+
+def after_the_line(monkeypatch: pytest.MonkeyPatch, marker: bytes, then: Callable[[], None]) -> None:
+    """`then()` right after the worker has handled the first stdout line that holds `marker` (worker R16)."""
+    on_line = job_module.JobRun.on_line
+    done = False
+
+    async def reading(self: job_module.JobRun, line: Any, control: Any) -> None:
+        nonlocal done
+        await on_line(self, line, control)
+        if not done and isinstance(line, bytes) and marker in line:
+            done = True
+            then()
+
+    monkeypatch.setattr(job_module.JobRun, 'on_line', reading)
 
 
 def success(session_id: object) -> list[Any]:

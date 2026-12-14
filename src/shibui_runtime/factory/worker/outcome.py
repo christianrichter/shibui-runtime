@@ -1,5 +1,6 @@
 """A run's outcome, from its last `result` event (worker R19), and from M8 the `JobOutcome` the worker writes as its
-termination message, cut to fit (R36, contracts D19)."""
+termination message, cut to fit (R36, contracts D19); from M9 R19's valid `success`, which R41 looks for before a
+SIGTERM."""
 
 from __future__ import annotations
 
@@ -50,6 +51,14 @@ def schema_errors_of(structured_output: object, schema: dict[str, Any]) -> list[
         f'{"/".join(map(str, error.absolute_path)) or "(root)"}: {error.message}'
         for error in validator.iter_errors(structured_output)
     ]
+
+
+def valid_success(result: dict[str, Any] | None, result_schema: dict[str, Any]) -> bool:
+    """R19's first case, which R41 asks of a `result` event that came before the SIGTERM: subtype `success` with a
+    `structured_output` that is valid against `result_schema`."""
+    if not result or result.get('subtype') != 'success' or result.get('structured_output') is None:
+        return False
+    return schema_errors_of(result['structured_output'], result_schema) == []
 
 
 def decide(

@@ -1,6 +1,7 @@
 """The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), the cancel (A10, R30),
-a job without credentials (A12, R32), the job file (A23, D42), and the outcome and the ready file (A24, R20, R36, R38,
-D45, D46 and D48)."""
+a job without credentials (A12, R32), the job file (A23, D42), the outcome and the ready file (A24, R20, R36, R38,
+D45, D46 and D48), and the stop on SIGTERM before the job is read, around the preparation and beside R30's cancel (A26,
+R41, D50; the run's other cases are in test_factory_worker_outcome)."""
 
 from __future__ import annotations
 
@@ -11,6 +12,9 @@ import json
 import logging
 import signal
 import time
+from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -19,6 +23,8 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker import job as job_module
 from shibui_runtime.factory.worker import process as process_module
@@ -27,6 +33,7 @@ from shibui_runtime.factory.worker.job import ARTIFACTS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.job import EXIT_INVALID
+from shibui_runtime.factory.worker.job import EXIT_SIGTERM
 from shibui_runtime.factory.worker.job import Worker
 from shibui_runtime.factory.worker.outcome import CUT
 from shibui_runtime.factory.worker.outcome import OUTCOME_MAX_BYTES
@@ -40,6 +47,7 @@ from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
+from tests.factory_fakes import after_the_line
 from tests.factory_fakes import config
 from tests.factory_fakes import ended
 from tests.factory_fakes import init_event
@@ -53,6 +61,8 @@ from tests.factory_fakes import result_event
 from tests.factory_fakes import result_of
 from tests.factory_fakes import run
 from tests.factory_fakes import scenario_env
+from tests.factory_fakes import sigterm
+from tests.factory_fakes import sigterm_at_the_uploads
 from tests.factory_fakes import success
 from tests.factory_fakes import until
 
@@ -1452,3 +1462,256 @@ async def test_exit_2_writes_neither_file(tmp_path: Path) -> None:
     p = paths(tmp_path)
     assert not p.termination_log.exists()
     assert not p.ready_file.exists()
+
+
+# --- A26: the stop on SIGTERM (R41, D50, R22, R36) ---
+
+# a shell that runs until it is killed, with a child: the shell's pid and its child's, once both run, in `{pids}`
+HOLD = 'sleep 60 & echo "$$ $!" > {pids}.tmp && mv {pids}.tmp {pids}; wait'
+
+
+class Holding(FakeRunner):
+    """A FakeRunner whose command that `at` matches runs for real, through `Runner` (D19), as HOLD's shell; the others
+    as FakeRunner answers them."""
+
+    def __init__(self, at: Callable[[list[str]], bool], pids: Path) -> None:
+        super().__init__()
+        self.at = at
+        self.pids = pids
+
+    async def __call__(
+        self,
+        args: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_s: float = 0,
+    ) -> CmdResult:
+        if not self.at(list(args)):
+            return await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)
+        self.calls.append((list(args), cwd))
+        self.envs.append(env)
+        return await Runner()(['sh', '-c', HOLD.format(pids=self.pids)], cwd=cwd, env=env)
+
+    def held(self) -> list[int]:
+        """The shell's pid and its child's."""
+        return [int(pid) for pid in self.pids.read_text().split()]
+
+
+def sigterm_at_the_watch(caplog: pytest.LogCaptureFixture) -> FakeBroker:
+    """A broker whose subscription to the task's status events (R30) brings a SIGTERM, handled before the subscription
+    returns: once the job is validated, before the preparation (R41)."""
+
+    class Watching(FakeBroker):
+        async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Any) -> None:
+            await super().watch_task(task_id, job_id, on_event)
+            sigterm()
+            await until(lambda: 'SIGTERM received' in caplog.text)
+
+    return Watching()
+
+
+def again(caplog: pytest.LogCaptureFixture) -> int:
+    """How many SIGTERMs after the first the worker's handler took (R41)."""
+    return caplog.text.count('SIGTERM again: it changes nothing')
+
+
+def uploaded(s3: FakeS3, spec: dict[str, Any], *names: str) -> bool:
+    task, job = UUID(spec['task_id']), UUID(spec['job_id'])
+    return all(c.artifact_key(task, job, name) in s3.objects for name in names)
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_during_the_check_exits_143_without_an_outcome(
+    tmp_path: Path, signals: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41, R22, D50, D19: a SIGTERM during R2's check, here a `claude --version` that holds, abandons it,
+    the command and its child killed with their process group, and exits with 143 before the job is read: no broker,
+    nothing uploaded, no outcome (the termination file untouched), no ready file. A second changes nothing."""
+    runner = Holding(lambda args: args[1:] == ['--version'], tmp_path / 'pids')
+    started = time.monotonic()
+    worker = asyncio.create_task(run(tmp_path, job_spec(), runner=runner, start=True))
+    await until(runner.pids.exists)
+    sigterm(signals)
+    code, broker, s3, _ = await worker
+    assert time.monotonic() - started < 10
+    assert code == EXIT_SIGTERM
+    assert all(ended(pid) for pid in runner.held())
+    assert not broker.closed  # run_worker never had it
+    assert [call for call in s3.calls if call[0] in ('upload_file', 'put_object')] == []
+    p = paths(tmp_path)
+    assert not p.termination_log.exists()
+    assert not p.ready_file.exists()
+    assert 'SIGTERM during the configuration check: abandoned; exiting with 143, without an outcome' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_before_the_preparation_ends_with_143(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41 (a SIGTERM once the job is validated and before the preparation, here during R30's
+    subscription, counts as one during the preparation), R20, R22, R36, D50: neither the preparation nor claude
+    starts; the artifacts are uploaded, the termination file is empty, the exit is 143. A second, at the uploads,
+    changes nothing."""
+    if signals == 2:
+        sigterm_at_the_uploads(monkeypatch)
+    spec = job_spec()
+    code, _, s3, runner = await run(
+        tmp_path, spec, broker=sigterm_at_the_watch(caplog), start=True, lines=success(spec['session']['session_id'])
+    )
+    assert code == EXIT_SIGTERM
+    assert [args for args in runner.commands() if args[:2] == ['git', 'clone']] == []
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+    assert uploaded(s3, spec, 'prompt.md', 'context.json')
+    assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert 'SIGTERM before the preparation: it does not start, and neither does claude' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_during_a_setup_command_kills_it(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41, D19, R20, R22, R36, D50: a SIGTERM during `make init`, here a shell that holds, kills it with
+    its process group, its child too; claude never starts; the artifacts are uploaded, the termination file is empty,
+    the exit is 143. A second, at the uploads, changes nothing."""
+    if signals == 2:
+        sigterm_at_the_uploads(monkeypatch)
+    runner = Holding(lambda args: args[:2] == ['make', 'init'], tmp_path / 'pids')
+    spec = job_spec()
+    started = time.monotonic()
+    worker = asyncio.create_task(run(tmp_path, spec, runner=runner, start=True, lines=success('x')))
+    await until(runner.pids.exists)
+    sigterm()
+    code, _, s3, _ = await worker
+    assert time.monotonic() - started < 10
+    assert code == EXIT_SIGTERM
+    assert all(ended(pid) for pid in runner.held())
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+    assert uploaded(s3, spec, 'prompt.md', 'context.json')
+    assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert 'SIGTERM during the preparation: stopped' in caplog.text
+    assert 'sh -c stopped: its process group killed' in caplog.text  # the runner names what it stopped
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+@pytest.mark.parametrize('failure', ['setup', 'cancelled'])
+async def test_a_sigterm_after_a_failed_preparation_finishes_as_usual(
+    tmp_path: Path, failure: str, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41 (a SIGTERM once the preparation has ended in a failure: its `make init`, or R30's cancel),
+    R36, R22: it comes at the uploads, and the `failed` outcome is written, exit 1."""
+    sigterm_at_the_uploads(monkeypatch, signals)
+    spec = job_spec()
+    broker = FakeBroker()
+    runner = FakeRunner()
+    if failure == 'setup':
+        runner.failing = {'make'}
+    else:
+        runner.make_delay_s = 30
+    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, runner=runner, start=True, lines=success('x')))
+    if failure == 'cancelled':
+        await until(lambda: ['make', 'init'] in runner.commands())
+        broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    code, _, _, _ = await worker
+    assert code == EXIT_FAILED
+    assert outcome_of(tmp_path).reason == failure
+    assert 'SIGTERM received' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+async def test_a_failed_emptying_is_logged_and_the_exit_stays_143(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41, R36: a termination file that can't be written."""
+    termination = paths(tmp_path).termination_log
+    termination.mkdir()
+    spec = job_spec()
+    code, _, _, _ = await run(tmp_path, spec, broker=sigterm_at_the_watch(caplog), start=True, lines=success('x'))
+    assert code == EXIT_SIGTERM
+    [line] = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert line.startswith(f'emptying {termination} failed; the exit stays 143: ')
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_during_r30s_stop_ends_with_143(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41 (a SIGTERM while R30's cancel stops the run is one during the run), R30, R18, D50: R30's stop
+    runs on as it began, and the end is 143 without an outcome. A second, at the uploads, changes nothing."""
+    spec = job_spec()
+    session = spec['session']['session_id']
+    broker = FakeBroker()
+    after_the_line(monkeypatch, b'"init"', lambda: broker.deliver_status(status(spec['task_id'], 'cancelled')))
+    if signals == 2:
+        sigterm_at_the_uploads(monkeypatch)
+    worker = asyncio.create_task(
+        run(tmp_path, spec, broker=broker, start=True, lines=[init_event(session)], ignore_signals=True, sleep_s=30)
+    )
+    received = tmp_path / 'record.json.signals'
+    await until(received.exists)  # claude got R30's SIGINT
+    sigterm()
+    code, _, s3, _ = await worker
+    assert code == EXIT_SIGTERM
+    assert received.read_text().split() == [str(int(signal.SIGINT)), str(int(signal.SIGTERM))]
+    assert 'stopping claude: the cancel' in caplog.text
+    assert c.session_key(UUID(session)) in s3.objects
+    assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_cancel_after_the_sigterm_changes_nothing(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41, R30: R30's cancel during the SIGTERM's stop neither starts the stop again nor changes the
+    end, 143 without an outcome. A second SIGTERM, at the uploads, changes nothing."""
+    spec = job_spec()
+    session = spec['session']['session_id']
+    broker = FakeBroker()
+    after_the_line(monkeypatch, b'"init"', sigterm)
+    if signals == 2:
+        sigterm_at_the_uploads(monkeypatch)
+    worker = asyncio.create_task(
+        run(tmp_path, spec, broker=broker, start=True, lines=[init_event(session)], ignore_signals=True, sleep_s=30)
+    )
+    received = tmp_path / 'record.json.signals'
+    await until(received.exists)  # claude got the SIGTERM's SIGINT
+    broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    code, _, _, _ = await worker
+    assert code == EXIT_SIGTERM
+    assert received.read_text().split() == [str(int(signal.SIGINT)), str(int(signal.SIGTERM))]
+    assert 'stopping claude: the SIGTERM' in caplog.text
+    assert 'stopping claude: the cancel' not in caplog.text
+    assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_after_r30s_stopped_run_finishes_as_usual(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41 (a SIGTERM once the run R30 stopped has ended), R30, R19, R36, R22: at the uploads; the
+    outcome is R30's `failed` with `cancelled`, exit 1."""
+    spec = job_spec()
+    session = spec['session']['session_id']
+    broker = FakeBroker()
+    after_the_line(monkeypatch, b'"init"', lambda: broker.deliver_status(status(spec['task_id'], 'cancelled')))
+    sigterm_at_the_uploads(monkeypatch, signals)
+    code, _, _, _ = await run(
+        tmp_path,
+        spec,
+        broker=broker,
+        start=True,
+        lines=[init_event(session)],
+        sleep_s=30,
+        on_stop=[result_event(session, 'error_during_execution')],
+        stop_exit_code=0,
+    )
+    assert code == EXIT_FAILED
+    failed = outcome_of(tmp_path)
+    assert (failed.state, failed.reason) == ('failed', 'cancelled')
+    assert 'SIGTERM received' in caplog.text
+    assert again(caplog) == signals - 1
