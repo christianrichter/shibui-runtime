@@ -1327,6 +1327,11 @@ async def test_the_repeats_order(api: Api) -> None:
     for body in ({'reason': big}, {'reason': 'something else'}):
         again = await api.client.post(f'/tasks/{task_id}/cancel', json=body | {'request_id': str(request_id)})
         assert (again.status_code, again.json()) == (202, {'id': str(request_id)})
+    stranger, in_cluster = uuid4(), uuid4()  # an unknown task, and a RunMessage of its ID in the cluster (M9)
+    api.cluster.put(MESSAGES, {'metadata': {'name': str(in_cluster)}, 'spec': {'run': str(stranger), 'type': 'cancel'}})
+    for named in (request_id, in_cluster):  # a cancel Postgres holds, the RunMessage: both after R12's 404
+        unknown = await api.client.post(f'/tasks/{stranger}/cancel', json={'reason': 'x', 'request_id': str(named)})
+        assert (unknown.status_code, unknown.json()) == (404, {'detail': f'no task {stranger}'})
     task_request = uuid4()
     created = await api.client.post('/tasks', json=JOB | {'request_id': str(task_request)})
     assert created.status_code == 201
