@@ -1,6 +1,8 @@
-"""The API (docs/specs/api.md A1 to A9): requests through httpx's ASGI transport, the event streams through uvicorn on
-127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API and the checkout's playbooks; a few
-scenarios also over a `PgStore` on the suites' Postgres connection (store I2)."""
+"""The API (docs/specs/api.md A1 to A12): requests through httpx's ASGI transport, the event streams through uvicorn on
+127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API, a fake cluster (`FakeCluster`, A12)
+and the checkout's playbooks; a few scenarios also over a `PgStore` on the suites' Postgres connection (store I2), R30's
+read of `status_events` among them. The status events a test writes go into Postgres, as the orchestrator writes them
+(`Api.status`), and the broker carries the job events alone (R30)."""
 
 from __future__ import annotations
 
