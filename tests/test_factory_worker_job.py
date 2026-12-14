@@ -1529,9 +1529,8 @@ def uploaded(s3: FakeS3, spec: dict[str, Any], *names: str) -> bool:
 async def test_a_sigterm_during_the_check_exits_143_without_an_outcome(
     tmp_path: Path, signals: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R22, D50, D19: a SIGTERM during R2's check, here a `claude --version` that holds, abandons it,
-    the command and its child killed with their process group, and exits with 143 before the job is read: no broker,
-    nothing uploaded, no outcome (the termination file untouched), no ready file. A second changes nothing."""
+    """Worker A26: R41's first case, R22, R36, D19, D50: a SIGTERM during R2's check, here a `claude --version` that
+    holds, with a child; with 2 `signals`, a second at once."""
     runner = Holding(lambda args: args[1:] == ['--version'], tmp_path / 'pids')
     started = time.monotonic()
     worker = asyncio.create_task(run(tmp_path, job_spec(), runner=runner, start=True))
@@ -1554,9 +1553,8 @@ async def test_a_sigterm_during_the_check_exits_143_without_an_outcome(
 async def test_a_sigterm_as_the_check_ends_exits_143_before_the_job_is_read(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R22, D50: a SIGTERM sent as R2's check returns, which the handler takes once the check has
-    passed and before the job is read, exits with 143: no subscription (R30), nothing uploaded, no outcome (the
-    termination file untouched), no ready file. A second changes nothing."""
+    """Worker A26: R41's first case, R22, R36, D50: a SIGTERM sent as R2's check returns, which the handler takes
+    before the job is read; with 2 `signals`, a second at once."""
     check = main_module.check_configuration
 
     async def checking(*args: Any) -> Any:
@@ -1581,10 +1579,8 @@ async def test_a_sigterm_as_the_check_ends_exits_143_before_the_job_is_read(
 async def test_a_sigterm_before_the_preparation_ends_with_143(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41 (a SIGTERM once the job is validated and before the preparation, here during R30's
-    subscription, counts as one during the preparation), R20, R22, R36, D50: neither the preparation nor claude
-    starts; the artifacts are uploaded, the termination file is empty, the exit is 143. A second, at the uploads,
-    changes nothing."""
+    """Worker A26: R41's preparation case, before the preparation starts, R20, R22, R36, D50: a SIGTERM during R30's
+    subscription; with 2 `signals`, a second at the uploads."""
     if signals == 2:
         sigterm_at_the_uploads(monkeypatch)
     spec = job_spec()
@@ -1604,9 +1600,8 @@ async def test_a_sigterm_before_the_preparation_ends_with_143(
 async def test_a_sigterm_during_a_setup_command_kills_it(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, D19, R20, R22, R36, D50: a SIGTERM during `make init`, here a shell that holds, kills it with
-    its process group, its child too; claude never starts; the artifacts are uploaded, the termination file is empty,
-    the exit is 143. A second, at the uploads, changes nothing."""
+    """Worker A26: R41's preparation case, D19, R20, R22, R36, D50: a SIGTERM during `make init`, here a shell that
+    holds, with a child; with 2 `signals`, a second at the uploads."""
     if signals == 2:
         sigterm_at_the_uploads(monkeypatch)
     runner = Holding(lambda args: args[:2] == ['make', 'init'], tmp_path / 'pids')
@@ -1632,8 +1627,8 @@ async def test_a_sigterm_during_a_setup_command_kills_it(
 async def test_a_sigterm_after_a_failed_preparation_finishes_as_usual(
     tmp_path: Path, failure: str, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41 (a SIGTERM once the preparation has ended in a failure: its `make init`, or R30's cancel),
-    R36, R22: it comes at the uploads, and the `failed` outcome is written, exit 1."""
+    """Worker A26: R41's case of a preparation that has ended in a failure, R36, R22: its `make init` failed, or
+    R30's cancel ended it, then the SIGTERM at the uploads; with 2 `signals`, a second at once."""
     sigterm_at_the_uploads(monkeypatch, signals)
     spec = job_spec()
     broker = FakeBroker()
@@ -1657,9 +1652,9 @@ async def test_a_sigterm_after_a_failed_preparation_finishes_as_usual(
 async def test_a_sigterm_as_the_preparation_fails_finishes_as_usual(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41 (a SIGTERM once the preparation has ended in a failure), R36, R22: sent as the preparation
-    fails, the handler takes it while the worker ends the preparation's wait; the `failed` outcome with `setup` is
-    written, exit 1."""
+    """Worker A26: R41's case of a preparation that has ended in a failure, R36, R22: a SIGTERM sent as the
+    preparation fails, which the handler takes while the worker ends the preparation's wait; with 2 `signals`, a
+    second at once."""
 
     async def failing(self: job_module.JobRun) -> None:
         sigterm(signals)
@@ -1669,6 +1664,28 @@ async def test_a_sigterm_as_the_preparation_fails_finishes_as_usual(
     code, _, _, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
+    assert 'SIGTERM received' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_right_after_r30s_cancel_in_the_preparation_finishes_as_usual(
+    tmp_path: Path, signals: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41's sentence on R30's cancel, R30, R36, R22: R30's cancel during `make init`, and a SIGTERM sent
+    right after it, which the handler takes before the worker has ended the preparation's wait; with 2 `signals`, a
+    second at once."""
+    spec = job_spec()
+    broker = FakeBroker()
+    runner = FakeRunner()
+    runner.make_delay_s = 30
+    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, runner=runner, start=True, lines=success('x')))
+    await until(lambda: ['make', 'init'] in runner.commands())
+    broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    sigterm(signals)
+    code, _, _, _ = await worker
+    assert code == EXIT_FAILED
+    assert outcome_of(tmp_path).reason == 'cancelled'
     assert 'SIGTERM received' in caplog.text
     assert again(caplog) == signals - 1
 
@@ -1690,8 +1707,8 @@ async def test_a_failed_emptying_is_logged_and_the_exit_stays_143(
 async def test_a_sigterm_during_r30s_stop_ends_with_143(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41 (a SIGTERM while R30's cancel stops the run is one during the run), R30, R18, D50: R30's stop
-    runs on as it began, and the end is 143 without an outcome. A second, at the uploads, changes nothing."""
+    """Worker A26: R41's sentence on R30's cancel, R30, R18, D50: a SIGTERM while R30's cancel stops the run; with 2
+    `signals`, a second at the uploads."""
     spec = job_spec()
     session = spec['session']['session_id']
     broker = FakeBroker()
@@ -1717,8 +1734,8 @@ async def test_a_sigterm_during_r30s_stop_ends_with_143(
 async def test_a_cancel_after_the_sigterm_changes_nothing(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R30: R30's cancel during the SIGTERM's stop neither starts the stop again nor changes the
-    end, 143 without an outcome. A second SIGTERM, at the uploads, changes nothing."""
+    """Worker A26: R41's sentence on R30's cancel, R30: R30's cancel during the SIGTERM's stop; with 2 `signals`, a
+    second SIGTERM at the uploads."""
     spec = job_spec()
     session = spec['session']['session_id']
     broker = FakeBroker()
@@ -1744,8 +1761,8 @@ async def test_a_cancel_after_the_sigterm_changes_nothing(
 async def test_a_sigterm_after_r30s_stopped_run_finishes_as_usual(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41 (a SIGTERM once the run R30 stopped has ended), R30, R19, R36, R22: at the uploads; the
-    outcome is R30's `failed` with `cancelled`, exit 1."""
+    """Worker A26: R41's sentence on R30's cancel, R30, R19, R36, R22: the SIGTERM at the uploads, once the run R30's
+    cancel stopped has ended; with 2 `signals`, a second at once."""
     spec = job_spec()
     session = spec['session']['session_id']
     broker = FakeBroker()
@@ -1769,9 +1786,8 @@ async def test_a_sigterm_after_r30s_stopped_run_finishes_as_usual(
 
 
 async def test_a_stop_both_ask_for_is_the_sigterms(tmp_path: Path) -> None:
-    """Worker A26: R41, R30, R18: a stop that R30's cancel and the SIGTERM both ask for when it starts is the
-    SIGTERM's, which `run_claude`'s result reports neither as R30's (`stopped_on_cancel`) nor as the limit's. Only its
-    RunResult shows it, so the events are set here as the handlers set them."""
+    """Worker A26: R41, R30, R18: `run_claude`'s RunResult for a stop that R30's cancel and the SIGTERM both ask for
+    when it starts. Only the RunResult shows whose stop it is, so the events are set here as the handlers set them."""
     cancel, terminated = asyncio.Event(), asyncio.Event()
     cancel.set()
     terminated.set()

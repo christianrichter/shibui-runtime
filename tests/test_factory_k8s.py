@@ -285,8 +285,8 @@ def test_no_container_but_the_operators_the_orchestrators_the_apis_and_the_sidec
 ) -> None:
     """k8s A1: R2, D8; A12: D42: the operator's and the orchestrator's pods mount their tokens; the workers' pod runs
     as factory-worker without one, and only its init container, the result sidecar, mounts the token's volume; A13:
-    D43: the API's pod alone runs as factory-api, and mounts its token; R4's grace period, D44: 60 seconds in the
-    workers' Job template, R2's 10 in every other pod."""
+    D43: the API's pod alone runs as factory-api, and mounts its token; R4's grace period (D44), and R2's for every
+    other pod."""
     found = pods(rendered)
     assert set(found) == {*WORKLOADS, WORKER}
     for name, pod in found.items():

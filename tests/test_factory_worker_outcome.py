@@ -87,6 +87,7 @@ def test_non_zero_exit_after_a_success_finishes() -> None:
         ({k: v for k, v in result_event(SID).items() if k != 'structured_output'}, 'no_structured_output'),
         (result_event(SID, 'error_max_structured_output_retries'), 'no_structured_output'),
         (result_event(SID, 'error_max_turns'), 'max_turns'),
+        (result_event(SID, 'error_max_turns', structured_output={'code_word': 'heron'}), 'max_turns'),
         (result_event(SID, 'error_max_budget_usd'), 'max_budget'),
         (result_event(SID, 'error_during_execution'), 'claude_error'),
         (result_event(SID, 'error_something_new'), 'claude_error'),
@@ -576,10 +577,8 @@ def ack_with_sigterms(count: int) -> Answer:
 async def test_a_sigterm_during_the_run_ends_with_143(
     tmp_path: Path, subtype: str, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R18, R20, R39, R36, D45, R22, D50: a SIGTERM during the run stops it as at the limit, SIGINT
-    first; the session and the artifacts are uploaded, nothing is handed over, the termination file the job wrote into
-    is left empty, and the exit is 143, whatever the `result` event claude writes on SIGINT says, a valid `success`
-    after the SIGTERM too. A second, at the uploads, changes nothing."""
+    """Worker A26: R41's run case, R18, R20, R39, R36, D45, R22, D50: a SIGTERM during the run, the `result` event
+    claude writes on SIGINT an error or a valid `success`; with 2 `signals`, a second at the uploads."""
     monkeypatch.setattr(handover_module, 'WAIT_S', 0.3)
     directory = tmp_path / 'result'
     directory.mkdir()
@@ -619,9 +618,8 @@ async def test_a_sigterm_during_the_run_ends_with_143(
 async def test_a_sigterm_after_a_valid_success_finishes_as_usual(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R19, R39, R36, R22: a SIGTERM once the valid `success` came, while claude lingers (R19's
-    wait): the handover, the `finished` and exit 0, as without it. A second, during the handover's wait, changes
-    nothing."""
+    """Worker A26: R41's case of a valid `success` before the SIGTERM, R19, R39, R36, R22: the SIGTERM once the valid
+    `success` came, while claude lingers (R19's wait); with 2 `signals`, a second during the handover's wait."""
     spec = job_spec()
     after_the_line(monkeypatch, b'"type": "result"', sigterm)
     code, _, body = await handed_over(tmp_path, spec, ack_with_sigterms(signals - 1), start=True, sleep_s=30)
@@ -634,11 +632,30 @@ async def test_a_sigterm_after_a_valid_success_finishes_as_usual(
 
 
 @pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_after_an_invalid_success_ends_with_143(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41's run case, R19, R39, R36, R22, D50: a `success` whose structured_output doesn't validate,
+    then the SIGTERM, while claude lingers (R19's wait); with 2 `signals`, a second at once."""
+    directory = tmp_path / 'result'
+    directory.mkdir()
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    after_the_line(monkeypatch, b'"type": "result"', lambda: sigterm(signals))
+    lines = [init_event(sid), result_event(sid, structured_output={'code_word': 7})]
+    code, _, _, _ = await run(tmp_path, spec, start=True, cfg=config(result_dir=directory), lines=lines, sleep_s=30)
+    assert code == EXIT_SIGTERM
+    assert list(directory.iterdir()) == []
+    assert paths(tmp_path).termination_log.read_bytes() == b''
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
 async def test_a_sigterm_after_the_run_finishes_as_usual(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R20, R39, R36, R22: a SIGTERM once the run has ended, as the uploads start: the handover, the
-    `finished` and exit 0, as without it. A second, during the handover's wait, changes nothing."""
+    """Worker A26: R41's case of a run that has ended, R20, R39, R36, R22: the SIGTERM as the uploads start; with 2
+    `signals`, a second during the handover's wait."""
     sigterm_at_the_uploads(monkeypatch)
     spec = job_spec()
     code, _, body = await handed_over(tmp_path, spec, ack_with_sigterms(signals - 1), start=True)
@@ -653,8 +670,8 @@ async def test_a_sigterm_after_the_run_finishes_as_usual(
 async def test_a_sigterm_after_a_failed_run_finishes_as_usual(
     tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker A26: R41, R19, R39, R36, R22: a SIGTERM once a failed run has ended, at the uploads: the `failed`, no
-    handover, exit 1, as without it; with a second, at the same time, too."""
+    """Worker A26: R41's case of a run that has ended, R19, R39, R36, R22: a failed run, then the SIGTERM at the
+    uploads; with 2 `signals`, a second at once."""
     sigterm_at_the_uploads(monkeypatch, signals)
     directory = tmp_path / 'result'
     directory.mkdir()

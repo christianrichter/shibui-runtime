@@ -413,7 +413,8 @@ class JobRun:
     async def prepare_unless_cancelled(self) -> Path | None:
         """R30: a cancel during the preparation kills the setup command that runs (the runner kills its process
         group), and Claude Code doesn't start. R41: so does a SIGTERM, which raises TerminatedError; one that came before
-        the preparation keeps it from starting, and one after the preparation has failed leaves that failure."""
+        the preparation keeps it from starting, and one after the preparation has ended, or after R30's cancel, leaves
+        that end."""
         if self.sigterm.is_set():
             log.warning('SIGTERM before the preparation: it does not start, and neither does claude')
             raise TerminatedError
@@ -427,9 +428,9 @@ class JobRun:
                 waiter.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await waiter
-        # R41: a preparation that had failed when the wait returned ends as it failed, whatever SIGTERM the handler
-        # takes while the waiters are cleaned up
-        stopped = self.sigterm.is_set() and not (preparing in done and preparing.exception() is not None)
+        # R41: the SIGTERM stops the preparation only when its waiter ended the wait while the preparation still ran; a
+        # preparation that had ended, or R30's cancel that came first, ends as without it
+        stopped = terminated in done and preparing not in done
         if stopped or self.cancelled.is_set():
             preparing.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

@@ -342,15 +342,12 @@ def emit(lines):
     for line in lines:
         sys.stdout.write((line if isinstance(line, str) else json.dumps(line)) + '\\n')
         sys.stdout.flush()
-def on_signal(signum, frame):
+stopped = []
+def on_signal(signum, frame):  # it only notes the signal: it can run inside sys.stdout's flush, where a write breaks
     with open(scenario['record'] + '.signals', 'a') as f:
         f.write(f'{signum}\\n')
-    if scenario.get('ignore_signals'):
-        return
-    # os.write, not emit: the handler can run inside sys.stdout's flush, where a write raises (a reentrant call)
-    for line in scenario.get('on_stop', []):
-        os.write(1, ((line if isinstance(line, str) else json.dumps(line)) + '\\n').encode())
-    sys.exit(scenario.get('stop_exit_code', 130))
+    if not scenario.get('ignore_signals'):
+        stopped.append(signum)
 signal.signal(signal.SIGINT, on_signal)
 signal.signal(signal.SIGTERM, on_signal)
 for path, content in scenario.get('write_files', {}).items():
@@ -371,8 +368,11 @@ sys.stderr.write(scenario.get('stderr', ''))
 sys.stderr.flush()
 emit(scenario.get('lines', []))
 end = time.monotonic() + scenario.get('sleep_s', 0)
-while time.monotonic() < end:
+while time.monotonic() < end and not stopped:
     time.sleep(0.05)
+if stopped:
+    emit(scenario.get('on_stop', []))
+    sys.exit(scenario.get('stop_exit_code', 130))
 sys.exit(scenario.get('exit_code', 0))
 """
 
