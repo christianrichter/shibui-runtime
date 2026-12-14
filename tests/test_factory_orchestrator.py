@@ -1,13 +1,14 @@
-"""The orchestrator (docs/specs/orchestrator.md A1 to A21): every unit with the in-memory store, a fake publisher and
+"""The orchestrator (docs/specs/orchestrator.md A1 to A22): every unit with the in-memory store, a fake publisher and
 fake deliveries, and the router's call through a stub `claude` (tests/factory_router.py) that records its command line,
 environment and stdin and answers what a test sets, or else by the `job` and `question` playbooks' prose; the
 broker's wiring with aio-pika's robust channel over a mocked one. From M7 the Kubernetes client against httpx's mock
 transport, its fake beside the other fakes (tests/factory_fakes.py), the sync call through httpx's ASGI transport or
-served by uvicorn, and the management API's fake."""
+served by uvicorn, and the management API's fake. From M9 the run call, and the status events in the record."""
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import gc
 import hashlib
 import json
@@ -47,6 +48,7 @@ from shibui_runtime.factory.orchestrator.main import consume
 from shibui_runtime.factory.orchestrator.main import credentials
 from shibui_runtime.factory.orchestrator.main import run
 from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
+from shibui_runtime.factory.orchestrator.questions import refused_question
 from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.orchestrator.sync import create_sync_app
 from shibui_runtime.factory.orchestrator.sync import serving
@@ -75,6 +77,9 @@ from tests.factory_world import World
 from tests.factory_world import ended
 from tests.factory_world import report
 from tests.factory_world import result_text
+from tests.factory_world import run_file
+from tests.factory_world import run_message
+from tests.factory_world import run_spec
 from tests.factory_world import sha256_of
 
 # --- helpers ---
@@ -3453,11 +3458,13 @@ async def test_any_other_error_is_answered_500_with_its_traceback(
 
 
 async def test_the_sync_call_has_no_other_route(world: World) -> None:
-    """R43: no other route, FastAPI's docs pages and a health check included."""
+    """R43, R47: no other route but the per-job call's and the run call's, FastAPI's docs pages and a health check
+    included."""
     async with sync_client(world) as client:
         for path in ('/docs', '/redoc', '/openapi.json', '/health', '/'):
             assert (await client.get(path, headers=BEARER)).status_code == 404, path
         assert (await client.post('/jobs/observed', json=observed(), headers=BEARER)).status_code == 404
+        assert (await client.post('/runs/sync', json={}, headers=BEARER)).status_code == 404
 
 
 async def test_the_decisions_due_follow_the_answer(world: World) -> None:
@@ -3820,3 +3827,733 @@ async def test_a_deleted_report_of_a_cancelled_tasks_job_fails_it_as_cancelled(
     assert (task.state, task.decision_due_at) == ('cancelled', None)
     assert len(world.router.calls()) == calls
     assert [r.levelno for r in caplog.records if r.name == CORE_LOG and str(job.id) in r.getMessage()] == [logging.INFO]
+
+
+# --- M9: the run call (R47 to R56, D45 to D50; A22, inputs A7) ---
+
+LOADED = 'job, question, software-change, test-flow, test-guards'
+
+
+async def tables(world: World) -> Any:
+    """The whole record as the memory store holds it, to compare before and after a unit."""
+    return copy.deepcopy(world.store.tables)
+
+
+async def inputs(world: World, task_id: UUID) -> list[InputRow]:
+    async with world.store.transaction() as tx:
+        return await tx.inputs_of_task(task_id)
+
+
+async def done_run(world: World, playbook: str = 'question', **fields: Any) -> tuple[UUID, UUID, JobRow]:
+    """A run whose first job finished, its task `done` by the router's rule (R48, R15, R34)."""
+    task_id, uid, _ = await world.new_run(playbook, **fields)
+    [job] = await world.jobs(task_id)
+    await world.run_job(job, {'answer': 'heron'})
+    assert (await world.task(task_id)).state == 'done'
+    return task_id, uid, job
+
+
+def verdicts(answer: c.RunAnswer) -> list[tuple[str, str, str | None]]:
+    return [(v.name, v.verdict, v.reason) for v in answer.messages]
+
+
+async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(world: World) -> None:
+    """A22, inputs A7: R48, R7, R53, R54, R56, D50, inputs R8, R23, D18: the task, `running`, its ID the run's name and
+    its `run_uid` the run's uid, recorded as api R6 records one; its prompt under the task's ID, with its files' rows;
+    R7's first job `queued` without a `FactoryJob` from the orchestrator; the answer names that job's `FactoryJob` with
+    its stored spec; its status events recorded."""
+    task_id, uid = uuid4(), uuid4()
+    files = [run_file(task_id, task_id, 'note.txt', 5), run_file(task_id, task_id, 'a.png', 0)]
+    spec = run_spec(files=files, linearIssue='ENG-7', source='tui', template=None)
+    answer = await world.run_call(task_id, spec, uid=uid)
+    task = await world.task(task_id)
+    assert (task.run_uid, task.state, task.playbook, task.repo, task.ref) == (
+        uid,
+        'running',
+        'question',
+        'alpha',
+        'master',
+    )
+    assert (task.source, task.linear_issue, task.template, task.phase) == ('tui', 'ENG-7', None, 'answer')
+    [job] = await world.jobs(task_id)
+    [prompt] = await world.messages(task_id)
+    assert (prompt.id, prompt.kind, prompt.text, prompt.source) == (task_id, 'prompt', 'What does note.txt say?', 'tui')
+    assert (prompt.job_id, prompt.refused) == (job.id, False)
+    assert [(i.message_id, i.name, i.key, i.bytes, i.sha256) for i in await inputs(world, task_id)] == [
+        (task_id, 'a.png', f'inputs/{task_id}/{task_id}/a.png', 0, 'a' * 64),
+        (task_id, 'note.txt', f'inputs/{task_id}/{task_id}/note.txt', 5, 'a' * 64),
+    ]
+    assert (job.state, job.attempt, job.template, job.published_at) == ('queued', 1, 'answer', None)
+    assert [i['name'] for i in job.spec['inputs']] == ['a.png', 'note.txt']  # inputs R10: by name
+    assert world.cluster.creates == []  # R56
+    assert answer == c.RunAnswer(
+        recorded=True,
+        state='running',
+        phase='answer',
+        cost_usd=0.0,
+        factory_jobs=(
+            c.FactoryJobToCreate(name=fj(job), job=c.ClaudeJob.model_validate(job.spec).model_dump(mode='json')),
+        ),
+    )
+    assert [(e['kind'], e['seq'], e['state']) for e in await world.recorded_events(task_id)] == [
+        ('task_status', 0, 'running'),
+        ('job_status', 1, 'queued'),
+    ]
+    assert await world.recorded_events(task_id) == published_json(world, task_id)
+
+
+async def test_a_job_run_takes_its_template_and_its_spec_wins(world: World) -> None:
+    """A22: R48: the `template`'s fields that are api R4's, the spec's own `repo`, `ref` and `prompt` over them, the
+    template's other keys ignored and a null counting as absent; the task carries the template as `POST /tasks` stores
+    it, and its first job runs it."""
+    task_id, uid = uuid4(), uuid4()
+    template = TEMPLATE | {'ref': 'dev', 'prompt': 'the template one', 'model': None, 'other': 'ignored'}
+    answer = await world.run_call(task_id, run_spec('job', template=template, ref='v1', prompt='the spec one'), uid=uid)
+    assert answer.recorded
+    task = await world.task(task_id)
+    assert task.template is not None
+    assert (task.ref, task.template['ref'], task.template['prompt'], task.template['model']) == (
+        'v1',
+        'v1',
+        'the spec one',
+        None,
+    )
+    assert 'other' not in task.template
+    [job] = await world.jobs(task_id)
+    assert (job.spec['ref'], job.spec['prompt']) == ('v1', 'the spec one')
+
+
+async def test_the_same_run_call_again_changes_nothing(world: World) -> None:
+    """A22: R49, R53: a call sent again after its answer was lost finds its run recorded, changes nothing, and is
+    answered from the record as it is then."""
+    task_id, uid = uuid4(), uuid4()
+    spec = run_spec(files=[run_file(task_id, task_id)])
+    first = await world.run_call(task_id, spec, uid=uid)
+    before, published = await tables(world), len(world.publisher.events)
+    again = await world.run_call(task_id, spec, uid=uid)
+    assert await tables(world) == before
+    assert len(world.publisher.events) == published
+    assert again == first
+
+
+async def test_a_run_without_source_is_recorded_as_kubectl(world: World) -> None:
+    """A22: R48, R50, contracts D26: a run, and a message, that name no `source` are recorded as `kubectl`."""
+    task_id, uid, _ = await done_run(world)
+    task = await world.task(task_id)
+    assert task.source == 'kubectl'
+    reply = run_message('reply')
+    answer = await world.run_call(task_id, uid=uid, messages=[reply])
+    assert verdicts(answer) == [(reply['name'], 'accepted', None)]
+    assert [(m.kind, m.source) for m in await world.messages(task_id) if m.kind in ('prompt', 'reply')] == [
+        ('prompt', 'kubectl'),
+        ('reply', 'kubectl'),
+    ]
+
+
+def big_files(task_id: UUID, sizes: list[int]) -> list[dict[str, Any]]:
+    return [run_file(task_id, task_id, f'f{i}.bin', size) for i, size in enumerate(sizes)]
+
+
+MIB = 2**20
+REFUSED_RUNS = [
+    pytest.param(lambda t: run_spec('nope'), f"no playbook 'nope': the orchestrator loaded {LOADED}", id='playbook'),
+    pytest.param(lambda t: run_spec(''), f"no playbook '': the orchestrator loaded {LOADED}", id='empty playbook'),
+    pytest.param(lambda t: run_spec(repo='nope'), "repo 'nope' is not one the worker knows: ", id='repo'),
+    pytest.param(lambda t: run_spec(repo=None), 'repo: Field required', id='no repo'),
+    pytest.param(lambda t: run_spec(prompt=None), 'prompt: Field required', id='no prompt'),
+    pytest.param(lambda t: run_spec(ref='-x'), 'ref: String should match pattern', id='ref'),
+    pytest.param(
+        lambda t: run_spec(template={'model': 'haiku'}),
+        "playbook question declares its templates: model is a job template's field",
+        id='template field',
+    ),
+    pytest.param(
+        lambda t: run_spec(template={'other': 1, 'model': None}),
+        'a template for a playbook without task_template',
+        id='template of none',
+    ),
+    pytest.param(
+        lambda t: run_spec(template={}), 'a template for a playbook without task_template', id='empty template'
+    ),
+    pytest.param(lambda t: run_spec('job', template=None), 'repo: Field required', id='job without template'),
+    pytest.param(
+        lambda t: run_spec('job', template=TEMPLATE | {'pool': 'gpu'}),
+        "pool 'gpu': only 'default' exists before M6",
+        id='pool',
+    ),
+    pytest.param(
+        lambda t: run_spec('job', template=TEMPLATE | {'limits': {'timeout_s': 20_000}}),
+        'the job template does not validate: limits.timeout_s: Input should be less than or equal to 10800',
+        id='timeout',
+    ),
+    pytest.param(
+        lambda t: run_spec('job', template=TEMPLATE | {'prompt': 'x' * 300_000}),
+        'the job spec is ',
+        id='spec size',
+    ),
+    pytest.param(lambda t: run_spec(prompt='x' * (64 * 1024 + 1)), 'the prompt is above 64 KiB of UTF-8', id='prompt'),
+    pytest.param(lambda t: run_spec(linearIssue='eng-7'), 'linear_issue: String should match pattern', id='issue'),
+    pytest.param(
+        lambda t: run_spec(source='cli'),
+        "source: Input should be 'tui', 'web', 'linear', 'api' or 'kubectl'",
+        id='source',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=[run_file(t, t, 'CLAUDE.md')]),
+        'file CLAUDE.md: name: Value error, ',
+        id='file name',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=[{'name': 'a.txt', 'key': f'inputs/{t}/{t}/a.txt', 'bytes': 1}]),
+        'file a.txt: sha256: Field required',
+        id='file sha256',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=[run_file(t, uuid4(), 'a.txt')]),
+        'file a.txt: its key is not inputs/{t}/{t}/a.txt',
+        id='file key',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=[run_file(t, t, 'a.txt'), run_file(t, t, 'a.txt')]),
+        'file a.txt: the name is given twice',
+        id='file twice',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=big_files(t, [21 * MIB])),
+        'file f0.bin: bytes: Input should be less than or equal to 20971520',
+        id='file size',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=big_files(t, [1] * 21)),
+        'file f20.bin: a request holds at most 20 files',
+        id='21 files',
+    ),
+    pytest.param(
+        lambda t: run_spec(files=big_files(t, [15 * MIB, 6 * MIB])),
+        'file f1.bin: the files are above 20 MiB in all',
+        id='20 MiB',
+    ),
+]
+
+
+@pytest.mark.parametrize(('make', 'reason'), REFUSED_RUNS)
+async def test_each_check_of_post_tasks_refuses_a_run_with_the_apis_reason(
+    world: World, make: Any, reason: str
+) -> None:
+    """A22, inputs A7: R48, D46, R53, inputs R23: each check of `POST /tasks` (api R4's body, api R5), run by the same
+    code, and each file reference's, refuses the run with its reason in the API's words; nothing is written, and the
+    answer carries `recorded` false and `refused` alone."""
+    task_id = uuid4()
+    before = await tables(world)
+    answer = await world.run_call(task_id, make(task_id), uid=uuid4())
+    assert answer.refused is not None
+    assert answer.refused.startswith(reason.replace('{t}', str(task_id)))
+    assert answer == c.RunAnswer(recorded=False, refused=answer.refused)
+    assert await tables(world) == before
+    assert world.publisher.events == []
+    assert world.cluster.creates == []
+
+
+async def test_a_run_whose_name_is_a_task_of_another_uid_or_of_none_is_refused(world: World) -> None:
+    """A22: R49, D50, R52: a run named after a task recorded with another uid, or after a task without a run, is
+    refused, deleted or not, and nothing is written."""
+    task_id, _, _ = await world.new_run()
+    plain, _ = await world.submit()
+    before = await tables(world)
+    for name in (task_id, plain):
+        for deleted in (False, True):
+            answer = await world.run_call(name, uid=uuid4(), deleted=deleted, messages=[run_message('cancel')])
+            assert answer == c.RunAnswer(recorded=False, refused=f'the task {name} belongs to another run')
+    assert await tables(world) == before
+
+
+async def test_a_run_whose_name_isnt_a_uuid_or_is_a_messages_id_is_refused(world: World) -> None:
+    """A22: R48, D50: a name that isn't a UUID in its lower-case form, or that is a recorded message's ID (its prompt
+    would take it), refuses the run; nothing is written."""
+    task_id, _ = await world.submit()
+    [prompt] = await world.messages(task_id)
+    before = await tables(world)
+    upper = str(uuid4()).upper()
+    for name, reason in [
+        ('not-a-uuid', 'the name not-a-uuid is not a UUID in lower case'),
+        (upper, f'the name {upper} is not a UUID in lower case'),
+        (str(prompt.id), f'the name {prompt.id} is the ID of a recorded message'),
+    ]:
+        assert await world.run_call(name, uid=uuid4()) == c.RunAnswer(recorded=False, refused=reason)
+    assert await tables(world) == before
+
+
+async def test_a_deleted_run_naming_no_task_is_answered_recorded(world: World) -> None:
+    """A22: R52, R53: nothing is recorded, and the answer is `recorded` alone."""
+    before = await tables(world)
+    for name in (str(uuid4()), 'not-a-uuid'):
+        answer = await world.run_call(name, uid=uuid4(), deleted=True, messages=[run_message()])
+        assert answer == c.RunAnswer(recorded=True)
+    assert await tables(world) == before
+
+
+async def test_a_listed_factoryjob_sets_published_at_once(world: World) -> None:
+    """A22: R51, R53: a listed `FactoryJob` of a `queued` job's current attempt is its publication, once, and the
+    answer no longer names it; its `phase` changes nothing; a name that doesn't parse or names another attempt or no
+    job changes nothing."""
+    task_id, uid, _ = await world.new_run()
+    [job] = await world.jobs(task_id)
+    others = [{'name': 'x'}, {'name': fj(job, 2), 'refused': 'no'}, {'name': f'{uuid4()}-a1', 'phase': 'Running'}]
+    answer = await world.run_call(task_id, uid=uid, factory_jobs=[{'name': fj(job), 'phase': 'Pending'}, *others])
+    row = await world.job(job.id)
+    assert (row.state, row.published_at is not None) == ('queued', True)
+    assert answer.factory_jobs == ()
+    at = row.published_at
+    world.clock.advance(5)
+    await world.run_call(task_id, uid=uid, factory_jobs=[{'name': fj(job), 'phase': 'Running'}])
+    assert (await world.job(job.id)).published_at == at
+    assert (await world.job(job.id)).state == 'queued'  # R51: a job's start comes from R43's reports alone
+
+
+async def test_a_refused_factoryjob_fails_its_job_with_the_api_servers_message_and_r20s_question(world: World) -> None:
+    """A22: R51, R20: a create the cluster refused fails its job, `invalid_spec` with the API server's message, and the
+    running task waits with R20's question; the answer names no `FactoryJob` to create."""
+    task_id, uid, _ = await world.new_run()
+    [job] = await world.jobs(task_id)
+    message = 'FactoryJob.shibui-runtime.crichter.io "x" is invalid: spec.job: unknown field'
+    answer = await world.run_call(task_id, uid=uid, factory_jobs=[{'name': fj(job), 'refused': message}])
+    row = await world.job(job.id)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', message)
+    question = refused_question(row, message)
+    assert (answer.state, answer.question, answer.factory_jobs) == ('waiting', question, ())
+    assert (await world.task(task_id)).question == question
+    assert world.cluster.creates == []
+
+
+async def test_a_stored_spec_that_no_longer_validates_is_failed_and_not_listed(world: World) -> None:
+    """A22: R53, R21a: a `queued` job whose stored spec no longer validates fails in the call's unit, with R21a's
+    question, and isn't named in the answer."""
+    task_id, uid, _ = await world.new_run()
+    [job] = await world.jobs(task_id)
+    async with world.store.transaction() as tx:
+        await tx.update_job(job.id, spec={**job.spec, 'attempt': 0})
+    answer = await world.run_call(task_id, uid=uid)
+    row = await world.job(job.id)
+    assert (row.state, row.failure_reason) == ('failed', 'invalid_spec')
+    assert row.failure_detail is not None
+    assert row.failure_detail.startswith('attempt: ')
+    assert (answer.state, answer.question, answer.factory_jobs) == (
+        'waiting',
+        invalid_spec_question(row, row.failure_detail),
+        (),
+    )
+
+
+async def test_two_messages_in_one_call_are_taken_in_order(world: World) -> None:
+    """A22: R50, R10a, R8, R38: the second judged on the task as the first left it: the first reply is taken and marks
+    a decision due, so the second is refused, recorded as refused (R6a); the answer says `deciding`; the decision
+    follows the answer, and its job gets no `FactoryJob` from the orchestrator (R56)."""
+    task_id, uid, _ = await done_run(world)
+    first, second = run_message('reply', text='Go on.'), run_message('reply', text='And this too.')
+    answer = await world.run_call(task_id, uid=uid, messages=[first, second])
+    assert verdicts(answer) == [
+        (first['name'], 'accepted', None),
+        (second['name'], 'refused', f'task {task_id} is running: a reply waits for its end'),
+    ]
+    assert (answer.state, answer.deciding) == ('running', True)
+    replies = [
+        (str(m.id), m.refused, m.taken_at is not None) for m in await world.messages(task_id) if m.kind == 'reply'
+    ]
+    assert replies == [(first['name'], False, True), (second['name'], True, False)]
+    jobs = await world.jobs(task_id)
+    assert [j.state for j in jobs] == ['finished', 'queued']  # the router's `start_job` after the answer (R38)
+    assert world.cluster.creates == []
+    later = await world.run_call(task_id, uid=uid)
+    assert (later.deciding, [j.name for j in later.factory_jobs]) == (False, [fj(jobs[1])])
+
+
+async def test_a_message_sent_again_gets_its_first_verdict(world: World) -> None:
+    """A22: R50: a message the record holds, of this task and of its type's kind, is a repeat: its recorded verdict,
+    and no change."""
+    task_id, uid, _ = await done_run(world)
+    first, second = run_message('reply'), run_message('reply')
+    await world.run_call(task_id, uid=uid, messages=[first, second])
+    before, published = await tables(world), len(world.publisher.events)
+    answer = await world.run_call(task_id, uid=uid, messages=[second, first])
+    assert verdicts(answer) == [
+        (second['name'], 'refused', 'refused when it was recorded'),
+        (first['name'], 'accepted', None),
+    ]
+    assert await tables(world) == before
+    assert len(world.publisher.events) == published
+
+
+async def test_messages_of_another_task_or_kind_or_name_or_type_are_refused_and_not_recorded(world: World) -> None:
+    """A22: R50: a name that is a message of another task or kind, a name that isn't a UUID, or an unknown `type` is
+    refused, and not recorded."""
+    task_id, uid, _ = await done_run(world)
+    other_id, other_uid, _ = await done_run(world)
+    theirs = run_message('reply')
+    await world.run_call(other_id, uid=other_uid, messages=[theirs])
+    before = await tables(world)
+    messages = [
+        run_message('reply', name=theirs['name']),
+        run_message('cancel', name=theirs['name']),
+        run_message('cancel', name=task_id),  # its prompt's ID
+        run_message('reply', name='not-a-uuid'),
+        run_message('note', text='?'),
+    ]
+    answer = await world.run_call(task_id, uid=uid, messages=messages)
+    assert verdicts(answer) == [
+        (theirs['name'], 'refused', f'the name {theirs["name"]} names a reply of task {other_id}, not a reply'),
+        (theirs['name'], 'refused', f'the name {theirs["name"]} names a reply of task {other_id}, not a cancel'),
+        (str(task_id), 'refused', f'the name {task_id} names a prompt of task {task_id}, not a cancel'),
+        ('not-a-uuid', 'refused', 'the name not-a-uuid is not a UUID in lower case'),
+        (messages[4]['name'], 'refused', "the type 'note' is not reply, approval or cancel"),
+    ]
+    assert await tables(world) == before
+
+
+REFUSED_MESSAGES = [
+    pytest.param('reply', {'text': None}, 'text: Field required', id='reply without text'),
+    pytest.param('reply', {'text': 'x' + 'é' * 40_000}, 'the reply is above 64 KiB of UTF-8', id='reply size'),
+    pytest.param('approval', {'approved': None}, 'approved: Field required', id='approval without approved'),
+    pytest.param('approval', {'text': 'x' * (64 * 1024 + 1)}, 'the text is above 64 KiB of UTF-8', id='approval size'),
+    pytest.param('cancel', {'text': 'x' * (64 * 1024 + 1)}, 'the reason is above 64 KiB of UTF-8', id='cancel size'),
+    pytest.param(
+        'reply',
+        {'source': 'cli'},
+        "source: Input should be 'tui', 'web', 'linear', 'api' or 'kubectl'",
+        id='source',
+    ),
+    pytest.param('approval', {'files': 'one'}, 'files: Extra inputs are not permitted', id='approval files'),
+    pytest.param('cancel', {'files': 'one'}, 'files: Extra inputs are not permitted', id='cancel files'),
+    pytest.param(
+        'reply', {'files': 'held'}, 'file note.txt: the task holds a file of that name already', id='file held'
+    ),
+    pytest.param('reply', {'files': 'key'}, 'file a.txt: its key is not ', id='file key'),
+]
+
+
+@pytest.mark.parametrize(('kind', 'fields', 'reason'), REFUSED_MESSAGES)
+async def test_a_messages_422_checks_refuse_it_with_the_apis_reason(
+    world: World, kind: str, fields: dict[str, Any], reason: str
+) -> None:
+    """A22, inputs A7: R50, D46, R6a, inputs R23: a message that fails a check the API answers with 422 on its route,
+    run by the same code, is refused with its reason and recorded as refused: its text (cut to 64 KiB of UTF-8, no
+    character cut in two), `source` `kubectl` when its own isn't one, no files' rows; nothing else changes."""
+    task_id, uid, _ = await done_run(world)
+    async with world.store.transaction() as tx:  # the prompt's file, inputs D5
+        await tx.insert_input(
+            InputRow(
+                task_id=task_id, message_id=task_id, name='note.txt', key=f'inputs/{task_id}/{task_id}/note.txt',
+                sha256='a' * 64, bytes=3, created_at=world.clock(),
+            )
+        )  # fmt: skip
+    name = uuid4()
+    files = {
+        'one': [run_file(task_id, name, 'a.txt')],
+        'held': [run_file(task_id, name, 'b.txt'), run_file(task_id, name, 'note.txt')],
+        'key': [run_file(task_id, task_id, 'a.txt')],
+    }
+    if 'files' in fields:
+        fields = fields | {'files': files[fields['files']]}
+    message = run_message(kind, name=name, **fields)
+    before_task = await world.task(task_id)
+    answer = await world.run_call(task_id, uid=uid, messages=[message])
+    [(_, verdict, got)] = verdicts(answer)
+    assert verdict == 'refused'
+    assert got is not None
+    assert got.startswith(reason)
+    row = (await world.messages(task_id))[-1]
+    text = message.get('text') or ''
+    if len(text.encode()) > 64 * 1024:  # cut to 64 KiB of UTF-8, the last `é` not cut in two
+        text = 'x' * 64 * 1024 if text.startswith('xx') else 'x' + 'é' * 32_767
+    assert (row.id, row.kind, row.refused, row.text, row.taken_at) == (name, kind, True, text, None)
+    assert len(row.text.encode()) <= 64 * 1024
+    assert row.source == 'kubectl'
+    assert [i.name for i in await inputs(world, task_id)] == ['note.txt']
+    assert await world.task(task_id) == before_task
+
+
+async def test_a_job_runs_reply_whose_job_fails_its_check_is_refused(world: World) -> None:
+    """A22: R50, D46: for a task with a job template, a reply whose job fails api R5's checks is refused with the
+    API's reason, as `POST /tasks/{id}/messages` refuses it (api R9)."""
+    task_id, uid, _ = await done_run(world, 'job')
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply', text='x' * 300_000)])
+    [(_, verdict, reason)] = verdicts(answer)
+    assert verdict == 'refused'
+    assert reason is not None
+    assert reason.startswith('the job spec is ')
+    assert reason.endswith(' bytes, above 256 KiB')
+
+
+async def test_a_run_replys_trigger_has_its_message_and_no_received_id(world: World) -> None:
+    """A22: R50, R8, R34, R41, store R18 (decision 6): a run's reply with files is recorded with its files' rows under
+    its own ID, starts a stint and is the trigger of a decision that names its message and no received command; the
+    job it leads to is recorded on it."""
+    task_id, uid, _ = await done_run(world)
+    name = uuid4()
+    reply = run_message('reply', name=name, text='Look at this.', files=[run_file(task_id, name, 'log.txt')])
+    answer = await world.run_call(task_id, uid=uid, messages=[reply])
+    assert verdicts(answer) == [(str(name), 'accepted', None)]
+    decision = (await decisions(world, task_id))[-1]
+    assert decision.trigger == Trigger(kind='reply', message_id=name)
+    assert decision.trigger.received_id is None
+    row = await message(world, name)
+    job = (await world.jobs(task_id))[-1]
+    assert (row.kind, row.text, row.taken_at is not None, row.job_id) == ('reply', 'Look at this.', True, job.id)
+    assert (await world.task(task_id)).stint_started_at == row.taken_at
+    assert [(i.message_id, i.name) for i in await inputs(world, task_id)] == [(name, 'log.txt')]
+    assert [i['name'] for i in job.spec['inputs']] == ['log.txt']
+
+
+@pytest.mark.parametrize('approved', [True, False])
+async def test_a_run_approval_is_taken_as_r9_takes_one(world: World, approved: bool) -> None:
+    """A22: R50, R9, store R18: an approval or a rejection of a waiting task whose question names a job is the trigger
+    of a decision, which names its message alone; one of a task that doesn't wait is refused, its message marked."""
+    task_id, uid, _ = await world.new_run('test-flow', prompt='Count the specs.')
+    [count] = await world.jobs(task_id)
+    world.router.decide(ask('Approve the count?', count.id))
+    await world.run_job(count, COUNT)
+    world.router.decide(ask('And now?'))
+    name = uuid4()
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('approval', name=name, approved=approved)])
+    assert verdicts(answer) == [(str(name), 'accepted', None)]
+    assert (answer.state, answer.deciding) == ('running', True)
+    trigger = (await decisions(world, task_id))[-1].trigger
+    assert trigger == Trigger(kind='approval' if approved else 'rejection', message_id=name)
+    assert (await message(world, name)).approves_job_id == count.id
+    again = uuid4()
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('approval', name=again)])
+    assert verdicts(answer) == [
+        (str(again), 'refused', f'the question task {task_id} waits on names no job to approve: reply to it instead')
+    ]
+    assert (await message(world, again)).refused
+
+
+async def test_a_cancel_of_a_run_ends_its_queued_job_without_a_factoryjob(world: World) -> None:
+    """A22: R50, R10, R55: a run's cancel ends its task, and each `queued` job whose `FactoryJob` the call doesn't
+    list fails, `cancelled`, with a `JobStatus`; a listed one stays for its `Deleted` report; a second cancel is
+    refused and its message marked (R6a)."""
+    task_id, uid, _ = await world.new_run()
+    [job] = await world.jobs(task_id)
+    name = uuid4()
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('cancel', name=name, text='not needed')])
+    assert verdicts(answer) == [(str(name), 'accepted', None)]
+    assert (answer.state, answer.factory_jobs) == ('cancelled', ())
+    row = await world.job(job.id)
+    assert (row.state, row.failure_reason, row.failure_detail) == (
+        'failed',
+        'cancelled',
+        'cancelled before its FactoryJob was created',
+    )
+    assert row.ended_at is not None
+    assert [(e['kind'], e['state']) for e in await world.recorded_events(task_id)][-2:] == [
+        ('task_status', 'cancelled'),
+        ('job_status', 'failed'),
+    ]
+    cancel = await message(world, name)
+    assert (cancel.kind, cancel.text, cancel.refused) == ('cancel', 'not needed', False)
+    again = uuid4()
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('cancel', name=again)])
+    assert verdicts(answer) == [(str(again), 'refused', f'task {task_id} is cancelled already')]
+    assert (await message(world, again)).refused
+
+
+async def test_a_listed_job_stays_at_a_cancel_and_fails_cancelled_at_its_delete(world: World) -> None:
+    """A22: R55, R44, D48: a cancel leaves a job whose `FactoryJob` the call lists, which the operator deletes; its
+    start report repeats no `cancelled`; its `Deleted` report fails it with `cancelled`, without a retry."""
+    task_id, uid, _ = await world.new_run('test-flow')  # `count`: a fresh retry
+    [count] = await world.jobs(task_id)
+    listed = [{'name': fj(count), 'phase': 'Pending'}]
+    await world.run_call(task_id, uid=uid, factory_jobs=listed, messages=[run_message('cancel')])
+    assert ((await world.task(task_id)).state, (await world.job(count.id)).state) == ('cancelled', 'queued')
+    world.publisher.events.clear()
+    await world.started(count)
+    assert [(e.kind, e.state) for e, _ in world.publisher.events] == [('job_status', 'running')]  # type: ignore[attr-defined]
+    assert await world.orch.observe(fj(count), report('Deleted', 'deleted by the operator')) is True
+    row = await world.job(count.id)
+    assert (row.state, row.attempt, row.failure_reason) == ('failed', 1, 'cancelled')
+    assert world.cluster.creates == []
+    assert (await world.task(task_id)).decision_due_at is None
+
+
+async def test_a_deleted_run_cancels_its_unended_task_and_its_queued_job(world: World) -> None:
+    """A22: R52, R55: after its messages, a deleted run's task that hasn't ended is cancelled as R10 cancels one,
+    without a message, and its `queued` job without a `FactoryJob` fails; an ended task stays as it is."""
+    task_id, uid, _ = await world.new_run()
+    [job] = await world.jobs(task_id)
+    answer = await world.run_call(task_id, uid=uid, deleted=True)
+    assert (answer.recorded, answer.state) == (True, 'cancelled')
+    assert ((await world.job(job.id)).state, (await world.job(job.id)).failure_reason) == ('failed', 'cancelled')
+    assert [m.kind for m in await world.messages(task_id)] == ['prompt']
+    ended_id, ended_uid, _ = await done_run(world)
+    before = await tables(world)
+    answer = await world.run_call(ended_id, uid=ended_uid, deleted=True)
+    assert (answer.recorded, answer.state) == (True, 'done')
+    assert await tables(world) == before
+
+
+async def test_a_run_creates_no_factoryjob_at_the_start_the_sweep_a_retry_or_a_start_job(world: World) -> None:
+    """A22: R56, R20, R21, R29, R34: a task with a run gets no `FactoryJob` from the orchestrator: not at the start or
+    in a sweep, not for a retry, not for a router's `start_job`; a task without a run still gets them."""
+    world.cluster.down = True
+    _, plain_job = await world.submit()
+    task_id, uid, _ = await world.new_run('test-flow')  # `count`: a fresh retry
+    [count] = await world.jobs(task_id)
+    world.cluster.down = False
+    await world.orch.start()
+    await world.orch.tick()
+    assert world.cluster.creates == [fj(plain_job)]
+    await world.started(count)
+    await world.lost(count)
+    retried = await world.job(count.id)
+    assert (retried.state, retried.attempt) == ('queued', 2)
+    await world.orch.tick()
+    assert world.cluster.creates == [fj(plain_job)]
+    answer = await world.run_call(task_id, uid=uid)
+    assert [j.name for j in answer.factory_jobs] == [fj(count, 2)]
+    reply_id, reply_uid, _ = await done_run(world)
+    await world.run_call(reply_id, uid=reply_uid, messages=[run_message('reply')])
+    assert [j.state for j in await world.jobs(reply_id)] == ['finished', 'queued']  # the router's `start_job`
+    assert world.cluster.creates == [fj(plain_job)]
+
+
+async def test_a_command_for_a_task_with_a_run_is_refused(world: World) -> None:
+    """A22: R56, R6a: a `message`, `approval` or `cancel` command for a task with a run is `refused`, and a reply's or
+    an approval's message is marked."""
+    task_id, _, _ = await done_run(world)
+    message_id, _ = await world.reply(task_id)
+    [received] = [r for r in world.store.tables.received.values() if r.task_id == task_id]
+    assert received.effect == 'refused'
+    assert (await message(world, message_id)).refused
+    approval_id, command = await answer(world, task_id)
+    assert await world.effect(command) == 'refused'
+    assert (await message(world, approval_id)).refused
+    cancel = c.Cancel(**world.cmd(task_id))
+    await world.command(cancel)
+    assert await world.effect(cancel) == 'refused'
+    assert (await world.task(task_id)).state == 'done'
+
+
+# --- M9: the run call's route (R47; A22) ---
+
+
+def run_body(task_id: UUID, uid: UUID, **fields: Any) -> dict[str, Any]:
+    """A `RunObserved` as the operator's Java client sends it (contracts R22)."""
+    return {'uid': str(uid), 'spec': run_spec(), 'deleted': False, 'messages': [], 'factory_jobs': []} | fields
+
+
+async def test_a_run_call_is_answered_200_with_its_answer(world: World) -> None:
+    """A22: R47, R53, contracts R22: a valid call is answered 200 with the `RunAnswer`."""
+    task_id, uid = uuid4(), uuid4()
+    async with sync_client(world) as client:
+        response = await client.post(f'/runs/{task_id}/sync', json=run_body(task_id, uid), headers=BEARER)
+    assert response.status_code == 200
+    answer = c.RunAnswer.model_validate(response.json())
+    [job] = await world.jobs(task_id)
+    assert (answer.recorded, answer.state, [j.name for j in answer.factory_jobs]) == (True, 'running', [fj(job)])
+    refused = run_body(task_id, uuid4())
+    async with sync_client(world) as client:
+        response = await client.post(f'/runs/{task_id}/sync', json=refused, headers=BEARER)
+    assert (response.status_code, response.json()['recorded'], response.json()['refused']) == (
+        200,
+        False,
+        f'the task {task_id} belongs to another run',
+    )
+
+
+@pytest.mark.parametrize(
+    'headers',
+    [{}, {'Authorization': 'Bearer wrong'}, {'Authorization': f'Bearer {OPERATOR_TOKEN}x'}],
+    ids=['none', 'wrong', 'longer'],
+)
+async def test_the_run_call_asks_for_its_token(world: World, headers: dict[str, str]) -> None:
+    """A22: R47: a request without `Bearer <FACTORY_OPERATOR_TOKEN>` gets 401, before its body is read, and changes
+    nothing."""
+    task_id, uid = uuid4(), uuid4()
+    before = await tables(world)
+    async with sync_client(world) as client:
+        for content in (json.dumps(run_body(task_id, uid)), 'not json'):
+            response = await client.post(f'/runs/{task_id}/sync', content=content, headers=headers)
+            assert response.status_code == 401
+    assert await tables(world) == before
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        'not json',
+        '{}',
+        json.dumps({k: v for k, v in run_body(UUID(int=1), UUID(int=2)).items() if k != 'uid'}),
+        json.dumps(run_body(UUID(int=1), UUID(int=2), spec={'repo': 'alpha'})),
+        json.dumps(run_body(UUID(int=1), UUID(int=2), messages=[{'name': 'x'}])),
+        json.dumps(run_body(UUID(int=1), UUID(int=2), deleted='maybe')),
+    ],
+    ids=['not json', 'empty', 'no uid', 'no playbook', 'message without type', 'deleted'],
+)
+async def test_a_body_that_isnt_run_observed_gets_422(world: World, body: str) -> None:
+    """A22: R47, contracts R22: a body that doesn't validate as a `RunObserved` gets 422, and changes nothing."""
+    before = await tables(world)
+    async with sync_client(world) as client:
+        response = await client.post(f'/runs/{UUID(int=1)}/sync', content=body, headers=BEARER)
+    assert response.status_code == 422
+    assert await tables(world) == before
+
+
+async def test_a_run_calls_database_failure_is_answered_503(world: World) -> None:
+    """A22: R47, D9: a database failure is answered 503, changes nothing, and the call sent again is recorded."""
+    task_id, uid = uuid4(), uuid4()
+    world.store.unavailable = StoreUnavailableError('down')
+    async with sync_client(world) as client:
+        response = await client.post(f'/runs/{task_id}/sync', json=run_body(task_id, uid), headers=BEARER)
+    assert (response.status_code, response.json()) == (503, {'detail': 'the database failed'})
+    world.store.unavailable = None
+    assert await world.jobs(task_id) == []
+    async with sync_client(world) as client:
+        response = await client.post(f'/runs/{task_id}/sync', json=run_body(task_id, uid), headers=BEARER)
+    assert (response.status_code, response.json()['recorded']) == (200, True)
+
+
+async def test_any_other_run_call_error_is_answered_500_with_its_traceback(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A22: R47: any other error is answered 500 and logged with its traceback; the operator asks again."""
+    task_id, uid = uuid4(), uuid4()
+
+    async def broken(*args: Any) -> Any:
+        raise RuntimeError('a bug')
+
+    monkeypatch.setattr(world.orch, '_run', broken)
+    with caplog.at_level(logging.ERROR):
+        async with sync_client(world) as client:
+            response = await client.post(f'/runs/{task_id}/sync', json=run_body(task_id, uid), headers=BEARER)
+    assert response.status_code == 500
+    [record] = [r for r in caplog.records if r.getMessage() == f'the run call of {task_id} failed']
+    assert record.exc_info is not None
+
+
+async def test_a_run_calls_decisions_follow_its_answer(world: World) -> None:
+    """A22: R47, R38: a call that takes a reply is answered with `deciding` true first; the decision runs after the
+    answer."""
+    task_id, uid, _ = await done_run(world)
+    answered = asyncio.Event()
+    seen: list[bool] = []
+
+    async def during_call() -> None:
+        try:
+            await asyncio.wait_for(answered.wait(), 5)
+        except TimeoutError:
+            pass
+        seen.append(answered.is_set())
+
+    world.during_call = during_call
+    world.router.decide({'action': 'fail', 'reason': 'the reply'})
+    body = run_body(task_id, uid, messages=[run_message('reply')])
+    async with serve(create_sync_app(world.orch, OPERATOR_TOKEN)) as base:
+        async with httpx.AsyncClient(base_url=base, headers=BEARER, timeout=10) as client:
+            response = await client.post(f'/runs/{task_id}/sync', json=body)
+            assert (response.status_code, response.json()['deciding']) == (200, True)
+            answered.set()
+            for _ in range(500):
+                if (await world.task(task_id)).state == 'failed':
+                    break
+                await asyncio.sleep(0.01)
+    assert seen == [True]
+    assert (await world.task(task_id)).state == 'failed'

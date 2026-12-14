@@ -1,6 +1,7 @@
-"""The orchestrator's tests' world (orchestrator A1 to A21): the in-memory store, a fake publisher and fake
-deliveries, a fake Kubernetes client, the operator's reports (R43, R44) with a job's result in them (R46), the stub
-`claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests move."""
+"""The orchestrator's tests' world (orchestrator A1 to A22): the in-memory store, a fake publisher and fake
+deliveries, a fake Kubernetes client, the operator's reports (R43, R44) with a job's result in them (R46) and from M9
+its run call (R47), the stub `claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests
+move."""
 
 from __future__ import annotations
 
@@ -92,6 +93,30 @@ def result_text(result: Mapping[str, Any] | None = None) -> str:
 def sha256_of(text: str) -> str:
     """R46: the SHA-256 of `text`'s bytes in UTF-8, the outcome's `result_sha256` for that result."""
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def run_spec(playbook: str = 'question', **fields: Any) -> dict[str, Any]:
+    """A `PlaybookRun`'s spec as the operator sends it (operator R23, contracts R22): `question`'s by default, with a
+    repo and a prompt; a `template` for the `job` playbook."""
+    spec: dict[str, Any] = {'playbook': playbook, 'repo': 'alpha', 'prompt': 'What does note.txt say?'}
+    if playbook == 'job':
+        spec = {'playbook': 'job', 'template': dict(TEMPLATE)}
+    return spec | fields
+
+
+def run_file(task_id: UUID, message_id: UUID, name: str = 'note.txt', size: int = 3) -> dict[str, Any]:
+    """A file's reference as a run or a message holds it (operator R23, R24; inputs D18)."""
+    return {'name': name, 'key': f'inputs/{task_id}/{message_id}/{name}', 'sha256': 'a' * 64, 'bytes': size}
+
+
+def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: Any) -> dict[str, Any]:
+    """A `RunMessage` as the call brings it (operator R24, R27): a reply's text by default."""
+    message: dict[str, Any] = {'name': str(name or uuid4()), 'type': kind, 'created_at': '2026-12-14T09:00:00Z'}
+    if kind in ('reply', 'approval'):
+        message['text'] = 'And now?' if kind == 'reply' else ''
+    if kind == 'approval':
+        message['approved'] = True
+    return message | fields
 
 
 class World:
@@ -252,6 +277,42 @@ class World:
             rows = await tx.status_events_of_task(task_id)
         assert all(row.seq == row.event['seq'] for row in rows)
         return [row.event for row in rows]
+
+    # --- the operator's run call (R47 to R53) ---
+
+    async def run_call(
+        self,
+        name: UUID | str,
+        spec: Mapping[str, Any] | None = None,
+        *,
+        uid: UUID,
+        deleted: bool = False,
+        messages: list[dict[str, Any]] | None = None,
+        factory_jobs: list[dict[str, Any]] | None = None,
+    ) -> c.RunAnswer:
+        """The operator's call of the run `name` (contracts R22), and the decisions due after its answer when it took
+        a reply or an approval (R38); `log` holds what its unit did."""
+        run = c.RunObserved.model_validate(
+            {
+                'uid': str(uid),
+                'spec': dict(spec or run_spec()),
+                'deleted': deleted,
+                'messages': messages or [],
+                'factory_jobs': factory_jobs or [],
+            }
+        )
+        self.log.clear()
+        answer, marked = await self.orch.run_sync(str(name), run)
+        if marked:
+            await self.orch.take_due()
+        return answer
+
+    async def new_run(self, playbook: str = 'question', **fields: Any) -> tuple[UUID, UUID, c.RunAnswer]:
+        """A new run of `playbook`, recorded as its task (R48): its task's ID, its uid and the answer."""
+        task_id, uid = uuid4(), uuid4()
+        answer = await self.run_call(task_id, run_spec(playbook, **fields), uid=uid)
+        assert answer.recorded, answer.refused
+        return task_id, uid, answer
 
     # --- the operator's reports (R43, R44) ---
 

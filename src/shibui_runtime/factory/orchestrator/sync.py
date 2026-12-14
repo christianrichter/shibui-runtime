@@ -1,10 +1,12 @@
 """The small sync call (docs/specs/orchestrator.md R43, D36): the operator reports each `FactoryJob`'s start and end,
-`POST /jobs/{name}/observed`, and the orchestrator answers whether it has recorded it. FastAPI in the
-orchestrator's process, on its event loop, on all interfaces, on port 8020, with no other route (no docs pages, no
-health check). The `Authorization` header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before
-the body is read; no log line holds the token or the header, uvicorn's access log off. A valid report is a unit under
-the lock (R2, R44), R46's check of a `finished` outcome's result in it: its transaction, its events, then the answer;
-the decisions due it marked follow the answer (R30, R38)."""
+`POST /jobs/{name}/observed`, and the orchestrator answers whether it has recorded it; and from M9 the run call (R47,
+D45), `POST /runs/{name}/sync`, with a `PlaybookRun`, its new messages and its `FactoryJob`s, which the orchestrator
+records and answers with the run's state and the `FactoryJob`s to create. FastAPI in the orchestrator's process, on its
+event loop, on all interfaces, on port 8020, with no other route (no docs pages, no health check). The `Authorization`
+header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before the body is read; no log line holds
+the token or the header, uvicorn's access log off. A valid call is a unit under the lock (R2, R44, R47), R46's check of
+a `finished` outcome's result in a report's: its transaction, its events, then the answer; the decisions due it marked
+follow the answer (R30, R38)."""
 
 from __future__ import annotations
 
@@ -57,16 +59,39 @@ def observed_report(name: str, body: bytes) -> c.JobObserved:
 
 
 def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
-    """R43: the one route. A missing or wrong token: 401, nothing read or changed; a body that isn't a `JobObserved`
-    (contracts R19), an outcome that isn't one aside (`observed_report`): 422; a database failure (D9): 503; any other
-    error: 500, logged with its traceback; else 200 with `recorded` true."""
+    """R43: the per-job route, and from M9 the run call's (R47). A missing or wrong token: 401, nothing read or
+    changed; a body that isn't a `JobObserved` (contracts R19), an outcome that isn't one aside (`observed_report`), or
+    a `RunObserved` (contracts R22): 422; a database failure (D9): 503; any other error: 500, logged with its
+    traceback; else 200 with `recorded` true, or the run's `RunAnswer`."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     expected = f'Bearer {token}'.encode()
 
+    def authorized(request: Request) -> bool:
+        header = request.headers.get('authorization', '')
+        return hmac.compare_digest(header.encode('latin-1'), expected)
+
+    @app.post('/runs/{name}/sync')
+    async def run_sync(name: str, request: Request) -> Response:
+        """R47 (D45): the run call; the decisions due its unit marked follow the answer (R38)."""
+        if not authorized(request):
+            return Response(status_code=401)
+        try:
+            run = c.RunObserved.model_validate_json(await request.body())
+        except ValidationError as e:
+            return JSONResponse({'detail': validation_errors(e)}, status_code=422)
+        try:
+            answer, marked = await orchestrator.run_sync(name, run)
+        except Exception as e:
+            if orchestrator.is_db_failure(e):
+                return JSONResponse({'detail': 'the database failed'}, status_code=503)
+            log.exception('the run call of %s failed', name)
+            return JSONResponse({'detail': 'the run call failed'}, status_code=500)
+        after = BackgroundTask(orchestrator.take_due) if marked else None
+        return JSONResponse(answer.model_dump(mode='json'), background=after)
+
     @app.post('/jobs/{name}/observed')
     async def observed(name: str, request: Request) -> Response:
-        header = request.headers.get('authorization', '')
-        if not hmac.compare_digest(header.encode('latin-1'), expected):
+        if not authorized(request):
             return Response(status_code=401)
         try:
             report = observed_report(name, await request.body())

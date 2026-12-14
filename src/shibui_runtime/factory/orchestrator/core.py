@@ -8,8 +8,13 @@ events. The operator reports each `FactoryJob`'s start and end (R43, R44, D42): 
 report and checked against the outcome's hash in the unit (R46, D44); an end without one fails the job (its job file,
 its restarts, its delete) or makes it lost at once, retried or decided as its template says (R29, R30).
 
+From M9 each status event is also written into `status_events` in its unit's transaction (R54, D47), and the
+operator's run call (R47 to R53) records a `PlaybookRun` as a task and each of its `RunMessage`s as a message, checked
+again with the API's checks (`checks.py`, D46), and answers which `FactoryJob`s the operator should create: a task
+with a run gets none from the orchestrator (R56), and its cancel fails its jobs not yet created (R55).
+
 The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39) and the router's call behind
-`Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A21).
+`Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A22).
 The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow needs comes from the
 playbooks' front matter.
 """
@@ -30,6 +35,8 @@ from datetime import UTC
 from datetime import datetime
 from typing import Any
 from typing import Protocol
+from typing import cast
+from typing import get_args
 from uuid import UUID
 from uuid import uuid4
 
@@ -37,6 +44,7 @@ from pydantic import BaseModel
 from pydantic import TypeAdapter
 from pydantic import ValidationError
 
+from shibui_runtime.factory import checks
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.questions import approve_line
 from shibui_runtime.factory.orchestrator.questions import broke_twice_question
@@ -84,6 +92,7 @@ from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store import Tx
 from shibui_runtime.factory.store import busy
 from shibui_runtime.factory.store import newest_question
+from shibui_runtime.factory.store.base import MessageKind
 from shibui_runtime.factory.store.base import scrub
 
 log = logging.getLogger(__name__)
@@ -95,13 +104,28 @@ RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbo
 FAILING_REASONS = {'InvalidJobFile': 'invalid_spec', 'TooManyRestarts': 'setup', 'Deleted': 'deleted'}
 ENDED: tuple[c.JobState, ...] = ('finished', 'failed', 'lost')
 CANCELLED_BEFORE_CREATE = 'cancelled before its FactoryJob was created'  # R55's failure detail
-_JOB_NAME = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-a([1-9][0-9]*)')
+_UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+_JOB_NAME = re.compile(rf'({_UUID})-a([1-9][0-9]*)')
+_NAME = re.compile(_UUID)
+SOURCES = frozenset(get_args(c.Source))
 
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def name_id(name: str) -> UUID | None:
+    """R48, R50, D50 (operator D27): the ID a run's or a message's name gives, a UUID in its lower-case form; None for
+    any other name."""
+    return UUID(name) if _NAME.fullmatch(name) else None
+
+
+def cut_text(text: str) -> str:
+    """R50: a refused message's text, at most 64 KiB of UTF-8, no character cut in two."""
+    data = text.encode()
+    return data[: checks.MAX_TEXT_BYTES].decode(errors='ignore') if len(data) > checks.MAX_TEXT_BYTES else text
 
 
 def job_name(job_id: UUID, attempt: int) -> str:
@@ -490,6 +514,234 @@ class Orchestrator:
             }
         await self._end(tx, fx, task, job, state, fields, outcome.own_cost_usd, result)
         return state
+
+    # --- M9: the run call (R47 to R56; D45 to D50) ---
+
+    async def run_sync(self, name: str, run: c.RunObserved) -> tuple[c.RunAnswer, bool]:
+        """R47 (D45): the call of the `PlaybookRun` `name`, as one unit (R2) under the lock: in one transaction the run
+        (R48, R49, or R52's for a name that names no task), its `FactoryJob`s (R51), its messages in order (R50), its
+        deletion (R52) and the answer read after them (R53); then its events. Returns the answer and whether the unit
+        took a reply or an approval, so that the caller takes the decisions due after its answer (R38). A database
+        failure in the unit changes nothing, and is logged and raised (D9)."""
+        async with self.lock:
+            effects = Effects()
+            try:
+                async with self.store.transaction() as tx:
+                    answer, marked = await self._run(tx, effects, name, run)
+            except Exception as e:
+                if self.is_db_failure(e):
+                    log.error('the run call of %s hit a database failure: %r', name, e)
+                raise
+            await self._after(effects)
+        return answer, marked
+
+    async def _run(self, tx: Tx, fx: Effects, name: str, run: c.RunObserved) -> tuple[c.RunAnswer, bool]:
+        """R47's transaction. A run that R48 or R49 refuses ends it with nothing written."""
+        uid = UUID(run.uid)  # Kubernetes' `metadata.uid`, always a UUID
+        task_id = name_id(name)
+        task = await tx.get_task(task_id) if task_id is not None else None
+        if task is None:
+            if run.deleted:  # R52: a run never recorded
+                log.info('the run %s is deleted and names no task: nothing to record', name)
+                return c.RunAnswer(recorded=True), False
+            refusal = await self._new_run(tx, fx, name, uid, run.spec)
+            if refusal is not None:
+                log.warning('the run %s is refused: %s', name, refusal)
+                return c.RunAnswer(recorded=False, refused=refusal), False
+        elif task.run_uid != uid:  # R49 (D50): a name used again, or a task without a run
+            refusal = f'the task {name} belongs to another run'
+            log.warning('the run %s is refused: %s', name, refusal)
+            return c.RunAnswer(recorded=False, refused=refusal), False
+        assert task_id is not None  # the run's task, recorded now or before
+        listed = frozenset(job.name for job in run.factory_jobs)
+        await self._listed_jobs(tx, fx, task_id, run.factory_jobs)
+        verdicts, marked = [], False
+        for message in run.messages:
+            verdict, took = await self._run_message(tx, fx, task_id, message, listed)
+            verdicts.append(verdict)
+            marked = marked or took
+        if run.deleted:  # R52: after its messages, an unended task is cancelled as R10 cancels one, with R55
+            task = await tx.get_task(task_id)
+            assert task is not None
+            if task.state in ('running', 'waiting'):
+                log.info('the run %s is deleted: its task is cancelled', name)
+                await self._cancel(tx, fx, task, listed)
+        return await self._answer(tx, fx, task_id, listed, verdicts), marked
+
+    async def _new_run(self, tx: Tx, fx: Effects, name: str, uid: UUID, spec: c.RunSpec) -> str | None:
+        """R48 (D46, D50): a run whose name names no task: its name a UUID and no recorded message's ID, its spec read
+        as `POST /tasks`'s body and checked as the API checks one, its files' references as inputs R23 checks them, the
+        first failure's reason returned and nothing written; otherwise its task, recorded as api R6 records one, with
+        its uid, its prompt message under the task's ID and its files' rows (inputs D18), then R7's first job, which
+        gets no `FactoryJob` from the orchestrator (R56). Every row takes the orchestrator's clock."""
+        task_id = name_id(name)
+        if task_id is None:
+            return f'the name {name} is not a UUID in lower case'
+        if await tx.get_message(task_id) is not None:
+            return f'the name {name} is the ID of a recorded message'
+        try:
+            new = checks.run_task(spec)
+            playbook, template = checks.check_task(
+                new, self.playbooks, default=None, loader='the orchestrator', run_template=spec.template
+            )
+            files = checks.check_files(spec.files or (), task_id=task_id, message_id=task_id, held=())
+        except checks.CheckError as e:
+            return str(e)
+        now = self.now()
+        task = TaskRow(
+            id=task_id,
+            repo=new.repo,
+            ref=template.ref if template is not None else new.ref,
+            playbook=playbook.name,
+            template=template.model_dump(mode='json') if template is not None else None,
+            state='running',
+            source=new.source,
+            linear_issue=new.linear_issue,
+            run_uid=uid,
+            created_at=now,
+            updated_at=now,
+        )
+        await tx.insert_task(task)
+        prompt = MessageRow(
+            id=task_id, task_id=task_id, kind='prompt', text=new.prompt, source=new.source, created_at=now
+        )
+        await tx.insert_message(prompt)
+        await self._insert_inputs(tx, prompt, files)
+        await self._task_created(tx, fx, task)
+        log.info('the run %s is recorded as its task, of playbook %s', name, playbook.name)
+        return None
+
+    async def _insert_inputs(self, tx: Tx, message: MessageRow, files: Sequence[c.InputFile]) -> None:
+        """inputs R8, R23: one `inputs` row per file, with its message."""
+        for file in files:
+            row = InputRow(
+                task_id=message.task_id,
+                message_id=message.id,
+                name=file.name,
+                key=file.key,
+                sha256=file.sha256,
+                bytes=file.bytes,
+                created_at=message.created_at,
+            )
+            await tx.insert_input(row)
+
+    async def _listed_jobs(
+        self, tx: Tx, fx: Effects, task_id: UUID, factory_jobs: Sequence[c.ObservedFactoryJob]
+    ) -> None:
+        """R51: a listed `FactoryJob` of a `queued` job's current attempt of the task is the job's publication, once;
+        one the cluster refused fails its job as R20 does. A listed `phase` changes nothing, and so does a name that
+        doesn't parse or names no such job."""
+        for listed in factory_jobs:
+            parsed = parse_job_name(listed.name)
+            job = await tx.get_job(parsed[0]) if parsed is not None else None
+            if parsed is None or job is None or job.task_id != task_id:
+                continue
+            if job.state != 'queued' or job.attempt != parsed[1]:
+                continue
+            if listed.refused is not None:
+                log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.id, listed.refused)
+                await self._fail_unstarted_in(tx, fx, job, listed.refused, refused_question)
+            elif job.published_at is None:
+                await tx.update_job(job.id, published_at=self.now())
+
+    async def _run_message(
+        self, tx: Tx, fx: Effects, task_id: UUID, message: c.ObservedMessage, listed: frozenset[str]
+    ) -> tuple[c.MessageVerdict, bool]:
+        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now (R10a). Returns its verdict,
+        and whether it took a reply or an approval, which marks a decision due."""
+        task = await tx.get_task(task_id)
+        assert task is not None
+        name = message.name
+
+        def refused(reason: str) -> tuple[c.MessageVerdict, bool]:
+            log.warning('the %s %s of task %s is refused: %s', message.type, name, task_id, reason)
+            return c.MessageVerdict(name=name, verdict='refused', reason=reason), False
+
+        if message.type not in checks.MESSAGE_BODIES:  # the definition's enum refuses it too (operator R24)
+            return refused(f'the type {message.type!r} is not reply, approval or cancel')
+        message_id = name_id(name)
+        found = await tx.get_message(message_id) if message_id is not None else None
+        if found is not None:
+            if found.task_id != task_id or found.kind != message.type:
+                return refused(f'the name {name} names a {found.kind} of task {found.task_id}, not a {message.type}')
+            log.info('the %s %s of task %s is a repeat: no change', message.type, name, task_id)
+            if found.refused:
+                return c.MessageVerdict(name=name, verdict='refused', reason='refused when it was recorded'), False
+            return c.MessageVerdict(name=name, verdict='accepted'), False
+        if message_id is None:
+            return refused(f'the name {name} is not a UUID in lower case')
+        kind = cast(MessageKind, message.type)  # one of `MESSAGE_BODIES`' types, checked above
+        try:
+            files = checks.check_message(message, task, await tx.inputs_of_task(task_id))
+        except checks.CheckError as e:  # R6a: recorded refused, so the timeline shows it
+            source = message.source if message.source is not None and message.source in SOURCES else 'kubectl'
+            row = MessageRow(
+                id=message_id,
+                task_id=task_id,
+                kind=kind,
+                text=cut_text(message.text or ''),
+                approved=message.approved,
+                source=source,
+                refused=True,
+                created_at=self.now(),
+            )
+            await tx.insert_message(row)
+            return refused(str(e))
+        row = MessageRow(
+            id=message_id,
+            task_id=task_id,
+            kind=kind,
+            text=message.text or '',
+            approved=message.approved,
+            source=message.source or 'kubectl',
+            created_at=self.now(),
+        )
+        await tx.insert_message(row)
+        await self._insert_inputs(tx, row, files)
+        if message.type == 'reply':
+            reason = await self._take_reply(tx, fx, task, row, None)
+        elif message.type == 'approval':
+            reason = await self._take_approval(tx, fx, task, row, None)
+        else:
+            reason = await self._cancel(tx, fx, task, listed)
+            if reason is not None:
+                await tx.update_message(row.id, refused=True)  # R6a: a run's cancel is a message
+        if reason is not None:
+            return refused(reason)
+        log.info('the %s %s of task %s is accepted', message.type, name, task_id)
+        return c.MessageVerdict(name=name, verdict='accepted'), message.type != 'cancel'
+
+    async def _answer(
+        self, tx: Tx, fx: Effects, task_id: UUID, listed: frozenset[str], verdicts: Sequence[c.MessageVerdict]
+    ) -> c.RunAnswer:
+        """R53, read in the unit's transaction after its changes: the task's state, phase, question and cost; each
+        message's verdict; each `queued` job whose `FactoryJob` the call doesn't list, with its stored spec (one that
+        no longer validates fails as R21a, and isn't listed); and whether a decision is due."""
+        create = []
+        for job in await tx.jobs_of_task(task_id):
+            name = job_name(job.id, job.attempt)
+            if job.state != 'queued' or name in listed:
+                continue
+            try:
+                spec = c.ClaudeJob.model_validate(job.spec)
+            except ValidationError as e:
+                error = validation_errors(e)
+                log.error('job %s: its stored spec no longer validates, it fails: %s', job.id, error)
+                await self._fail_unstarted_in(tx, fx, job, error, invalid_spec_question)
+                continue
+            create.append(c.FactoryJobToCreate(name=name, job=spec.model_dump(mode='json')))
+        task = await tx.get_task(task_id)
+        assert task is not None
+        return c.RunAnswer(
+            recorded=True,
+            state=task.state,
+            phase=task.phase,
+            question=task.question,
+            cost_usd=task.cost_usd,
+            deciding=task.decision_due_at is not None,
+            messages=tuple(verdicts),
+            factory_jobs=tuple(create),
+        )
 
     # --- every message (R4, R6) ---
 
