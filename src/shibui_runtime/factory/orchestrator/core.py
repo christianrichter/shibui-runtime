@@ -94,6 +94,7 @@ RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbo
 # each gives
 FAILING_REASONS = {'InvalidJobFile': 'invalid_spec', 'TooManyRestarts': 'setup', 'Deleted': 'deleted'}
 ENDED: tuple[c.JobState, ...] = ('finished', 'failed', 'lost')
+CANCELLED_BEFORE_CREATE = 'cancelled before its FactoryJob was created'  # R55's failure detail
 _JOB_NAME = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-a([1-9][0-9]*)')
 
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
@@ -273,14 +274,21 @@ class Orchestrator:
         async with self.store.transaction() as tx:
             job = await tx.get_job(job_id)
             assert job is not None
-            await tx.update_job(
-                job.id, state='failed', ended_at=self.now(), failure_reason='invalid_spec', failure_detail=detail
-            )
-            await self._job_status(tx, fx, job, 'failed')
-            task = await tx.get_task(job.task_id)
-            if task is not None and task.state == 'running':
-                await self._ask(tx, fx, task, question(job, detail))
+            await self._fail_unstarted_in(tx, fx, job, detail, question)
         await self._after(fx)
+
+    async def _fail_unstarted_in(
+        self, tx: Tx, fx: Effects, job: JobRow, detail: str, question: Callable[[JobRow, str], str]
+    ) -> None:
+        """`_fail_unstarted`'s change in the caller's unit: R51's refused `FactoryJob` and R53's stored spec that no
+        longer validates fail their job in the run call's transaction."""
+        await tx.update_job(
+            job.id, state='failed', ended_at=self.now(), failure_reason='invalid_spec', failure_detail=detail
+        )
+        await self._job_status(tx, fx, job, 'failed')
+        task = await tx.get_task(job.task_id)
+        if task is not None and task.state == 'running':
+            await self._ask(tx, fx, task, question(job, detail))
 
     async def start(self) -> None:
         """R1, after the migrations, the declarations and the workers' account: the jobs not yet sent (R21). The
@@ -388,8 +396,9 @@ class Orchestrator:
             job = await self._record_start(tx, job, report)
             await tx.update_job(job.id, state='running')
             await self._job_status(tx, fx, job, 'running')
-            if task.state == 'cancelled':
-                # D17: the cancel again, which the job's worker, subscribed before its ready file (worker R38), takes
+            if task.state == 'cancelled' and task.run_uid is None:
+                # D17: the cancel again, which the job's worker, subscribed before its ready file (worker R38), takes;
+                # a task with a run's cancel deletes its `FactoryJob`s instead (D48)
                 await self._task_status(tx, fx, task)
             log.info('the report of %s (%s): the job is running, its worker %s', name, report.reason, job.worker)
             return False
@@ -399,6 +408,14 @@ class Orchestrator:
             log.info('the report of %s (%s): the job is %s by its outcome', name, report.reason, state)
             return True
         reason = FAILING_REASONS.get(report.reason)
+        if reason is not None and report.reason == 'Deleted' and task.state == 'cancelled':
+            # R55: the delete of a cancelled task's `FactoryJob`, a run's cancel (D48) or one by hand; no retry
+            log.info(
+                'job %s: its FactoryJob was deleted, its task cancelled, the job fails: %s', job.id, report.message
+            )
+            fields = {'failure_reason': 'cancelled', 'failure_detail': report.message}
+            await self._end(tx, fx, task, job, 'failed', fields, None, None)
+            return True
         if reason is not None:  # D42: its job file, its restarts or its delete; no retry
             # D42: a delete is someone's deliberate act, a warning; a bad job file or too many restarts, an error
             level = logging.WARNING if report.reason == 'Deleted' else logging.ERROR
@@ -439,7 +456,7 @@ class Orchestrator:
         template = self._template(task, job)
         retry = template.front.retry if template is not None else 'none'
         if job.attempt == 1 and retry in RETRIED:
-            await self._retry(tx, fx, job, retry)
+            await self._retry(tx, fx, task, job, retry)
         else:
             await self._mark_due(tx, fx, task, Trigger(kind='lost', job_id=job.id, attempt=job.attempt))
 
@@ -611,14 +628,21 @@ class Orchestrator:
         self, tx: Tx, fx: Effects, task: TaskRow, rendered: RenderedJob, **task_fields: Any
     ) -> tuple[TaskRow, JobRow]:
         """R7, R34: the job `queued`, the task `running` with the template's phase (playbooks R10) and no question;
-        the job's `FactoryJob` created after the commit (R20)."""
+        the job's `FactoryJob` created after the commit (R20), for a task without a run (R56)."""
         job = await self._insert_rendered(tx, task, rendered)
         task = await self._set_task(
             tx, fx, task, state='running', phase=rendered.phase, question=None, ended_at=None, **task_fields
         )
         await self._job_status(tx, fx, job, 'queued')
-        fx.jobs.append(rendered.spec)
+        self._send(fx, task, rendered.spec)
         return task, job
+
+    @staticmethod
+    def _send(fx: Effects, task: TaskRow, spec: c.ClaudeJob) -> None:
+        """R20, R56: a queued job's `FactoryJob`, created after the commit, for a task without a run; a task with a
+        run gets its `FactoryJob`s from the operator, which R53's answer names them to."""
+        if task.run_uid is None:
+            fx.jobs.append(spec)
 
     # --- commands (R7 to R10a) ---
 
@@ -628,15 +652,19 @@ class Orchestrator:
             return 'unknown'  # R6
         if isinstance(command, c.TaskCreated):
             return await self._task_created(tx, fx, task)
+        if task.run_uid is not None:  # R56: a task with a run takes its inputs as `RunMessage`s (R50)
+            message_id = getattr(command, 'user_message_id', None)
+            message = await tx.get_message(message_id) if message_id is not None else None
+            if message is not None and message.task_id == task.id:
+                await tx.update_message(message.id, refused=True)  # R6a
+            return 'refused'
         if isinstance(command, c.UserMessage):
             return await self._reply(tx, fx, task, command)
         if isinstance(command, c.Approval):
             return await self._approval(tx, fx, task, command)
         assert isinstance(command, c.Cancel)
-        if task.state == 'cancelled':
-            return 'refused'  # R6a: only in `received`
-        await self._end_task(tx, fx, task, 'cancelled')  # R10: its jobs stay as they are until their ends (R44)
-        return 'applied'
+        # R6a: a refused cancel is only in `received`; R10: its jobs stay as they are until their ends (R44)
+        return 'refused' if await self._cancel(tx, fx, task) is not None else 'applied'
 
     async def _task_created(self, tx: Tx, fx: Effects, task: TaskRow) -> Effect:
         """R7: the playbook's first template, rendered with no decision."""
@@ -681,41 +709,97 @@ class Orchestrator:
         return job
 
     async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage) -> Effect:
-        """R8: a reply is the trigger of a decision, and starts a new stint (R41, D32)."""
+        """R8's command: its stored message, taken by `_take_reply`."""
         message = await tx.get_message(command.user_message_id)
         if message is None or message.task_id != task.id:
             return 'unknown'
-        jobs = await tx.jobs_of_task(task.id)
-        if task.state not in ('done', 'failed', 'waiting') or busy(jobs) or task.decision_due_at is not None:
-            await tx.update_message(message.id, refused=True)  # R6a
-            return 'refused'
-        now = self.now()
-        await tx.update_message(message.id, taken_at=now)  # store R19
-        trigger = Trigger(kind='reply', received_id=command.command_id, message_id=message.id)
-        # R41, store R24: the new stint's start and base
-        await self._mark_due(tx, fx, task, trigger, stint_started_at=now, stint_base_cost_usd=task.cost_usd)
-        return 'applied'
+        return 'refused' if await self._take_reply(tx, fx, task, message, command.command_id) else 'applied'
 
     async def _approval(self, tx: Tx, fx: Effects, task: TaskRow, command: c.Approval) -> Effect:
-        """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
-        a decision, and approves (or rejects) that job; any other is refused."""
+        """R9's command: its stored message, taken by `_take_approval`."""
         message = await tx.get_message(command.user_message_id)
         if message is None or message.task_id != task.id:
             return 'unknown'
+        return 'refused' if await self._take_approval(tx, fx, task, message, command.command_id) else 'applied'
+
+    async def _take_reply(
+        self, tx: Tx, fx: Effects, task: TaskRow, message: MessageRow, received_id: UUID | None
+    ) -> str | None:
+        """R8: a reply to a task in `done`, `failed` or `waiting`, with no job queued or running and no decision due,
+        is the trigger of a decision, and starts a new stint (R41, D32); the trigger names the received command, or
+        none for a run's message (R50, store R18). Any other is refused, its message marked (R6a), and the reason
+        returned, in the API's words (api R9)."""
+        jobs = await tx.jobs_of_task(task.id)
+        if task.state not in ('done', 'failed', 'waiting'):
+            reason: str | None = f'task {task.id} is {task.state}: a reply waits for its end'
+        elif busy(jobs):
+            reason = f'a job of task {task.id} is queued or running'
+        elif task.decision_due_at is not None:
+            reason = f'task {task.id} has a decision due'
+        else:
+            reason = None
+        if reason is not None:
+            await tx.update_message(message.id, refused=True)  # R6a
+            return reason
+        now = self.now()
+        await tx.update_message(message.id, taken_at=now)  # store R19
+        trigger = Trigger(kind='reply', received_id=received_id, message_id=message.id)
+        # R41, store R24: the new stint's start and base
+        await self._mark_due(tx, fx, task, trigger, stint_started_at=now, stint_base_cost_usd=task.cost_usd)
+        return None
+
+    async def _take_approval(
+        self, tx: Tx, fx: Effects, task: TaskRow, message: MessageRow, received_id: UUID | None
+    ) -> str | None:
+        """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
+        a decision, and approves (or rejects) that job; the trigger names the received command, or none for a run's
+        message (R50, store R18). Any other is refused, its message marked (R6a), and the reason returned, in the
+        API's words (api R10)."""
         busy_now = busy(await tx.jobs_of_task(task.id))
         question = newest_question(await tx.messages_of_task(task.id))
         names = question.approves_job_id if question is not None else None
-        if task.state != 'waiting' or busy_now or task.decision_due_at is not None or names is None:
+        if task.state != 'waiting':
+            reason: str | None = f'task {task.id} is {task.state}: an approval answers a question it waits on'
+        elif busy_now:
+            reason = f'a job of task {task.id} is queued or running'
+        elif task.decision_due_at is not None:
+            reason = f'task {task.id} has a decision due'
+        elif names is None:
+            reason = f'the question task {task.id} waits on names no job to approve: reply to it instead'
+        else:
+            reason = None
+        if reason is not None:
             await tx.update_message(message.id, refused=True)  # R6a
-            return 'refused'
+            return reason
         await tx.update_message(message.id, approves_job_id=names, taken_at=self.now())  # store R19
         trigger = Trigger(
             kind='rejection' if message.approved is False else 'approval',
-            received_id=command.command_id,
+            received_id=received_id,
             message_id=message.id,
         )
         await self._mark_due(tx, fx, task, trigger)
-        return 'applied'
+        return None
+
+    async def _cancel(self, tx: Tx, fx: Effects, task: TaskRow, listed: frozenset[str] = frozenset()) -> str | None:
+        """R10: a task not yet cancelled becomes `cancelled` and ends; R55: for a task with a run, its `queued` jobs
+        whose `FactoryJob` the run call doesn't list (`listed`, their names) fail in the same unit. A cancelled task
+        refuses it, and the reason is returned, in the API's words (api R11)."""
+        if task.state == 'cancelled':
+            return f'task {task.id} is cancelled already'
+        await self._end_task(tx, fx, task, 'cancelled')
+        if task.run_uid is not None:
+            for job in await tx.jobs_of_task(task.id):
+                if job.state == 'queued' and job_name(job.id, job.attempt) not in listed:
+                    log.info('job %s: its task is cancelled before its FactoryJob was created, it fails', job.id)
+                    await tx.update_job(
+                        job.id,
+                        state='failed',
+                        ended_at=self.now(),
+                        failure_reason='cancelled',
+                        failure_detail=CANCELLED_BEFORE_CREATE,
+                    )
+                    await self._job_status(tx, fx, job, 'failed')
+        return None
 
     # --- a job's end (R15 to R18, R44) ---
 
@@ -772,9 +856,10 @@ class Orchestrator:
 
     # --- a lost job's retry (R29) ---
 
-    async def _retry(self, tx: Tx, fx: Effects, job: JobRow, mode: str) -> None:
+    async def _retry(self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, mode: str) -> None:
         """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to;
-        attempt 1's publication, start, end, worker, second worker and failure detail cleared."""
+        attempt 1's publication, start, end, worker, second worker and failure detail cleared; its `FactoryJob`
+        created after the commit for a task without a run (R56)."""
         now = self.now()
         if mode == 'fresh':
             session = c.SessionSpec(mode='new', session_id=uuid4())
@@ -799,7 +884,7 @@ class Orchestrator:
         await tx.update_job(job.id, **retried)
         log.warning('job %s retried as attempt 2 (%s)', job.id, mode)
         await self._job_status(tx, fx, job.model_copy(update=retried), 'queued')
-        fx.jobs.append(spec)
+        self._send(fx, task, spec)
 
     # --- a decision, step by step (R30 to R35, R38) ---
 

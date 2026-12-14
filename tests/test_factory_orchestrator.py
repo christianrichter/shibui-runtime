@@ -3790,3 +3790,33 @@ async def test_a_rolled_back_unit_leaves_no_status_event(world: World, monkeypat
     assert await world.recorded_events(task_id) == before
     assert world.publisher.events == published
     assert (await world.job(job.id)).state == 'running'
+
+
+# --- M9: the paths a run changes for every task (R44, R55; A22) ---
+
+
+@pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
+async def test_a_deleted_report_of_a_cancelled_tasks_job_fails_it_as_cancelled(
+    world: World, caplog: pytest.LogCaptureFixture, started: bool
+) -> None:
+    """A22: R55, R44: a `Deleted` report of a job whose task is cancelled, here one without a run, fails it with
+    `cancelled` in place of `deleted`, without a retry, logged at INFO; nothing follows."""
+    task_id, job = await world.submit('test-flow')  # `count`: a fresh retry
+    if started:
+        await world.started(job)
+    await world.command(c.Cancel(**world.cmd(task_id)))
+    creates, calls = list(world.cluster.creates), len(world.router.calls())
+    with caplog.at_level(logging.INFO, logger=CORE_LOG):
+        assert await world.orch.observe(fj(job), report('Deleted', 'deleted by hand')) is True
+    row = await world.job(job.id)
+    assert (row.state, row.attempt, row.failure_reason, row.failure_detail) == (
+        'failed',
+        1,
+        'cancelled',
+        'deleted by hand',
+    )
+    assert world.cluster.creates == creates
+    task = await world.task(task_id)
+    assert (task.state, task.decision_due_at) == ('cancelled', None)
+    assert len(world.router.calls()) == calls
+    assert [r.levelno for r in caplog.records if r.name == CORE_LOG and str(job.id) in r.getMessage()] == [logging.INFO]
