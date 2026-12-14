@@ -1,14 +1,18 @@
-"""The API (docs/specs/api.md A1 to A9): requests through httpx's ASGI transport, the event streams through uvicorn on
-127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API and the checkout's playbooks; a few
-scenarios also over a `PgStore` on the suites' Postgres connection (store I2)."""
+"""The API (docs/specs/api.md A1 to A12): requests through httpx's ASGI transport, the event streams through uvicorn on
+127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API, a fake cluster (`FakeCluster`, A12)
+and the checkout's playbooks; a few scenarios also over a `PgStore` on the suites' Postgres connection (store I2), R30's
+read of `status_events` among them. The status events a test writes go into Postgres, as the orchestrator writes them
+(`Api.status`), and the broker carries the job events alone (R30)."""
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import shutil
 import signal
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -21,6 +25,7 @@ import pytest
 from aio_pika.tools import CallbackCollection
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.api import events as events_module
 from shibui_runtime.factory.api.app import Deps
 from shibui_runtime.factory.api.app import create_app
 from shibui_runtime.factory.api.broker import AmqpApiBroker
@@ -30,6 +35,14 @@ from shibui_runtime.factory.api.events import STREAM_BUFFER
 from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.events import Item
 from shibui_runtime.factory.api.events import Stream
+from shibui_runtime.factory.api.k8s import API_VERSION
+from shibui_runtime.factory.api.k8s import MESSAGES
+from shibui_runtime.factory.api.k8s import RUN_LABEL
+from shibui_runtime.factory.api.k8s import RUNS
+from shibui_runtime.factory.api.k8s import ClusterError
+from shibui_runtime.factory.api.k8s import ClusterRefusedError
+from shibui_runtime.factory.api.k8s import K8sCluster
+from shibui_runtime.factory.api.k8s import playbook_run
 from shibui_runtime.factory.api.main import SHUTDOWN_S
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
@@ -37,13 +50,16 @@ from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import OutboxRow
+from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
+from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import Clock
 from shibui_runtime.factory.testing import job_row
 from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
+from tests.factory_fakes import FakeManagement
 from tests.factory_fakes import FakeS3
 from tests.factory_http import API_TOKEN
 from tests.factory_http import AUTH
@@ -71,13 +87,68 @@ M1_I1_JOB: dict[str, Any] = {  # M1's I1 job spec (api's stops)
     'model': 'haiku',
     'limits': {'timeout_s': 600, 'max_turns': 20, 'max_budget_usd': 0.5},
 }
-START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bucket)
+START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bucket; M9: the workers' URL, R31)
     'DATABASE_URL': 'postgresql://x',
-    'AMQP_URL': 'amqp://x',
-    'RABBITMQ_MANAGEMENT_URL': 'http://x',
+    'AMQP_URL': 'amqp://admin:amqp-pw@x/',
+    'RABBITMQ_MANAGEMENT_URL': 'http://admin:mgmt-pw@x:15672',
     'FACTORY_API_TOKEN': API_TOKEN,
     'FACTORY_S3_BUCKET': 'factory-test',
+    'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:worker-pw@x/',
 }
+CREATED_AT = '2026-12-14T10:00:00Z'  # a resource's `creationTimestamp` in the fake cluster
+
+
+class FakeCluster:
+    """The API's Kubernetes client (R32, A12): the runs and the messages by their plural and name, each stored as the
+    API server stores it, with a `uid` and a `creationTimestamp`, and a `status` a test sets (`set_status`). `calls`
+    holds `create <plural>/<name>` and `get <plural>/<name>`, one per call. `refusal` refuses every create with its
+    message (a 400 or 422); `down` fails every call; a name in `hidden` isn't found by its next `get` (a create still
+    under way)."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, dict[str, dict[str, Any]]] = {RUNS: {}, MESSAGES: {}}
+        self.calls: list[str] = []
+        self.refusal: str | None = None
+        self.down = False
+        self.hidden: set[str] = set()
+
+    async def create(self, plural: str, body: dict[str, Any]) -> bool:
+        name = body['metadata']['name']
+        self.calls.append(f'create {plural}/{name}')
+        if self.down:
+            raise ClusterError(f'the Kubernetes API: create {plural}/{name}: answered 503')
+        if self.refusal is not None:
+            raise ClusterRefusedError(self.refusal)
+        if name in self.objects[plural]:
+            return False
+        stored = copy.deepcopy(body)
+        stored['metadata'] |= {'uid': str(uuid4()), 'creationTimestamp': CREATED_AT}
+        self.objects[plural][name] = stored
+        return True
+
+    async def get(self, plural: str, name: str) -> dict[str, Any] | None:
+        self.calls.append(f'get {plural}/{name}')
+        if self.down:
+            raise ClusterError(f'the Kubernetes API: get {plural}/{name}: no answer: ReadTimeout')
+        if name in self.hidden:
+            self.hidden.discard(name)
+            return None
+        found = self.objects[plural].get(name)
+        return copy.deepcopy(found) if found is not None else None
+
+    def put(self, plural: str, body: dict[str, Any]) -> dict[str, Any]:
+        """An object made by hand (`kubectl apply`), as the API server stores it."""
+        stored = copy.deepcopy(body)
+        stored['metadata'] |= {'uid': str(uuid4()), 'creationTimestamp': CREATED_AT}
+        self.objects[plural][stored['metadata']['name']] = stored
+        return stored
+
+    def set_status(self, plural: str, name: UUID, **status: Any) -> None:
+        """The operator's write of a status (operator R29)."""
+        self.objects[plural][str(name)]['status'] = status
+
+    def spec(self, plural: str, name: UUID) -> dict[str, Any]:
+        return self.objects[plural][str(name)]['spec']
 
 
 class FakeApiBroker:
@@ -87,6 +158,9 @@ class FakeApiBroker:
         self.published: list[OutboxRow] = []
         self.failing: set[UUID] = set()  # tasks whose commands go unconfirmed
         self.fail_unbind = False  # the connection is down: every unbind fails
+
+    async def listen(self) -> None:
+        self.log.append('listen')
 
     async def publish_command(self, row: OutboxRow) -> None:
         if row.task_id in self.failing:
@@ -126,8 +200,9 @@ class Management:
 
 
 class Api:
-    def __init__(self, default_playbook: str = 'question', store: Store | None = None) -> None:
-        """The app over `store`, by default a `MemoryStore`, whose commits `log` records with the broker's actions."""
+    def __init__(self, default_playbook: str = 'question', store: Store | None = None, *, runs: bool = False) -> None:
+        """The app over `store`, by default a `MemoryStore`, whose commits `log` records with the broker's actions;
+        `runs` is FACTORY_API_RUNS (D30), and `cluster` the fake cluster, which holds nothing at first."""
         self.log: list[str] = []
         self.store: Any = MemoryStore() if store is None else store
         if isinstance(self.store, MemoryStore):
@@ -141,6 +216,7 @@ class Api:
         )
         self.outbox = Outbox(self.store, self.broker, self.clock)
         self.s3 = FakeS3()  # inputs R6: the bucket the API puts the files into
+        self.cluster = FakeCluster()
         self.app = create_app(
             Deps(
                 self.store,
@@ -152,6 +228,8 @@ class Api:
                 BOOKS,
                 default_playbook,
                 storage=Storage(self.s3, 'factory-test', retry_pause_s=0),
+                cluster=self.cluster,
+                runs=runs,
             ),
             token=API_TOKEN,
             start_outbox=False,
@@ -183,6 +261,49 @@ class Api:
     async def outbox_rows(self) -> list[OutboxRow]:
         async with self.store.transaction() as tx:
             return await tx.unpublished_commands()
+
+    async def status(self, task_id: UUID, state: c.TaskState = 'running') -> int:
+        """A task's status event as the orchestrator records it (orchestrator R54, store R34): its row, with the `seq`
+        the task's `status_seq` gives, in one transaction; returns the `seq`."""
+        async with self.store.transaction() as tx:
+            seq = await tx.next_status_seq(task_id)
+            event = c.TaskStatus(task_id=task_id, seq=seq, sent_at=self.clock(), state=state)
+            await tx.insert_status_event(
+                StatusEventRow(task_id=task_id, seq=seq, event=event.model_dump(mode='json'), created_at=self.clock())
+            )
+        return seq
+
+    async def job_status(self, task_id: UUID) -> int:
+        """A job's status event, recorded as `status` records a task's."""
+        async with self.store.transaction() as tx:
+            seq = await tx.next_status_seq(task_id)
+            event = c.JobStatus(
+                task_id=task_id, seq=seq, sent_at=self.clock(), job_id=uuid4(), attempt=1, state='running'
+            )
+            await tx.insert_status_event(
+                StatusEventRow(task_id=task_id, seq=seq, event=event.model_dump(mode='json'), created_at=self.clock())
+            )
+        return seq
+
+    async def record(self, task_id: UUID) -> None:
+        """The orchestrator records a run (orchestrator R48): its task with the run's uid."""
+        await self.task(id=task_id, playbook='question', template=None, run_uid=self.uid(task_id))
+
+    def run(self, task_id: UUID | None = None, **spec: Any) -> UUID:
+        """A `PlaybookRun` in the fake cluster, not yet recorded: a question task's spec unless `spec` says more."""
+        task_id = task_id or uuid4()
+        fields = {'playbook': 'question', 'repo': 'alpha', 'prompt': 'What is it?', 'source': 'tui'} | spec
+        self.cluster.put(RUNS, playbook_run(task_id, fields))
+        return task_id
+
+    def uid(self, task_id: UUID) -> UUID:
+        """The `metadata.uid` of the task's run in the fake cluster."""
+        return UUID(self.cluster.objects[RUNS][str(task_id)]['metadata']['uid'])
+
+    async def task_with_run(self, **fields: Any) -> UUID:
+        """A task Postgres holds with its run's uid (store R35), and its run in the fake cluster."""
+        task_id = self.run()
+        return await self.task(id=task_id, run_uid=self.uid(task_id), **fields)
 
 
 @pytest.fixture
@@ -484,8 +605,41 @@ async def wait_for(condition: Any, timeout_s: float = 3.0) -> None:
     raise AssertionError('the condition did not hold in time')
 
 
-async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixture) -> None:
-    task_id = await api.task(status_seq=3)
+@pytest.fixture
+def poll_s(monkeypatch: pytest.MonkeyPatch) -> float:
+    """R30's reads of the status events every 0.2 seconds, not every second: long beside a test's steps, which take
+    milliseconds, so that a test's write before a new `state` is read only after that state."""
+    monkeypatch.setattr(events_module, 'STATUS_POLL_S', 0.2)
+    return 0.2
+
+
+async def seqs(events: Events, count: int) -> list[tuple[str, int]]:
+    """The next `count` events, each its kind and its `seq`."""
+    found = []
+    for _ in range(count):
+        kind, data = await events.next()
+        found.append((kind, json.loads(data)['seq']))
+    return found
+
+
+async def until_state(events: Events) -> tuple[list[int], dict[str, Any]]:
+    """The `seq`s of the events before the next `state`, and that state."""
+    before = []
+    while True:
+        kind, data = await events.next()
+        if kind == 'state':
+            return before, json.loads(data)
+        before.append(json.loads(data)['seq'])
+
+
+async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixture, poll_s: float) -> None:
+    """R15 to R20, R30: bound first, then the state, then the job events from the broker, and the status events from
+    Postgres from the state's `status_seq` on, in order and each once, a row written right after the state included;
+    every status event from the broker dropped and logged, whoever sent it; R19's new state moves each stream on to
+    its `status_seq`; R18: the binding goes after the task's last stream."""
+    task_id = await api.task()
+    for _ in range(3):  # 0 to 2: in the state already
+        await api.status(task_id)
     api.log.clear()
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as first:
@@ -494,39 +648,205 @@ async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixtur
             one = Events(first.aiter_lines())
             event, data = await one.next()
             assert (event, json.loads(data)['status_seq']) == ('state', 3)
-            assert api.log == ['commit', f'bind {task_id}', 'commit']  # the 404 check, the binding, the state's read
+            assert api.log[:3] == ['commit', f'bind {task_id}', 'commit']  # the 404 check, the binding, the state
+            await api.status(task_id, 'waiting')  # 3, written right after the state
+            assert await seqs(one, 1) == [('task_status', 3)]
             async with client.stream('GET', f'/tasks/{task_id}/events') as second:
                 two = Events(second.aiter_lines())
-                assert (await two.next())[0] == 'state'
+                assert json.loads((await two.next())[1])['status_seq'] == 4
                 assert api.log.count(f'bind {task_id}') == 1  # one binding per task
-                api.hub.dispatch(text_delta(task_id, 0), None)
-                api.hub.dispatch(b'{"kind": "text"}', None)  # R20: dropped
-                api.hub.dispatch(text_delta(uuid4(), 0), None)  # another task's
-                api.hub.dispatch(task_status(task_id, 2), None)  # contracts R4a: no sender, dropped
-                api.hub.dispatch(task_status(task_id, 2), 'factory-worker')  # another sender, dropped
-                api.hub.dispatch(job_status(task_id, 2), 'factory-worker')
-                api.hub.dispatch(task_status(task_id, 3), c.ORCHESTRATOR_USER)
-                dropped = [r.getMessage() for r in caplog.records if 'not the orchestrator' in r.getMessage()]
-                assert dropped == [  # contracts A1, R4a: each dropped status logged, with its sender
-                    'a task_status from None, not the orchestrator, is dropped',
-                    "a task_status from 'factory-worker', not the orchestrator, is dropped",
-                    "a job_status from 'factory-worker', not the orchestrator, is dropped",
+                api.hub.dispatch(text_delta(task_id, 0))
+                api.hub.dispatch(b'{"kind": "text"}')  # R20: dropped
+                api.hub.dispatch(text_delta(uuid4(), 0))  # another task's
+                api.hub.dispatch(task_status(task_id, 4))  # R30: from the broker, dropped
+                api.hub.dispatch(job_status(task_id, 4))
+                dropped = [r.getMessage() for r in caplog.records if 'from the broker' in r.getMessage()]
+                assert dropped == [  # R20, R30: each dropped status logged
+                    'a task_status from the broker is dropped: the status events come from Postgres',
+                    'a job_status from the broker is dropped: the status events come from Postgres',
                 ]
                 for events in (one, two):
                     kind, data = await events.next()
                     assert (kind, json.loads(data)['text']) == ('text', 'hi')
-                    kind, data = await events.next()
-                    assert (kind, json.loads(data)['seq']) == ('task_status', 3)
+                await api.status(task_id, 'running')  # 4
+                await api.job_status(task_id)  # 5
+                for events in (one, two):
+                    assert await seqs(events, 2) == [('task_status', 4), ('job_status', 5)]
+                await api.status(task_id)  # 6 and 7, then the broker's connection back: in the new state
+                await api.status(task_id)
                 api.hub.restored()  # R19
-                assert (await one.next())[0] == 'state'
-                assert (await two.next())[0] == 'state'
+                for events in (one, two):
+                    before, state = await until_state(events)  # a read due before the state may have sent them
+                    assert before in ([], [6], [6, 7])
+                    assert state['status_seq'] == 8
+                await api.status(task_id, 'done')  # 8: the next status event after the new state, on both
+                for events in (one, two):
+                    assert await seqs(events, 1) == [('task_status', 8)]
             await wait_for(lambda: len(api.hub.streams.get(task_id, ())) == 1)
             assert f'unbind {task_id}' not in api.log
-            api.hub.dispatch(text_delta(task_id, 1, 'still'), None)
+            api.hub.dispatch(text_delta(task_id, 1, 'still'))
             assert json.loads((await one.next())[1])['text'] == 'still'
         await wait_for(lambda: f'unbind {task_id}' in api.log)  # R18: after the task's last stream
         await api.hub.wait_unbound()
         assert task_id not in api.hub.streams
+
+
+async def test_an_invalid_status_row_is_dropped_and_skipped(
+    api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
+) -> None:
+    """R30, R20: each row is validated against the contracts' `Event` before it is sent; an invalid one is dropped,
+    logged once, and the stream goes on after it: the next reads, while it is the task's last row, start after it."""
+    task_id = await api.task()
+    dropped = f'status event 0 of task {task_id} is invalid and dropped'
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+            events = Events(response.aiter_lines())
+            assert (await events.next())[0] == 'state'
+            async with api.store.transaction() as tx:
+                seq = await tx.next_status_seq(task_id)
+                await tx.insert_status_event(
+                    StatusEventRow(task_id=task_id, seq=seq, event={'kind': 'task_status'}, created_at=api.clock())
+                )
+            await wait_for(lambda: dropped in caplog.text)
+            await asyncio.sleep(3 * poll_s)  # three more reads, the invalid row still the last
+            await api.status(task_id, 'done')
+            assert await seqs(events, 1) == [('task_status', 1)]
+    assert caplog.text.count(dropped) == 1
+
+
+async def test_a_failed_read_is_retried_and_the_streams_stay_open(
+    api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
+) -> None:
+    """R30: a read of the rows, or of a run not yet recorded, that fails is logged and tried again; the streams stay
+    open, and their job events go on meanwhile."""
+    task_id = await api.task()
+    unrecorded = api.run()
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with (
+            client.stream('GET', f'/tasks/{task_id}/events') as first,
+            client.stream('GET', f'/tasks/{unrecorded}/events') as second,
+        ):
+            one, two = Events(first.aiter_lines()), Events(second.aiter_lines())
+            assert ((await one.next())[0], (await two.next())[0]) == ('state', 'state')
+            api.cluster.down = True
+            await wait_for(lambda: caplog.text.count(f'the run of task {unrecorded} could not be read') >= 2)
+            api.store.unavailable = StoreUnavailableError('down')
+            await wait_for(lambda: caplog.text.count('the status events of task') >= 4)
+            assert f'the status events of task {task_id} could not be read' in caplog.text
+            assert f'the status events of task {unrecorded} could not be read' in caplog.text
+            api.hub.dispatch(text_delta(task_id, 0))
+            assert (await one.next())[0] == 'text'
+            api.store.unavailable = None
+            api.cluster.down = False
+            await api.status(task_id)
+            assert await seqs(one, 1) == [('task_status', 0)]
+            await api.record(unrecorded)
+            await api.status(unrecorded)
+            assert await seqs(two, 1) == [('task_status', 0)]
+
+
+async def test_a_failed_first_read_keeps_the_stream_of_a_recorded_task(
+    api: Api, caplog: pytest.LogCaptureFixture, poll_s: float
+) -> None:
+    """R30: the first read of a task Postgres holds, without a run, fails right after its `state`: it is logged and
+    tried again, and the stream stays open; the failure is no sign of a run refused or gone."""
+    task_id = await api.task()
+    real = api.store.transaction
+    reads: list[bool] = []
+
+    def transaction(*, read_only: bool = False) -> Any:
+        if read_only:
+            reads.append(True)
+            if len(reads) == 2:  # the first read of the rows, right after the state's
+                raise StoreUnavailableError('a blip')
+        return real(read_only=read_only)
+
+    api.store.transaction = transaction
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+            events = Events(response.aiter_lines())
+            assert (await events.next())[0] == 'state'
+            await wait_for(lambda: f'the status events of task {task_id} could not be read' in caplog.text)
+            await api.status(task_id)
+            assert await seqs(events, 1) == [('task_status', 0)]
+    assert f'the run of task {task_id}' not in caplog.text
+
+
+async def test_a_failed_read_keeps_the_stream_of_a_task_recorded_after_its_state(
+    api: Api, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, poll_s: float
+) -> None:
+    """R30: a task recorded after its stream's `state`, which came from its run; then its reads of the rows fail and
+    its run is gone."""
+    task_id = api.run()
+    real = api.store.transaction
+    failing: list[bool] = []
+
+    def transaction(*, read_only: bool = False) -> Any:
+        if read_only and failing:
+            raise StoreUnavailableError('down')
+        return real(read_only=read_only)
+
+    monkeypatch.setattr(api.store, 'transaction', transaction)
+    failed = f'the status events of task {task_id} could not be read'
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+            events = Events(response.aiter_lines())
+            assert (await events.next())[0] == 'state'
+            failing.append(True)
+            await api.record(task_id)
+            del api.cluster.objects[RUNS][str(task_id)]
+            await wait_for(lambda: caplog.text.count(failed) >= 3)  # three failed reads, the run gone
+            assert task_id in api.hub.streams
+            failing.clear()
+            await api.status(task_id)
+            assert await seqs(events, 1) == [('task_status', 0)]
+
+
+@pytest.mark.parametrize('end', ['refused', 'gone'])
+async def test_a_stream_of_a_run_not_yet_recorded(api: Api, end: str, poll_s: float) -> None:
+    """R29, R30: a task not yet recorded opens with its run's `state`; once recorded, its status events come from
+    `seq` 0 on; a stream of a run refused or gone closes, without a final event, and opening it again gets R29's
+    404."""
+    recorded = api.run()
+    ending = api.run()
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{recorded}/events') as response:
+            events = Events(response.aiter_lines())
+            event, data = await events.next()
+            state = json.loads(data)
+            assert (event, state['id'], state['status_seq'], state['jobs']) == ('state', str(recorded), 0, [])
+            await api.record(recorded)
+            await api.status(recorded)
+            await api.status(recorded, 'waiting')
+            assert await seqs(events, 2) == [('task_status', 0), ('task_status', 1)]
+        async with client.stream('GET', f'/tasks/{ending}/events') as response:
+            events = Events(response.aiter_lines())
+            assert (await events.next())[0] == 'state'
+            if end == 'refused':
+                api.cluster.set_status(RUNS, ending, phase='Refused', reason='Refused', message='no playbook')
+            else:
+                del api.cluster.objects[RUNS][str(ending)]
+            with pytest.raises(EOFError):
+                await events.next()
+        again = await client.get(f'/tasks/{ending}/events')
+        assert again.status_code == 404
+        assert again.json()['detail'] == (
+            f'task {ending}: its run is refused: no playbook' if end == 'refused' else f'no task {ending}'
+        )
+        await wait_for(lambda: ending not in api.hub.streams)
+
+
+async def test_the_binding_is_the_job_events_alone() -> None:
+    """R30, contracts R4: the API's queue binds `task.<id>.job.#`, and no status key."""
+    task_id = uuid4()
+    broker = AmqpApiBroker(MagicMock())
+    broker._queue = MagicMock(bind=AsyncMock(), unbind=AsyncMock())
+    broker._exchange = MagicMock()
+    await broker.bind(task_id)
+    await broker.unbind(task_id)
+    assert broker._queue.bind.call_args.kwargs['routing_key'] == f'task.{task_id}.job.#'
+    assert broker._queue.unbind.call_args.kwargs['routing_key'] == f'task.{task_id}.job.#'
+    assert c.events_key(task_id) == f'task.{task_id}.job.#'
 
 
 async def test_a_state_shows_the_timeline(api: Api) -> None:
@@ -553,7 +873,7 @@ async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
                 async for line in response.aiter_lines():
                     lines.append(line)
                     if line == 'event: state':
-                        api.hub.dispatch(text_delta(task_id, 0), None)
+                        api.hub.dispatch(text_delta(task_id, 0))
                     if line.startswith('data: ') and '"kind":"text"' in line.replace(' ', ''):
                         return
 
@@ -611,17 +931,23 @@ async def test_a_lost_and_restored_broker_connection() -> None:
     assert restored == [True]
 
 
-async def test_the_messages_sender_reaches_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Contracts R4a: the wiring. Without the `user_id` every status would be dropped, and followers would see none."""
-    monkeypatch.setattr('shibui_runtime.factory.api.broker.declare_api_topology', AsyncMock())
+async def test_the_declarations_then_the_queue_and_the_body_reaches_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R2: `connect` declares, and `listen` declares the API's own queue and consumes it; the wiring: each message's
+    body reaches the hub (R30: whoever sent it, so no sender)."""
+    declared = AsyncMock()
+    monkeypatch.setattr('shibui_runtime.factory.api.broker.declare_api_topology', declared)
     queue = MagicMock(consume=AsyncMock())
     channel = MagicMock(get_exchange=AsyncMock(), declare_queue=AsyncMock(return_value=queue))
     broker = AmqpApiBroker(MagicMock(channel=AsyncMock(return_value=channel)))
-    seen: list[tuple[bytes, str | None]] = []
-    broker.on_event = lambda body, sender: seen.append((body, sender))
-    await broker.setup()
-    await queue.consume.call_args.args[0](MagicMock(body=b'x', user_id=c.ORCHESTRATOR_USER))
-    assert seen == [(b'x', c.ORCHESTRATOR_USER)]
+    seen: list[bytes] = []
+    broker.on_event = seen.append
+    await broker.declare()
+    assert declared.await_count == 1
+    channel.declare_queue.assert_not_called()
+    await broker.listen()
+    assert channel.declare_queue.call_args.kwargs == {'exclusive': True, 'auto_delete': True}
+    await queue.consume.call_args.args[0](MagicMock(body=b'x', user_id='factory-worker'))
+    assert seen == [b'x']
 
 
 async def test_an_overflowing_stream_is_cut_off(api: Api) -> None:
@@ -653,7 +979,7 @@ async def test_a_slow_stream_does_not_hold_up_another() -> None:
 
     reader = asyncio.create_task(drain(fast))
     for i in range(STREAM_BUFFER + 10):
-        hub.dispatch(text_delta(task_id, i), None)
+        hub.dispatch(text_delta(task_id, i))
         if i % 100 == 0:
             await asyncio.sleep(0)
     await asyncio.sleep(0.01)
@@ -1014,6 +1340,11 @@ async def test_the_repeats_order(api: Api) -> None:
     for body in ({'reason': big}, {'reason': 'something else'}):
         again = await api.client.post(f'/tasks/{task_id}/cancel', json=body | {'request_id': str(request_id)})
         assert (again.status_code, again.json()) == (202, {'id': str(request_id)})
+    stranger, in_cluster = uuid4(), uuid4()  # an unknown task, and a RunMessage of its ID in the cluster (M9)
+    api.cluster.put(MESSAGES, {'metadata': {'name': str(in_cluster)}, 'spec': {'run': str(stranger), 'type': 'cancel'}})
+    for named in (request_id, in_cluster):  # a cancel Postgres holds, the RunMessage: both after R12's 404
+        unknown = await api.client.post(f'/tasks/{stranger}/cancel', json={'reason': 'x', 'request_id': str(named)})
+        assert (unknown.status_code, unknown.json()) == (404, {'detail': f'no task {stranger}'})
     task_request = uuid4()
     created = await api.client.post('/tasks', json=JOB | {'request_id': str(task_request)})
     assert created.status_code == 201
@@ -1528,3 +1859,667 @@ async def test_no_log_line_and_no_repr_holds_the_token(api: Api, caplog: pytest.
     config = Config.from_env(START_ENV | {'DATABASE_URL': 'postgresql://factory:secret-pw@postgres/factory'})
     assert API_TOKEN not in repr(config)
     assert 'secret-pw' not in repr(config)
+
+
+# --- A12 (M9): the Kubernetes client (R32, D29) ---
+
+K8S_ENV = {'KUBERNETES_SERVICE_HOST': '10.152.183.1', 'KUBERNETES_SERVICE_PORT': '16443'}
+SA_TOKEN = 'sa-token-of-factory-api'  # noqa: S105 (the tests' own)
+SERVER = 'https://10.152.183.1:16443/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/factory'
+REFUSAL = 'PlaybookRun.shibui-runtime.crichter.io "x" is invalid: spec.extra: Invalid value: field not declared'
+
+
+def service_account(tmp_path: Path) -> Path:
+    """The pod's ServiceAccount files, without the CA (a test that needs no transport of its own has none)."""
+    path = tmp_path / 'serviceaccount'
+    path.mkdir()
+    (path / 'token').write_text(f'{SA_TOKEN}-1\n')
+    (path / 'namespace').write_text('factory\n')
+    return path
+
+
+async def test_the_cluster_client_creates_and_gets_in_its_namespace(tmp_path: Path) -> None:
+    """R32, D29, R27: a create is one `POST` to the namespace's plural with `fieldValidation=Strict`, a get one `GET`
+    by name; the pod's token, read again for each call; a timeout of 30 seconds."""
+    account = service_account(tmp_path)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == 'POST':
+            return httpx.Response(201, json=json.loads(request.content))
+        return httpx.Response(200, json={'kind': 'RunMessage', 'spec': {'run': 'r'}})
+
+    client = K8sCluster(environ=K8S_ENV, service_account=account, transport=httpx.MockTransport(handler))
+    task_id, message_id = uuid4(), uuid4()
+    body = playbook_run(task_id, {'playbook': 'question', 'repo': 'alpha', 'prompt': 'Hi.', 'linearIssue': None})
+    assert await client.create(RUNS, body) is True
+    (account / 'token').write_text(f'{SA_TOKEN}-2\n')  # the kubelet rotated it
+    assert await client.get(MESSAGES, str(message_id)) == {'kind': 'RunMessage', 'spec': {'run': 'r'}}
+    first, second = requests
+    assert (first.method, str(first.url)) == ('POST', f'{SERVER}/playbookruns?fieldValidation=Strict')
+    assert json.loads(first.content) == body
+    assert body['spec'] == {'playbook': 'question', 'repo': 'alpha', 'prompt': 'Hi.'}  # no field without a value
+    assert (second.method, str(second.url)) == ('GET', f'{SERVER}/runmessages/{message_id}')
+    assert [r.headers['authorization'] for r in requests] == [f'Bearer {SA_TOKEN}-1', f'Bearer {SA_TOKEN}-2']
+    assert first.extensions['timeout'] == {'connect': 30.0, 'read': 30.0, 'write': 30.0, 'pool': 30.0}
+
+
+@pytest.mark.parametrize(
+    ('call', 'status', 'body', 'outcome'),
+    [
+        ('create', 201, {'kind': 'PlaybookRun'}, True),
+        ('create', 200, {'kind': 'PlaybookRun'}, True),
+        ('create', 409, {'kind': 'Status', 'reason': 'AlreadyExists'}, False),
+        ('create', 400, {'kind': 'Status', 'message': REFUSAL}, ClusterRefusedError(REFUSAL)),
+        ('create', 422, {'kind': 'Status', 'message': REFUSAL}, ClusterRefusedError(REFUSAL)),
+        ('create', 422, 'spec.extra: Invalid', ClusterRefusedError('spec.extra: Invalid')),
+        ('create', 422, '{"kind": "Status", "message": ""}', ClusterRefusedError('{"kind": "Status", "message": ""}')),
+        ('create', 401, {'kind': 'Status'}, 'answered 401'),
+        ('create', 403, {'kind': 'Status', 'message': 'forbidden'}, 'answered 403'),
+        ('create', 404, {'kind': 'Status'}, 'answered 404'),
+        ('create', 429, 'slow down', 'answered 429'),
+        ('create', 500, 'internal', 'answered 500'),
+        ('create', None, None, 'no answer: ReadTimeout'),
+        ('get', 200, {'kind': 'PlaybookRun'}, {'kind': 'PlaybookRun'}),
+        ('get', 404, {'kind': 'Status'}, None),
+        ('get', 200, 'not JSON', 'answered 200'),
+        ('get', 403, {'kind': 'Status'}, 'answered 403'),
+        ('get', 429, 'slow down', 'answered 429'),
+        ('get', 503, 'unavailable', 'answered 503'),
+        ('get', None, None, 'no answer: ReadTimeout'),
+    ],
+)
+async def test_each_answer_of_the_api_server(
+    tmp_path: Path, call: str, status: int | None, body: Any, outcome: Any
+) -> None:
+    """R27, R29, R32 (decision 8 of the step's spec): a create's 200 or 201 is created and its 409 exists; its 400 or
+    422 a refusal with the `Status` object's `message`, or the body's text without one; a get's 200 is the object and
+    its 404 none; anything else fails, naming the call and the status, and never the token."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if status is None:
+            raise httpx.ReadTimeout('no answer', request=request)
+        if isinstance(body, str):
+            return httpx.Response(status, text=body)
+        return httpx.Response(status, json=body)
+
+    client = K8sCluster(
+        environ=K8S_ENV, service_account=service_account(tmp_path), transport=httpx.MockTransport(handler)
+    )
+    name = str(uuid4())
+
+    async def made() -> Any:
+        if call == 'create':
+            return await client.create(RUNS, playbook_run(UUID(name), {'playbook': 'question'}))
+        return await client.get(RUNS, name)
+
+    if isinstance(outcome, str):
+        with pytest.raises(ClusterError) as raised:
+            await made()
+        assert str(raised.value).startswith(f'the Kubernetes API: {call} playbookruns/{name}: {outcome}')
+        assert SA_TOKEN not in str(raised.value)
+    elif isinstance(outcome, ClusterRefusedError):
+        with pytest.raises(ClusterRefusedError) as refused:
+            await made()
+        assert str(refused.value) == str(outcome)
+    else:
+        assert await made() == outcome
+
+
+@pytest.mark.parametrize(
+    'missing', ['token', 'namespace', 'ca.crt', 'KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT']
+)
+async def test_a_missing_file_or_variable_fails_the_call_and_calls_nothing(tmp_path: Path, missing: str) -> None:
+    """R32: without its token, CA or namespace file, or the in-cluster variables, no call goes out, and the call fails
+    (R27 to R29's 503), naming it and what is missing."""
+    account = service_account(tmp_path)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    if missing in ('token', 'namespace'):
+        (account / missing).unlink()
+    environ = {k: v for k, v in K8S_ENV.items() if k != missing}
+    transport = None if missing == 'ca.crt' else httpx.MockTransport(handler)  # the CA is read without a transport
+    client = K8sCluster(environ=environ, service_account=account, transport=transport)
+    name = str(uuid4())
+    with pytest.raises(ClusterError) as raised:
+        await client.get(RUNS, name)
+    assert str(raised.value).startswith(f'the Kubernetes API: get playbookruns/{name}: ')
+    assert missing in str(raised.value)
+    assert requests == []
+
+
+# --- A12 (M9): the start (R1, R2, R31, D28, D30) ---
+
+
+class Start:
+    """`run()` up to its server: the in-memory store, the fake broker (its `connect` the declarations) and the fake
+    management API; `steps` records the start's order."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from shibui_runtime.factory.api import main as api_main
+        from shibui_runtime.factory.store.postgres import PgStore
+
+        self.steps: list[str] = []
+        self.management = FakeManagement(self.steps)
+        steps = self.steps
+
+        async def connect_store(cls: type, url: str, **fields: Any) -> MemoryStore:
+            return MemoryStore()
+
+        async def connect_broker(cls: type, url: str) -> FakeApiBroker:
+            steps.append('declarations')
+            return FakeApiBroker(steps)
+
+        class Server:
+            def __init__(self, app: Any) -> None:
+                self.app = app
+
+            async def serve(self) -> None:
+                steps.append('serve')
+
+        monkeypatch.setattr(api_main, 's3_client', lambda region: FakeS3())
+        monkeypatch.setattr(PgStore, 'connect', classmethod(connect_store))
+        monkeypatch.setattr(AmqpApiBroker, 'connect', classmethod(connect_broker))
+        monkeypatch.setattr(api_main, 'ManagementClient', self.management.client)
+        monkeypatch.setattr(api_main, 'server', lambda app, port: Server(app))
+
+    async def run(self, env: dict[str, str]) -> None:
+        from shibui_runtime.factory.api import main as api_main
+
+        await api_main.run(env | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
+
+
+WORKER_PUTS = [
+    'PUT /api/users/factory-worker',
+    'PUT /api/topic-permissions/%2F/factory-worker',
+    'PUT /api/permissions/%2F/factory-worker',
+]
+
+
+async def test_the_start_makes_the_workers_account_between_the_declarations_and_the_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2, R31, D28: after the declarations, the three `PUT`s of the workers' account, with the user and the password
+    of FACTORY_WORKER_AMQP_URL and no tags, through the management API's client; then the API's own queue; then it
+    serves."""
+    start = Start(monkeypatch)
+    await start.run(START_ENV)
+    assert start.steps == ['declarations', *WORKER_PUTS, 'listen', 'serve']
+    assert start.management.requests[0][2] == {'password': 'worker-pw', 'tags': ''}
+    assert start.management.requests[1][2]['exchange'] == c.EVENTS_EXCHANGE
+
+
+@pytest.mark.parametrize(
+    ('change', 'message'),
+    [
+        ({'FACTORY_WORKER_AMQP_URL': 'amqp://x/'}, 'FACTORY_WORKER_AMQP_URL names no user and password'),
+        ({'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker@x/'}, 'FACTORY_WORKER_AMQP_URL names no user and password'),
+        (
+            {'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:@x/'},
+            'FACTORY_WORKER_AMQP_URL names no user and password',
+        ),
+        (
+            {'FACTORY_WORKER_AMQP_URL': 'amqp://admin:secret-pw@x/'},
+            'FACTORY_WORKER_AMQP_URL names the privileged user admin',
+        ),
+        (
+            {'AMQP_URL': 'amqp://api:amqp-pw@x/', 'FACTORY_WORKER_AMQP_URL': 'amqp://api:secret-pw@x/'},
+            'FACTORY_WORKER_AMQP_URL names the privileged user api',
+        ),
+        (
+            {
+                'RABBITMQ_MANAGEMENT_URL': 'http://ops:mgmt-pw@x:15672',
+                'FACTORY_WORKER_AMQP_URL': 'amqp://ops:secret-pw@x/',
+            },
+            'FACTORY_WORKER_AMQP_URL names the privileged user ops',
+        ),
+    ],
+    ids=['no-login', 'no-password', 'empty-password', 'admin', 'amqp-user', 'management-user'],
+)
+async def test_the_start_refuses_the_workers_url(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, str], message: str
+) -> None:
+    """R31: a URL without a user and a password, or with AMQP_URL's or the management API's user, fails the start
+    after the declarations, with no `PUT` and before the API's queue; the message names no password."""
+    start = Start(monkeypatch)
+    with pytest.raises(SystemExit) as stopped:
+        await start.run(START_ENV | change)
+    assert stopped.value.code == message
+    assert start.steps == ['declarations']
+    for password in ('secret-pw', 'amqp-pw', 'mgmt-pw'):
+        assert password not in message
+
+
+async def test_a_failing_put_fails_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R31: a `PUT` the management API refuses, or a management API that doesn't answer, fails the start before the
+    API's queue, naming no password."""
+    start = Start(monkeypatch)
+    start.management.status = 500
+    with pytest.raises(SystemExit) as stopped:
+        await start.run(START_ENV)
+    assert stopped.value.code == (
+        "the workers' broker account (R31) could not be made: the management API answered 500 to PUT "
+        '/api/users/factory-worker'
+    )
+    assert 'listen' not in start.steps
+    start = Start(monkeypatch)
+    start.management.down = True
+    with pytest.raises(SystemExit, match=r"^the workers' broker account \(R31\) could not be made") as stopped:
+        await start.run(START_ENV)
+    assert 'worker-pw' not in str(stopped.value.code)
+
+
+def test_factory_api_runs_is_true_or_false() -> None:
+    """R1, D30: exactly `true` is on; unset, empty and `false` are off; any other value fails the start, naming the
+    variable; FACTORY_WORKER_AMQP_URL is required, and out of the repr."""
+    from shibui_runtime.factory.api.main import Config
+
+    assert Config.from_env(START_ENV).runs is False
+    for value, runs in (('true', True), ('false', False), ('', False)):
+        assert Config.from_env(START_ENV | {'FACTORY_API_RUNS': value}).runs is runs
+    for value in ('True', 'TRUE', '1', 'yes', ' true', 'false '):
+        with pytest.raises(SystemExit) as stopped:
+            Config.from_env(START_ENV | {'FACTORY_API_RUNS': value})
+        assert stopped.value.code == 'FACTORY_API_RUNS must be true or false, or unset'
+    without = {k: v for k, v in START_ENV.items() if k != 'FACTORY_WORKER_AMQP_URL'}
+    for env in (without, without | {'FACTORY_WORKER_AMQP_URL': ''}):
+        with pytest.raises(SystemExit, match=r'^missing configuration: FACTORY_WORKER_AMQP_URL$'):
+            Config.from_env(env)
+    config = Config.from_env(START_ENV)
+    assert config.worker_amqp_url == START_ENV['FACTORY_WORKER_AMQP_URL']
+    for password in ('worker-pw', 'amqp-pw', 'mgmt-pw'):
+        assert password not in repr(config)
+
+
+# --- A12 (M9): a task not yet recorded (R29, D26) ---
+
+FILES = [  # a run's files, as `POST /tasks` names them (R27)
+    {'name': 'b.txt', 'key': 'inputs/t/t/b.txt', 'sha256': 'b' * 64, 'bytes': 2},
+    {'name': 'a.png', 'key': 'inputs/t/t/a.png', 'sha256': 'a' * 64, 'bytes': 1},
+]
+
+
+async def test_a_task_not_yet_recorded_is_answered_from_its_run(api: Api) -> None:
+    """R29: its ID, repo, ref, playbook, `linear_issue`, template and source from the spec, read as the orchestrator
+    reads it (the template's fields fill in, `source` `kubectl` when none); state `running`, no phase, question or
+    job, cost 0, `status_seq` 0, created at the run's `creationTimestamp`; one message, its prompt, with the spec's
+    files as its inputs; R23: no decisions; R7: `GET /tasks` lists only Postgres's tasks."""
+    template = {'ref': 'dev', 'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}
+    task_id = api.run(
+        playbook='job', prompt='Fix it.', template=template, linearIssue='ENG-7', files=FILES, source=None
+    )
+    response = await api.client.get(f'/tasks/{task_id}')
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    [prompt] = detail.pop('messages')
+    assert datetime.fromisoformat(detail.pop('created_at')) == datetime.fromisoformat(CREATED_AT)
+    assert datetime.fromisoformat(detail.pop('updated_at')) == datetime.fromisoformat(CREATED_AT)
+    assert detail == {
+        'id': str(task_id),
+        'repo': 'alpha',
+        'ref': 'dev',
+        'playbook': 'job',
+        'linear_issue': 'ENG-7',
+        'state': 'running',
+        'phase': None,
+        'question': None,
+        'cost_usd': 0.0,
+        'status_seq': 0,
+        'source': 'kubectl',
+        'ended_at': None,
+        'latest_job': None,
+        'template': template,
+        'spec': None,
+        'jobs': [],
+        'decisions': [],
+    }
+    prompt.pop('created_at')
+    assert prompt == {
+        'id': str(task_id),
+        'kind': 'prompt',
+        'text': 'Fix it.',
+        'approved': None,
+        'source': 'kubectl',
+        'job_id': None,
+        'refused': False,
+        'taken_at': None,
+        'approves_job_id': None,
+        'inputs': [
+            {'name': 'a.png', 'bytes': 1, 'sha256': 'a' * 64},
+            {'name': 'b.txt', 'bytes': 2, 'sha256': 'b' * 64},
+        ],
+    }
+    assert (await api.client.get(f'/tasks/{task_id}/decisions')).json() == []
+    assert (await api.client.get('/tasks')).json() == []
+    await api.record(task_id)  # recorded: answered from Postgres
+    assert (await api.client.get(f'/tasks/{task_id}')).json()['playbook'] == 'question'
+
+
+@pytest.mark.parametrize(
+    ('run', 'reason'),
+    [
+        ({'status': 'no playbook nope'}, 'no playbook nope'),
+        ({'source': 'slack'}, 'source'),
+        ({'files': [{'name': 'a.txt'}]}, 'bytes'),
+        ({}, None),
+    ],
+    ids=['refused', 'source', 'files', 'none'],
+)
+async def test_a_refused_or_unreadable_run_is_no_task(api: Api, run: dict[str, Any], reason: str | None) -> None:
+    """R29: a `Refused` run gets 404 naming its `message`; so does a run whose spec or files the orchestrator's
+    reading refuses, naming the reason; no run, 404 as before; for each route that reads the task."""
+    task_id = uuid4()
+    if 'status' in run:
+        api.run(task_id)
+        api.cluster.set_status(RUNS, task_id, phase='Refused', reason='Refused', message=run['status'])
+    elif run:
+        api.run(task_id, **run)
+    for method, path, body in [
+        ('GET', f'/tasks/{task_id}', None),
+        ('GET', f'/tasks/{task_id}/decisions', None),
+        ('GET', f'/tasks/{task_id}/events', None),
+        ('POST', f'/tasks/{task_id}/cancel', {'reason': 'enough'}),
+        ('POST', f'/tasks/{task_id}/messages', {'text': 'go on'}),
+    ]:
+        response = await api.client.request(method, path, json=body)
+        assert response.status_code == 404, path
+        detail = response.json()['detail']
+        if reason is None:
+            assert detail == f'no task {task_id}'
+        else:
+            assert detail.startswith(f'task {task_id}: its run is refused: ')
+            assert reason in detail
+    assert 'create runmessages' not in ' '.join(api.cluster.calls)
+
+
+async def test_a_failing_get_of_a_run_gets_503_naming_the_call(api: Api) -> None:
+    """R29, R32: a `get` that fails (no answer, a 403, a 429, a 5xx) is a 503 naming the call."""
+    task_id = uuid4()
+    api.cluster.down = True
+    for method, path, body in [
+        ('GET', f'/tasks/{task_id}', None),
+        ('GET', f'/tasks/{task_id}/decisions', None),
+        ('GET', f'/tasks/{task_id}/events', None),
+        ('POST', f'/tasks/{task_id}/cancel', {'reason': 'enough'}),
+    ]:
+        response = await api.client.request(method, path, json=body)
+        assert response.status_code == 503, path
+        assert response.json()['detail'].startswith(f'the Kubernetes API: get playbookruns/{task_id}: ')
+
+
+async def test_the_input_routes_check_a_task_not_yet_recorded_as_running(api: Api) -> None:
+    """R12, R29: R9 to R11 check it in R29's state, `running`: a reply and an approval get their 409s; a cancel
+    passes, and is a `RunMessage` of its run (R28)."""
+    task_id = api.run()
+    reply = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'go on'})
+    assert (reply.status_code, reply.json()['detail']) == (409, f'task {task_id} is running: a reply waits for its end')
+    approval = await api.client.post(f'/tasks/{task_id}/approvals', json={'approved': True})
+    assert approval.status_code == 409
+    cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+    assert cancel.status_code == 202
+    message = api.cluster.objects[MESSAGES][cancel.json()['id']]
+    assert (
+        message['metadata']['ownerReferences'][0]['uid'] == api.cluster.objects[RUNS][str(task_id)]['metadata']['uid']
+    )
+    assert await written(api) == (0, 0, 0)
+
+
+# --- A12 (M9): the writes to runs and messages (R25, R27, R28, D24, D25, D30) ---
+
+
+async def test_with_runs_a_new_task_is_one_playbookrun_and_no_row() -> None:
+    """R27, D30: with FACTORY_API_RUNS on, `POST /tasks` creates one `PlaybookRun` named by the task's ID with the
+    request's fields (`template` for a playbook with `task_template`, the default playbook without one), writes no
+    row, wakes no outbox, and answers 201 with the ID."""
+    api = Api(runs=True)
+    job = await api.client.post('/tasks', json=JOB | {'source': 'tui', 'linear_issue': 'ENG-7', 'ref': 'dev'})
+    assert job.status_code == 201, job.text
+    question = await api.client.post('/tasks', json={'repo': 'beta', 'prompt': 'Why?'})
+    assert question.status_code == 201
+    job_id, question_id = UUID(job.json()['id']), UUID(question.json()['id'])
+    assert api.cluster.calls == [f'create playbookruns/{job_id}', f'create playbookruns/{question_id}']
+    assert api.cluster.spec(RUNS, job_id) == {
+        'playbook': 'job',
+        'repo': 'alpha',
+        'ref': 'dev',
+        'prompt': TEMPLATE['prompt'],
+        'template': JobTemplate.model_validate(TEMPLATE | {'ref': 'dev'}).model_dump(mode='json'),
+        'linearIssue': 'ENG-7',
+        'source': 'tui',
+    }
+    assert api.cluster.spec(RUNS, question_id) == {
+        'playbook': 'question',
+        'repo': 'beta',
+        'ref': 'master',
+        'prompt': 'Why?',
+        'source': 'api',
+    }
+    assert api.cluster.objects[RUNS][str(job_id)]['metadata']['name'] == str(job_id)
+    assert api.log == []  # no transaction
+    assert await written(api) == (0, 0, 0)
+    assert not api.outbox._wake.is_set()
+    assert (await api.client.get(f'/tasks/{job_id}')).json()['template']['ref'] == 'dev'  # R29 reads it back
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        JOB | {'repo': 'elsewhere'},
+        JOB | {'pool': 'remote'},
+        JOB | {'limits': {'timeout_s': 10_801}},
+        JOB | {'playbook': 'nope'},
+        {'repo': 'alpha', 'prompt': 'Hi.', 'model': 'haiku'},
+        {'repo': 'alpha', 'prompt': 'a' * (64 * 1024 + 1)},
+    ],
+    ids=['repo', 'pool', 'timeout', 'playbook', 'template-field', 'prompt'],
+)
+async def test_with_runs_each_r5_check_gives_422_before_any_create(body: dict[str, Any]) -> None:
+    """R27, R5: each of R5's checks still gives its 422, and nothing is created."""
+    api = Api(runs=True)
+    response = await api.client.post('/tasks', json=body)
+    assert response.status_code == 422
+    assert api.cluster.calls == []
+
+
+async def with_runs(api: Api) -> dict[str, UUID]:
+    """A task with a run in each state its input takes: `done` for a reply, `waiting` on a question that names a job
+    for an approval, `running` for a cancel."""
+    done = await api.task_with_run(state='done', playbook='question', template=None)
+    waiting = api.run()
+    await waiting_on(api, id=waiting, run_uid=api.uid(waiting))
+    running = await api.task_with_run(state='running')
+    return {'reply': done, 'approval': waiting, 'cancel': running}
+
+
+INPUTS = {  # each route of R9 to R11, a body it takes, and the `RunMessage`'s spec beyond `run` and `type`
+    'reply': ('messages', {'text': 'And then?', 'source': 'tui'}, {'text': 'And then?', 'source': 'tui'}),
+    'approval': ('approvals', {'approved': False, 'text': 'Not yet'}, {'text': 'Not yet', 'approved': False}),
+    'cancel': ('cancel', {'reason': 'enough'}, {'text': 'enough'}),
+}
+
+
+@pytest.mark.parametrize('runs', [False, True], ids=['off', 'on'])
+async def test_an_input_to_a_task_with_a_run_is_a_runmessage(runs: bool) -> None:
+    """R28, D24, D30: a reply, an approval and a cancel to a task with a run, whatever FACTORY_API_RUNS says: the
+    run's `get`, then a `RunMessage` named by the message's ID, with the run's label and an owner reference to it
+    (its uid, `controller: true`, no `blockOwnerDeletion`), the route's fields; 202, and no row, outbox row or wake."""
+    api = Api(runs=runs)
+    tasks = await with_runs(api)
+    before = await written(api)
+    api.outbox._wake.clear()
+    for kind, (route, body, spec) in INPUTS.items():
+        task_id = tasks[kind]
+        api.cluster.calls.clear()
+        response = await api.client.post(f'/tasks/{task_id}/{route}', json=body)
+        assert response.status_code == 202, response.text
+        name = response.json()['id']
+        assert api.cluster.calls == [f'get playbookruns/{task_id}', f'create runmessages/{name}']
+        run = api.cluster.objects[RUNS][str(task_id)]
+        message = api.cluster.objects[MESSAGES][name]
+        assert message['metadata']['labels'] == {RUN_LABEL: str(task_id)}
+        assert message['metadata']['ownerReferences'] == [
+            {
+                'apiVersion': API_VERSION,
+                'kind': 'PlaybookRun',
+                'name': str(task_id),
+                'uid': run['metadata']['uid'],
+                'controller': True,
+            }
+        ]
+        assert message['spec'] == {'run': str(task_id), 'type': kind, 'source': 'api'} | spec
+    assert await written(api) == before
+    assert not api.outbox._wake.is_set()
+
+
+async def test_a_task_without_a_run_keeps_its_outbox_with_runs_on() -> None:
+    """D30, R28: a task without a run takes R9 to R11's rows and R13's outbox, also with FACTORY_API_RUNS on."""
+    api = Api(runs=True)
+    task_id = await api.task(state='done')
+    reply = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'And then?'})
+    assert reply.status_code == 202
+    cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+    assert cancel.status_code == 202
+    assert [row.type for row in await api.outbox_rows()] == ['message', 'cancel']
+    assert api.cluster.calls == []
+
+
+ROUTES_M9 = ('tasks', 'reply', 'approval', 'cancel')
+
+
+async def write_with_run(api: Api, route: str) -> tuple[str, dict[str, Any], int, UUID | None]:
+    """A route's path, a body, its status, and the task with a run it writes to (none for a new task)."""
+    if route == 'tasks':
+        return '/tasks', JOB, 201, None
+    tasks = await with_runs(api)
+    path, body, _ = INPUTS[route]
+    return f'/tasks/{tasks[route]}/{path}', body, 202, tasks[route]
+
+
+@pytest.mark.parametrize('where', ['cluster', 'record', 'after-409'])
+@pytest.mark.parametrize('route', ROUTES_M9)
+async def test_a_repeat_gets_the_first_answer_from_the_cluster_or_the_record(route: str, where: str) -> None:
+    """R25, D25: a repeat gets the first status and ID, and nothing is created again: found as a resource in the
+    cluster, or in the record once the orchestrator recorded it, or by the lookup after a create the cluster
+    answered 409 (a first request still under way)."""
+    api = Api(runs=True)
+    path, body, status, task_id = await write_with_run(api, route)
+    request_id = uuid4()
+    plural = RUNS if route == 'tasks' else MESSAGES
+    first = await api.client.post(path, json=body | {'request_id': str(request_id)})
+    assert (first.status_code, first.json()) == (status, {'id': str(request_id)}), first.text
+    if where == 'record':
+        if task_id is None:
+            await api.record(request_id)
+        else:
+            await api.message(task_id, id=request_id, kind=route, text='x')
+        del api.cluster.objects[plural][str(request_id)]
+    if where == 'after-409':
+        api.cluster.hidden.add(str(request_id))
+    before = await written(api)
+    api.cluster.calls.clear()
+    again = await api.client.post(path, json=body | {'request_id': str(request_id)})
+    assert (again.status_code, again.json()) == (status, {'id': str(request_id)}), again.text
+    creates = [call for call in api.cluster.calls if call.startswith('create')]
+    assert creates == ([f'create {plural}/{request_id}'] if where == 'after-409' else [])
+    assert await written(api) == before
+
+
+async def test_a_request_id_naming_another_run_or_type_or_a_message_gets_422() -> None:
+    """R25, D25: a message route's `request_id` naming a `RunMessage` of another run or type gets 422, with the value
+    on or off and for a task without a run too; one on `POST /tasks` that names no task and no run but a recorded
+    message gets 422."""
+    for runs in (False, True):
+        api = Api(runs=runs)
+        first, other = await api.task_with_run(state='done'), await api.task_with_run(state='done')
+        plain = await api.task(state='done')
+        request_id = uuid4()
+        reply = await api.client.post(f'/tasks/{first}/messages', json={'text': 'go on', 'request_id': str(request_id)})
+        assert reply.status_code == 202
+        for path, body, kind in (
+            (f'/tasks/{other}/messages', {'text': 'go on'}, 'reply'),
+            (f'/tasks/{first}/cancel', {'reason': 'enough'}, 'cancel'),
+            (f'/tasks/{first}/approvals', {'approved': True}, 'approval'),
+            (f'/tasks/{plain}/messages', {'text': 'go on'}, 'reply'),
+        ):
+            response = await api.client.post(path, json=body | {'request_id': str(request_id)})
+            assert response.status_code == 422, path
+            assert response.json()['detail'] == f'request_id {request_id} names a reply of task {first}, not a {kind}'
+        message_id = await api.message(plain, kind='reply', text='x')
+        task = await api.client.post('/tasks', json=JOB | {'request_id': str(message_id)})
+        assert (task.status_code, task.json()['detail']) == (
+            422,
+            f'request_id {message_id} names a message, not a task',
+        )
+
+
+async def test_a_repeat_of_a_refused_runs_post_gets_422_with_its_message() -> None:
+    """R25, D26: once the run is `Refused`, a repeat of its `POST /tasks` gets 422 with the run's `message`, and its
+    `GET` R29's 404."""
+    api = Api(runs=True)
+    request_id = uuid4()
+    first = await api.client.post('/tasks', json=JOB | {'request_id': str(request_id)})
+    assert first.status_code == 201
+    api.cluster.set_status(RUNS, request_id, phase='Refused', reason='Refused', message="no playbook 'job'")
+    again = await api.client.post('/tasks', json=JOB | {'request_id': str(request_id)})
+    detail = f"task {request_id}: its run is refused: no playbook 'job'"
+    assert (again.status_code, again.json()['detail']) == (422, detail)
+    read = await api.client.get(f'/tasks/{request_id}')
+    assert (read.status_code, read.json()['detail']) == (404, detail)
+
+
+async def test_a_refused_create_a_failing_call_and_a_gone_run() -> None:
+    """R27, R28: a create the cluster refuses gets 422 with the API server's message, a call that fails 503 naming
+    it; for a task Postgres holds, a run deleted, or applied again under its name with another uid, 409; nothing is
+    written."""
+    api = Api(runs=True)
+    task_id = await api.task_with_run(state='running')
+    before = await written(api)
+    api.cluster.refusal = REFUSAL
+    created = await api.client.post('/tasks', json=JOB)
+    assert (created.status_code, created.json()['detail']) == (422, f'the cluster refused the PlaybookRun: {REFUSAL}')
+    cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+    assert (cancel.status_code, cancel.json()['detail']) == (422, f'the cluster refused the RunMessage: {REFUSAL}')
+    api.cluster.refusal = None
+    api.cluster.down = True
+    created = await api.client.post('/tasks', json=JOB)
+    assert created.status_code == 503
+    assert created.json()['detail'].startswith('the Kubernetes API: create playbookruns/')
+    cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+    assert (cancel.status_code, cancel.json()['detail']) == (
+        503,
+        f'the Kubernetes API: get playbookruns/{task_id}: no answer: ReadTimeout',
+    )
+    api.cluster.down = False
+    spec = api.cluster.spec(RUNS, task_id)
+    del api.cluster.objects[RUNS][str(task_id)]  # deleted by hand (operator D31)
+    gone = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+    assert (gone.status_code, gone.json()['detail']) == (409, f'the run of task {task_id} is gone')
+    api.cluster.put(RUNS, playbook_run(task_id, spec))  # applied again: another uid (orchestrator R49)
+    again = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+    assert (again.status_code, again.json()['detail']) == (409, f'the run of task {task_id} is gone')
+    assert await written(api) == before
+
+
+async def test_the_status_rows_on_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A12, R30 on a `PgStore` (store I2): the rows from the state's `status_seq` on, in `seq` order. The rows are
+    written before the stream opens, and a read every 30 seconds keeps the stream from reading again before the test
+    ends: the suites' one connection takes one query at a time."""
+    monkeypatch.setattr(events_module, 'STATUS_POLL_S', 30.0)
+    async with postgres_store() as pg:
+        api = Api(store=pg)
+        task_id = await api.task()
+        for state in ('running', 'waiting', 'done'):
+            await api.status(task_id, state)  # 0 to 2
+        async with api.store.transaction() as tx:
+            await tx.update_task(task_id, status_seq=1)  # the state holds 0 only
+        async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+            async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+                events = Events(response.aiter_lines())
+                event, data = await events.next()
+                assert (event, json.loads(data)['status_seq']) == ('state', 1)
+                assert await seqs(events, 2) == [('task_status', 1), ('task_status', 2)]

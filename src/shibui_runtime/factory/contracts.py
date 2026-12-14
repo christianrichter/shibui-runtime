@@ -93,8 +93,9 @@ def task_status_key(task_id: UUID) -> str:
 
 
 def events_key(task_id: UUID) -> str:
-    """contracts R4: what a follower of a task binds."""
-    return f'task.{task_id}.#'
+    """contracts R4: what the API binds for a followed task from M9's step 3, its job events alone; the status events
+    come from the record (api R30)."""
+    return f'task.{task_id}.job.#'
 
 
 # --- S3 keys, in the bucket named by FACTORY_S3_BUCKET (contracts R5; inputs R6). ---

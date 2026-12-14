@@ -23,6 +23,7 @@ from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import LinearStateRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
+from shibui_runtime.factory.linear.record.base import TaskNotRecordedError
 from shibui_runtime.factory.linear.record.base import check_update
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import Store
@@ -438,7 +439,8 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
 
 
 async def test_a_link_to_a_session_that_is_not_recorded_is_refused(both: tuple[Store, LinearRecord]) -> None:
-    """linear A9, store R26: the link's foreign key to `linear_sessions`, in both records; nothing is linked."""
+    """linear A9, store R26: the link's foreign key to `linear_sessions`, in both records; nothing is linked. D30: on
+    Postgres it stays asyncpg's error, a bug's, though its SQLSTATE is the task's key's too (23503)."""
     import asyncpg
 
     store, record = both
@@ -457,7 +459,8 @@ async def test_a_link_to_a_session_that_is_not_recorded_is_refused(both: tuple[S
 
 async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
     """linear A9 on Postgres alone (the memory record holds no tasks, store R26): the foreign keys to `tasks`, the
-    outcome's check, and `linear_state`'s one row."""
+    outcome's check, and `linear_state`'s one row; D30: a link to a task `tasks` doesn't hold is
+    `TaskNotRecordedError`, which fails for now (R8)."""
     import asyncpg
 
     async with postgres_store_and_record() as (_, record):
@@ -467,7 +470,7 @@ async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
             await tx.insert_session(session)
             await tx.insert_prompt(prompt)
         refused: list[tuple[type[Exception], Any]] = [
-            (asyncpg.ForeignKeyViolationError, lambda tx: tx.link_task(link_row(uuid4(), session.id, 'issue'))),
+            (TaskNotRecordedError, lambda tx: tx.link_task(link_row(uuid4(), session.id, 'issue'))),
             (asyncpg.ForeignKeyViolationError, lambda tx: tx.finish_prompt(prompt.id, 'started', T0, uuid4())),
             (asyncpg.ForeignKeyViolationError, lambda tx: tx.record_post(post_row('k', 'session', task_id=uuid4()))),
             (asyncpg.CheckViolationError, lambda tx: tx.finish_prompt(prompt.id, 'unknown', T0)),
@@ -486,6 +489,32 @@ async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
             assert stored is not None
             assert stored.outcome is None
             assert await tx.links() == []
+
+
+async def test_the_memory_record_refuses_a_link_to_a_task_outside_its_tasks() -> None:
+    """linear D30, A4: given the store's tasks, the memory record refuses a link to any other with
+    `TaskNotRecordedError`, as Postgres's foreign key does, and links nothing; without them it checks no task."""
+    record = MemoryLinearRecord()
+    session = session_row()
+    async with record.transaction() as tx:
+        await tx.insert_session(session)
+    recorded, unrecorded = uuid4(), uuid4()
+    record.tables.tasks = {recorded}
+
+    async def both(tx: Any) -> None:
+        await tx.link_task(link_row(recorded, session.id, 'issue'))
+        await tx.link_task(link_row(unrecorded, session.id, 'issue'))
+
+    with pytest.raises(TaskNotRecordedError, match=f'task {unrecorded} is not recorded yet'):
+        async with record.transaction() as tx:
+            await both(tx)
+    assert record.tables.links == {}
+    async with record.transaction() as tx:
+        await tx.link_task(link_row(recorded, session.id, 'issue'))
+    record.tables.tasks = None
+    async with record.transaction() as tx:
+        await tx.link_task(link_row(unrecorded, session.id, 'issue'))
+    assert set(record.tables.links) == {recorded, unrecorded}
 
 
 async def test_the_memory_record_can_be_unavailable() -> None:

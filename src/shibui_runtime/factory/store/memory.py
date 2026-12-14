@@ -213,8 +213,11 @@ class MemoryTx:
             raise ValueError(f'task {row.task_id} has a status event {row.seq} already')  # 0013's key
         self.t.status_events[row.task_id, row.seq] = stored_row(row)
 
-    async def status_events_of_task(self, task_id: UUID) -> list[StatusEventRow]:
-        rows = sorted((r for r in self.t.status_events.values() if r.task_id == task_id), key=lambda r: r.seq)
+    async def status_events_of_task(self, task_id: UUID, from_seq: int = 0) -> list[StatusEventRow]:
+        rows = sorted(
+            (r for r in self.t.status_events.values() if r.task_id == task_id and r.seq >= from_seq),
+            key=lambda r: r.seq,
+        )
         return [r.model_copy(deep=True) for r in rows]
 
     # --- received ---

@@ -662,7 +662,8 @@ def status_event(task: UUID, seq: int, at: datetime = T0, **fields: Any) -> Stat
 
 
 async def test_status_events_are_written_and_read_back_by_seq(store: Store) -> None:
-    """store A16, R34, R12a: by `seq`, a task's own, a NUL replaced; the tasks before them read none."""
+    """store A16, R34, R12a: by `seq`, a task's own, a NUL replaced; the tasks before them read none; api R30: from a
+    `seq` on."""
     task, other = await add_task(store), await add_task(store)
     rows = [status_event(task, 1, later(2)), status_event(task, 0, later(1), question='why\x00')]
     async with store.transaction() as tx:
@@ -675,6 +676,10 @@ async def test_status_events_are_written_and_read_back_by_seq(store: Store) -> N
     assert [r.seq for r in found] == [0, 1]
     assert found[0].event['question'] == 'why�'
     assert found[1] == rows[0]
+    async with store.transaction(read_only=True) as tx:  # api R30: a task's rows from a `seq` on
+        assert [r.seq for r in await tx.status_events_of_task(task, from_seq=1)] == [1]
+        assert await tx.status_events_of_task(task, from_seq=2) == []
+        assert [r.seq for r in await tx.status_events_of_task(task, from_seq=0)] == [0, 1]
 
 
 async def test_a_tasks_seq_twice_is_refused(store: Store) -> None:

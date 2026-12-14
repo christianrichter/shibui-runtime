@@ -30,15 +30,13 @@ git:
   name: ''
   email: ''
 
-# A ServiceAccount for api (k8s D35, R2), off by default. On EKS it carries the workers' AWS role: IRSA's
-# `eks.amazonaws.com/role-arn: <the role's ARN>` in `annotations`, or no annotation and an EKS Pod Identity association
-# of the role with the release's namespace and `name` (docs/RUNTIME.md, "The S3 bucket and the workers' identity";
-# worker D41). On, the chart renders it with the annotations and without a token, and api runs as it; `name` is then
-# required. The workers' own ServiceAccount, factory-worker (k8s D42), then carries the same annotations, and the
-# role's trust or associations name it too (docs/RUNTIME.md). The chart names no ServiceAccount made outside it.
+# The annotations of the ServiceAccounts of api, factory-api (k8s D43), and of the workers, factory-worker (k8s D42),
+# off by default. On EKS they carry the workers' AWS role: IRSA's `eks.amazonaws.com/role-arn: <the role's ARN>` in
+# `annotations`, or no annotation and an EKS Pod Identity association of the role with the release's namespace and each
+# ServiceAccount's name (docs/RUNTIME.md, "The S3 bucket and the workers' identity"; worker D41). On, both carry
+# `annotations`; the role's trust or associations name both. The chart names no ServiceAccount made outside it.
 serviceAccount:
   enabled: false
-  name: factory
   annotations: {}
 
 # The names of the Secrets of k8s R9, which the chart doesn't make; their keys are fixed (k8s R10). Only the Linear
@@ -84,7 +82,12 @@ rabbitmq:
     limits:
       memory: 1Gi
 
+# runs: the API's FACTORY_API_RUNS (k8s D46; api D30), `false` by default: true, a new task is a PlaybookRun; false, a
+# new task is its rows and a command, as before M9. A reply, an approval or a cancel follows its task either way: a
+# RunMessage for a task with a run. A deployment sets it to true by hand once M9's steps 1 to 4 are deployed (the
+# switch, docs/RUNTIME.md "Runs and messages"), and back to false to go back; it goes at M9's cleanup.
 api:
+  runs: false
   resources:
     requests:
       cpu: 100m

@@ -27,6 +27,7 @@ from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.management import split_credentials
+from shibui_runtime.factory.management import worker_login
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.k8s import K8sFactoryJobs
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
@@ -102,15 +103,10 @@ class Config:
 
 def worker_credentials(env: Mapping[str, str]) -> tuple[str, str]:
     """R45: `FACTORY_WORKER_AMQP_URL` names a user and a password, and a user other than the orchestrator's and the
-    management API's, whose rights the `PUT`s would overwrite. A message names no password."""
-    _, credentials = split_credentials(env['FACTORY_WORKER_AMQP_URL'])
-    if credentials is None or not credentials[1]:
-        raise SystemExit('FACTORY_WORKER_AMQP_URL names no user and password')
+    management API's, whose rights the `PUT`s would overwrite. A message names no password. The rule is
+    `management.worker_login`, which the API shares (api R31)."""
     _, management = split_credentials(env['RABBITMQ_MANAGEMENT_URL'])
-    privileged = {c.ORCHESTRATOR_USER, *(management[:1] if management else ())}
-    if credentials[0] in privileged:
-        raise SystemExit(f'FACTORY_WORKER_AMQP_URL names the privileged user {credentials[0]}')
-    return credentials
+    return worker_login(env['FACTORY_WORKER_AMQP_URL'], {c.ORCHESTRATOR_USER, *(management[:1] if management else ())})
 
 
 def credentials(config: Config) -> tuple[str, str]:

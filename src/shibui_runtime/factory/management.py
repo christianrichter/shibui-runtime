@@ -1,7 +1,9 @@
-"""RabbitMQ's management API, shared by the API (api R14) and the orchestrator (orchestrator R45)."""
+"""RabbitMQ's management API, shared by the API (api R14, R31) and the orchestrator (orchestrator R45): the queues'
+depths, and the workers' broker account (contracts R5a), its URL's check and its three `PUT`s."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -37,6 +39,18 @@ def split_credentials(url: str) -> tuple[str, tuple[str, str] | None]:
     if parts.port:
         netloc += f':{parts.port}'
     return urlunsplit(parts._replace(netloc=netloc)).rstrip('/'), auth
+
+
+def worker_login(url: str, privileged: Collection[str]) -> tuple[str, str]:
+    """api R31, orchestrator R45: `FACTORY_WORKER_AMQP_URL` names a user and a password, and a user other than the
+    `privileged` ones, whose rights the `PUT`s would overwrite. Returns the user and the password; otherwise the start
+    stops, with a message that names no password."""
+    _, credentials = split_credentials(url)
+    if credentials is None or not credentials[1]:
+        raise SystemExit('FACTORY_WORKER_AMQP_URL names no user and password')
+    if credentials[0] in privileged:
+        raise SystemExit(f'FACTORY_WORKER_AMQP_URL names the privileged user {credentials[0]}')
+    return credentials
 
 
 class ManagementClient:

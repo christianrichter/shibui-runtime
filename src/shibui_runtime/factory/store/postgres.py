@@ -181,8 +181,10 @@ class PgTx:
     async def insert_status_event(self, row: StatusEventRow) -> None:
         await self._insert('status_events', row.model_dump())
 
-    async def status_events_of_task(self, task_id: UUID) -> list[StatusEventRow]:
-        records = await self.conn.fetch('SELECT * FROM status_events WHERE task_id = $1 ORDER BY seq', task_id)
+    async def status_events_of_task(self, task_id: UUID, from_seq: int = 0) -> list[StatusEventRow]:
+        records = await self.conn.fetch(
+            'SELECT * FROM status_events WHERE task_id = $1 AND seq >= $2 ORDER BY seq', task_id, from_seq
+        )
         return [StatusEventRow.model_validate(dict(r)) for r in records]
 
     # --- received ---

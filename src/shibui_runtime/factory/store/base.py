@@ -341,8 +341,8 @@ class Tx(Protocol):
         """Raises for a task's `seq` twice, or a task that doesn't exist."""
         ...
 
-    async def status_events_of_task(self, task_id: UUID) -> list[StatusEventRow]:
-        """By `seq`."""
+    async def status_events_of_task(self, task_id: UUID, from_seq: int = 0) -> list[StatusEventRow]:
+        """By `seq`, those whose `seq` is at least `from_seq` (api R30)."""
         ...
 
     # received

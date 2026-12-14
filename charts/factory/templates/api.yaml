@@ -3,8 +3,9 @@
 # (D28). Ready when its port listens, not on /health, which answers 503 while the broker or Postgres is away (D24).
 # The passwords and the token come from the Secret `secrets.env` by key, before the URLs that use them (R10); from
 # `secrets.envDocker` by key the bucket, and the workers' AWS keys and their role when the Secret holds them, and nothing
-# else of it (inputs R2, D3; worker D41). With `serviceAccount.enabled`, it runs as that ServiceAccount, still without
-# a token (R2).
+# else of it (inputs R2, D3; worker D41). It runs as its own ServiceAccount, factory-api (api-rbac.yaml), and mounts its
+# token, for the Kubernetes API (R2, D43; api R32). M9 (D46; api R21, R31, D30): FACTORY_API_RUNS from `api.runs`,
+# `true` or `false`, and the workers' broker login as theirs, for the account it makes at its start.
 # The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook
 # of `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
 apiVersion: apps/v1
@@ -32,10 +33,8 @@ spec:
         checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
         checksum/playbooks: {{ .Values.workspace.playbooksChecksum | default "" | quote }}
     spec:
-      {{- if .Values.serviceAccount.enabled }}
-      serviceAccountName: {{ .Values.serviceAccount.name }}
-      {{- end }}
-      automountServiceAccountToken: false
+      serviceAccountName: factory-api
+      automountServiceAccountToken: true
       enableServiceLinks: false
       terminationGracePeriodSeconds: 10
       securityContext:
@@ -68,6 +67,10 @@ spec:
               value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
             - name: RABBITMQ_MANAGEMENT_URL
               value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
+            - name: FACTORY_WORKER_AMQP_URL
+              value: amqp://factory-worker:factory-worker@rabbitmq/
+            - name: FACTORY_API_RUNS
+              value: {{ if .Values.api.runs }}"true"{{ else }}"false"{{ end }}
             - name: FACTORY_S3_BUCKET
               valueFrom:
                 secretKeyRef:
