@@ -1695,6 +1695,34 @@ async def test_a_sigterm_as_the_preparation_succeeds_ends_with_143(
 
 
 @pytest.mark.parametrize('signals', [1, 2])
+async def test_a_sigterm_during_a_preparation_that_swallows_its_cancel(
+    tmp_path: Path, signals: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41's preparation case and its log, R22, D50: a SIGTERM while the preparation runs, which swallows
+    the cancel that lands in it, as proc.py's cleanup of a command's readers can, and then fails, so that its task
+    doesn't end cancelled; with 2 `signals`, a second at once."""
+    started = asyncio.Event()
+
+    async def swallowing(self: job_module.JobRun) -> None:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            pass
+        raise SetupError('make init exited 2')
+
+    monkeypatch.setattr(job_module.JobRun, 'prepare', swallowing)
+    worker = asyncio.create_task(run(tmp_path, job_spec(), start=True, lines=success('x')))
+    await until(started.is_set)
+    sigterm(signals)
+    code, _, _, _ = await worker
+    assert code == EXIT_SIGTERM
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+    assert 'SIGTERM during the preparation: stopped' in caplog.text
+    assert again(caplog) == signals - 1
+
+
+@pytest.mark.parametrize('signals', [1, 2])
 async def test_a_sigterm_while_r30s_cancel_stops_the_preparation_ends_with_143(
     tmp_path: Path, signals: int, caplog: pytest.LogCaptureFixture
 ) -> None:
