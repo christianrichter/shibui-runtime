@@ -404,6 +404,7 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     from shibui_runtime.factory.api.main import Config
     from shibui_runtime.factory.store import MemoryStore
     from shibui_runtime.factory.store.postgres import PgStore
+    from tests.factory_fakes import FakeManagement
     from tests.factory_fakes import FakeS3
 
     assert not [name for name in START_ENV if name.startswith('AWS_')]
@@ -440,6 +441,7 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     monkeypatch.setattr(PgStore, 'connect', classmethod(connect_store))
     monkeypatch.setattr(AmqpApiBroker, 'connect', classmethod(connect_broker))
     monkeypatch.setattr(api_main, 'server', lambda app, port: Server(app))
+    monkeypatch.setattr(api_main, 'ManagementClient', FakeManagement().client)  # api R31's PUTs
     await api_main.run(START_ENV | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
     assert (made, len(served), s3.calls) == (['eu-central-1'], 1, [])
 
@@ -457,3 +459,57 @@ async def test_the_api_puts_with_a_client_of_its_own_bucket(api: Api) -> None:
     response = await api.client.post('/tasks', json=QUESTION | {'files': [attached('a.txt')]})
     [row] = await inputs(api, UUID(response.json()['id']))
     assert seen == [{'Bucket': 'factory-test', 'Key': row.key}]
+
+
+# --- A7 (M9, D18): the files of a task with a run ---
+
+
+async def test_a_runs_files_go_under_the_tasks_own_id_and_are_named_in_the_run() -> None:
+    """inputs R6, D18, api R27: with FACTORY_API_RUNS on, a new task's files are put under the task's own ID, the
+    run's prompt message's (`inputs/<task id>/<task id>/<name>`), and named in the run, each its name, key, SHA-256
+    and size; the API writes no `inputs` row. A create the cluster refuses leaves the files put (R27)."""
+    from shibui_runtime.factory.api.k8s import RUNS
+
+    api = Api(runs=True)
+    png = b'\x89PNG\r\n'
+    response = await api.client.post('/tasks', json=QUESTION | {'files': [attached('b.png', png), attached('a.txt')]})
+    assert response.status_code == 201, response.text
+    task_id = UUID(response.json()['id'])
+    keys = [f'inputs/{task_id}/{task_id}/b.png', f'inputs/{task_id}/{task_id}/a.txt']
+    assert [call[1] for call in api.s3.calls] == keys
+    assert api.cluster.spec(RUNS, task_id)['files'] == [
+        {'name': 'b.png', 'key': keys[0], 'sha256': hashlib.sha256(png).hexdigest(), 'bytes': len(png)},
+        {'name': 'a.txt', 'key': keys[1], 'sha256': hashlib.sha256(b'abc').hexdigest(), 'bytes': 3},
+    ]
+    assert await inputs(api, task_id) == []
+    assert await written(api, task_id) == (0, 0, 0)
+    api.cluster.refusal = 'spec.files: Invalid value'
+    refused = await api.client.post('/tasks', json=QUESTION | {'files': [attached('c.txt')]})
+    assert refused.status_code == 422
+    [key] = [k for k in api.s3.objects if k.endswith('/c.txt')]
+    assert key.split('/')[1] == key.split('/')[2]
+
+
+async def test_a_replys_files_to_a_task_with_a_run_are_named_in_its_runmessage() -> None:
+    """inputs R6, D18, api R28: a reply's files to a task with a run go under the message's ID and are named in its
+    `RunMessage`; the API writes no row; R5's checks still read the record's inputs."""
+    from shibui_runtime.factory.api.k8s import MESSAGES
+
+    api = Api()
+    task_id = await api.task_with_run(state='done', playbook='question', template=None)
+    response = await api.client.post(
+        f'/tasks/{task_id}/messages', json={'text': 'See the file.', 'files': [attached('notes.txt')]}
+    )
+    assert response.status_code == 202, response.text
+    message_id = response.json()['id']
+    key = f'inputs/{task_id}/{message_id}/notes.txt'
+    assert api.s3.objects[key] == b'abc'
+    assert api.cluster.spec(MESSAGES, UUID(message_id))['files'] == [
+        {'name': 'notes.txt', 'key': key, 'sha256': hashlib.sha256(b'abc').hexdigest(), 'bytes': 3}
+    ]
+    assert await written(api, task_id) == (0, 0, 0)
+    await holding(api, task_id, [1], ['held.txt'])
+    taken = await api.client.post(
+        f'/tasks/{task_id}/messages', json={'text': 'Again.', 'files': [attached('held.txt')]}
+    )
+    assert taken.status_code == 422  # inputs R5: a name the task holds, from the record

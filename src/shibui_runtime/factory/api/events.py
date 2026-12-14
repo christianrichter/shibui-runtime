@@ -1,10 +1,13 @@
-"""The API's event fan-out (api D6, R15 to R20): one queue per API instance, bound to `task.<id>.#` while the task has
-at least one open stream; each stream has its own buffer, so a slow client never holds up another."""
+"""The API's event fan-out (api D6, R15 to R20): one queue per API instance, bound to `task.<id>.job.#`, the task's
+job events (R30), while the task has at least one open stream; each stream has its own buffer, so a slow client never
+holds up another. M9 (R30, D27): a status event from the broker is dropped; each stream reads its task's status events
+from Postgres itself (`app.py`), at most `STATUS_POLL_S` apart, and `status_item` makes one row an item."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from collections.abc import Awaitable
 from collections.abc import Callable
@@ -17,10 +20,12 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.store import StatusEventRow
 
 log = logging.getLogger(__name__)
 
 STREAM_BUFFER = 10_000  # R17
+STATUS_POLL_S = 1.0  # R30: a followed task's rows, and the run of a task not yet recorded, read at least this often
 EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
 
 
@@ -54,6 +59,26 @@ class Stream:
             self.queue.put_nowait(OVERFLOW)
             self.closed = True
             log.warning('a stream of task %s fell %d events behind: cut off', self.task_id, STREAM_BUFFER)
+
+    async def next(self, timeout_s: float) -> Item | None:
+        """The stream's next item, or None when none came within `timeout_s`: the status events' turn (R30)."""
+        if timeout_s <= 0:
+            return None if self.queue.empty() else self.queue.get_nowait()
+        try:
+            return await asyncio.wait_for(self.queue.get(), timeout_s)
+        except TimeoutError:
+            return None
+
+
+def status_item(row: StatusEventRow) -> Item | None:
+    """R30, R20: a row of `status_events` as R15 sends an event, its kind and its event as JSON, once validated against
+    the contracts' `Event`; None, logged, for one that isn't valid."""
+    try:
+        event = EVENTS.validate_python(row.event)
+    except ValidationError as e:
+        log.warning('status event %d of task %s is invalid and dropped: %s', row.seq, row.task_id, e.errors()[0]['msg'])
+        return None
+    return Item(event.kind, json.dumps(row.event, separators=(',', ':'), ensure_ascii=False))
 
 
 Binder = Callable[[UUID], Awaitable[None]]
@@ -116,17 +141,17 @@ class EventHub:
                 return
             self.bound.discard(task_id)
 
-    def dispatch(self, body: bytes, sender: str | None) -> None:
-        """R20: validated against the contracts' `Event`, then to each of its task's streams, unchanged. `sender` is the
-        message's `user_id`, which the broker vouches for: a status from anyone but the orchestrator is dropped
-        (contracts R4a)."""
+    def dispatch(self, body: bytes) -> None:
+        """R20: validated against the contracts' `Event`, then to each of its task's streams, unchanged. R30 (M9): a
+        status event from the broker is dropped and logged, whoever sent it, since the streams read them from
+        Postgres."""
         try:
             event = EVENTS.validate_json(body)
         except ValidationError as e:
             log.warning('an invalid event is dropped: %s: %r', e.errors()[0]['msg'], body[:200])
             return
-        if isinstance(event, c.TaskStatus | c.JobStatus) and sender != c.ORCHESTRATOR_USER:
-            log.warning('a %s from %r, not the orchestrator, is dropped', event.kind, sender)
+        if isinstance(event, c.TaskStatus | c.JobStatus):
+            log.warning('a %s from the broker is dropped: the status events come from Postgres', event.kind)
             return
         item = Item(event.kind, body.decode())
         for stream in tuple(self.streams.get(event.task_id, ())):

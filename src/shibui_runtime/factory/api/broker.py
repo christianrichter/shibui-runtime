@@ -1,5 +1,7 @@
 """The API's broker (api R2, R13, R15, R19): commands with confirms; its own queue for events, exclusive and
-auto-delete, bound per followed task; the robust connection restores the queue and its bindings after a loss."""
+auto-delete, bound per followed task to its job events (R30); the robust connection restores the queue and its
+bindings after a loss. The start runs in two steps, so that the workers' broker account is made between them (R2,
+R31): `connect` makes the declarations, `listen` the API's own queue."""
 
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ class AmqpApiBroker:
         self.connection = connection
         self.up = True
         self.queue_name = f'factory.api.{uuid4().hex[:8]}'
-        self.on_event: Callable[[bytes, str | None], None] = lambda body, sender: None
+        self.on_event: Callable[[bytes], None] = lambda body: None
         self.on_restored: Callable[[], None] = lambda: None
         self._commands: aio_pika.abc.AbstractChannel | None = None
         self._exchange: aio_pika.abc.AbstractExchange | None = None
@@ -36,24 +38,28 @@ class AmqpApiBroker:
 
     @classmethod
     async def connect(cls, url: str) -> AmqpApiBroker:
+        """R2: the connection and the declarations; `listen` comes after the workers' account (R31)."""
         broker = cls(await aio_pika.connect_robust(url, timeout=30))
-        await broker.setup()
+        await broker.declare()
         return broker
 
     @property
     def connected(self) -> bool:
         return self.up and not self.connection.is_closed
 
-    async def setup(self) -> None:
-        """R2: the declarations, then the API's own queue, with no bindings yet and no dead-letter exchange (R20)."""
+    async def declare(self) -> None:
+        """R2: the declarations (contracts R3), on the channel the commands are published on."""
         self._commands = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
         await declare_api_topology(self._commands)
+
+    async def listen(self) -> None:
+        """R2: the API's own queue, with no bindings yet and no dead-letter exchange (R20), and its consumer."""
         events = await self.connection.channel()
         self._exchange = await events.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
         self._queue = await events.declare_queue(self.queue_name, exclusive=True, auto_delete=True)
 
         async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-            self.on_event(message.body, message.user_id)
+            self.on_event(message.body)
 
         await self._queue.consume(on_message, no_ack=True)
         self.watch()
@@ -84,6 +90,7 @@ class AmqpApiBroker:
             raise RuntimeError(f'the broker answered {confirmation!r}')
 
     async def bind(self, task_id: UUID) -> None:
+        """R30: the task's job events alone (`task.<id>.job.#`, contracts R4)."""
         assert self._queue is not None
         assert self._exchange is not None
         await self._queue.bind(self._exchange, routing_key=c.events_key(task_id))
