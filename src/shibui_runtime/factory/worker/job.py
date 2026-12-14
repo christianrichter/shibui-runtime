@@ -438,12 +438,13 @@ class JobRun:
                 waiter.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await waiter
+        ended = preparing.done()  # R41's log: whether the SIGTERM found the preparation running
         if self.sigterm.is_set() or self.cancelled.is_set():
             preparing.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await preparing
         if self.sigterm.is_set() and not failed_first:
-            if preparing.cancelled():
+            if not ended:
                 log.warning(
                     'SIGTERM during the preparation: stopped (a setup command that runs is killed with its process '
                     'group); claude does not start'
