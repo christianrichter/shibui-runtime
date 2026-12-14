@@ -17,14 +17,19 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 
 /**
- * The orchestrator's side of the small sync call (orchestrator R43), stubbed in-process for operator A2: it records
- * every request and answers each with the next answer a test queued, or else that it recorded the report.
+ * The orchestrator's side of the small sync call (orchestrator R43) and from M9 of the run call (R47), stubbed
+ * in-process for operator A2 and A7: it records every request; it answers a report (`/jobs/…`) with the next answer a
+ * test queued, or else that it recorded the report, and a run's call (`/runs/…`) with what the test's function gives,
+ * by default 404, as the orchestrator before M9's second step answers.
  */
 final class StubOrchestrator implements AutoCloseable {
     static final String TOKEN = "test-sync-token-7f3a9c";
     static final Answer RECORDED = new Answer(200, "{\"version\": 1, \"recorded\": true}", Duration.ZERO);
+    static final Answer NOT_FOUND = Answer.of(404, "{\"detail\": \"Not Found\"}");
+    static final String RUNS = "/runs/";
 
     /** A request as the stub received it. */
     record Request(String method, String path, String authorization, String contentType, String body, Instant at) {}
@@ -40,6 +45,7 @@ final class StubOrchestrator implements AutoCloseable {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final List<Request> requests = new CopyOnWriteArrayList<>();
     private final Queue<Answer> answers = new ConcurrentLinkedQueue<>();
+    private volatile Function<Request, Answer> runs = request -> NOT_FOUND;
 
     StubOrchestrator() {
         try {
@@ -63,20 +69,43 @@ final class StubOrchestrator implements AutoCloseable {
         answers.addAll(List.of(next));
     }
 
-    List<Request> requests() {
+    /** The answers to the run calls from now on: `answer` applied to each request (R27). */
+    void runs(Function<Request, Answer> answer) {
+        runs = answer;
+    }
+
+    /** Every request, both routes, in order. */
+    List<Request> all() {
         return List.copyOf(requests);
+    }
+
+    /** The reports' requests (`/jobs/…`), in order. */
+    List<Request> requests() {
+        return requests.stream()
+                .filter(request -> !request.path().startsWith(RUNS))
+                .toList();
+    }
+
+    /** The run calls' requests (`/runs/…`), in order. */
+    List<Request> runCalls() {
+        return requests.stream()
+                .filter(request -> request.path().startsWith(RUNS))
+                .toList();
     }
 
     private void handle(HttpExchange exchange) throws IOException {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        requests.add(new Request(
+        Request request = new Request(
                 exchange.getRequestMethod(),
                 exchange.getRequestURI().getPath(),
                 exchange.getRequestHeaders().getFirst("Authorization"),
                 exchange.getRequestHeaders().getFirst("Content-Type"),
                 body,
-                Instant.now()));
-        Answer answer = Objects.requireNonNullElse(answers.poll(), RECORDED);
+                Instant.now());
+        requests.add(request);
+        Answer answer = request.path().startsWith(RUNS)
+                ? runs.apply(request)
+                : Objects.requireNonNullElse(answers.poll(), RECORDED);
         try {
             Thread.sleep(answer.delay());
         } catch (InterruptedException e) {

@@ -8,6 +8,11 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJobSpec;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.resource.JobResult;
 import io.crichter.shibuiruntime.operator.resource.JobResultSpec;
+import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
+import io.crichter.shibuiruntime.operator.resource.PlaybookRunSpec;
+import io.crichter.shibuiruntime.operator.resource.RunMessage;
+import io.crichter.shibuiruntime.operator.resource.RunMessageSpec;
+import io.crichter.shibuiruntime.operator.resource.RunMessageType;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ContainerState;
 import io.fabric8.kubernetes.api.model.ContainerStateBuilder;
@@ -59,20 +64,25 @@ import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's, A2's, A5's and A6's cluster: fabric8's mock server in CRUD mode, with the committed definitions of
- * FactoryJob and JobResult applied, so FactoryJob's `status` subresource behaves as on a cluster, the operator's access
- * review (R2a) answered, the orchestrator's sync call stubbed, and the operator on it, registered as it runs
- * (FactoryJobReconciler.register), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods:
- * the tests play the Job controller and the kubelet.
+ * Operator A1's, A2's, A5's, A6's and A7's cluster: fabric8's mock server in CRUD mode, with the committed definitions
+ * of FactoryJob, JobResult, PlaybookRun and RunMessage applied, so the `status` subresources behave as on a cluster (the
+ * definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync call and run
+ * call stubbed, and the operator on it, both controllers registered as it runs (FactoryJobReconciler.register,
+ * PlaybookRunReconciler.register), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods,
+ * and no garbage collector deletes what an owner reference names: the tests play the Job controller and the kubelet.
  */
 public final class MockCluster implements AutoCloseable {
     public static final String NAMESPACE = "test";
     public static final String CONTAINER = "factory-worker";
     public static final Duration WAIT = Duration.ofSeconds(10);
+    private static final Duration QUIET = Duration.ofMillis(300);
+    private static final List<String> WRITES = List.of("POST", "PUT", "PATCH", "DELETE");
     static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
     private static final List<File> DEFINITIONS = List.of(
             new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml"),
-            new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"));
+            new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml"));
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     public static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
     public static final String ACCESS_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
@@ -94,6 +104,7 @@ public final class MockCluster implements AutoCloseable {
     private final List<SelfSubjectAccessReview> accessReviews = new CopyOnWriteArrayList<>();
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
+    private RegisteredController<PlaybookRun> runs;
     private volatile boolean leaseRights = true;
     private volatile Review review = Review.NOT_ALLOWED;
 
@@ -213,16 +224,17 @@ public final class MockCluster implements AutoCloseable {
         return settings;
     }
 
-    /** A new operator, with a new reconciler: what an operator's restart forgets is forgotten. */
+    /** A new operator, with new reconcilers: what an operator's restart forgets is forgotten. */
     void start() {
         operator = new Operator(o -> o.withKubernetesClient(client).withCloseClientOnStop(false));
-        registered = FactoryJobReconciler.register(
-                operator,
-                new FactoryJobReconciler(settings, new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN), clock));
+        SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
+        registered = FactoryJobReconciler.register(operator, new FactoryJobReconciler(settings, call, clock));
+        runs = PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(call, clock));
         operator.start();
     }
 
     void stop() {
+        settle();
         operator.stop();
         operator = null;
     }
@@ -237,6 +249,119 @@ public final class MockCluster implements AutoCloseable {
         return registered.getConfiguration();
     }
 
+    /** The configuration the run controller was registered with, the last time the operator started. */
+    ControllerConfiguration<PlaybookRun> runConfiguration() {
+        return runs.getConfiguration();
+    }
+
+    // runs and messages (M9)
+
+    /** A run's or a message's name, a lower-case UUID (operator D27). */
+    static String uuid(String prefix, int number) {
+        return String.format("%s-0000-4000-8000-%012d", prefix, number);
+    }
+
+    static String runName(int number) {
+        return uuid("5b0c2a1e", number);
+    }
+
+    static String messageName(int number) {
+        return uuid("3e5d7c90", number);
+    }
+
+    /** A `job` run as `kubectl apply` makes it (R23), its template with nested values. */
+    static PlaybookRun run(int number) {
+        PlaybookRunSpec spec = new PlaybookRunSpec();
+        spec.setPlaybook("job");
+        spec.setRepo("runtime");
+        spec.setRef("master");
+        spec.setPrompt("Say hello.");
+        spec.setTemplate(SERIALIZATION.unmarshal(
+                "{\"limits\": {\"timeout_s\": 600, \"max_budget_usd\": 2.5}, \"model\": null}", ObjectNode.class));
+        PlaybookRun run = new PlaybookRun();
+        run.setMetadata(new ObjectMetaBuilder()
+                .withName(runName(number))
+                .withNamespace(NAMESPACE)
+                .build());
+        run.setSpec(spec);
+        return run;
+    }
+
+    PlaybookRun createRun(int number) {
+        return client.resource(run(number)).create();
+    }
+
+    PlaybookRun readRun(String name) {
+        return client.resources(PlaybookRun.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .get();
+    }
+
+    void deleteRun(String name) {
+        client.resources(PlaybookRun.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .delete();
+    }
+
+    /** A message as `kubectl create` makes it (R24): without the label and the owner reference. */
+    static RunMessage message(int number, String run, RunMessageType type) {
+        RunMessageSpec spec = new RunMessageSpec();
+        spec.setRun(run);
+        spec.setType(type);
+        spec.setText(type == RunMessageType.cancel ? "stop" : "go on");
+        if (type == RunMessageType.approval) {
+            spec.setApproved(true);
+        }
+        RunMessage message = new RunMessage();
+        message.setMetadata(new ObjectMetaBuilder()
+                .withName(messageName(number))
+                .withNamespace(NAMESPACE)
+                .build());
+        message.setSpec(spec);
+        return message;
+    }
+
+    RunMessage createMessage(int number, String run, RunMessageType type) {
+        return client.resource(message(number, run, type)).create();
+    }
+
+    RunMessage readMessage(String name) {
+        return client.resources(RunMessage.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .get();
+    }
+
+    /** R24, R29: the message's phase, null while it has none. */
+    String messagePhase(String name) {
+        RunMessage message = readMessage(name);
+        return message == null || message.getStatus() == null
+                ? null
+                : message.getStatus().getPhase();
+    }
+
+    /** R23: the run's phase, null while it has none. */
+    String runPhase(String name) {
+        PlaybookRun run = readRun(name);
+        return run == null || run.getStatus() == null ? null : run.getStatus().getPhase();
+    }
+
+    PlaybookRun awaitRunPhase(String name, String phase) {
+        return await(
+                name + " " + phase,
+                WAIT,
+                () -> readRun(name),
+                run -> run != null
+                        && run.getStatus() != null
+                        && phase.equals(run.getStatus().getPhase()));
+    }
+
+    String awaitMessagePhase(String name, String phase) {
+        return await(name + " " + phase, WAIT, () -> messagePhase(name), phase::equals);
+    }
+
     @Override
     public void close() {
         if (operator != null) {
@@ -245,6 +370,35 @@ public final class MockCluster implements AutoCloseable {
         client.close();
         server.destroy();
         orchestrator.close();
+    }
+
+    /**
+     * Waits, at most WAIT, until the API server has taken no write for QUIET, so that the operator's stop closes its
+     * watches only once their events are sent: fabric8's mock server holds its event loop while it closes a watch that
+     * still has an event to send (WatchEventsListener.onClosed waits for the sender, which waits for that loop), and
+     * its own close then fails after 10 seconds.
+     */
+    private void settle() {
+        Instant end = Instant.now().plus(WAIT);
+        int writes = writes();
+        Instant last = Instant.now();
+        while (Instant.now().isBefore(end) && Instant.now().isBefore(last.plus(QUIET))) {
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            int now = writes();
+            if (now != writes) {
+                writes = now;
+                last = Instant.now();
+            }
+        }
+    }
+
+    private int writes() {
+        return WRITES.stream().mapToInt(method -> received(method).size()).sum();
     }
 
     /** The worker's Job template as k8s R4 has it, in short: its first container is the worker's. */
@@ -421,15 +575,16 @@ public final class MockCluster implements AutoCloseable {
         return client.batch().v1().jobs().inNamespace(NAMESPACE).list().getItems();
     }
 
-    /** The reasons of the events on a FactoryJob (R16), in no order. */
+    /** The events on a resource (R16, R27, R29), in no order. */
+    List<Event> eventsOn(String name) {
+        return client.v1().events().inNamespace(NAMESPACE).list().getItems().stream()
+                .filter(event -> name.equals(event.getInvolvedObject().getName()))
+                .toList();
+    }
+
+    /** The reasons of the events on a resource (R16, R27, R29), in no order. */
     List<String> events(String name) {
-        List<String> reasons = new ArrayList<>();
-        for (Event event : client.v1().events().inNamespace(NAMESPACE).list().getItems()) {
-            if (name.equals(event.getInvolvedObject().getName())) {
-                reasons.add(event.getReason());
-            }
-        }
-        return reasons;
+        return eventsOn(name).stream().map(Event::getReason).toList();
     }
 
     List<String> awaitEvents(String name, String... reasons) {
@@ -565,7 +720,14 @@ public final class MockCluster implements AutoCloseable {
     }
 
     /** The paths, without their query, of the requests with `method` that the API server has received, in order. */
-    public synchronized List<String> received(String method) {
+    public List<String> received(String method) {
+        return receivedWithQuery(method).stream()
+                .map(path -> path.split("\\?", 2)[0])
+                .toList();
+    }
+
+    /** The paths with their query of the requests with `method` that the API server has received, in order. */
+    public synchronized List<String> receivedWithQuery(String method) {
         try {
             for (RecordedRequest next = server.takeRequest(0, TimeUnit.MILLISECONDS);
                     next != null;
@@ -578,7 +740,7 @@ public final class MockCluster implements AutoCloseable {
         }
         return received.stream()
                 .filter(request -> method.equals(request.getMethod()))
-                .map(request -> request.getPath().split("\\?", 2)[0])
+                .map(RecordedRequest::getPath)
                 .toList();
     }
 
@@ -611,6 +773,10 @@ public final class MockCluster implements AutoCloseable {
                 .build();
     }
 
+    static final String GROUP_PATH = "/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/" + NAMESPACE;
+    static final String FACTORYJOBS = GROUP_PATH + "/factoryjobs";
+    static final String PLAYBOOKRUNS = GROUP_PATH + "/playbookruns";
+    static final String RUNMESSAGES = GROUP_PATH + "/runmessages";
     static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";
     static final String JOBRESULTS =
             "/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/" + NAMESPACE + "/jobresults";

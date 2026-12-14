@@ -1,6 +1,6 @@
 """The factory's contracts: the messages between the API, the orchestrator and the workers (commands and events), the
-job spec, the shapes of the operator's small sync call with the orchestrator (contracts R19, D17), a job's outcome, its
-worker's termination message (D19), and the names they use.
+job spec, the shapes of the operator's small sync call with the orchestrator (contracts R19, D17) and from M9 of its run
+call (R22, D25), a job's outcome, its worker's termination message (D19), and the names they use.
 
 docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -58,7 +58,8 @@ WORKER_TOPIC_READ = r'^task\.[0-9a-f-]+\.status$'
 
 NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # a repo's or a pool's name
 REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never starts with "-" (git would read an option)
-Source = Literal['tui', 'web', 'linear', 'api']  # where a command came from (api R4, linear R40)
+# where a command came from (api R4, linear R40); `kubectl` (D26, M9): a run or a message made without one
+Source = Literal['tui', 'web', 'linear', 'api', 'kubectl']
 Effort = Literal['low', 'medium', 'high', 'xhigh', 'max']  # Claude Code's --effort
 MAX_SPEC_BYTES = 256 * 1024  # a job spec's JSON is at most 256 KiB (api D22, D7; playbooks R8)
 MAX_TIMEOUT_S = 10_800  # a job's time limit, at most 3 hours (api D7); a Job's deadline is 4.5 (operator D9)
@@ -482,6 +483,99 @@ class JobObservedAnswer(_Message):
     """The orchestrator's answer to a `JobObserved` (orchestrator R43)."""
 
     recorded: bool = Field(description="True once the report's unit has committed.")
+
+
+# --- the run call (M9): a PlaybookRun, its messages and its FactoryJobs (operator -> orchestrator, POST
+# /runs/<name>/sync; contracts R22, D25). `RunObserved` has plain JSON types and none of the contracts' constraints, so a
+# body the operator builds from a resource the API server took always validates; the values' rules are the
+# orchestrator's. The operator's Java classes are generated from these shapes' JSON Schemas (operator R22). ---
+
+
+class RunFile(_Model):
+    """A file of a run or a message as its resource holds it (operator R23, R24), every field optional."""
+
+    name: str | None = None
+    key: str | None = None
+    sha256: str | None = None
+    bytes: int | None = None
+
+
+class RunSpec(_Model):
+    """A `PlaybookRun`'s spec as the resource holds it, with the definition's field names (operator R23)."""
+
+    playbook: str
+    repo: str | None = None
+    ref: str | None = None
+    prompt: str | None = None
+    template: dict[str, Any] | None = None
+    linearIssue: str | None = None  # noqa: N815 (the definition's name)
+    source: str | None = None
+    files: tuple[RunFile, ...] | None = None
+
+
+class ObservedMessage(_Model):
+    """A `RunMessage` not yet `Accepted` or `Refused` (operator R24, R27); it carries no `run`: the call is its run's."""
+
+    name: str
+    type: str
+    text: str | None = None
+    approved: bool | None = None
+    files: tuple[RunFile, ...] | None = None
+    source: str | None = None
+    created_at: str = Field(description="The resource's `creationTimestamp`.")
+
+
+class ObservedFactoryJob(_Model):
+    """A `FactoryJob` of the run with its `phase`, or a create of one the cluster refused, with `refused`, the API
+    server's message (operator R28)."""
+
+    name: str
+    phase: str | None = None
+    refused: str | None = None
+
+
+class RunObserved(_Message):
+    """What the operator sends for a `PlaybookRun` (operator R27)."""
+
+    uid: str = Field(description="The run's `metadata.uid`.")
+    spec: RunSpec
+    deleted: bool = Field(description='True once the run is being deleted (operator R31).')
+    messages: tuple[ObservedMessage, ...] = Field(description='By creation time, then name.')
+    factory_jobs: tuple[ObservedFactoryJob, ...]
+
+
+class MessageVerdict(_Model):
+    """The orchestrator's verdict on a message the call brought."""
+
+    name: str
+    verdict: Literal['accepted', 'refused']
+    reason: str | None = Field(default=None, description="A refusal's reason.")
+
+
+class FactoryJobToCreate(_Model):
+    """A `queued` job of the task whose `FactoryJob` the request didn't list: its `FactoryJob`'s name and its `job`, the
+    stored `ClaudeJob`, an object without fields here so that the operator keeps it whole (operator D5, R28)."""
+
+    name: str
+    job: dict[str, Any]
+
+
+class RunAnswer(_Message):
+    """The orchestrator's answer to a `RunObserved` (orchestrator R47); a refused answer carries nothing but `recorded`
+    false and `refused`."""
+
+    recorded: bool = Field(
+        description="False in a refused answer; otherwise true when the record holds the run's task after the call's "
+        'unit, or the call said `deleted` and its unit has committed.'
+    )
+    refused: str | None = Field(default=None, description="A refused run's reason.")
+    state: TaskState | None = None
+    phase: str | None = Field(default=None, description="A phase name from the task's playbook.")
+    question: str | None = None
+    cost_usd: float | None = None
+    deciding: bool = Field(default=False, description='True while the task has a decision due.')
+    messages: tuple[MessageVerdict, ...] = ()
+    factory_jobs: tuple[FactoryJobToCreate, ...] = ()
 
 
 # --- AMQP properties (contracts.md R6) ---

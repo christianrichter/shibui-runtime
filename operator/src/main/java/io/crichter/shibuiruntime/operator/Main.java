@@ -2,6 +2,7 @@ package io.crichter.shibuiruntime.operator;
 
 import com.sun.net.httpserver.HttpServer;
 import io.crichter.shibuiruntime.operator.reconciler.FactoryJobReconciler;
+import io.crichter.shibuiruntime.operator.reconciler.PlaybookRunReconciler;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -21,8 +22,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The operator's process (operator R1 to R3, R19): its configuration read (R1, R2), the cluster's authorization checked
- * (R2a), JOSDK's operator started with leader election (R19), and only then its readiness served on port 8080 (R3). A
- * start that fails exits non-zero.
+ * (R2a), JOSDK's operator started with leader election (R19) and its two controllers, the FactoryJobs' and from M9 the
+ * runs' (D26), and only then its readiness served on port 8080 (R3). A start that fails exits non-zero.
  */
 public final class Main {
     static final String LEASE = "factory-operator";
@@ -30,8 +31,10 @@ public final class Main {
     /** R2a: how long the start waits for the answer to its access review. */
     static final Duration REVIEW_LIMIT = Duration.ofSeconds(30);
     /**
-     * JOSDK's default, set here because a report may wait 300 seconds for the orchestrator (R17): the reconciles of the
-     * few FactoryJobs whose ends wait for it leave the others' threads to admission and watching.
+     * JOSDK's default, set here because a report (R17) and from M9 a run's call (R27) may wait 300 seconds for the
+     * orchestrator, and the two controllers share these threads: the reconciles of the few FactoryJobs whose ends wait
+     * for it, and of the runs whose calls do, which wait only while the orchestrator is slow or a decision holds its
+     * lock, leave the others' threads to admission and watching.
      */
     static final int RECONCILE_THREADS = 50;
 
@@ -97,6 +100,9 @@ public final class Main {
                 .checkingCRDAndValidateLocalModel(false));
         FactoryJobReconciler.register(
                 operator, new FactoryJobReconciler(configuration.settings(), configuration.syncCall()));
+        // D26, R19, R20: the run controller on the same operator, so only the Lease's holder runs it, with the one
+        // token, the sync call's
+        PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(configuration.syncCall()));
         operator.start();
         try {
             return new Running(operator, ready(port));

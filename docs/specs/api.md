@@ -193,17 +193,17 @@ the status stream included (D24, D27).
 ### Tasks
 
 - **R4** (M3) `POST /tasks` takes `playbook` (D14; default `FACTORY_DEFAULT_PLAYBOOK`, `question` unless set) and
-  `source` (`tui`, `web`, `linear` or `api`, the contracts' values; default `api`; `linear` from M4, [linear](linear.md)
-  R40). M4: an optional `linear_issue`, for every playbook, `job` included ([linear](linear.md) D13, R40): the task's
-  Linear issue, stored on the task and never changed afterwards ([store](store.md) R21), and not a field of a job
-  template. For a playbook with `task_template` ([playbooks](playbooks.md) R2), the rest is a template (D3): `repo`,
-  `ref` (default `master`), `prompt`, `result_schema`, `tools`, `model`, `effort`, `limits`, `pool` (default
-  `default`); each field means what it means in `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`,
-  `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and `prompt`; a template's field is
-  refused (422), since the playbook's templates declare them. An optional `request_id`, for every playbook, the task's
-  own ID (R25), and not a field of a job template. Optional `files`, for every playbook, and not a field of a job
-  template either ([inputs](inputs.md) R1, R4). (M9) With `FACTORY_API_RUNS` on, the task is a `PlaybookRun` (R27) in
-  place of R6's rows.
+  `source` (`tui`, `web`, `linear`, `api` or `kubectl`, the contracts' values; default `api`; `linear` from M4,
+  [linear](linear.md) R40; `kubectl` from M9, [contracts](contracts.md) D26). M4: an optional `linear_issue`, for every
+  playbook, `job` included ([linear](linear.md) D13, R40): the task's Linear issue, stored on the task and never
+  changed afterwards ([store](store.md) R21), and not a field of a job template. For a playbook with `task_template`
+  ([playbooks](playbooks.md) R2), the rest is a template (D3): `repo`, `ref` (default `master`), `prompt`,
+  `result_schema`, `tools`, `model`, `effort`, `limits`, `pool` (default `default`); each field means what it means in
+  `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`, `Limits`). For any other playbook, the rest is
+  `repo`, `ref` (default `master`) and `prompt`; a template's field is refused (422), since the playbook's templates
+  declare them. An optional `request_id`, for every playbook, the task's own ID (R25), and not a field of a job
+  template. Optional `files`, for every playbook, and not a field of a job template either ([inputs](inputs.md) R1,
+  R4). (M9) With `FACTORY_API_RUNS` on, the task is a `PlaybookRun` (R27) in place of R6's rows.
 - **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
   the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
   the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and

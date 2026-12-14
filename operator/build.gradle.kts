@@ -41,7 +41,7 @@ val crdGenerator = configurations.create("crdGenerator") {
     extendsFrom(configurations.runtimeClasspath.get())
 }
 
-// jsonschema2pojo, which writes the sync call's classes from their JSON Schemas (operator R22)
+// jsonschema2pojo, which writes the sync call's and the run call's classes from their JSON Schemas (operator R22)
 val syncCallGenerator = configurations.create("syncCallGenerator")
 
 dependencies {
@@ -57,21 +57,27 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
-// The sync call's classes (operator R22, contracts R19): generated at build time from the JSON Schemas `make schemas`
-// writes, never committed, and compiled in a source set of their own, outside Spotless, Error Prone and -Werror
+// The classes of the sync call and, from M9, the run call (operator R22, contracts R19, R22): generated at build time
+// from the JSON Schemas `make schemas` writes, never committed, and compiled in a source set of their own, outside
+// Spotless, Error Prone and -Werror
 val syncCallSchemas = layout.projectDirectory.dir("../docs/specs/schemas")
 val syncCallDir = layout.buildDirectory.dir("generated/sources/syncCall/java")
 
 val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
-    description = "Generates the sync call's classes from docs/specs/schemas/ (operator R22)."
+    description = "Generates the sync call's and the run call's classes from docs/specs/schemas/ (operator R22)."
     classpath = syncCallGenerator
     mainClass = "org.jsonschema2pojo.cli.Jsonschema2PojoCLI"
     maxHeapSize = "256m"
-    // job-outcome's class reads the worker's termination message (operator D21, R22)
+    // job-outcome's class reads the worker's termination message (operator D21, R22); run-observed's and run-answer's
+    // are the run call's (M9, operator R27, contracts R22)
     val schemas =
-        listOf("job-observed.schema.json", "job-observed-answer.schema.json", "job-outcome.schema.json").map {
-            syncCallSchemas.file(it)
-        }
+        listOf(
+            "job-observed.schema.json",
+            "job-observed-answer.schema.json",
+            "job-outcome.schema.json",
+            "run-observed.schema.json",
+            "run-answer.schema.json",
+        ).map { syncCallSchemas.file(it) }
     inputs.files(schemas)
     outputs.dir(syncCallDir)
     argumentProviders.add(
@@ -84,6 +90,12 @@ val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
                     "--package",
                     "io.crichter.shibuiruntime.operator.sync",
                     "--use-title-as-classname",
+                    // every generated class keeps the fields its schema doesn't name in a map (the CLI's default,
+                    // unlike the Maven plugin's, drops them), so RunAnswer's class keeps `job`, an object without
+                    // fields in its schema, whole (contracts R22); RunReply still takes each `job` from the answer's
+                    // JSON tree. The sync call's classes get the map too, which writes nothing while empty, so their
+                    // JSON is unchanged
+                    "--enable-additional-properties",
                     "--annotation-style",
                     "JACKSON3",
                     "--target-version",
@@ -147,14 +159,21 @@ tasks.jacocoTestReport { dependsOn(tasks.test) }
 
 tasks.check { dependsOn(tasks.jacocoTestReport) }
 
-// The definitions of FactoryJob and JobResult (operator R22, D24): generated into build/crd/, written into the chart by
-// `make operator-crd` (writeCrd), and checked against the committed files by `./gradlew check` (checkCrd)
-val crdFiles = listOf("factoryjobs.shibui-runtime.crichter.io-v1.yml", "jobresults.shibui-runtime.crichter.io-v1.yml")
+// The definitions of FactoryJob, JobResult (operator R22, D24), PlaybookRun and RunMessage (D27, M9): generated into
+// build/crd/, written into the chart by `make operator-crd` (writeCrd), and checked against the committed files by
+// `./gradlew check` (checkCrd)
+val crdFiles =
+    listOf(
+        "factoryjobs.shibui-runtime.crichter.io-v1.yml",
+        "jobresults.shibui-runtime.crichter.io-v1.yml",
+        "playbookruns.shibui-runtime.crichter.io-v1.yml",
+        "runmessages.shibui-runtime.crichter.io-v1.yml",
+    )
 val crdDir = layout.buildDirectory.dir("crd")
 val chartCrds = layout.projectDirectory.dir("../charts/factory/crds")
 
 val generateCrd = tasks.register<JavaExec>("generateCrd") {
-    description = "Generates the definitions of FactoryJob and JobResult into build/crd/ (operator R22)."
+    description = "Generates the definitions of FactoryJob, JobResult, PlaybookRun and RunMessage into build/crd/ (operator R22)."
     classpath = crdGenerator + sourceSets.main.get().output
     mainClass = "io.fabric8.crd.generator.cli.CRDGeneratorCLI"
     maxHeapSize = "256m"
@@ -167,6 +186,8 @@ val generateCrd = tasks.register<JavaExec>("generateCrd") {
                 crdDir.get().asFile.path,
                 "io.crichter.shibuiruntime.operator.resource.FactoryJob",
                 "io.crichter.shibuiruntime.operator.resource.JobResult",
+                "io.crichter.shibuiruntime.operator.resource.PlaybookRun",
+                "io.crichter.shibuiruntime.operator.resource.RunMessage",
             )
         },
     )

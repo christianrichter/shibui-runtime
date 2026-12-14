@@ -5,6 +5,7 @@ import re
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
+from typing import get_args
 from uuid import UUID
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import schemas
+from shibui_runtime.factory.api_models import NewTask
 
 SCHEMA_DIR = Path(__file__).resolve().parents[1] / 'docs' / 'specs' / 'schemas'
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
@@ -388,6 +390,182 @@ def test_the_sync_calls_shapes_ignore_unknown_fields() -> None:
     """contracts R19 (R9)."""
     assert c.JobObserved.model_validate(observed(added_later='x')).reason == 'Error'
     assert c.JobObservedAnswer.model_validate({'recorded': False, 'added_later': 'x'}).recorded is False
+
+
+# --- the run call (M9): contracts A7, R22, D25, D26 ---
+
+RUN_FILE = {'name': 'notes.md', 'key': 'inputs/t/m/notes.md', 'sha256': 'a' * 64, 'bytes': 12}
+
+
+def run_observed(**overrides: object) -> dict:
+    return {
+        'uid': '5b0c2a1e-0000-4000-8000-000000000001',
+        'spec': {
+            'playbook': 'job',
+            'repo': 'runtime',
+            'ref': 'master',
+            'prompt': 'Say hello.',
+            'template': {'limits': {'timeout_s': 600}, 'tools': {'allowed_tools': ['Read']}},
+            'linearIssue': 'ABC-1',
+            'source': 'kubectl',
+            'files': [RUN_FILE],
+        },
+        'deleted': False,
+        'messages': [
+            {
+                'name': '00000000-0000-4000-8000-000000000002',
+                'type': 'approval',
+                'text': 'ship it',
+                'approved': True,
+                'files': [RUN_FILE],
+                'source': 'kubectl',
+                'created_at': '2026-12-13T10:00:00Z',
+            }
+        ],
+        'factory_jobs': [
+            {'name': '00000000-0000-4000-8000-000000000003-a1', 'phase': 'Running'},
+            {'name': '00000000-0000-4000-8000-000000000004-a1', 'refused': 'spec.job: Required value'},
+        ],
+    } | overrides
+
+
+# a job with nested fields, a float, a null and one the contracts don't know
+ANSWERED_JOB = {
+    'version': 1,
+    'kind': 'claude',
+    'job_id': '00000000-0000-4000-8000-000000000005',
+    'limits': {'timeout_s': 3600, 'max_budget_usd': 2.5},
+    'prompt': None,
+    'added_later': {'nested': [1, 'two', None]},
+}
+
+
+def run_answer(**overrides: object) -> dict:
+    return {
+        'recorded': True,
+        'state': 'waiting',
+        'phase': 'review',
+        'question': 'Merge it?',
+        'cost_usd': 1.25,
+        'deciding': True,
+        'messages': [
+            {'name': '00000000-0000-4000-8000-000000000002', 'verdict': 'accepted'},
+            {'name': '00000000-0000-4000-8000-000000000006', 'verdict': 'refused', 'reason': 'already cancelled'},
+        ],
+        'factory_jobs': [{'name': '00000000-0000-4000-8000-000000000005-a1', 'job': ANSWERED_JOB}],
+    } | overrides
+
+
+def schema_of(name: str) -> dict:
+    return json.loads(schemas.render()[f'{name}.schema.json'])
+
+
+def test_the_run_calls_shapes_round_trip() -> None:
+    """contracts A7: R22, D25; `version` 1, written by default."""
+    observed_run = c.RunObserved.model_validate(run_observed())
+    answer = c.RunAnswer.model_validate(run_answer())
+    assert c.RunObserved.model_validate_json(observed_run.model_dump_json()) == observed_run
+    assert c.RunAnswer.model_validate_json(answer.model_dump_json()) == answer
+    assert (observed_run.version, answer.version) == (1, 1)
+    assert json.loads(observed_run.model_dump_json())['spec']['linearIssue'] == 'ABC-1'
+    assert json.loads(answer.model_dump_json())['version'] == 1
+
+
+def test_a_run_observeds_required_and_optional_fields() -> None:
+    """contracts A7: R22's required and optional fields of `RunObserved`."""
+    definitions = schema_of('run-observed')['$defs']
+    assert schema_of('run-observed')['required'] == ['uid', 'spec', 'deleted', 'messages', 'factory_jobs']
+    assert definitions['RunSpec']['required'] == ['playbook']
+    assert definitions['ObservedMessage']['required'] == ['name', 'type', 'created_at']
+    assert definitions['ObservedFactoryJob']['required'] == ['name']
+    assert 'required' not in definitions['RunFile']
+    bare = {
+        'uid': 'u',
+        'spec': {'playbook': 'job'},
+        'deleted': True,
+        'messages': [{'name': 'm', 'type': 'reply', 'created_at': '2026-12-13T10:00:00Z'}],
+        'factory_jobs': [{'name': 'f'}],
+    }
+    assert c.RunObserved.model_validate(bare).spec.repo is None
+    nulls = {
+        **bare,
+        'spec': dict.fromkeys(('repo', 'ref', 'prompt', 'template', 'linearIssue', 'source', 'files'), None)
+        | {'playbook': 'job'},
+        'messages': [
+            dict.fromkeys(('text', 'approved', 'files', 'source'), None)
+            | {'name': 'm', 'type': 'reply', 'created_at': 'x', 'files': [dict.fromkeys(RUN_FILE, None)]}
+        ],
+        'factory_jobs': [{'name': 'f', 'phase': None, 'refused': None}],
+    }
+    assert c.RunObserved.model_validate(nulls).messages[0].files == (c.RunFile(),)
+    for path in (('spec', 'playbook'), ('messages', 0, 'name'), ('messages', 0, 'type'), ('messages', 0, 'created_at')):
+        body = json.loads(json.dumps(bare))
+        container = body
+        for step in path[:-1]:
+            container = container[step]
+        del container[path[-1]]
+        with pytest.raises(ValidationError):
+            c.RunObserved.model_validate(body)
+
+
+def test_a_run_observed_takes_any_value() -> None:
+    """contracts A7: R22's values of `RunObserved`."""
+    odd_file = {'name': '../CLAUDE.md', 'key': '', 'sha256': 'not a hash', 'bytes': -1}
+    body = run_observed(
+        spec={'playbook': 'no such playbook', 'source': 'carrier pigeon', 'ref': '-x', 'repo': 'Not A Repo!'},
+        messages=[
+            {
+                'name': 'not-a-uuid',
+                'type': 'shout',
+                'text': 'x' * (1024 * 1024),
+                'source': 'somewhere',
+                'files': [odd_file],
+                'created_at': 'whenever',
+            }
+        ],
+    )
+    observed_run = c.RunObserved.model_validate(body)
+    assert observed_run.messages[0].type == 'shout'
+    assert observed_run.messages[0].files == (c.RunFile.model_validate(odd_file),)
+    text = json.dumps(schema_of('run-observed'))
+    for constraint in ('"enum"', '"pattern"', '"maxLength"', '"minimum"', '"maximum"', '"format"'):
+        assert constraint not in text, constraint
+
+
+def test_a_run_answers_fields() -> None:
+    """contracts A7: R22's fields of `RunAnswer`."""
+    schema = schema_of('run-answer')
+    assert schema['required'] == ['recorded']
+    assert schema['$defs']['MessageVerdict']['required'] == ['name', 'verdict']
+    assert schema['$defs']['FactoryJobToCreate']['required'] == ['name', 'job']
+    refused = c.RunAnswer.model_validate({'recorded': False, 'refused': 'no playbook named x'})
+    assert (refused.state, refused.deciding, refused.messages, refused.factory_jobs) == (None, False, (), ())
+    for state in ('running', 'waiting', 'done', 'failed', 'cancelled'):
+        assert c.RunAnswer.model_validate(run_answer(state=state)).state == state
+    for field in ({'state': 'Running'}, {'state': 'queued'}, {'recorded': None}):
+        with pytest.raises(ValidationError):
+            c.RunAnswer.model_validate(run_answer(**field))
+    with pytest.raises(ValidationError):
+        c.RunAnswer.model_validate(run_answer(messages=[{'name': 'm', 'verdict': 'maybe'}]))
+    assert c.RunAnswer.model_validate(run_answer(added_later='x')).recorded is True
+
+
+def test_a_run_answers_job_is_an_object_without_fields() -> None:
+    """contracts A7: R22's `job` (operator D5, R28)."""
+    job_schema = schema_of('run-answer')['$defs']['FactoryJobToCreate']['properties']['job']
+    assert job_schema['type'] == 'object'
+    assert 'properties' not in job_schema
+    assert job_schema.get('additionalProperties', True) is True
+    answer = c.RunAnswer.model_validate(run_answer())
+    assert json.loads(answer.model_dump_json())['factory_jobs'][0]['job'] == ANSWERED_JOB
+
+
+def test_source_takes_kubectl() -> None:
+    """contracts A7: D26; api R4's `source`."""
+    assert 'kubectl' in get_args(c.Source)
+    command = c.Cancel(command_id=uuid4(), task_id=uuid4(), sent_at=NOW, source='kubectl')
+    assert command.source == 'kubectl'
+    assert NewTask(repo='runtime', prompt='Say hello.', source='kubectl').source == 'kubectl'
 
 
 def test_broker_names() -> None:

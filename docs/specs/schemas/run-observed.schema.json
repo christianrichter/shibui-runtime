@@ -1,0 +1,323 @@
+{
+  "$defs": {
+    "ObservedFactoryJob": {
+      "description": "A `FactoryJob` of the run with its `phase`, or a create of one the cluster refused, with `refused`, the API\nserver's message (operator R28).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase"
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ObservedFactoryJob",
+      "type": "object"
+    },
+    "ObservedMessage": {
+      "description": "A `RunMessage` not yet `Accepted` or `Refused` (operator R24, R27); it carries no `run`: the call is its run's.",
+      "properties": {
+        "approved": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approved"
+        },
+        "created_at": {
+          "description": "The resource's `creationTimestamp`.",
+          "title": "Created At",
+          "type": "string"
+        },
+        "files": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RunFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Files"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "created_at"
+      ],
+      "title": "ObservedMessage",
+      "type": "object"
+    },
+    "RunFile": {
+      "description": "A file of a run or a message as its resource holds it (operator R23, R24), every field optional.",
+      "properties": {
+        "bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bytes"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sha256"
+        }
+      },
+      "title": "RunFile",
+      "type": "object"
+    },
+    "RunSpec": {
+      "description": "A `PlaybookRun`'s spec as the resource holds it, with the definition's field names (operator R23).",
+      "properties": {
+        "files": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RunFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Files"
+        },
+        "linearIssue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Linearissue"
+        },
+        "playbook": {
+          "title": "Playbook",
+          "type": "string"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "template": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template"
+        }
+      },
+      "required": [
+        "playbook"
+      ],
+      "title": "RunSpec",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the operator sends for a `PlaybookRun` (operator R27).",
+  "properties": {
+    "deleted": {
+      "description": "True once the run is being deleted (operator R31).",
+      "title": "Deleted",
+      "type": "boolean"
+    },
+    "factory_jobs": {
+      "items": {
+        "$ref": "#/$defs/ObservedFactoryJob"
+      },
+      "title": "Factory Jobs",
+      "type": "array"
+    },
+    "messages": {
+      "description": "By creation time, then name.",
+      "items": {
+        "$ref": "#/$defs/ObservedMessage"
+      },
+      "title": "Messages",
+      "type": "array"
+    },
+    "spec": {
+      "$ref": "#/$defs/RunSpec"
+    },
+    "uid": {
+      "description": "The run's `metadata.uid`.",
+      "title": "Uid",
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "uid",
+    "spec",
+    "deleted",
+    "messages",
+    "factory_jobs"
+  ],
+  "title": "RunObserved",
+  "type": "object"
+}
