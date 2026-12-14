@@ -889,8 +889,7 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     assert operator_made == {'name': "Build the operator's image", 'run': 'make operator-build'}
     for step in (push, helm_install, publish):
         assert step['if'] == MASTER, step['name']
-    pushed = push['run'].splitlines()
-    assert pushed.index('make upload') < pushed.index('make operator-upload')
+    # the push step's order, tries and pauses: test_each_image_push_is_tried_up_to_three_times
     assert 'sha256sum -c -' in helm_install['run']
     for step, login in ((push, 'docker login ghcr.io'), (publish, 'helm registry login ghcr.io')):
         assert f'printf \'%s\' "$GHCR_TOKEN" | {login} --username "$GHCR_USER" --password-stdin' in step['run']
@@ -1159,6 +1158,82 @@ def test_the_chart_is_published_once_per_version(make_repo: tuple[Path, str], tm
         shown = helm('show', 'chart', str(packaged))
         assert shown.returncode == 0, shown.stderr
         assert yaml.safe_load(shown.stdout)['appVersion'] == tag
+
+
+# docker, make and sleep for the push step's test, each call logged: the login accepted, its token read; each make
+# target failing its first tries, as many as UPLOAD_FAILS or OPERATOR_UPLOAD_FAILS; no pause waited out
+STUB_PUSH_COMMANDS = {
+    'docker': '[ "$1" = login ] && cat > /dev/null',
+    'make': (
+        'case "$1" in\n'
+        '  upload) fails=$UPLOAD_FAILS ;;\n'
+        '  operator-upload) fails=$OPERATOR_UPLOAD_FAILS ;;\n'
+        'esac\n'
+        '[ "$(grep -cx "make $1" "$PUSH_LOG")" -gt "$fails" ]'
+    ),
+    'sleep': 'true',
+}
+
+
+def push_warnings(target: str, *tries: int) -> list[str]:
+    return [f'::warning::make {target} failed at try {n} of 3' for n in tries]
+
+
+# The push step's cases (D37): the failing tries of `make upload` and of `make operator-upload`, the calls after the
+# login, the warnings, and whether the step succeeds
+PUSH_CASES = {
+    'pushed': (0, 0, ['make upload', 'make operator-upload'], [], True),
+    'retried': (
+        0,
+        1,
+        ['make upload', 'make operator-upload', 'sleep 10', 'make operator-upload'],
+        push_warnings('operator-upload', 1),
+        True,
+    ),
+    'given-up': (
+        3,
+        0,
+        ['make upload', 'sleep 10', 'make upload', 'sleep 30', 'make upload'],
+        push_warnings('upload', 1, 2, 3),
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize('case', PUSH_CASES)
+def test_each_image_push_is_tried_up_to_three_times(tmp_path: Path, case: str) -> None:
+    """k8s A4: D37's tries of the image pushes: the workflow's push step, run as GitHub runs it, in each case of
+    PUSH_CASES."""
+    upload_fails, operator_upload_fails, calls, warnings, succeeds = PUSH_CASES[case]
+    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
+    [push] = [step for step in steps if step.get('name') == 'Push the images']
+    stubs = tmp_path / 'bin'
+    stubs.mkdir()
+    for name, body in STUB_PUSH_COMMANDS.items():
+        (stubs / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "$PUSH_LOG"\n{body}\n')
+        (stubs / name).chmod(0o755)
+    log = tmp_path / 'push.log'
+    env = child_env(
+        tmp_path,
+        PATH=f'{stubs}:{os.environ["PATH"]}',
+        PUSH_LOG=str(log),
+        UPLOAD_FAILS=str(upload_fails),
+        OPERATOR_UPLOAD_FAILS=str(operator_upload_fails),
+        **{name: f'fake-{name.lower()}' for name in push['env']},
+    )
+    done = subprocess.run(  # noqa: S603 (the workflow's step, with stubs)
+        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', push['run']],  # noqa: S607 (GitHub's bash)
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    login = 'docker login ghcr.io --username fake-ghcr_user --password-stdin'
+    assert log.read_text().splitlines() == [login, *calls]
+    assert [line for line in done.stdout.splitlines() if line.startswith('::')] == warnings
+    assert (done.returncode == 0) == succeeds, done.stderr
 
 
 # --- A5: R7, R8 ---

@@ -292,6 +292,11 @@ Christian's, Dec 4 2026:
     `make operator-build` beside `make build`, and on master pushes it with `make operator-upload`, after the runtime
     image and before the chart, as `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, under the same
     tag.
+  - (Christian, Dec 14 2026) Each of the two pushes, `make upload` and then `make operator-upload`, is tried up to
+    three times on its own, with a pause of 10 seconds after its first failed try and of 30 seconds after its second;
+    each failed try writes a warning annotation naming its target and the try, and a third failed try fails the run,
+    so nothing after it runs. Why: ghcr.io ended the operator's push with `unknown blob` on Dec 9 and Dec 14 2026, which
+    failed the run, and the chart and the deploy waited for a person's re-run.
 
 Christian's, Dec 5 2026:
 
