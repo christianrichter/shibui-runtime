@@ -1,5 +1,6 @@
 """A run's outcome, from its last `result` event (worker R19), and from M8 the `JobOutcome` the worker writes as its
-termination message, cut to fit (R36, contracts D19)."""
+termination message, cut to fit (R36, contracts D19); from M9 R19's valid `success`, which R41 looks for before a
+SIGTERM."""
 
 from __future__ import annotations
 
@@ -52,6 +53,15 @@ def schema_errors_of(structured_output: object, schema: dict[str, Any]) -> list[
     ]
 
 
+def success_problems(result: dict[str, Any] | None, result_schema: dict[str, Any]) -> list[str] | None:
+    """What's wrong with a `success`'s `structured_output` against `result_schema`; None for any other `result` event,
+    or none. Empty is R19's first case, which `decide` finishes and R41 asks of a `result` event that came before the
+    SIGTERM."""
+    if not result or result.get('subtype') != 'success' or result.get('structured_output') is None:
+        return None
+    return schema_errors_of(result['structured_output'], result_schema)
+
+
 def decide(
     result: dict[str, Any] | None,
     *,
@@ -70,7 +80,6 @@ def decide(
     `redactor`'s secrets redacted before the texts are cut.
     """
     subtype = result.get('subtype') if result else None
-    structured = result.get('structured_output') if result else None
     context = [f'subtype {subtype}' if result else 'no result event', f'exit code {exit_code}']
     if stopped_at_limit:
         context.append('stopped at the time limit')
@@ -88,7 +97,7 @@ def decide(
 
     if session_mismatch:
         return failed('claude_error', session_mismatch)
-    problems = schema_errors_of(structured, result_schema) if subtype == 'success' and structured is not None else None
+    problems = success_problems(result, result_schema)
     if problems == []:
         return Outcome(None, '; '.join(context))
     if stopped_on_cancel:

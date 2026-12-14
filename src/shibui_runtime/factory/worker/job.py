@@ -2,7 +2,9 @@
 cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
 line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14); from M8 the ready file
 (R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `finished` whose artifacts weren't
-written (R20, D48); from M8b the result's handover to the pod's sidecar before the outcome (R39, D48)."""
+written (R20, D48); from M8b the result's handover to the pod's sidecar before the outcome (R39, D48); from M9 the stop
+on SIGTERM, which ends a job stopped before a valid result with its uploads, no handover, an emptied termination file
+and exit 143 (R41, D50, R22, R36)."""
 
 from __future__ import annotations
 
@@ -47,6 +49,7 @@ from shibui_runtime.factory.worker.handover import hand_over
 from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.outcome import outcome_json
+from shibui_runtime.factory.worker.outcome import success_problems
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
 from shibui_runtime.factory.worker.repo import LOCAL_STATE
@@ -70,6 +73,7 @@ EXIT_FINISHED = 0  # the outcome is `finished` (R36)
 EXIT_FAILED = 1  # the outcome is `failed` (R36)
 EXIT_INVALID = 2  # the job file didn't validate (R6); the job didn't run
 EXIT_CONFIG = 3  # the configuration check failed, or the job file is missing (R2, R5); no job was read
+EXIT_SIGTERM = 143  # a SIGTERM stopped the job before its outcome (R41); it wrote none
 
 ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log', 'stream.jsonl')  # R20
 INPUTS_DIR = 'inputs'  # inputs R13: `local_state/inputs/<name>`
@@ -122,6 +126,11 @@ class JobError(Exception):
         self.detail = detail
 
 
+class TerminatedError(Exception):
+    """R41, D50: a SIGTERM stopped the preparation, or the run before a valid result; the uploads follow, and no
+    outcome."""
+
+
 class JobRun:
     """Prepare, run, end (R9 to R20's uploads) for one valid job spec. `execute()` never raises."""
 
@@ -138,9 +147,12 @@ class JobRun:
         claude_bin: str = 'claude',
         env: Mapping[str, str] | None = None,
         cancelled: asyncio.Event | None = None,
+        sigterm: asyncio.Event | None = None,
     ) -> None:
         self.job = job
         self.cancelled = cancelled or asyncio.Event()  # R30, set by the task's status events
+        self.sigterm = sigterm or asyncio.Event()  # R41, set by the worker's SIGTERM handler
+        self.valid_before_sigterm = False  # R41: a `success` with a valid result came before the SIGTERM
         self.credentials = job.tools.credentials  # R32
         self.config = config
         self.broker = broker
@@ -293,13 +305,17 @@ class JobRun:
     async def on_line(self, line: bytes | OversizedLine, control: Control) -> None:
         if isinstance(line, bytes):
             self.stream_log.add(line)
-        had_result = self.parser.state.result is not None
+        last = self.parser.state.result
+        before_sigterm = not self.sigterm.is_set()  # R41: by the order of arrival, the line's before the handler's
         await self.parser.feed(line)
         if self.parser.state.session_mismatch and not control.stop_requested.is_set():
             log.error('%s: stopping the run', self.parser.state.session_mismatch)
             control.stop_requested.set()
-        if self.parser.state.result is not None and not had_result:
+        result = self.parser.state.result
+        if result is not None and last is None:
             control.result_seen.set()
+        if result is not last and before_sigterm and success_problems(result, self.job.result_schema) == []:  # R19
+            self.valid_before_sigterm = True
 
     async def run(self, mcp_config: Path | None) -> Outcome:
         assert self.prompt is not None
@@ -316,9 +332,13 @@ class JobRun:
             on_line=self.on_line,
             redactor=self.redactor,
             cancel=self.cancelled,
+            sigterm=self.sigterm,
         )
         self.stderr = result.stderr
         log.info('claude exited %s after %.0f s', result.exit_code, result.duration_s)
+        if self.sigterm.is_set() and not self.valid_before_sigterm:  # R41: before the run had ended
+            log.warning('SIGTERM during the run, before a valid result: no handover and no outcome')
+            raise TerminatedError
         return decide(
             self.parser.state.result,
             result_schema=self.job.result_schema,
@@ -392,31 +412,63 @@ class JobRun:
 
     async def prepare_unless_cancelled(self) -> Path | None:
         """R30: a cancel during the preparation kills the setup command that runs (the runner kills its process
-        group), and Claude Code doesn't start."""
-        preparing = asyncio.create_task(self.prepare())
+        group), and Claude Code doesn't start. R41: so does a SIGTERM, which raises TerminatedError, also one that came
+        before the preparation or after it succeeded, unless the preparation had already ended in a failure, its own or
+        R30's cancel's, when the SIGTERM came."""
+        if self.sigterm.is_set():
+            log.warning('SIGTERM before the preparation: it does not start, and neither does claude')
+            raise TerminatedError
+        failed_first = False
+
+        async def preparation() -> Path | None:
+            nonlocal failed_first
+            try:
+                return await self.prepare()
+            except BaseException:
+                failed_first = not self.sigterm.is_set()  # R41: by the order of arrival, at the preparation's end
+                raise
+
+        preparing = asyncio.create_task(preparation())
         cancelled = asyncio.create_task(self.cancelled.wait())
+        terminated = asyncio.create_task(self.sigterm.wait())
         try:
-            await asyncio.wait({preparing, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({preparing, cancelled, terminated}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            cancelled.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await cancelled
-        if self.cancelled.is_set():
+            for waiter in (cancelled, terminated):
+                waiter.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await waiter
+        if self.sigterm.is_set() or self.cancelled.is_set():
             preparing.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await preparing
+        if self.sigterm.is_set() and not failed_first:
+            if preparing not in done:  # R41's log: the preparation still ran when the wait returned
+                log.warning(
+                    'SIGTERM during the preparation: stopped (a setup command that runs is killed with its process '
+                    'group); claude does not start'
+                )
+            else:
+                log.warning('SIGTERM as the preparation ended: claude does not start')
+            raise TerminatedError
+        if self.cancelled.is_set():
             raise JobError('cancelled', 'the task was cancelled during the preparation; claude did not start')
         return preparing.result()
 
-    async def execute(self) -> c.JobOutcome:
+    async def execute(self) -> c.JobOutcome | None:
         """R19's outcome after R20's uploads and, with `FACTORY_RESULT_DIR`, R39's handover, as the `JobOutcome` R36
         writes (contracts D19): a `finished` with the SHA-256 of `result.json` as the worker wrote it, a `failed` with
-        the session only when its transcript exists."""
+        the session only when its transcript exists. None after R41's SIGTERM came before the preparation had ended in a
+        failure (also after it succeeded, before claude starts), or in the run before a valid result: R20's uploads as
+        after a failure, and no handover (D50)."""
         stage = 'setup'
+        outcome: Outcome | None
         try:
             mcp_config = await self.prepare_unless_cancelled()
             stage = 'run'
             outcome = await self.run(mcp_config)
+        except TerminatedError:
+            outcome = None
         except JobError as e:
             outcome = Outcome(e.reason, e.detail)
         except SetupError as e:
@@ -427,6 +479,8 @@ class JobRun:
         await self.events.close()
 
         keys, problems = await self.upload()
+        if outcome is None:  # R41, D50: no handover (R39) and no outcome
+            return None
         if outcome.finished and self.result_bytes is None:  # R20, D48: artifacts not written fail a `finished`
             outcome = Outcome('upload', problems.pop(0))  # the write's problem, the first (`upload`)
         if outcome.finished and self.config.result_dir is not None:  # R39, D48: after the uploads
@@ -478,7 +532,10 @@ class JobRun:
 
 
 class Worker:
-    """Reads its job file and runs the job (R5, R6, R22, D42), with its ready file (R38) and its outcome (R36)."""
+    """Reads its job file and runs the job (R5, R6, R22, D42), with its ready file (R38) and its outcome (R36). From
+    M9 `sigterm`, which the worker's SIGTERM handler sets (R41, D50): set before the job is read, it ends the worker
+    with 143; set before a valid result, it ends the job with its uploads, no outcome, the termination file emptied and
+    143."""
 
     def __init__(
         self,
@@ -491,6 +548,7 @@ class Worker:
         paths: Paths | None = None,
         claude_bin: str = 'claude',
         env: Mapping[str, str] | None = None,
+        sigterm: asyncio.Event | None = None,
     ) -> None:
         self.config = config
         self.broker = broker
@@ -500,6 +558,7 @@ class Worker:
         self.paths = paths or Paths()
         self.claude_bin = claude_bin
         self.env = env
+        self.sigterm = sigterm or asyncio.Event()
 
     def read_job(self, path: str) -> c.ClaudeJob | int:
         """R5, R6, D42: the job from its file, or the exit code."""
@@ -523,14 +582,25 @@ class Worker:
 
     def write_outcome(self, outcome: c.JobOutcome) -> None:
         """R36: the outcome, cut to fit, replaces what the termination file holds; a write that fails is logged, and
-        the exit code stays R22's."""
+        the exit code stays R22's. Not after R41's SIGTERM, which empties the file instead (`empty_termination_log`)."""
         body = outcome_json(outcome)
         try:
             self.paths.termination_log.write_bytes(body)
         except OSError as e:
             log.error('writing the outcome to %s failed; the operator finds none: %s', self.paths.termination_log, e)
 
+    def empty_termination_log(self) -> None:
+        """R41, R36, D45: no outcome, and none of a job's text: the termination file is left empty; a write that fails
+        is logged, and the exit stays 143."""
+        try:
+            self.paths.termination_log.write_bytes(b'')
+        except OSError as e:
+            log.error('emptying %s failed; the exit stays 143: %s', self.paths.termination_log, e)
+
     async def run(self) -> int:
+        if self.sigterm.is_set():  # R41: a SIGTERM handled as R2's check ended
+            log.warning('SIGTERM before the job was read: exiting with 143, without an outcome')
+            return EXIT_SIGTERM
         job = self.read_job(self.config.job_file)  # R5, D42
         if isinstance(job, int):
             return job
@@ -555,6 +625,7 @@ class Worker:
                     claude_bin=self.claude_bin,
                     env=self.env,
                     cancelled=cancelled,
+                    sigterm=self.sigterm,
                 )
                 outcome = await run.execute()
             except Exception as e:
@@ -568,6 +639,10 @@ class Worker:
                     detail=f'the worker crashed: {e!r}',
                     claude_version=self.claude_version,
                 )
+            if outcome is None:  # R41, D50
+                log.warning('job %s: stopped by SIGTERM; the termination file emptied, exit 143', job.job_id)
+                self.empty_termination_log()
+                return EXIT_SIGTERM
             log.info('job %s: %s', job.job_id, outcome.reason or outcome.state)
             self.write_outcome(outcome)  # R36: after the uploads (R20)
         finally:

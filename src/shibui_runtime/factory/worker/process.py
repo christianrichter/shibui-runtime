@@ -1,5 +1,5 @@
 """Running `claude -p`: the prompt on stdin, stdout line by line, the wall-clock limit (worker R18) and the exit after
-the result (R19)."""
+the result (R19); its stop on R30's cancel and, from M9, on the worker's SIGTERM (R41)."""
 
 from __future__ import annotations
 
@@ -69,12 +69,15 @@ async def run_claude(
     on_line: LineHandler,
     redactor: Redactor,
     cancel: asyncio.Event | None = None,
+    sigterm: asyncio.Event | None = None,
 ) -> RunResult:
     """Run the command until it exits.
 
-    - At `timeout_s` from the start, when the handler requests a stop, or when `cancel` is set (R30): SIGINT, then
-      SIGTERM after `grace_s`, then SIGKILL to the process group after `grace_s` again (R18). SIGINT is enough on 2.1.316: Claude Code ends the turn,
-      writes its result event and exits 0 within a second (O5); the rest is for a `claude` that hangs.
+    - At `timeout_s` from the start, when the handler requests a stop, when `cancel` is set (R30), or when `sigterm`
+      is (R41): SIGINT, then SIGTERM after `grace_s`, then SIGKILL to the process group after `grace_s` again (R18).
+      SIGINT is enough on 2.1.316: Claude Code ends the turn, writes its result event and exits 0 within a second
+      (O5); the rest is for a `claude` that hangs. A stop on `sigterm` is neither `stopped_on_cancel` nor
+      `stopped_at_limit`; its outcome is the caller's (R41).
     - After a result event: up to `grace_s` for the exit, then SIGKILL (R19).
     - After the exit: up to `grace_s` for stdout and stderr to close, then SIGKILL to the process group, and up to
       `grace_s` again; a process that left the group and holds a pipe is left behind.
@@ -132,11 +135,13 @@ async def run_claude(
     stop_requested: asyncio.Future[bool] = asyncio.ensure_future(control.stop_requested.wait())
     cancel = cancel or asyncio.Event()
     cancelled: asyncio.Future[bool] = asyncio.ensure_future(cancel.wait())
+    sigterm = sigterm or asyncio.Event()
+    terminated: asyncio.Future[bool] = asyncio.ensure_future(sigterm.wait())
 
     stopped_at_limit = stopped_on_cancel = False
     try:
         remaining = max(0.0, timeout_s - (time.monotonic() - started))
-        waiters: set[asyncio.Future[Any]] = {exited, result_seen, stop_requested, cancelled}
+        waiters: set[asyncio.Future[Any]] = {exited, result_seen, stop_requested, cancelled, terminated}
         await asyncio.wait(waiters, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
         if not exited.done():
             if control.result_seen.is_set() and not control.stop_requested.is_set():
@@ -144,10 +149,11 @@ async def run_claude(
                     log.warning('claude did not exit %s s after its result: killing it', grace_s)
                     send_signal(proc, signal.SIGKILL, group=True)
             else:
-                stopped_on_cancel = cancel.is_set() and not control.stop_requested.is_set()
-                stopped_at_limit = not control.stop_requested.is_set() and not stopped_on_cancel
+                on_sigterm = sigterm.is_set() and not control.stop_requested.is_set()  # R41
+                stopped_on_cancel = cancel.is_set() and not control.stop_requested.is_set() and not on_sigterm
+                stopped_at_limit = not control.stop_requested.is_set() and not stopped_on_cancel and not on_sigterm
                 reason = 'the time limit' if stopped_at_limit else ('the cancel' if stopped_on_cancel else 'requested')
-                log.warning('stopping claude: %s', reason)
+                log.warning('stopping claude: %s', 'the SIGTERM' if on_sigterm else reason)
                 for sig in (signal.SIGINT, signal.SIGTERM):
                     send_signal(proc, sig)
                     if await _exited_within(exited, grace_s):
@@ -163,10 +169,10 @@ async def run_claude(
             send_signal(proc, signal.SIGKILL, group=True)
             await asyncio.wait(open_pipes, timeout=grace_s)
     finally:
-        for task in (reader, stdin_task, stderr_task, result_seen, stop_requested, cancelled, exited):
+        for task in (reader, stdin_task, stderr_task, result_seen, stop_requested, cancelled, terminated, exited):
             if not task.done():
                 task.cancel()
-        for task in (reader, stdin_task, stderr_task, result_seen, stop_requested, cancelled):
+        for task in (reader, stdin_task, stderr_task, result_seen, stop_requested, cancelled, terminated):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         if proc.returncode is None:

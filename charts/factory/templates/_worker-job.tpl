@@ -15,7 +15,9 @@ FACTORY_GIT_NAME and FACTORY_GIT_EMAIL only when `git.name` and `git.email` are 
 files come from the ConfigMap factory-conf, mounted by subPath at the paths the code reads (D34). From M8 two probes
 (R4, D41; worker R37, R38): the liveness probe fails once the alive file the worker touches is 300 seconds old or
 missing, and then writes the marker the operator reads to the termination file (operator D21); the readiness probe
-waits for the ready file, the job's start (operator D22). */}}
+waits for the ready file, the job's start (operator D22). From M9 a grace period of 60 seconds, where every other pod
+keeps 10 (D44): on SIGTERM, which a cancel sends by deleting the FactoryJob, as do a deadline and a drain, the worker
+stops its run and uploads its session and artifacts (worker D50, R41). */}}
 {{- define "factory.workerJob" -}}
 apiVersion: batch/v1
 kind: Job
@@ -34,7 +36,7 @@ spec:
       serviceAccountName: factory-worker
       automountServiceAccountToken: false
       enableServiceLinks: false
-      terminationGracePeriodSeconds: 10
+      terminationGracePeriodSeconds: 60
       securityContext:
         seccompProfile:
           type: RuntimeDefault
