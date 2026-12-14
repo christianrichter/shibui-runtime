@@ -19,16 +19,20 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import jsonschema
 import pytest
 import yaml
 
 from shibui_runtime.factory import repos
+from shibui_runtime.factory.api.k8s import playbook_run
+from shibui_runtime.factory.api.k8s import run_message
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.k8s import factory_job
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
 from shibui_runtime.factory.sidecar import main as sidecar_main
+from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.worker import job as worker_job
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
@@ -54,8 +58,8 @@ REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')  # k8s's $(X)
 ALL = '(all of it)'  # a Secret taken by envFrom
 MOUNTED = '(mounted)'  # a Secret mounted as files
 OPTIONAL = '(optional)'  # a key taken with `optional: true`, after its name
-# R2, D8: the pods that mount a ServiceAccount token, and their ServiceAccounts
-TOKENS = {'operator': 'factory-operator', 'orchestrator': 'factory-orchestrator'}
+# R2, D8, D43: the pods that mount a ServiceAccount token, and their ServiceAccounts
+TOKENS = {'operator': 'factory-operator', 'orchestrator': 'factory-orchestrator', 'api': 'factory-api'}
 # R2, D42: the pods that run as a ServiceAccount of the chart's: these, and the workers', whose token only their result
 # sidecar mounts, through the volume `token` (R4)
 ACCOUNTS = TOKENS | {WORKER: 'factory-worker'}
@@ -92,6 +96,9 @@ PLAYBOOK = 'sample'  # the test values' playbook, the fixture workspace's
 OBJECTS = {
     ('Deployment', 'api'): 'api',
     ('Service', 'api'): 'api',
+    ('ServiceAccount', 'factory-api'): 'api',
+    ('Role', 'factory-api'): 'api',
+    ('RoleBinding', 'factory-api'): 'api',
     ('StatefulSet', 'linear'): 'linear',
     ('Service', 'linear'): 'linear',
     ('Service', 'linear-pods'): 'linear',
@@ -273,11 +280,12 @@ def token_mounts(found: Mapping[str, dict[str, Any]]) -> set[tuple[str, str]]:
     return mounts
 
 
-def test_no_container_but_the_operators_the_orchestrators_and_the_sidecar_mounts_a_token(
+def test_no_container_but_the_operators_the_orchestrators_the_apis_and_the_sidecar_mounts_a_token(
     rendered: list[dict[str, Any]],
 ) -> None:
     """k8s A1: R2, D8; A12: D42: the operator's and the orchestrator's pods mount their tokens; the workers' pod runs
-    as factory-worker without one, and only its init container, the result sidecar, mounts the token's volume."""
+    as factory-worker without one, and only its init container, the result sidecar, mounts the token's volume; A13:
+    D43: the API's pod alone runs as factory-api, and mounts its token."""
     found = pods(rendered)
     assert set(found) == {*WORKLOADS, WORKER}
     for name, pod in found.items():
@@ -293,45 +301,6 @@ def test_no_container_but_the_operators_the_orchestrators_and_the_sidecar_mounts
 
 
 IRSA = 'eks.amazonaws.com/role-arn'  # the annotation of EKS's IRSA (worker D41)
-
-
-@pytest.mark.parametrize(
-    ('account', 'name', 'annotations'),
-    [
-        ({'enabled': True, 'annotations': {IRSA: 'arn:aws:iam::123456789012:role/factory'}}, 'factory', True),
-        ({'enabled': True, 'name': 'factory-s3'}, 'factory-s3', False),
-    ],
-    ids=['irsa', 'pod-identity'],
-)
-def test_with_the_service_account_api_runs_as_it(
-    tmp_path: Path, account: dict[str, Any], name: str, annotations: bool
-) -> None:
-    """k8s A1: R2 and D8, with D35's ServiceAccount on, still labelled `factory` and named by api's pod alone; A2: R1;
-    A3: R4; A12: D42: the workers still run as factory-worker, its token in their sidecar alone."""
-    rendered = helm_template(
-        write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
-    )
-    accounts = by_kind(rendered, 'ServiceAccount')
-    assert set(accounts) == {*ACCOUNTS.values(), name}
-    metadata = {'name': name, 'namespace': 'factory', 'labels': {NAME: 'factory', PART_OF: 'factory'}}
-    if annotations:
-        metadata['annotations'] = account['annotations']
-    assert accounts[name] == {
-        'apiVersion': 'v1',
-        'kind': 'ServiceAccount',
-        'metadata': metadata,
-        'automountServiceAccountToken': False,
-    }
-    found = pods(rendered)
-    assert set(found) == {*WORKLOADS, WORKER}
-    for pod_name, pod in found.items():
-        spec = pod['spec']
-        assert spec['automountServiceAccountToken'] is (pod_name in TOKENS), pod_name
-        assert spec.get('serviceAccountName') == (ACCOUNTS | {'api': name}).get(pod_name)
-        assert 'serviceAccount' not in spec, pod_name
-    assert token_mounts(found) == {(WORKER, SIDECAR)}
-
-
 ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
 
 
@@ -341,25 +310,49 @@ ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
         ({'enabled': True, 'annotations': ROLE}, ROLE),
         ({'enabled': True}, None),
         ({'enabled': False, 'annotations': ROLE}, None),
+        ({'enabled': True, 'name': 'factory-s3', 'annotations': ROLE}, ROLE),
     ],
-    ids=['irsa', 'pod-identity', 'off'],
+    ids=['irsa', 'pod-identity', 'off', 'a-stray-name'],
 )
-def test_the_workers_service_account_carries_the_annotations_and_the_orchestrators_none(
+def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the_orchestrators_none(
     tmp_path: Path, account: dict[str, Any], annotations: dict[str, str] | None
 ) -> None:
-    """k8s A12: D35, R2, D42: factory-worker carries them, with R1's labels and without a token of its own;
-    factory-orchestrator none, whatever `serviceAccount.enabled` says (orchestrator D44)."""
+    """k8s A12: D35, R2, D42; A13: D43: factory-api and factory-worker carry them with `serviceAccount.enabled`, with
+    R1's labels, factory-worker without a token of its own; factory-orchestrator none, whatever `serviceAccount.enabled`
+    says (orchestrator D44); no other ServiceAccount, D35's shared one and `serviceAccount.name` gone; each pod's
+    ServiceAccount and token as without the value."""
     rendered = helm_template(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
     )
     accounts = by_kind(rendered, 'ServiceAccount')
-    metadata = accounts['factory-worker']['metadata']
-    assert metadata.get('annotations') == annotations
-    assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}
+    assert set(accounts) == set(ACCOUNTS.values())
+    for name, label in (('factory-worker', WORKER), ('factory-api', 'api')):
+        metadata = accounts[name]['metadata']
+        assert metadata.get('annotations') == annotations, name
+        assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}, name
+        assert metadata['labels'] == {NAME: label, PART_OF: 'factory'}, name
+    assert accounts['factory-worker']['automountServiceAccountToken'] is False
     assert set(accounts['factory-orchestrator']['metadata']) == {'name', 'namespace', 'labels'}
-    worker = accounts['factory-worker']
-    assert worker['metadata']['labels'] == {NAME: WORKER, PART_OF: 'factory'}
-    assert worker['automountServiceAccountToken'] is False
+    found = pods(rendered)
+    for pod_name, pod in found.items():
+        spec = pod['spec']
+        assert spec['automountServiceAccountToken'] is (pod_name in TOKENS), pod_name
+        assert spec.get('serviceAccountName') == ACCOUNTS.get(pod_name), pod_name
+    assert token_mounts(found) == {(WORKER, SIDECAR)}
+
+
+def test_the_values_name_no_service_account_and_runs_off() -> None:
+    """k8s A13: D43: no `serviceAccount.name`; D46: `api.runs` false by default."""
+    values = yaml.safe_load((CHART / 'values.yaml').read_text())
+    assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
+    assert values['api']['runs'] is False
+
+
+def test_api_runs_gives_the_apis_factory_api_runs(tmp_path: Path) -> None:
+    """k8s A13: D46: `api.runs` true renders FACTORY_API_RUNS `true`, as a string."""
+    values = yaml.safe_load(CHART_VALUES.read_text()) | {'api': {'runs': True}}
+    env = k8s_env(only_container(workloads(helm_template(write_values(tmp_path, values)))['api']['spec']['template']))
+    assert env['FACTORY_API_RUNS'] == 'true'
 
 
 # --- A2: R3, R1, R6, R10 ---
@@ -536,6 +529,9 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
     assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
+    # A13: D46, api R1: FACTORY_API_RUNS `false` by default; api R31, R10: the workers' login as theirs
+    assert env['api']['FACTORY_API_RUNS'] == 'false'
+    assert env['api']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
 
 
 def test_the_operators_environment(rendered: list[dict[str, Any]]) -> None:
@@ -1286,7 +1282,8 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; A10: the operator's
     and the orchestrator's Roles and RoleBindings (R2; orchestrator D39); A12: the operator's `jobresults`, and the
-    workers' Role and RoleBinding (R2, D42); A13: the operator's rights for the runs and their messages (R2)."""
+    workers' Role and RoleBinding (R2, D42); A13: the operator's rights for the runs and their messages (R2), and
+    factory-api's Role, `playbookruns` and `runmessages` create and get alone, and its RoleBinding (R2, D43)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1345,6 +1342,10 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
         ],
         'factory-orchestrator': [
             {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['factoryjobs'], 'verbs': ['create']},
+        ],
+        'factory-api': [  # A13: R2, D43
+            {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['playbookruns'], 'verbs': ['create', 'get']},
+            {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['runmessages'], 'verbs': ['create', 'get']},
         ],
         'factory-worker': [  # A12: R2, D42
             {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['jobresults'], 'verbs': ['patch']},
@@ -1405,7 +1406,6 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
         (ingress('hooks', className='tailscale') | LINEAR_ON, 'ingress.hooks.host is required'),
         (ingress('api', host='factory-api'), 'ingress.api.className is required'),
         (ingress('api', className='tailscale'), 'ingress.api.host is required'),
-        (MINIMAL | {'serviceAccount': {'enabled': True, 'name': ''}}, 'serviceAccount.name is required'),
     ],
     ids=[
         'no-repos',
@@ -1416,12 +1416,11 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
         'hooks-host',
         'api-class',
         'api-host',
-        'sa-name',
     ],
 )
 def test_a_missing_value_fails_the_render_naming_it(tmp_path: Path, values: dict[str, Any], named: str) -> None:
     """k8s A9: D35's required values: the workspace's repos, the image's repository set empty and its tag in a chart
-    without an appVersion (the clone's), an enabled Ingress's class and host, an enabled ServiceAccount's name."""
+    without an appVersion (the clone's), an enabled Ingress's class and host."""
     done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
     assert done.returncode != 0
     assert named in done.stderr, done.stderr
@@ -1758,3 +1757,36 @@ def test_the_orchestrators_factoryjob_validates_against_the_definition() -> None
     body = {k: v for k, v in obj.items() if k not in ('apiVersion', 'kind', 'metadata')}
     assert undeclared(body, schema, '') == []
     assert undeclared({**body, 'spec': {**body['spec'], 'extra': 1}}, schema, '') == ['.spec.extra']
+
+
+def test_the_apis_run_and_message_validate_against_their_definitions() -> None:
+    """api A12, R27, R28; operator R23, R24, R22: the API's `PlaybookRun` and `RunMessage`, every field set, validate
+    against the committed definitions and hold no field a definition neither declares nor keeps under
+    `x-kubernetes-preserve-unknown-fields` (`spec.template`'s), their `apiVersion`, `kind` and `metadata` aside."""
+    task_id, message_id = uuid4(), uuid4()
+    files = [{'name': 'a.txt', 'key': f'inputs/{task_id}/{task_id}/a.txt', 'sha256': 'a' * 64, 'bytes': 3}]
+    spec = {
+        'playbook': 'job',
+        'repo': 'alpha',
+        'ref': 'master',
+        'prompt': 'Fix it.',
+        'template': TEMPLATE,
+        'linearIssue': 'ENG-7',
+        'source': 'linear',
+        'files': files,
+    }
+    run = playbook_run(task_id, spec)
+    stored = run | {'metadata': run['metadata'] | {'uid': str(uuid4())}}
+    message = run_message(
+        message_id, stored, {'type': 'approval', 'text': 'Yes.', 'approved': True, 'files': files, 'source': 'tui'}
+    )
+    for name, body in ((RUN_CRD, run), (MESSAGE_CRD, message)):
+        [crd] = [document for document in yaml.safe_load_all((CRDS / f'{name}-v1.yml').read_text()) if document]
+        [version] = crd['spec']['versions']
+        schema = version['schema']['openAPIV3Schema']
+        assert body['apiVersion'] == f'{crd["spec"]["group"]}/{version["name"]}'
+        assert body['kind'] == crd['spec']['names']['kind']
+        jsonschema.validate(body, schema)
+        assert (
+            undeclared({k: v for k, v in body.items() if k not in ('apiVersion', 'kind', 'metadata')}, schema, '') == []
+        )
