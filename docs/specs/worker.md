@@ -838,7 +838,11 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
 
   The uploads, the handover and the outcome keep their own limits; what the pod's grace period ([k8s](k8s.md) D44)
   leaves undone, the kubelet's SIGKILL cuts, and the operator then finds no outcome, as for any end without one
-  ([operator](operator.md) R15).
+  ([operator](operator.md) R15). The kubelet stops the pod's sidecar only once the worker's container has exited, so a
+  handover after a SIGTERM gets through: a pod deleted while its worker waited for the handover kept both containers
+  running, the sidecar then wrote the `JobResult`, and the worker ended `finished` with exit 0 (O10, microk8s 1.36.2,
+  Dec 14 2026). The record can still show such a job `lost`, when the pod alone was deleted
+  ([operator](operator.md) "Not in scope").
 
 ## Not in scope
 
@@ -861,11 +865,7 @@ O1 to O9 answered.
 - **O7** Answered: see R14 and D14.
 - **O8** Answered: see R14.
 - **O9** Answered: see R14, R33 and D30.
-- **O10** (M9) Whether the kubelet, when a worker's pod is deleted, stops its sidecar only once the worker's container
-  has exited, as Kubernetes documents native sidecars' stop order, so that a job whose run had ended before its
-  SIGTERM can still hand its result over (R41, R39). How: a pod deleted on a deployment while its worker waits on the
-  handover, then the sidecar's log, its `JobResult` and the pod's terminated states read. It can change R41: the
-  handover after a SIGTERM may have to go, such a job then ending without an outcome.
+- **O10** Answered: see R41.
 
 ## Acceptance
 
@@ -978,7 +978,7 @@ M8's check, after the deploy of its first step ([contracts](contracts.md) D20); 
   `/proc/self/mountinfo`, none of the sidecar's processes, and a call to `https://kubernetes.default.svc` without a
   token refused; after it, its sidecar's log shows one patch and no token.
 
-M9's: the stop on SIGTERM in [operator](operator.md) I19 and I20; and this spec's O10, open.
+M9's: the stop on SIGTERM in [operator](operator.md) I19 and I20; and this spec's O10, answered.
 
 ## Stops
 

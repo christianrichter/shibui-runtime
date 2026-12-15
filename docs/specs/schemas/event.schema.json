@@ -1,7 +1,7 @@
 {
   "$defs": {
     "JobStatus": {
-      "description": "From the orchestrator, in the task's status stream (routing key task.<task>.status): a job's state changed.",
+      "description": "From the orchestrator, in the task's status stream: a job's state changed.",
       "properties": {
         "attempt": {
           "minimum": 1,
