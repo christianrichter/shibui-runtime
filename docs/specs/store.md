@@ -84,11 +84,11 @@ express.
   hold.
 - **D17** (M10) Migration `0014_playbooks.sql` creates `playbook_versions` (R37), every version of a playbook the
   orchestrator loaded, with its files, and `playbooks` (R38), each workspace playbook's current version, and adds
-  `tasks.playbook_version` and `jobs.playbook_version` (R39) (Christian, Dec 15 2026). Why: every version a task, a job
-  or a decision names keeps its files in the record, whole, since no row is deleted (R12); a workspace playbook's
-  current version is the record's, which the orchestrator loads at its start ([orchestrator](orchestrator.md) R62) and
-  the API reads ([api](api.md) D31), so neither needs a ConfigMap. Not taken: one table of the current versions alone,
-  updated in place, which leaves an older version's files to Git.
+  `tasks.playbook_version` and `jobs.playbook_version` (R39) (Christian, Dec 15 2026). Why: from M10 every version a
+  task, a job or a decision names keeps its files in the record, whole, since no row is deleted (R12); a workspace
+  playbook's current version is the record's, which the orchestrator loads at its start ([orchestrator](orchestrator.md)
+  R62) and the API reads ([api](api.md) D31), so neither needs a ConfigMap. Not taken: one table of the current versions
+  alone, updated in place, which leaves an older version's files to Git.
 
 ## Requirements
 
@@ -359,8 +359,9 @@ M2's first migration creates them. Each holds at least:
   key the name and the version. The orchestrator inserts a version that isn't there yet: a `Playbook`'s valid version
   ([orchestrator](orchestrator.md) R59), and at its start each built-in playbook's and, until M10's cleanup, each
   mounted folder's ([orchestrator](orchestrator.md) R62); a version already there is left as it is, and no row changes
-  (R12). R12a's replacement holds for the files too, so a file with a NUL character, which no playbook holds, is
-  recorded with U+FFFD in its place.
+  (R12). A `Playbook`'s file holds no NUL character, since [orchestrator](orchestrator.md) R58 refuses one, so its
+  recorded files give its version again; a built-in's or a mounted folder's file with one would be recorded with U+FFFD
+  in its place (R12a), and none holds one.
 - **R38** (D17) `0014_playbooks.sql` creates `playbooks`: a workspace playbook's `name`, its primary key; its current
   `version`, empty once its `Playbook` was deleted, `name` and `version` a foreign key to `playbook_versions`; and
   `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, never a built-in's or a mounted

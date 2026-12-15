@@ -635,8 +635,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   required, an object whose keys are file names and whose values are strings, each a file's text; the definition gives
   them these JSON types and no other rule (D32), and the spec may change after the `Playbook`'s creation. Its status,
   which only the operator writes (R35): `version`, the version of the playbook ([playbooks](playbooks.md) R6) the
-  orchestrator decides with for its name, absent when none; `observedGeneration`, the `generation` of the spec the
-  answer it holds was given for; and `conditions`, `Ready`. A `Playbook` has no status before its first answer.
+  orchestrator decides with for its name, absent when none and for a built-in's name
+  ([orchestrator](orchestrator.md) R60); `observedGeneration`, the `generation` of the spec the answer it holds was
+  given for; and `conditions`, `Ready`. A `Playbook` has no status before its first answer.
 - **R33** (D33) The `Playbook` controller reconciles a `Playbook` at its creation, at each change of its spec (a new
   `generation`), at its deletion, at the operator's start and a Lease's handover, and at least every 10 minutes (D35);
   a write of its own status makes no reconcile. A reconcile, in this order, each step to its end before the next:

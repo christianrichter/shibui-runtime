@@ -436,8 +436,9 @@ checks and records; the API reads them from the record when a task names one (D3
   not loaded: R5's 422, whose reason names the built-ins, until the cleanup the folders, and the names `playbooks` holds
   with a current version. A recorded version that fails to load (one the orchestrator took under an earlier image) is
   refused with 422 too, its reason saying that the playbook fails its checks, with the loader's first failure; it isn't
-  kept, so a later task loads it again. The read writes nothing; the orchestrator's check at the run call is the one
-  that counts ([orchestrator](orchestrator.md) D46, R48).
+  kept, so a later task loads it again. Until M10's cleanup such a version gives a mounted folder of its name its place
+  back, when there is one, as [orchestrator](orchestrator.md) R62 skips it for the folder. The read writes nothing; the
+  orchestrator's check at the run call is the one that counts ([orchestrator](orchestrator.md) D46, R48).
 
 ## Not in scope
 

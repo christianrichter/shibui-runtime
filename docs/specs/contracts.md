@@ -289,10 +289,12 @@ are acknowledged, how they may change.
      the cleanup;
   3. the API: a workspace's playbook read from the record ([api](api.md) D31, D32, R33), and `srt playbook render`
      ([clients](clients.md) D20, R14);
-  4. the switch, on a deployment, by hand: each playbook of its workspace applied as a `Playbook` from
-     `srt playbook render`, `Ready` with its folder's version, and a task of it run, then the integration runs
-     ([operator](operator.md) I24 to I28); the deployment then applies `Playbook`s instead of its playbooks'
-     ConfigMaps;
+  4. the switch, on a deployment, by hand: each playbook of its workspace applied as a `Playbook` from `srt playbook
+     render`, `Ready` with its folder's version, and a task of it run, then the integration runs
+     ([operator](operator.md) I24 to I28, [orchestrator](orchestrator.md) I24, I25); the deployment then applies
+     `Playbook`s instead of its playbooks' ConfigMaps. Until the cleanup a new workspace playbook still needs its
+     ConfigMap and its name in `workspace.playbooks` too, since `srt conf check --values` asks every folder to be named
+     there ([clients](clients.md) R2) and the chart mounts every name it holds ([k8s](k8s.md) D35);
   5. the cleanup (D32), with every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M10's
      cleanup, and `charts/factory/Chart.yaml`'s `version` raised.
 
@@ -470,8 +472,8 @@ are acknowledged, how they may change.
   - `PlaybookAnswer`, which the orchestrator gives once the call's unit has committed, so it carries no `recorded`:
     `ready`, true when the files passed the checks ([orchestrator](orchestrator.md) R58), false otherwise and in the
     answer to a call that says `deleted`; `version`, the version the orchestrator decides with for the playbook's name
-    after the unit, none when none ([orchestrator](orchestrator.md) R59 to R61); and `message`, the failed check's
-    text, none when `ready` is true.
+    after the unit, none when none and none for a built-in's name ([orchestrator](orchestrator.md) R59 to R61); and
+    `message`, the failed check's text, none when `ready` is true.
 
   `PlaybookObserved`'s fields have plain JSON types, as `RunObserved`'s (R22), and none of the playbooks' rules: no
   constraint on a file's name, its text or their number, which are the orchestrator's checks

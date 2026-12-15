@@ -178,8 +178,8 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 - `status_events` (M9): each task's status events, which the orchestrator writes and the API streams
   ([specs/store.md](specs/store.md) R34).
 - `inputs`: the files attached to a task, each with its message ([specs/inputs.md](specs/inputs.md) R8).
-- `playbook_versions` and `playbooks` (M10): every playbook version a task, job or decision names, with its files, and
-  each workspace playbook's current version ([specs/store.md](specs/store.md) R37, R38).
+- `playbook_versions` and `playbooks` (M10): from M10 every playbook version a task, job or decision names, with its
+  files, and each workspace playbook's current version ([specs/store.md](specs/store.md) R37, R38).
 
 A workflow's own data lives in its jobs' results. A review's findings are fields of the `review` result, their
 dispositions fields of the `fix` result; the next round's "Not findings" are written by the `review` template from the
@@ -419,10 +419,10 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
 
 Five are built in: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
 `software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A
-workspace may add its own, each with its own spec: until M10 in its conf directory's `playbooks/`, mounted from a
-ConfigMap per playbook, and from M10 as a `Playbook` resource, which `srt playbook render <dir>` prints from the folder
-and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of work is a new
-playbook folder; the orchestrator's code doesn't change.
+workspace may add its own, each with its own spec: until M10's cleanup in its conf directory's `playbooks/`, mounted
+from a ConfigMap per playbook, and from M10 as a `Playbook` resource, which `srt playbook render <dir>` prints from the
+folder and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of work is a
+new playbook folder; the orchestrator's code doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).

@@ -557,11 +557,14 @@ From M10 a workspace's own playbook is a `Playbook` in the release's namespace, 
 `spec.files` holds its folder's files (DESIGN.md "Playbooks"; [specs/operator.md](specs/operator.md) R32), deployed in
 five steps ([specs/contracts.md](specs/contracts.md) D31). Before the deploy of its step 1, its definition is applied
 ("The definition of `FactoryJob`", above). `srt playbook render` prints a folder as one
-([specs/clients.md](specs/clients.md) R14), and `srt conf check` checks the folders first:
+([specs/clients.md](specs/clients.md) R14), and `srt conf check` checks the folders first. Apply it server-side: a
+client-side apply copies the whole object into an annotation, and an object's annotations may hold 256 KiB in all, as
+far as I know Kubernetes' validation (not checked on a cluster), while the largest playbook folder is 76 KB (Dec 15
+2026).
 
 ```bash
 srt conf check --values values.yaml conf/
-srt playbook render conf/playbooks/summarize | kubectl -n factory apply -f -
+srt playbook render conf/playbooks/summarize | kubectl -n factory apply --server-side -f -
 kubectl -n factory get pb
 ```
 
@@ -575,10 +578,13 @@ Who may create or change a `Playbook` programs the factory's jobs: their prompts
 D47). The chart grants it only to the operator.
 
 Until M10's cleanup a deployment's playbooks may still be ConfigMaps mounted through `workspace.playbooks`
-([specs/k8s.md](specs/k8s.md) D35), and a `Playbook` of a folder's name takes that folder's place. The switch: apply
-each of `workspace.playbooks` as a `Playbook` from the folder its ConfigMap was made from, and check that it is
-`Ready` with its folder's version ([specs/playbooks.md](specs/playbooks.md) R6): the two lines below print the same
-version, the first the `Playbook`'s, the second the folder's, from the playbooks' loader.
+([specs/k8s.md](specs/k8s.md) D35), and a `Playbook` of a folder's name takes that folder's place. Until then a new
+workspace playbook also needs its ConfigMap and its name in `workspace.playbooks`: `srt conf check --values` asks every
+folder to be named there, and the chart mounts every name ([specs/clients.md](specs/clients.md) R2,
+[specs/k8s.md](specs/k8s.md) D35). The switch: apply each of `workspace.playbooks` as a `Playbook` from the folder its
+ConfigMap was made from, and check that it is `Ready` with its folder's version
+([specs/playbooks.md](specs/playbooks.md) R6): the two lines below print the same version, the first the `Playbook`'s,
+the second the folder's, from the playbooks' loader.
 
 ```bash
 kubectl -n factory get pb summarize -o jsonpath='{.status.version}{"\n"}'

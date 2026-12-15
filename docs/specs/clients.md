@@ -120,7 +120,7 @@ both are HTTP and SSE clients of the API and run on the host.
   written outside `~/.claude/projects/<project_dir_name(<FACTORY_WORK_ROOT>/<repo>)>/`. Replaces D18, which pulled from
   the bucket with AWS credentials set outside `srt`: they were the one thing `srt` needed beyond the API.
 - **D20** (M10) `srt playbook render` prints a playbook's folder as a `Playbook` manifest ([operator](operator.md) R32),
-  which `kubectl apply -f -` or a deployment's GitOps repo takes (R14). It runs no checks of its own, and
+  which `kubectl apply --server-side -f -` or a deployment's GitOps repo takes (R14). It runs no checks of its own, and
   `srt conf check` stays on folders and takes no manifest (Christian, Dec 15 2026). Why: the orchestrator's check of a
   `Playbook` is the one that counts ([orchestrator](orchestrator.md) R58); `srt conf check` already checks the folders
   with the same loader; and a manifest holds only its folder's files, so checking the folder checks it.
