@@ -4,7 +4,8 @@
   0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005, [linear](linear.md) R38); M5 (Postgres's
   password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease); M8 (migration
   0012, the lease's columns go at M8's cleanup); M9 (migration 0013: the status events and a task's run; the API writes
-  no row of a task with a run, D16).
+  no row of a task with a run, D16); M10 (migration 0014: the playbooks' versions and a workspace's current ones, the
+  version on each task and job, D17).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -81,6 +82,13 @@ express.
   orchestrator is the record's only writer once a task is a resource ([orchestrator](orchestrator.md) D45), the status
   stream reads Postgres ([api](api.md) D27), and no component deletes a row (R12), so the two tables keep what they
   hold.
+- **D17** (M10) Migration `0014_playbooks.sql` creates `playbook_versions` (R37), every version of a playbook the
+  orchestrator loaded, with its files, and `playbooks` (R38), each workspace playbook's current version, and adds
+  `tasks.playbook_version` and `jobs.playbook_version` (R39) (Christian, Dec 15 2026). Why: every version a task, a job
+  or a decision names keeps its files in the record, whole, since no row is deleted (R12); a workspace playbook's
+  current version is the record's, which the orchestrator loads at its start ([orchestrator](orchestrator.md) R62) and
+  the API reads ([api](api.md) D31), so neither needs a ConfigMap. Not taken: one table of the current versions alone,
+  updated in place, which leaves an older version's files to Git.
 
 ## Requirements
 
@@ -111,7 +119,7 @@ M2's first migration creates them. Each holds at least:
   [playbooks](playbooks.md) R10), its question while it waits, `status_seq` (the next `seq` of the task's status stream,
   contracts R16), its cost (the sum of its jobs' own costs and of its router calls', [orchestrator](orchestrator.md)
   R18, the total across its stints), where it came from (the command's `source`), and when it was created, last
-  changed and ended; from 0006 its stint's start and cost base (R24).
+  changed and ended; from 0006 its stint's start and cost base (R24); from 0014 its playbook's version (R39).
 - **R7** `jobs`: its ID and task, its kind (`claude`), its template (the name of its playbook's template,
   [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`), its current
   attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose session it
@@ -120,7 +128,8 @@ M2's first migration creates them. Each holds at least:
   [orchestrator](orchestrator.md) R20), started and ended, the worker, its Claude Code version, its result (JSON), its
   failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
   `session_cost_usd`, the running total it reported (D8), its turns and duration, its artifact keys and warnings, and
-  the second worker of a job started twice before M8's cleanup (R33).
+  the second worker of a job started twice before M8's cleanup (R33); from 0014 the version of the playbook its spec was
+  rendered from (R39).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (its `source`, or `factory` for a question), the job it started, whether the orchestrator refused it
@@ -148,8 +157,9 @@ M2's first migration creates them. Each holds at least:
   orchestrator records. Before M9's cleanup it wrote a task without a run, its messages with their commands in
   `outbox`, and their `inputs` rows; those rows stay (R12). R14's exception holds here too.
 - **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, and from M9 a task
-  with a run, its messages and their inputs, and `status_events` (R36); `received`, which it wrote before M9's cleanup,
-  nothing writes any more (R9). The one exception is the Linear adapter's tables, the `linear_*` ones (R22): only the
+  with a run, its messages and their inputs, and `status_events` (R36), and from M10 `playbook_versions`, `playbooks`
+  and the versions on tasks and jobs (R40); `received`, which it wrote before M9's cleanup, nothing writes any more
+  (R9). The one exception is the Linear adapter's tables, the `linear_*` ones (R22): only the
   adapter reads or writes them, and it touches no other ([linear](linear.md) D14).
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
   transaction of the change the event reports ([orchestrator](orchestrator.md) R22); from M9 it writes the event into
@@ -341,6 +351,35 @@ M2's first migration creates them. Each holds at least:
   every row of `status_events` (R34). The API writes no row ([api](api.md) D24, R13), and nothing writes `outbox` or
   `received`, whose rows stay (R12) ([contracts](contracts.md) D29).
 
+### Migration 0014: playbooks (M10)
+
+- **R37** (D17) `0014_playbooks.sql` creates `playbook_versions`: a playbook's `name`, a `version`
+  ([playbooks](playbooks.md) R6's SHA-256, in hex), `files` (`jsonb`: an object of each file's name to its text, the
+  files the version was taken of, [playbooks](playbooks.md) D60's dot entries left out) and `recorded_at`; its primary
+  key the name and the version. The orchestrator inserts a version that isn't there yet: a `Playbook`'s valid version
+  ([orchestrator](orchestrator.md) R59), and at its start each built-in playbook's and, until M10's cleanup, each
+  mounted folder's ([orchestrator](orchestrator.md) R62); a version already there is left as it is, and no row changes
+  (R12). R12a's replacement holds for the files too, so a file with a NUL character, which no playbook holds, is
+  recorded with U+FFFD in its place.
+- **R38** (D17) `0014_playbooks.sql` creates `playbooks`: a workspace playbook's `name`, its primary key; its current
+  `version`, empty once its `Playbook` was deleted, `name` and `version` a foreign key to `playbook_versions`; and
+  `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, never a built-in's or a mounted
+  folder's. The orchestrator inserts the row or sets its `version` when a valid version isn't the current one
+  ([orchestrator](orchestrator.md) R59), and empties `version` for a deleted `Playbook` ([orchestrator](orchestrator.md)
+  R61); nothing deletes the row (R12). The memory store behaves as Postgres does (D11): it checks the foreign key on
+  insert and on update, as R26 checks the others.
+- **R39** (D17) `0014_playbooks.sql` adds `tasks.playbook_version` and `jobs.playbook_version`, text, empty for the rows
+  before it: the version of the task's playbook when the task was recorded, and the version of the playbook a job's
+  spec was rendered from ([orchestrator](orchestrator.md) R63). The orchestrator writes a task's with the task
+  ([orchestrator](orchestrator.md) R48) and a job's with the job ([orchestrator](orchestrator.md) R7, R34); a retry
+  keeps it ([orchestrator](orchestrator.md) R29), and nothing changes either afterwards: neither store's update of a
+  task or a job takes it. No foreign key: a job names no playbook of its own, and every version the orchestrator writes
+  is in `playbook_versions` (R37). 0014 changes no row. Pods of the image before it are unaffected: their rows ignore a
+  column they don't know (`extra='ignore'` in `base.py`), and their inserts leave it empty, so a task or a job an
+  orchestrator of that image records during the rollout has no version.
+- **R40** (D17) Who writes from M10: the orchestrator writes `playbook_versions`, `playbooks` and the two columns
+  (R37 to R39); the API reads `playbooks` and `playbook_versions` ([api](api.md) R33) and writes no row (R13).
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now, later the deployment's infrastructure's.
@@ -372,6 +411,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A14** `tests/test_factory_store.py`: R26 and R32, offline and on Postgres in CI.
 - **A15** (M8's cleanup) `tests/test_factory_store.py`: R26 and R33, offline and on Postgres in CI.
 - **A16** (M9) `tests/test_factory_store.py`: R26, R34 to R36 and D16, offline and on Postgres in CI.
+- **A17** (M10) `tests/test_factory_store.py`: R26, R37 to R40 and D17, offline and on Postgres in CI.
 
 Integration runs:
 

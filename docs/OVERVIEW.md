@@ -38,6 +38,9 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates the
   `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue went at M9's
   cleanup, and RabbitMQ keeps only the workers' live output (DESIGN.md "Runs and messages").
+- **From M10** a workspace's playbook is a `Playbook` on the cluster: the operator sends its files to the orchestrator,
+  which checks them and uses a valid version from the next decision, with no restart; `kubectl get pb` shows each one's
+  `Ready` and the version in use (DESIGN.md "Playbooks").
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
@@ -75,9 +78,11 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **`job`**: a task's own job template, any fields (`srt submit --template job.json`).
 - **`software-change`**: from a spec to an MR through the review loop (below).
 - **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
-- **A workspace's own playbooks**: in its conf directory's `playbooks/` (`/opt/factory/conf/playbooks/` in a pod), each
-  with its own spec, loaded beside the built-in ones; one with a built-in playbook's name stops the start
-  ([specs/playbooks.md](specs/playbooks.md) R1, R5).
+- **A workspace's own playbooks**: each with its own spec, beside the built-in ones. Until M10 in its conf directory's
+  `playbooks/` (`/opt/factory/conf/playbooks/` in a pod), where one with a built-in playbook's name stops the start;
+  from M10 each a `Playbook` resource (`srt playbook render <dir> | kubectl apply -f -`), checked when applied: one
+  that fails, or has a built-in playbook's name, is `Ready` false and stops nothing
+  ([specs/playbooks.md](specs/playbooks.md) R1, R5, D61).
 
 ## A software-change task
 
@@ -166,7 +171,8 @@ The same from the shell: `srt submit`, `srt reply` (both take `--attach <file>`,
 reject`, `srt cancel`. Also: `srt show <id>`
 (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt session pull
 <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
-again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads them).
+again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads them), and
+from M10 `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
 
 ## Writing a task
 
@@ -245,7 +251,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   commit's image, the operator on its own image of that commit, and the next workers run the merged commit's image,
   while running ones finish on theirs. Then
   every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
-  factory runs a build of that MR.
+  factory runs a build of that MR. From M10 a workspace's playbook changes without a build: its `Playbook`, once
+  applied and `Ready`, is used from every task's next decision.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps
   only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
   `.mcp.json` (worker D37). Beside the clone, its repo's context repos (the workspace's `repos.toml`), at master and

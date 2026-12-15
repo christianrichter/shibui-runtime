@@ -2,14 +2,15 @@
 
 - **Milestone:** M2; M3 (playbooks, decisions, `srt replay`); M4 (a task's Linear issue in `srt show`,
   [linear](linear.md) R40); M5 (the API's token); M8 (a job's lease times go at M8's cleanup,
-  [contracts](contracts.md) D20).
+  [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`
+  from M10's cleanup).
 - **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
-  `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
-  `clock`, the age), `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), `checkout.py` (the checkout,
-  M5's API token and `srt session pull`'s setting, D14) and `tui/`, its input widget in `widgets.py` and its display
-  helpers in `format.py`; and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear
-  adapter). The API they use: [api.md](api.md).
+- **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `follow.py`
+  (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`, `clock`, the age),
+  `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), from M10 `playbook.py` (`srt playbook render`),
+  `checkout.py` (the checkout, M5's API token and `srt session pull`'s setting, D14) and `tui/`, its input widget in
+  `widgets.py` and its display helpers in `format.py`; and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE,
+  shared with the Linear adapter). The API they use: [api.md](api.md).
 
 ## The task
 
@@ -118,6 +119,11 @@ both are HTTP and SSE clients of the API and run on the host.
   back unchanged (normalised, inside the directory), so any other path a listing gives is skipped, and nothing is
   written outside `~/.claude/projects/<project_dir_name(<FACTORY_WORK_ROOT>/<repo>)>/`. Replaces D18, which pulled from
   the bucket with AWS credentials set outside `srt`: they were the one thing `srt` needed beyond the API.
+- **D20** (M10) `srt playbook render` prints a playbook's folder as a `Playbook` manifest ([operator](operator.md) R32),
+  which `kubectl apply -f -` or a deployment's GitOps repo takes (R14). It runs no checks of its own, and
+  `srt conf check` stays on folders and takes no manifest (Christian, Dec 15 2026). Why: the orchestrator's check of a
+  `Playbook` is the one that counts ([orchestrator](orchestrator.md) R58); `srt conf check` already checks the folders
+  with the same loader; and a manifest holds only its folder's files, so checking the folder checks it.
 
 ## Requirements
 
@@ -209,12 +215,15 @@ both are HTTP and SSE clients of the API and run on the host.
     `workspace.mcpServers`, when given, is a mapping, checked as the catalog's `mcpServers` (absent, it is empty, as the
     chart renders it); `workspace.rules`, when given, is a text with `workspace.md`'s checks, so `""` fails as an empty
     file does, and an absent or `null` one passes (the chart renders an empty `workspace.md`, which the worker takes);
-    `workspace.playbooks`, when given, is a list of names, each with a folder in `<dir>/playbooks/`, and every folder
-    there is named in it; and `<dir>/playbooks/` gets the checks above. Other keys of the values file are not read. A
-    failure's file is the value's path (`workspace.repos`, `workspace.mcpServers`, `workspace.rules`,
-    `workspace.playbooks`), a playbook's its path under `<dir>`, and a values file that doesn't parse its own path. A
-    `--values` that is missing or isn't a file is a usage error. runtime's tests run it on the fixture workspace
-    `tests/fixtures/factory/conf/`, and with `--values` on `examples/values.yaml` with `examples/`.
+    until M10's cleanup, `workspace.playbooks`, when given, is a list of names, each with a folder in
+    `<dir>/playbooks/`, and every folder there is named in it, and from the cleanup the value isn't read, as the chart
+    renders nothing of it ([k8s](k8s.md) D49); and `<dir>/playbooks/` gets the checks above. Other keys of the values
+    file are not read. A failure's file is the value's path (`workspace.repos`, `workspace.mcpServers`,
+    `workspace.rules`, until M10's cleanup `workspace.playbooks`), a playbook's its path under `<dir>`, and a values
+    file that doesn't parse its own path. A `--values` that is missing or isn't a file is a usage error. runtime's tests
+    run it on the fixture workspace `tests/fixtures/factory/conf/`, and with `--values` on `examples/values.yaml` with
+    `examples/`.
+  - (M10) `srt playbook render <dir>...`: R14.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
 - **R4** Exit codes: 0 done (and, for a command that follows, the task `done`); 1 the API or the orchestrator refused,
@@ -291,9 +300,22 @@ both are HTTP and SSE clients of the API and run on the host.
 - **R13** Every request of `srt` and the TUI to the API, `srt replay`'s and the event streams included, carries
   `Authorization: Bearer <the token>`, the token as D14 finds it. Without one, a command that calls the API stops before
   it does, with "FACTORY_API_TOKEN is neither set nor in docker/.env" and exit code 2 (R4: a usage error), `srt session
-  pull` included (D19); `srt conf check`, which doesn't call the API, doesn't need it. A 401 is reported as "the API
-  refused the token (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows it in its status line and goes on. The
-  token is never printed or logged.
+  pull` included (D19); `srt conf check` and, from M10, `srt playbook render` (R14), which don't call the API, don't
+  need it. A 401 is reported as "the API refused the token (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows
+  it in its status line and goes on. The token is never printed or logged.
+
+### M10: a playbook as a resource
+
+- **R14** (M10, D20) `srt playbook render <dir>...`: for each folder, in the order given, one YAML document on stdout,
+  a `---` line between two: `apiVersion: shibui-runtime.crichter.io/v1alpha1`, `kind: Playbook`, `metadata.name` the
+  folder's name, no namespace (`kubectl apply -n` gives it), and `spec.files`: each regular file at the folder's top
+  level, by its name, in the order of the names, with its text; an entry whose name starts with a dot is left out, as
+  [playbooks](playbooks.md) D60 leaves it out of the version. Each text is the file's bytes read as UTF-8, written so
+  that a YAML parser reads it back exactly, so a `Playbook` applied from the output holds the folder's files and has
+  the folder's version ([playbooks](playbooks.md) R6). A `<dir>` that isn't a directory, a subdirectory in one (other
+  than a dot entry), or a file that isn't UTF-8 is a usage error (R4: 2), one `srt:` line on stderr naming it, before
+  anything is printed. It calls no API (R13) and checks nothing else: a folder that fails [playbooks](playbooks.md) R5
+  is printed as it is, and the orchestrator's check shows the `Playbook` `Ready` false ([operator](operator.md) R35).
 
 ### Where `srt` reads the events
 
@@ -304,6 +326,9 @@ both are HTTP and SSE clients of the API and run on the host.
 - A web UI; the Linear adapter, which has [a spec of its own](linear.md); a token stored anywhere but the environment
   and the checkout's `docker/.env` (D14).
 - Tags, workflows and deleting tasks (D3).
+- (M10) A `srt` command that applies or reads a `Playbook`, and `srt conf check` of a rendered manifest (D20);
+  `srt replay` from the record's playbook versions ([store](store.md) R37), which reads folders as R12 says; a task's or
+  a job's playbook version in `srt show` and the TUI.
 
 ## Open checks
 
@@ -324,7 +349,11 @@ share) that parses every write's body with the API's own request model (`api_mod
 - **A6** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R5 and D13, offline.
 - **A7** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R13, D14 and D19, offline.
 - **A8** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R6 and D15, offline.
-- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline.
+- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline; from M10's cleanup, a values
+  file's `workspace.playbooks` not read.
+- **A10** (M10) `tests/test_factory_playbook_render.py`: R14, D20 and R13's exception for it, a rendered folder's
+  `spec.files` read back with a YAML parser giving the folder's version ([playbooks](playbooks.md) R6), also for texts
+  with trailing white space, no final line break and lines that look like YAML, offline.
 
 Integration runs with Haiku:
 

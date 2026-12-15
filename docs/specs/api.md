@@ -5,7 +5,7 @@
   (the token, k8s). M7 (a job spec's limit, the queued jobs from Postgres). M8 (a job's lease and `factory.results` go
   at M8's cleanup, [contracts](contracts.md) D20). M9 (a task as a `PlaybookRun` and each reply, approval or cancel a
   `RunMessage`, which the API creates; the status stream from Postgres; the workers' broker account; a Kubernetes token
-  of its own).
+  of its own). M10 (a workspace's playbooks read from the record).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter reads
@@ -22,7 +22,8 @@ resource, serves the tasks and their timelines from Postgres, and streams each t
 events (SSE). It runs on a k8s cluster, reachable on the tailnet ([k8s](k8s.md)), and asks every client for its
 token. From M9 a new task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, which the API creates
 and the [operator](operator.md) brings to the orchestrator, the record's only writer; the API then only reads Postgres,
-the status stream included (D24, D27).
+the status stream included (D24, D27). From M10 a workspace's playbooks are `Playbook` resources, which the orchestrator
+checks and records; the API reads them from the record when a task names one (D31).
 
 ## Decisions
 
@@ -161,6 +162,18 @@ the status stream included (D24, D27).
   token stays the clients' way into the API.
 - **D30** Removed (M9's cleanup, [contracts](contracts.md) D29): `FACTORY_API_RUNS` and the chart's `api.runs`
   ([k8s](k8s.md) D46) went; every new task is a run (R27), and a value still set is ignored (R1).
+- **D31** (M10) A workspace's playbooks come from the record: when a task names one, the API reads its current version
+  from Postgres ([store](store.md) R38), which the orchestrator writes once it has checked the `Playbook`
+  ([orchestrator](orchestrator.md) D51, R59), and loads it with the playbooks' loader, once per version (R33). The
+  built-in playbooks come from the image, loaded at the start as before (R2), and until M10's cleanup
+  ([contracts](contracts.md) D32) the mounted folders too, a recorded playbook taking a folder's place (Christian, Dec
+  15 2026). Why: a new or changed playbook reaches the API with no ConfigMap and no restart, and a broken one in the
+  record can't stop the API's start, which reads none of them; the checks stay advisory (D24), so a version the
+  orchestrator takes a moment later changes nothing that counts.
+- **D32** (M10) `FACTORY_DEFAULT_PLAYBOOK` names a built-in playbook or, until M10's cleanup, a mounted folder, checked
+  at the start as before (R2); one that names a playbook only the record holds fails the start (Christian, Dec 15
+  2026). Why: the chart doesn't set it, so it is `question` on a deployment, and the start reads nothing of the
+  record's playbooks (D31).
 
 ## Requirements
 
@@ -178,7 +191,9 @@ the status stream included (D24, D27).
   and declares its own queue for events (exclusive, auto-delete, no bindings yet); then it serves. A failure exits
   non-zero. M3: before the broker, the playbooks from `FACTORY_PLAYBOOKS_DIR` and the workspace's
   ([playbooks](playbooks.md) R1, R5); a playbook that fails its checks, or a `FACTORY_DEFAULT_PLAYBOOK` that names none
-  of them, exits non-zero.
+  of them, exits non-zero. (M10) The workspace's are the conf directory's folders until M10's cleanup, and none after
+  it; the start reads no playbook of the record (D31), so none there stops it, and `FACTORY_DEFAULT_PLAYBOOK` names one
+  the start loaded (D32).
 - **R3** `GET /health`: 200 when Postgres and the broker answer; 503, naming which doesn't, otherwise.
 
 ### Tasks
@@ -195,11 +210,11 @@ the status stream included (D24, D27).
   declare them. An optional `request_id`, for every playbook, the task's own ID (R25), and not a field of a job
   template. Optional `files`, for every playbook, and not a field of a job template either ([inputs](inputs.md) R1,
   R4). (M9) The task is a `PlaybookRun` (R27).
-- **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
-  the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
-  the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
-  its JSON is at most 256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a
-  `linear_issue` matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or
+- **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2, from M10 R33; the reason
+  names them); the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool
+  is `default`, the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template
+  validates, and its JSON is at most 256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4:
+  a `linear_issue` matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or
   `null` means none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's. (M9) The checks
   are advisory for a run (D24): the orchestrator checks it again ([orchestrator](orchestrator.md) D46, R48).
 - **R6** Removed (M9's cleanup, [contracts](contracts.md) D29): `POST /tasks` creates a `PlaybookRun` (R27) and writes
@@ -408,12 +423,31 @@ the status stream included (D24, D27).
   start. Neither the token nor the header is logged. The code that talks to Kubernetes is one module behind a small
   protocol, so that the tests use a fake (A12).
 
+### M10: a workspace's playbooks
+
+- **R33** (M10, D31) For `POST /tasks` naming a playbook that isn't a built-in (R2), R5's check of the playbook reads,
+  in one read-only transaction ([store](store.md) R27), that name's row of `playbooks` ([store](store.md) R38). With a
+  current version, the playbook is that version, loaded from its files in `playbook_versions` ([store](store.md) R37) as
+  [orchestrator](orchestrator.md) R58 loads a `Playbook`'s (written into a folder named after the playbook, the
+  playbooks' loader run on it unchanged, [playbooks](playbooks.md) R5, D61) the first time the API meets that version,
+  and kept in memory by name and version for every later task that names it, since a version never changes. Until M10's
+  cleanup a name with a current version takes the place of a mounted folder of that name, and one without (never
+  recorded, or deleted, [orchestrator](orchestrator.md) R61) is the folder's when there is one. A name with neither is
+  not loaded: R5's 422, whose reason names the built-ins, until the cleanup the folders, and the names `playbooks` holds
+  with a current version. A recorded version that fails to load (one the orchestrator took under an earlier image) is
+  refused with 422 too, its reason saying that the playbook fails its checks, with the loader's first failure; it isn't
+  kept, so a later task loads it again. The read writes nothing; the orchestrator's check at the run call is the one
+  that counts ([orchestrator](orchestrator.md) D46, R48).
+
 ## Not in scope
 
 - Users, scopes or a token per client (D16); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
 - S3 beyond a task's inputs ([inputs](inputs.md)) and R26's reads of sessions, and `prompt_key` (D5); deleting tasks.
 - (M9) A timeline that shows messages not yet recorded, and `GET /tasks` listing tasks not yet recorded (D26); a watch
   on the resources (D27); a task's run made again from the record for a task whose run is gone (R28's 409).
+- (M10) Reading a `Playbook` resource, or any Kubernetes right on `playbooks` ([k8s](k8s.md) D47): the API reads the
+  record (D31); a workspace playbook read at the start; a `FACTORY_DEFAULT_PLAYBOOK` that names a playbook only the
+  record holds (D32).
 
 ## Open checks
 
@@ -445,6 +479,8 @@ R28's 409, one request after another) also over a `PgStore` on Postgres in CI, a
   D29, and from M9's cleanup R28's 409 and `FACTORY_API_RUNS` ignored, with fakes of the Kubernetes client and the
   management API, offline; R30's read of
   `status_events` also on Postgres in CI.
+- **A13** (M10) `tests/test_factory_api.py`: R2's and R5's M10 parts, R33, D31 and D32, with the record's playbooks in
+  the in-memory store, offline; R33's reads of `playbooks` and `playbook_versions` also on Postgres in CI.
 
 Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
@@ -462,4 +498,4 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
   ([inputs](inputs.md)) and R26's reads of sessions, or a contract change beyond an added optional field.
 - A check of R5 that refuses a job spec M1's integration runs used.
 - (M9) Kubernetes rights beyond D29's (`create` and `get` of `playbookruns` and `runmessages`), a watch or a patch, or
-  a row the API writes.
+  a row the API writes; (M10) any right on `playbooks` (D31).

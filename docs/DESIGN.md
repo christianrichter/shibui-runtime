@@ -100,6 +100,11 @@ run's state, each message's verdict, the `FactoryJob`s to create), and decides i
 each status event into Postgres in the transaction of its change. It consumes no commands, creates no `FactoryJob` and
 holds no Kubernetes token and no broker connection ([specs/orchestrator.md](specs/orchestrator.md) D45 to D49).
 
+From M10 the operator also calls it for each `Playbook`, a workspace's playbook as a resource: it checks the files with
+the playbooks' loader, records a valid version in Postgres and decides with it from the next decision on, without a
+restart; a broken one leaves the version before it in use. Each task records its playbook's version, and each job the
+version it was rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51 to D54).
+
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a lost job is
   retried once, if its template allows it ("A job's start, liveness and end"); a cancel ends the task. When something
   underneath fails, the factory asks Christian itself, without the router
@@ -122,6 +127,9 @@ Starts one worker per job, as Kubernetes runs any workload (M7, [specs/operator.
 - From M9 a second controller reconciles each `PlaybookRun` with its `RunMessage`s: it calls the orchestrator for the
   run, creates the `FactoryJob`s the answer names, owned by the run, writes the run's and each message's status, and
   on a cancel deletes the run's `FactoryJob`s at once ([specs/operator.md](specs/operator.md) D26 to D31).
+- From M10 a third controller reconciles each `Playbook`: it sends its files to the orchestrator and writes the
+  answer as its `Ready` condition and the version in use, so `kubectl get pb` shows a broken playbook; a finalizer
+  brings each delete to the orchestrator ([specs/operator.md](specs/operator.md) D32 to D35).
 - It touches no RabbitMQ, Postgres or S3. Its pod is the only one of the factory with a ServiceAccount token but, from
   M8b, the workers' sidecars ("A job's start, liveness and end") and, from M9, the API's; the orchestrator's went at
   M9's cleanup ([specs/k8s.md](specs/k8s.md) D8, D43).
@@ -170,6 +178,8 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 - `status_events` (M9): each task's status events, which the orchestrator writes and the API streams
   ([specs/store.md](specs/store.md) R34).
 - `inputs`: the files attached to a task, each with its message ([specs/inputs.md](specs/inputs.md) R8).
+- `playbook_versions` and `playbooks` (M10): every playbook version a task, job or decision names, with its files, and
+  each workspace playbook's current version ([specs/store.md](specs/store.md) R37, R38).
 
 A workflow's own data lives in its jobs' results. A review's findings are fields of the `review` result, their
 dispositions fields of the `fix` result; the next round's "Not findings" are written by the `review` template from the
@@ -409,8 +419,10 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
 
 Five are built in: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
 `software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A
-workspace may add its own in its conf directory's `playbooks/` ([specs/playbooks.md](specs/playbooks.md) R1), each with
-its own spec. A new kind of work is a new playbook folder; the orchestrator's code doesn't change.
+workspace may add its own, each with its own spec: until M10 in its conf directory's `playbooks/`, mounted from a
+ConfigMap per playbook, and from M10 as a `Playbook` resource, which `srt playbook render <dir>` prints from the folder
+and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of work is a new
+playbook folder; the orchestrator's code doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
@@ -526,18 +538,16 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 - **A k8s cluster** (built, M5, [specs/k8s.md](specs/k8s.md)), its configuration as it is: the factory doesn't rely
   on the cluster's NetworkPolicies and also runs on a cluster whose network plugin enforces none; until M8b it didn't
   rely on its authorization either, and from M8b it needs RBAC on: the operator refuses to start where authorization
-  allows everything ([specs/k8s.md](specs/k8s.md) D1, [specs/operator.md](specs/operator.md) D25). One replica of
-  each: the
-  API as a Deployment; the operator as a Deployment with leader election; the orchestrator and the `linear` service as
-  StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets with their volumes; the
+  allows everything ([specs/k8s.md](specs/k8s.md) D1, [specs/operator.md](specs/operator.md) D25). One replica of each:
+  the API as a Deployment; the operator as a Deployment with leader election; the orchestrator and the `linear` service
+  as StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets with their volumes; the
   operator creates a Job for each pod of a `FactoryJob`, labelled with its task's and job's IDs; the definitions of
-  `FactoryJob`, `JobResult` (M8b) and, from M9, `PlaybookRun` and `RunMessage` in the chart's `crds/`, applied by
-  hand ([specs/k8s.md](specs/k8s.md) D40, D45); the Tailscale Kubernetes operator for the Funnel Ingress of
-  `/hooks/linear` and the API's name on
-  the tailnet; Secrets made from the env files on the host. The factory's Python services and its workers run one
-  image, the operator one of its own; S3 is AWS's. CI pushes the images only from master and deploys every merge to
-  master, migrations included ([specs/k8s.md](specs/k8s.md) D9). The record's `worker`, the pod's name, says which job
-  ran where (`srt show`).
+  `FactoryJob`, `JobResult` (M8b), from M9 `PlaybookRun` and `RunMessage` and from M10 `Playbook` in the chart's
+  `crds/`, applied by hand ([specs/k8s.md](specs/k8s.md) D40, D45, D48); the Tailscale Kubernetes operator for the
+  Funnel Ingress of `/hooks/linear` and the API's name on the tailnet; Secrets made from the env files on the host. The
+  factory's Python services and its workers run one image, the operator one of its own; S3 is AWS's. CI pushes the
+  images only from master and deploys every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). The
+  record's `worker`, the pod's name, says which job ran where (`srt show`).
 - Data a job reads beyond its repo (a data project's dev database, its parsed Parquet, its archives on a node outside
   the cluster) is a network service or an S3 object, never a mounted directory. Jobs that write shared data (dbt
   builds, loads, re-parses) take a Postgres advisory lock.
@@ -580,10 +590,11 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | built, Dec 9 2026 |
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |
 | M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | built, Dec 15 2026 |
-| M10 | `Playbook` and `ClaudeAgent` as resources | A playbook and an agent profile applied with `kubectl` are used by the next task, and a broken playbook shows `Ready` false while the factory keeps running | planned |
+| M10 | `Playbook` as a resource: a workspace's playbooks applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next decision without a restart; each task and job records its playbook's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D31) | A playbook applied with `kubectl` is used by the next task without a pod restarting, a broken change shows `Ready` false while the version before it stays in use, and no workspace playbook is mounted from a ConfigMap ([specs/operator.md](specs/operator.md) I24 to I28, [specs/orchestrator.md](specs/orchestrator.md) I24 to I26) | planned |
 | M11 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
+| later | `ClaudeAgent` as a resource: an agent profile (model, effort, tools, MCP servers, credentials, image, resources, timeouts), once a second one is needed | Settled by its spec | planned |
 
-M10's and M11's lines are proposed; each is settled by its milestone's spec.
+M11's line and the later one are proposed; each is settled by its milestone's spec.
 
 ## Where it heads
 
