@@ -360,8 +360,9 @@ M2's first migration creates them. Each holds at least:
   ([orchestrator](orchestrator.md) R59), and at its start each built-in playbook's and, until M10's cleanup, each
   mounted folder's ([orchestrator](orchestrator.md) R62); a version already there is left as it is, and no row changes
   (R12). A `Playbook`'s file holds no NUL character, since [orchestrator](orchestrator.md) R58 refuses one, so its
-  recorded files give its version again; a built-in's or a mounted folder's file with one would be recorded with U+FFFD
-  in its place (R12a), and none holds one.
+  recorded files give its version again; a built-in's or, until M10's cleanup, a mounted folder's file with one would be
+  recorded with U+FFFD in its place (R12a), its recorded files then giving another version; no built-in playbook holds
+  one.
 - **R38** (D17) `0014_playbooks.sql` creates `playbooks`: a workspace playbook's `name`, its primary key; its current
   `version`, empty once its `Playbook` was deleted, `name` and `version` a foreign key to `playbook_versions`; and
   `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, never a built-in's or a mounted

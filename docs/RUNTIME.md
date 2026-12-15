@@ -573,6 +573,12 @@ with no pod restarted. `Ready` true with its `version` once checked; `Ready` fal
 when it fails, and the version before it, if any, stays in use. A `Playbook` named like a built-in playbook is `Ready`
 false. Deleted, it is refused for new tasks, and a task on it waits at its next decision.
 
+A new image that brings a built-in playbook of a recorded `Playbook`'s name stops the orchestrator's start, its error
+naming both ([specs/orchestrator.md](specs/orchestrator.md) R62): before deploying such an image, delete or rename that
+`Playbook`. If the orchestrator already stops at it: deploy the image before it again, delete or rename the `Playbook`
+(its delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36), cancel its tasks that
+shouldn't go on with the built-in playbook, then deploy the new image again.
+
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
 D47). The chart grants it only to the operator.

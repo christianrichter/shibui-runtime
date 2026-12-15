@@ -123,7 +123,8 @@ both are HTTP and SSE clients of the API and run on the host.
   which `kubectl apply --server-side -f -` or a deployment's GitOps repo takes (R14). It runs no checks of its own, and
   `srt conf check` stays on folders and takes no manifest (Christian, Dec 15 2026). Why: the orchestrator's check of a
   `Playbook` is the one that counts ([orchestrator](orchestrator.md) R58); `srt conf check` already checks the folders
-  with the same loader; and a manifest holds only its folder's files, so checking the folder checks it.
+  with the same loader, all but the orchestrator's own refusal of a text holding a NUL ([orchestrator](orchestrator.md)
+  R58), which the loader takes; and a manifest holds only its folder's files, so checking the folder checks the rest.
 
 ## Requirements
 

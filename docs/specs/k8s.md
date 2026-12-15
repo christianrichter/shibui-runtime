@@ -224,10 +224,12 @@ Christian's, Nov 30 2026:
     under that fixed name. `srt conf check --values` checks them as the chart renders them ([clients](clients.md) R2).
   - Until M10's cleanup (D49), the playbooks aren't values: a deployment makes one ConfigMap per playbook from its
     folder, outside the chart, `factory-playbook-<name>`, one key per file, and names them in `workspace.playbooks`; the
-    chart mounts each one read-only as the directory `/opt/factory/conf/playbooks/<name>/` in the container of `api`
-    and of `orchestrator` ([playbooks](playbooks.md) R1). No ConfigMap volume is `optional` (D34's reasons): a missing
-    playbook's ConfigMap keeps both from starting, and the release's rollout fails. From M10 a deployment applies its
-    playbooks as `Playbook` resources instead (D47; [operator](operator.md) R32), which no value names.
+    chart mounts each one read-only as the directory `/opt/factory/conf/playbooks/<name>/` in the container of `api` and
+    of `orchestrator` ([playbooks](playbooks.md) R1). No ConfigMap volume is `optional` (D34's reasons): a missing
+    playbook's ConfigMap keeps both from starting, and the release's rollout fails. From M10 a deployment also applies
+    its playbooks as `Playbook` resources (D47; [operator](operator.md) R32), which no value names, and from M10's
+    cleanup those alone; until then a new one still needs its ConfigMap and its name in `workspace.playbooks`
+    ([contracts](contracts.md) D31).
   - A workspace change restarts what reads it by checksum annotations on the pod templates, so the chart's ConfigMaps
     keep fixed names: `api`, `orchestrator` and `linear` carry `checksum/repos.toml`, of the rendered `repos.toml`; the
     operator `checksum/worker-job.yaml`, of the rendered workers' template, which it reads once, at its start

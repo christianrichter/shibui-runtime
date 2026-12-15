@@ -624,11 +624,11 @@ orchestrator checks and records (R1, D61).
 - **D61** (M10) A workspace's playbook is a `Playbook` resource ([operator](operator.md) R32), whose `spec.files` holds
   its folder's files by name. The orchestrator writes them into a folder named after the playbook and runs this spec's
   loader on it unchanged: the format (R1 to R4), the checks (R5) and the version (R6) are the same as a folder's
-  ([orchestrator](orchestrator.md) R58), and it records the version with its files ([store](store.md) R37); the API
-  loads a recorded version the same way ([api](api.md) R33). The conf directory's `playbooks/` holds until M10's
-  cleanup ([contracts](contracts.md) D32) (Christian, Dec 15 2026). Why: one loader and one home for the checks, and the
-  same version for the same content, so a playbook moved from a folder to a `Playbook` keeps its version and its
-  tests.
+  ([orchestrator](orchestrator.md) R58, which refuses a text holding a NUL besides, since the record can't hold one),
+  and it records the version with its files ([store](store.md) R37); the API loads a recorded version the same way
+  ([api](api.md) R33). The conf directory's `playbooks/` holds until M10's cleanup ([contracts](contracts.md) D32)
+  (Christian, Dec 15 2026). Why: one loader and one home for the checks, and the same version for the same content, so a
+  playbook moved from a folder to a `Playbook` keeps its version and its tests.
 
 ## Requirements
 
