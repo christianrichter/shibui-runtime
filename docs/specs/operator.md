@@ -655,11 +655,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   orchestrator that doesn't serve the route yet, a 503) is logged with an event on the `Playbook` and fails the
   reconcile (R33); the `Playbook`'s status stays as it was.
 - **R35** (D33) From each 200 to a call that isn't R36's, the operator writes the `Playbook`'s status: `version` the
-  answer's `version`, removed when the answer has none; `observedGeneration` the `generation` it read before the call;
-  `Ready` `True` with the reason `Checked` and an empty message when the answer says `ready`, else `False` with the
-  reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime` changes only when its status does.
-  Every answer that changes `version`, or `Ready`'s status or message, has an event on the `Playbook`: a Warning naming
-  the answer's `message` while `Ready` is `False`, else a Normal one naming the version.
+  answer's `playbook_version`, removed when the answer has none; `observedGeneration` the `generation` it read before
+  the call; `Ready` `True` with the reason `Checked` and an empty message when the answer says `ready`, else `False`
+  with the reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime` changes only when its status
+  does. Every answer that changes the status's `version`, or `Ready`'s status or message, has an event on the
+  `Playbook`: a Warning naming the answer's `message` while `Ready` is `False`, else a Normal one naming the version.
 - **R36** (D34) A `Playbook` being deleted (its `deletionTimestamp` set): the operator calls as R34 says, with
   `deleted` true, until a call is answered 200; then it removes the finalizer `shibui-runtime.crichter.io/record`, as
   R33 adds it, and Kubernetes deletes the `Playbook`. It writes no status then. A `Playbook` deleted without the

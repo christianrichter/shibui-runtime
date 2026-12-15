@@ -806,10 +806,11 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   it (until M10's cleanup in place of a mounted folder of that name too, D54). From the next unit on, every use of the
   playbook takes it: a new run's checks and first job (R48, R7), a task's next decision (R30) and `start_job` (R34);
   nothing is pinned. A version that is the name's current one already writes nothing. The answer: `ready` true,
-  `version` the version, no `message`.
+  `playbook_version` the version, no `message`.
 - **R60** (D52) A version that fails R58: nothing is written, so the version before it stays in use (R57). The answer:
-  `ready` false, `message` the check's text, and `version` the version the orchestrator decides with under that name
-  after the unit, none when it has none (and none for a built-in's name: the built-in isn't the `Playbook`'s).
+  `ready` false, `message` the check's text, and `playbook_version` the version the orchestrator decides with under
+  that name after the unit, none when it has none (and none for a built-in's name: the built-in isn't the
+  `Playbook`'s).
 - **R61** (D51) A call that says `deleted` ([operator](operator.md) R36): in its transaction the name's row of
   `playbooks` loses its current version, the row and the name's versions staying ([store](store.md) R12, R38); once that
   has committed, the name leaves the playbooks the orchestrator decides with, and until M10's cleanup a mounted folder
@@ -819,7 +820,7 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   naming it is refused (R48: the playbook isn't loaded), and a task of it waits at its next decision with R30's
   question; a job already queued or running goes on, its spec rendered, and if it is lost it isn't retried, since its
   template's `retry` is read from the playbook (R29), and its loss is a decision's trigger that waits as above. The
-  answer: `ready` false, no `message`, `version` none (until M10's cleanup a mounted folder's).
+  answer: `ready` false, no `message`, `playbook_version` none (until M10's cleanup a mounted folder's).
 - **R62** (D52, D54) The start (R1), in this order: the built-in playbooks of `FACTORY_PLAYBOOKS_DIR` and, until M10's
   cleanup, the mounted folders, loaded and checked as before, one that fails stopping the start
   ([playbooks](playbooks.md) R5); the credential (R40); the migrations ([store](store.md) R4); in one transaction, each
