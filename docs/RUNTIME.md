@@ -568,20 +568,23 @@ srt playbook render conf/playbooks/summarize | kubectl -n factory apply --server
 kubectl -n factory get pb
 ```
 
-The operator sends it to the orchestrator, which checks it, records its version and uses it from the next decision,
-with no pod restarted. `Ready` true with its `version` once checked; `Ready` false with the check's text in its message
-when it fails, and the version before it, if any, stays in use. A `Playbook` named like a built-in playbook is `Ready`
-false. Deleted, it is refused for new tasks, and a task on it waits at its next decision.
+The operator sends it to the orchestrator, which checks it, records its version and uses it from the next decision, with
+no pod restarted. `Ready` true with its `version` once checked; `Ready` false with the check's text in its message when
+it fails, and the version before it, if any, stays in use. A `Playbook` named like a built-in playbook is `Ready` false.
+Deleted, it is refused for new tasks, and a task on it waits at its next decision; until M10's cleanup, a mounted folder
+of its name takes its place back instead.
 
 A new image that brings a built-in playbook of a recorded `Playbook`'s name stops the orchestrator's start, its error
-naming both ([specs/orchestrator.md](specs/orchestrator.md) R62): before deploying such an image, delete or rename that
-`Playbook` and cancel its tasks that shouldn't go on with the built-in playbook (a task whose job still runs would
-decide with the built-in once the new image runs). Until M10's cleanup also take its folder out of `workspace.playbooks`
-and the conf directory, in the new image's deploy or before it, as before M10: a mounted folder of a built-in's name
-stops the start of the orchestrator and the API ([specs/playbooks.md](specs/playbooks.md) R5), and a deleted `Playbook`
-gives its folder its place back ([specs/orchestrator.md](specs/orchestrator.md) D54). If the orchestrator already stops
-at it: deploy the image before it again, do the same (the `Playbook`'s delete waits for a running orchestrator,
-[specs/operator.md](specs/operator.md) R36), then deploy the new image again.
+naming both ([specs/orchestrator.md](specs/orchestrator.md) R62). Before deploying such an image, take the name out of
+use, in this order. Until M10's cleanup, first take its folder out of `workspace.playbooks` and the conf directory, in
+a deploy of the image in use, as before M10: a mounted folder of a built-in's name stops the start of the orchestrator
+and the API ([specs/playbooks.md](specs/playbooks.md) R5), and a deleted `Playbook` would give its folder its place
+back ([specs/orchestrator.md](specs/orchestrator.md) D54). Then delete or rename the `Playbook`, so that the name is
+refused for new tasks ([specs/orchestrator.md](specs/orchestrator.md) R48). Then cancel its tasks that shouldn't go on
+with the built-in playbook: one with a job queued or running, and one that waits or has ended, which a reply makes run
+again ([specs/orchestrator.md](specs/orchestrator.md) R8), would decide with the built-in once the new image runs. If
+the orchestrator already stops at it: deploy the image before it again, do the same (the `Playbook`'s delete waits for
+a running orchestrator, [specs/operator.md](specs/operator.md) R36), then deploy the new image again.
 
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)

@@ -783,9 +783,9 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   committed, and only then, the playbook the orchestrator decides with under the name, unless it is a built-in's, is the
   record's current version of it, loaded as R62 loads one, or, without one or when that fails, until M10's cleanup a
   mounted folder of that name (D54), else none; then the answer, 200 with the contracts' `PlaybookAnswer`. So at the end
-  of every playbook unit, memory follows the record for its name, also after an earlier unit whose commit a lost
-  connection answered 503. A database failure (D9) is answered 503, changes nothing in memory, and the operator asks
-  again ([operator](operator.md) R34).
+  of every playbook unit answered 200, memory follows the record for its name, also after an earlier unit whose commit a
+  lost connection answered 503. A database failure (D9) is answered 503, changes nothing in memory, and the operator
+  asks again ([operator](operator.md) R34).
 - **R58** (D51) The check of a call's files, in this order, the first failure its text: a name that is a built-in
   playbook's ([playbooks](playbooks.md) R1) is refused with the text "a workspace doesn't override a built-in playbook"
   ([playbooks](playbooks.md) R5); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or a NUL)
@@ -815,11 +815,11 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   has committed, the name leaves the playbooks the orchestrator decides with, and until M10's cleanup a mounted folder
   of that name takes its place back (R57, D54). A name without a row or without a current version writes nothing; a
   built-in's name has none, since a `Playbook` of that name is never recorded (R58) and a recorded one stops the start
-  of an image that brings a built-in of its name (R62). From then on a run naming it is refused (R48: the playbook isn't
-  loaded), and a task of it waits at its next decision with R30's question; a job already queued or running goes on, its
-  spec rendered, and if it is lost it isn't retried, since its template's `retry` is read from the playbook (R29), and
-  its loss is a decision's trigger that waits as above. The answer: `ready` false, no `message`, `version` none (until
-  M10's cleanup a mounted folder's).
+  of an image that brings a built-in of its name (R62). From then on, unless a mounted folder took its place, a run
+  naming it is refused (R48: the playbook isn't loaded), and a task of it waits at its next decision with R30's
+  question; a job already queued or running goes on, its spec rendered, and if it is lost it isn't retried, since its
+  template's `retry` is read from the playbook (R29), and its loss is a decision's trigger that waits as above. The
+  answer: `ready` false, no `message`, `version` none (until M10's cleanup a mounted folder's).
 - **R62** (D52, D54) The start (R1), in this order: the built-in playbooks of `FACTORY_PLAYBOOKS_DIR` and, until M10's
   cleanup, the mounted folders, loaded and checked as before, one that fails stopping the start
   ([playbooks](playbooks.md) R5); the credential (R40); the migrations ([store](store.md) R4); in one transaction, each
