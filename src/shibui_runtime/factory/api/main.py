@@ -2,9 +2,9 @@
 (M9, R31) the workers' broker account, then its own queue, then it serves. M5: before all of them, the token's check
 (api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the bucket is required too (a task's inputs,
 and the sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or the role
-FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9: FACTORY_API_RUNS
-(D30) and FACTORY_WORKER_AMQP_URL (R31) are read with the rest; the Kubernetes client (R32) is made without a call,
-and a missing token file fails its calls, not the start."""
+FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9:
+FACTORY_WORKER_AMQP_URL (R31) is read with the rest; the Kubernetes client (R32) is made without a call, and a missing
+token file fails its calls, not the start."""
 
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from shibui_runtime.factory.api.app import create_app
 from shibui_runtime.factory.api.broker import AmqpApiBroker
 from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.k8s import K8sCluster
-from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.management import split_credentials
@@ -45,7 +44,6 @@ log = logging.getLogger(__name__)
 
 SHUTDOWN_S = 3
 TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name, R1, R24)
-RUNS_VARIABLE = 'FACTORY_API_RUNS'  # D30
 WORKER_URL_VARIABLE = 'FACTORY_WORKER_AMQP_URL'  # R31
 MIN_TOKEN_LENGTH = 32  # R24
 DEFAULT_REGION = 'eu-central-1'
@@ -57,7 +55,6 @@ REQUIRED = (
     'FACTORY_S3_BUCKET',
     WORKER_URL_VARIABLE,
 )
-RUNS_VALUES = {'true': True, 'false': False, '': False}  # R1, D30: unset counts as empty
 
 
 def now() -> datetime:
@@ -67,7 +64,7 @@ def now() -> datetime:
 @dataclass(frozen=True)
 class Config:
     """R1: the API's settings, from its environment. The token and the URLs, which hold the passwords, stay out of
-    its repr."""
+    its repr. A variable it doesn't read, such as the switch an older chart set (D30), is ignored."""
 
     database_url: str = field(repr=False)
     amqp_url: str = field(repr=False)
@@ -75,7 +72,6 @@ class Config:
     token: str = field(repr=False)  # R24 (M5)
     worker_amqp_url: str = field(repr=False)  # R31 (M9)
     bucket: str  # inputs R2
-    runs: bool = False  # D30 (M9)
     port: int = 8000
     playbooks_dir: Path = PLAYBOOKS_DIR  # R2 (M3)
     default_playbook: str = DEFAULT_PLAYBOOK  # R4 (M3)
@@ -84,17 +80,13 @@ class Config:
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
         """R1; R24: a missing, empty or short FACTORY_API_TOKEN stops the start, named and never shown; inputs R2: so
-        does a missing bucket, named, and (M9) a missing FACTORY_WORKER_AMQP_URL; D30: FACTORY_API_RUNS is `true`,
-        `false`, empty or unset, and any other value stops the start, named. The AWS credentials aren't read here:
-        s3_client's chain reads them (worker D41)."""
+        does a missing bucket, named, and (M9) a missing FACTORY_WORKER_AMQP_URL. The AWS credentials aren't read
+        here: s3_client's chain reads them (worker D41)."""
         missing = [name for name in REQUIRED if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
         if len(env[TOKEN_VARIABLE]) < MIN_TOKEN_LENGTH:
             raise SystemExit(f'{TOKEN_VARIABLE} must be at least {MIN_TOKEN_LENGTH} characters')
-        runs = RUNS_VALUES.get(env.get(RUNS_VARIABLE, ''))
-        if runs is None:
-            raise SystemExit(f'{RUNS_VARIABLE} must be true or false, or unset')
         return cls(
             database_url=env['DATABASE_URL'],
             amqp_url=env['AMQP_URL'],
@@ -102,7 +94,6 @@ class Config:
             token=env[TOKEN_VARIABLE],
             worker_amqp_url=env[WORKER_URL_VARIABLE],
             bucket=env['FACTORY_S3_BUCKET'],
-            runs=runs,
             port=int(env.get('FACTORY_API_PORT') or 8000),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
             default_playbook=env.get('FACTORY_DEFAULT_PLAYBOOK') or DEFAULT_PLAYBOOK,
@@ -153,19 +144,16 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         broker.on_event = hub.dispatch
         broker.on_restored = hub.restored
         await broker.listen()  # R2: the API's own queue, no bindings yet
-        outbox = Outbox(store, broker, now)
         deps = Deps(
             store,
             broker,
             hub,
             management,
-            outbox,
             now,
             playbooks,
             config.default_playbook,
             storage=storage,
             cluster=K8sCluster(),  # R32: no call before the first request's
-            runs=config.runs,
         )
         await server(create_app(deps, token=config.token), config.port).serve()
     finally:

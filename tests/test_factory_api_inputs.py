@@ -1,9 +1,9 @@
-"""The API's part of the inputs (docs/specs/inputs.md A1: R1 to R7), with the API's harness (`tests/test_factory_api.py`):
-the in-memory store, a fake broker and a stubbed S3 client (`FakeS3`)."""
+"""The API's part of the inputs (docs/specs/inputs.md A1: R1 to R7, A7: D18), with the API's harness
+(`tests/test_factory_api.py`): the in-memory store, a fake broker, the fake cluster and a stubbed S3 client
+(`FakeS3`). The API writes no `inputs` row: it names the files in the run or the message it creates (D18)."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import threading
@@ -16,11 +16,11 @@ import httpx
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.api.k8s import MESSAGES
+from shibui_runtime.factory.api.k8s import RUNS
 from shibui_runtime.factory.api.limits import MAX_BODY_BYTES
 from shibui_runtime.factory.api.limits import BodyLimitMiddleware
-from shibui_runtime.factory.store import InputNameTakenError
 from shibui_runtime.factory.store import InputRow
-from shibui_runtime.factory.store.memory import MemoryTx
 from shibui_runtime.factory.testing import TEMPLATE
 from tests.test_factory_api import ROOT
 from tests.test_factory_api import START_ENV
@@ -47,11 +47,11 @@ async def inputs(api: Api, task_id: UUID) -> list[InputRow]:
 
 
 async def written(api: Api, task_id: UUID) -> tuple[int, int, int]:
-    """The task's messages, inputs and commands."""
-    async with api.store.transaction() as tx:
+    """The task's messages and inputs in the record, and the resources the API created."""
+    async with api.store.transaction(read_only=True) as tx:
         messages = await tx.messages_of_task(task_id)
         held = await tx.inputs_of_task(task_id)
-    return len(messages), len(held), len(await api.outbox_rows())
+    return len(messages), len(held), len([call for call in api.cluster.calls if call.startswith('create')])
 
 
 async def holding(api: Api, task_id: UUID, sizes: list[int], names: list[str] | None = None, **message: Any) -> UUID:
@@ -73,55 +73,44 @@ async def holding(api: Api, task_id: UUID, sizes: list[int], names: list[str] | 
 
 
 async def test_a_task_and_a_reply_with_two_files(api: Api) -> None:
-    """inputs A1, R1, R6, R8."""
+    """inputs A1, R1, R6, D18: each file put from a thread, in the request's order, a task's under its own ID and a
+    reply's under its message's, and named in its run or its `RunMessage`; no row, no transaction."""
     png, text = b'\x89PNG\r\n', b'the code word is gannet\n'
     response = await api.client.post(
         '/tasks', json=QUESTION | {'files': [attached('b.png', png), attached('a.txt', text)]}
     )
     assert response.status_code == 201, response.text
     task_id = UUID(response.json()['id'])
-    assert api.log == ['commit']  # the task, its message, its inputs and its command together (store R13)
-    async with api.store.transaction() as tx:
-        [prompt] = await tx.messages_of_task(task_id)
-    rows = await inputs(api, task_id)
-    assert [(r.name, r.message_id, r.bytes, r.sha256) for r in sorted(rows, key=lambda r: r.name)] == [
-        ('a.txt', prompt.id, len(text), hashlib.sha256(text).hexdigest()),
-        ('b.png', prompt.id, len(png), hashlib.sha256(png).hexdigest()),
-    ]
-    for row, data in ((r, png if r.name == 'b.png' else text) for r in rows):
-        assert row.key == c.input_key(task_id, prompt.id, row.name)
-        assert api.s3.objects[row.key] == data
-    assert [call[1] for call in api.s3.calls] == [c.input_key(task_id, prompt.id, n) for n in ('b.png', 'a.txt')]
+    assert api.log == []
+    keys = [c.input_key(task_id, task_id, name) for name in ('b.png', 'a.txt')]
+    assert [call[1] for call in api.s3.calls] == keys
+    assert [(f['name'], f['key']) for f in api.cluster.spec(RUNS, task_id)['files']] == list(
+        zip(['b.png', 'a.txt'], keys, strict=True)
+    )
+    assert (api.s3.objects[keys[0]], api.s3.objects[keys[1]]) == (png, text)
 
-    async with api.store.transaction() as tx:
-        await tx.update_task(task_id, state='waiting')
-    api.log.clear()
+    # recorded as the orchestrator records it (orchestrator R48), waiting
+    await api.task(id=task_id, run_uid=api.uid(task_id), state='waiting', playbook='question', template=None)
     reply = await api.client.post(
         f'/tasks/{task_id}/messages', json={'text': 'And this one?', 'files': [attached('c.log'), attached('d.pdf')]}
     )
     assert reply.status_code == 202, reply.text
     message_id = UUID(reply.json()['id'])
-    assert api.log == ['commit', 'commit']  # the checks, then (after the uploads) the message, its inputs, its command
-    assert sorted((r.name, r.message_id) for r in await inputs(api, task_id) if r.message_id == message_id) == [
-        ('c.log', message_id),
-        ('d.pdf', message_id),
-    ]
+    named = [f['key'] for f in api.cluster.spec(MESSAGES, message_id)['files']]
+    assert named == [c.input_key(task_id, message_id, name) for name in ('c.log', 'd.pdf')]
     assert c.input_key(task_id, message_id, 'd.pdf') in api.s3.objects
     assert threading.get_ident() not in api.s3.put_threads
     assert len(api.s3.put_threads) == 4
+    assert await inputs(api, task_id) == []
 
 
 async def test_files_are_no_field_of_a_job_template(api: Api) -> None:
     """inputs R1 (api R4)."""
     response = await api.client.post('/tasks', json=TEMPLATE | {'playbook': 'job', 'files': [attached('a.txt')]})
     assert response.status_code == 201, response.text
-    task_id = UUID(response.json()['id'])
-    async with api.store.transaction() as tx:
-        task = await tx.get_task(task_id)
-    assert task is not None
-    assert task.template is not None
-    assert 'files' not in task.template
-    assert [r.name for r in await inputs(api, task_id)] == ['a.txt']
+    spec = api.cluster.spec(RUNS, UUID(response.json()['id']))
+    assert 'files' not in spec['template']
+    assert [f['name'] for f in spec['files']] == ['a.txt']
 
 
 async def test_requests_without_files_or_with_none_as_before(api: Api) -> None:
@@ -130,14 +119,14 @@ async def test_requests_without_files_or_with_none_as_before(api: Api) -> None:
         api.log.clear()
         response = await api.client.post('/tasks', json=body)
         assert response.status_code == 201
-        assert api.log == ['commit']
-        assert await inputs(api, UUID(response.json()['id'])) == []
+        assert api.log == []
+        assert 'files' not in api.cluster.spec(RUNS, UUID(response.json()['id']))
     assert api.s3.calls == []
 
 
 async def test_approvals_and_cancels_take_no_files(api: Api) -> None:
     """inputs R1."""
-    task_id = await api.task(state='waiting')
+    task_id = await api.task_with_run(state='waiting')
     files = [attached('a.txt')]
     assert (
         await api.client.post(f'/tasks/{task_id}/approvals', json={'approved': True, 'files': files})
@@ -182,7 +171,7 @@ async def test_r4s_limits_are_inclusive(api: Api) -> None:
     files = [attached('a' * 100, bytes(20 * MiB))] + [attached(f'f{i}.txt', b'') for i in range(19)]
     response = await api.client.post('/tasks', json=QUESTION | {'files': files})
     assert response.status_code == 201, response.text
-    assert len(await inputs(api, UUID(response.json()['id']))) == 20
+    assert len(api.cluster.spec(RUNS, UUID(response.json()['id']))['files']) == 20
 
 
 # --- R5: the task's names and limits, after the 409 ---
@@ -190,7 +179,7 @@ async def test_r4s_limits_are_inclusive(api: Api) -> None:
 
 async def test_r5s_refusals_come_after_the_409(api: Api) -> None:
     """inputs A1, R5 (api R9)."""
-    task_id = await api.task(state='waiting')
+    task_id = await api.task_with_run(state='waiting')
     await holding(api, task_id, [3], ['refused.txt'], refused=True)
     await holding(api, task_id, [3] * 47 + [100 * MiB - 146])  # 49 files in all, 2 bytes short of 100 MiB
     before = await written(api, task_id)
@@ -209,7 +198,7 @@ async def test_r5s_refusals_come_after_the_409(api: Api) -> None:
     assert taken.status_code == 202
     await api.job(task_id, state='running')
     assert (await reply(attached('refused.txt'))).status_code == 409
-    assert await written(api, task_id) == (before[0] + 1, before[1] + 1, before[2] + 1)
+    assert await written(api, task_id) == (before[0], before[1], before[2] + 1)  # its `RunMessage` alone
     assert [call[1] for call in api.s3.calls] == [c.input_key(task_id, UUID(taken.json()['id']), 'x.txt')]
 
 
@@ -232,7 +221,7 @@ async def test_r5s_details_name_the_file_and_the_limit(
     api: Api, held: list[int], files: list[tuple[str, int]], detail: str
 ) -> None:
     """inputs A1, R5: A1's five cases."""
-    task_id = await api.task(state='done')
+    task_id = await api.task_with_run(state='done')
     await holding(api, task_id, held)
     body = {'text': 'more', 'files': [attached(name, bytes(size)) for name, size in files]}
     response = await api.client.post(f'/tasks/{task_id}/messages', json=body)
@@ -246,7 +235,7 @@ async def test_r5s_details_name_the_file_and_the_limit(
 
 async def test_a_body_above_28_mib_gets_413(api: Api) -> None:
     """inputs A1, R3 (api R24)."""
-    task_id = await api.task(state='done')
+    task_id = await api.task_with_run(state='done')
     big = b'x' * (MAX_BODY_BYTES + 1)
     headers = {'content-type': 'application/json'}
     by_length = await api.client.post(f'/tasks/{task_id}/messages', content=big, headers=headers)
@@ -328,7 +317,7 @@ async def test_the_body_limit_after_the_response_started() -> None:
 
 async def test_a_put_failing_three_times_gives_503_and_writes_nothing(api: Api) -> None:
     """inputs A1, R6 (worker R20)."""
-    task_id, request_id = await api.task(state='done'), uuid4()
+    task_id, request_id = await api.task_with_run(state='done'), uuid4()
     failing = c.input_key(task_id, request_id, 'b.txt')
     api.s3.failing_uploads.add(failing)
     body = {'text': 'two files', 'request_id': str(request_id), 'files': [attached('a.txt'), attached('b.txt')]}
@@ -340,35 +329,22 @@ async def test_a_put_failing_three_times_gives_503_and_writes_nothing(api: Api) 
     assert await written(api, task_id) == (0, 0, 0)
 
 
-async def test_a_unique_violation_gives_422(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
-    """inputs A1, R6."""
-
-    async def taken(self: MemoryTx, row: InputRow) -> None:
-        raise InputNameTakenError(f'task {row.task_id} holds an input {row.name!r} already')
-
-    monkeypatch.setattr(MemoryTx, 'insert_input', taken)
-    task_id = await api.task(state='done')
-    response = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'x', 'files': [attached('a.txt')]})
-    assert response.status_code == 422
-    assert "'a.txt'" in response.json()['detail']
-    assert await written(api, task_id) == (0, 0, 0)
-
-
 async def test_a_repeat_with_files_gets_the_first_answer(api: Api) -> None:
-    """inputs R6 (api R25): the first request's message committed during the uploads."""
-    task_id, request_id = await api.task(state='done'), uuid4()
-    loop = asyncio.get_running_loop()
+    """inputs R6 (api R25): the first request's `RunMessage` created during the uploads, so the create is answered
+    "already exists" and the lookup finds it; a repeat found in the first lookup puts nothing."""
+    task_id, request_id = await api.task_with_run(state='done'), uuid4()
     put = api.s3.put_object
 
-    def first_commits(**kwargs: Any) -> dict:
-        asyncio.run_coroutine_threadsafe(api.message(task_id, id=request_id, kind='reply'), loop).result(5)
+    def first_creates(**kwargs: Any) -> dict:
+        spec = {'run': str(task_id), 'type': 'reply'}
+        api.cluster.put(MESSAGES, {'metadata': {'name': str(request_id)}, 'spec': spec})
         return put(**kwargs)
 
-    api.s3.put_object = first_commits  # type: ignore[method-assign]
+    api.s3.put_object = first_creates  # type: ignore[method-assign]
     body = {'text': 'x', 'request_id': str(request_id), 'files': [attached('a.txt')]}
     response = await api.client.post(f'/tasks/{task_id}/messages', json=body)
     assert (response.status_code, response.json()['id']) == (202, str(request_id))
-    assert await written(api, task_id) == (1, 0, 0)
+    assert await written(api, task_id) == (0, 0, 1)  # the create, answered "already exists"
     api.s3.put_object = put  # type: ignore[method-assign]
     again = await api.client.post(f'/tasks/{task_id}/messages', json=body)
     assert (again.status_code, again.json()['id']) == (202, str(request_id))
@@ -379,11 +355,17 @@ async def test_a_repeat_with_files_gets_the_first_answer(api: Api) -> None:
 
 
 async def test_the_timeline_gives_each_messages_inputs(api: Api) -> None:
-    """inputs A1, R7."""
-    response = await api.client.post(
-        '/tasks', json=QUESTION | {'files': [attached('z.txt', b'zz'), attached('a.txt', b'a')]}
-    )
-    task_id = UUID(response.json()['id'])
+    """inputs A1, R7: each message with its inputs by name, `[]` without; the rows as the orchestrator writes them."""
+    task_id = await api.task_with_run()
+    prompt = await api.message(task_id, kind='prompt', text='What does the PNG show?')
+    async with api.store.transaction() as tx:
+        for name, data in (('z.txt', b'zz'), ('a.txt', b'a')):
+            await tx.insert_input(
+                InputRow(
+                    task_id=task_id, message_id=prompt, name=name, key=c.input_key(task_id, prompt, name),
+                    sha256=hashlib.sha256(data).hexdigest(), bytes=len(data), created_at=api.clock(),
+                )
+            )  # fmt: skip
     await api.message(task_id, kind='cancel', text='')
     detail = (await api.client.get(f'/tasks/{task_id}')).json()
     first, second = detail['messages']
@@ -457,20 +439,18 @@ async def test_the_api_puts_with_a_client_of_its_own_bucket(api: Api) -> None:
 
     api.s3.put_object = record  # type: ignore[method-assign]
     response = await api.client.post('/tasks', json=QUESTION | {'files': [attached('a.txt')]})
-    [row] = await inputs(api, UUID(response.json()['id']))
-    assert seen == [{'Bucket': 'factory-test', 'Key': row.key}]
+    [file] = api.cluster.spec(RUNS, UUID(response.json()['id']))['files']
+    assert seen == [{'Bucket': 'factory-test', 'Key': file['key']}]
 
 
 # --- A7 (M9, D18): the files of a task with a run ---
 
 
 async def test_a_runs_files_go_under_the_tasks_own_id_and_are_named_in_the_run() -> None:
-    """inputs R6, D18, api R27: with FACTORY_API_RUNS on, a new task's files are put under the task's own ID, the
-    run's prompt message's (`inputs/<task id>/<task id>/<name>`), and named in the run, each its name, key, SHA-256
-    and size; the API writes no `inputs` row. A create the cluster refuses leaves the files put (R27)."""
-    from shibui_runtime.factory.api.k8s import RUNS
-
-    api = Api(runs=True)
+    """inputs R6, D18, api R27: a new task's files are put under the task's own ID, the run's prompt message's
+    (`inputs/<task id>/<task id>/<name>`), and named in the run, each its name, key, SHA-256 and size; the API writes
+    no `inputs` row. A create the cluster refuses leaves the files put (R27)."""
+    api = Api()
     png = b'\x89PNG\r\n'
     response = await api.client.post('/tasks', json=QUESTION | {'files': [attached('b.png', png), attached('a.txt')]})
     assert response.status_code == 201, response.text
@@ -482,7 +462,7 @@ async def test_a_runs_files_go_under_the_tasks_own_id_and_are_named_in_the_run()
         {'name': 'a.txt', 'key': keys[1], 'sha256': hashlib.sha256(b'abc').hexdigest(), 'bytes': 3},
     ]
     assert await inputs(api, task_id) == []
-    assert await written(api, task_id) == (0, 0, 0)
+    assert await written(api, task_id) == (0, 0, 1)
     api.cluster.refusal = 'spec.files: Invalid value'
     refused = await api.client.post('/tasks', json=QUESTION | {'files': [attached('c.txt')]})
     assert refused.status_code == 422
@@ -493,8 +473,6 @@ async def test_a_runs_files_go_under_the_tasks_own_id_and_are_named_in_the_run()
 async def test_a_replys_files_to_a_task_with_a_run_are_named_in_its_runmessage() -> None:
     """inputs R6, D18, api R28: a reply's files to a task with a run go under the message's ID and are named in its
     `RunMessage`; the API writes no row; R5's checks still read the record's inputs."""
-    from shibui_runtime.factory.api.k8s import MESSAGES
-
     api = Api()
     task_id = await api.task_with_run(state='done', playbook='question', template=None)
     response = await api.client.post(
@@ -507,7 +485,7 @@ async def test_a_replys_files_to_a_task_with_a_run_are_named_in_its_runmessage()
     assert api.cluster.spec(MESSAGES, UUID(message_id))['files'] == [
         {'name': 'notes.txt', 'key': key, 'sha256': hashlib.sha256(b'abc').hexdigest(), 'bytes': 3}
     ]
-    assert await written(api, task_id) == (0, 0, 0)
+    assert await written(api, task_id) == (0, 0, 1)
     await holding(api, task_id, [1], ['held.txt'])
     taken = await api.client.post(
         f'/tasks/{task_id}/messages', json={'text': 'Again.', 'files': [attached('held.txt')]}

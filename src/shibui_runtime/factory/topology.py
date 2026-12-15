@@ -1,19 +1,16 @@
-"""Declaring the factory's queues and exchanges (contracts R1 to R3).
+"""Declaring the factory's exchanges and queues (contracts R1 to R3).
 
-The orchestrator and the API declare, at start, what they use, plus the dead-letter exchange and queue. Declaring is
-idempotent; a queue that exists with other arguments fails the declaration, and that failure is wanted (contracts R3).
-A worker declares only its own status queue: it looks up `factory.events`, which the orchestrator declared (contracts
-R3, R5a; worker/broker.py).
+The API declares, at start, `factory.events` and the dead-letter exchange and queue. Declaring is idempotent; one that
+exists with other arguments fails the declaration, and that failure is wanted (contracts R3). A worker declares
+nothing: it looks up `factory.events`, which the API declared (contracts R3, R5a; worker/broker.py).
 """
 
 from __future__ import annotations
 
 import aio_pika
 
-from shibui_runtime.factory.contracts import COMMANDS_QUEUE
 from shibui_runtime.factory.contracts import DEAD_LETTER_EXCHANGE
 from shibui_runtime.factory.contracts import DEAD_LETTER_QUEUE
-from shibui_runtime.factory.contracts import DURABLE_QUEUE_ARGUMENTS
 from shibui_runtime.factory.contracts import EVENTS_EXCHANGE
 
 
@@ -24,24 +21,11 @@ async def declare_dead_letters(channel: aio_pika.abc.AbstractChannel) -> None:
     await queue.bind(dlx)
 
 
-async def declare_durable_queue(channel: aio_pika.abc.AbstractChannel, name: str) -> aio_pika.abc.AbstractQueue:
-    """A durable classic queue with the arguments of contracts R2."""
-    return await channel.declare_queue(name, durable=True, arguments=dict(DURABLE_QUEUE_ARGUMENTS))
-
-
 async def declare_events_exchange(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
     return await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
 
 
-async def declare_orchestrator_topology(channel: aio_pika.abc.AbstractChannel) -> None:
-    """orchestrator R1: `factory.commands`, `factory.events` and the dead letters, as the API declares them."""
-    await declare_dead_letters(channel)
-    await declare_durable_queue(channel, COMMANDS_QUEUE)
-    await declare_events_exchange(channel)
-
-
 async def declare_api_topology(channel: aio_pika.abc.AbstractChannel) -> None:
-    """api R2: `factory.commands`, `factory.events` and the dead letters."""
+    """api R2: `factory.events` and the dead letters."""
     await declare_dead_letters(channel)
-    await declare_durable_queue(channel, COMMANDS_QUEUE)
     await declare_events_exchange(channel)

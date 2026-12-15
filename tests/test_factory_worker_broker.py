@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.contracts import amqp_message
 from shibui_runtime.factory.redact import Redactor
-from shibui_runtime.factory.topology import declare_orchestrator_topology
+from shibui_runtime.factory.topology import declare_api_topology
 from shibui_runtime.factory.worker.broker import AmqpBroker
 from shibui_runtime.factory.worker.broker import EventSink
 from shibui_runtime.factory.worker.config import Config
@@ -132,10 +132,9 @@ async def test_a_lost_event_does_not_raise() -> None:
     await broker.publish_event(event, c.job_event_key(job.task_id, job.job_id, 'text'))
 
 
-async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
-    """Contracts R1 to R3, orchestrator R1: `factory.commands` with the durable arguments, the dead letters and the
-    events exchange, which the workers look up; no results queue or exchange (contracts D20), and no jobs queue
-    (contracts D16)."""
+async def test_the_api_declares_what_the_workers_look_up() -> None:
+    """Contracts R1 to R3, api R2: the dead letters and the events exchange, which the workers look up; no commands
+    queue (contracts D29), no results queue or exchange (contracts D20), and no jobs queue (contracts D16)."""
     channel = MagicMock()
     declared: dict[str, MagicMock] = {}
 
@@ -145,16 +144,14 @@ async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
 
     channel.declare_queue = declare_queue
     channel.declare_exchange = AsyncMock(side_effect=lambda name, kind, **kwargs: (name, kind))
-    await declare_orchestrator_topology(channel)
-    assert set(declared) == {c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE}
-    assert declared[c.COMMANDS_QUEUE].kwargs == {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
+    await declare_api_topology(channel)
+    assert set(declared) == {c.DEAD_LETTER_QUEUE}
     assert declared[c.DEAD_LETTER_QUEUE].kwargs == {'durable': True, 'arguments': {'x-queue-type': 'classic'}}
     assert {call.args[0]: call.args[1] for call in channel.declare_exchange.call_args_list} == {
         c.DEAD_LETTER_EXCHANGE: aio_pika.ExchangeType.FANOUT,
         c.EVENTS_EXCHANGE: aio_pika.ExchangeType.TOPIC,
     }
     declared[c.DEAD_LETTER_QUEUE].bind.assert_awaited_once_with((c.DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.FANOUT))
-    declared[c.COMMANDS_QUEUE].bind.assert_not_awaited()
 
 
 async def test_a_slow_broker_does_not_hold_up_the_stream() -> None:
