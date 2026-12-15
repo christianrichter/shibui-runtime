@@ -1,10 +1,11 @@
 # The orchestrator (k8s R3; orchestrator R23, R40): a StatefulSet of one, `Parallel` (D23), so that a replacement
 # starts only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret `secrets.envDockerFile`,
-# mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords and the
-# sync call's token come from `secrets.env` by key, before the URLs (R10); nothing of `secrets.envDocker`, and no
-# AWS_REGION: it uses no S3 (R10; orchestrator D44). Its pod runs as factory-orchestrator and mounts its token, to
-# create the FactoryJobs (R2, D8; orchestrator D39); the sync call listens on 8020, behind the Service orchestrator (R3;
-# orchestrator R43). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
+# mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). Postgres's password
+# and the sync call's token come from `secrets.env` by key, before the URL (R10); nothing of `secrets.envDocker`, and
+# no AWS_REGION: it uses no S3 (R10; orchestrator D44). It reaches neither the broker nor the Kubernetes API
+# (orchestrator D49): its pod runs as factory-orchestrator without its token (R2, D8), and gets no broker variable;
+# the sync calls listen on 8020, behind the Service orchestrator (R3; orchestrator R43, R47). FACTORY_LINEAR_KEYS only
+# when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
 # which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's
 # repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook of
 # `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
@@ -31,7 +32,7 @@ spec:
         checksum/playbooks: {{ .Values.workspace.playbooksChecksum | default "" | quote }}
     spec:
       serviceAccountName: factory-orchestrator
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 10
       securityContext:
@@ -45,11 +46,6 @@ spec:
           ports:
             - containerPort: 8020
           env:
-            - name: FACTORY_RABBITMQ_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.env }}
-                  key: FACTORY_RABBITMQ_PASSWORD
             - name: FACTORY_POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -62,12 +58,6 @@ spec:
                   key: FACTORY_OPERATOR_TOKEN
             - name: DATABASE_URL
               value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
-            - name: AMQP_URL
-              value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
-            - name: RABBITMQ_MANAGEMENT_URL
-              value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
-            - name: FACTORY_WORKER_AMQP_URL
-              value: amqp://factory-worker:factory-worker@rabbitmq/
             - name: FACTORY_ENV_FILE
               value: /opt/factory/env/.env.docker
             {{- with .Values.orchestrator.linearKeys }}

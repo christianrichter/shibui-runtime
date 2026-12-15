@@ -56,11 +56,12 @@ REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')  # k8s's $(X)
 ALL = '(all of it)'  # a Secret taken by envFrom
 MOUNTED = '(mounted)'  # a Secret mounted as files
 OPTIONAL = '(optional)'  # a key taken with `optional: true`, after its name
-# R2, D8, D43: the pods that mount a ServiceAccount token, and their ServiceAccounts
-TOKENS = {'operator': 'factory-operator', 'orchestrator': 'factory-orchestrator', 'api': 'factory-api'}
-# R2, D42: the pods that run as a ServiceAccount of the chart's: these, and the workers', whose token only their result
-# sidecar mounts, through the volume `token` (R4)
-ACCOUNTS = TOKENS | {WORKER: 'factory-worker'}
+# R2, D8, D43: the pods that mount a ServiceAccount token, and their ServiceAccounts; from M9's cleanup not the
+# orchestrator's (orchestrator D49)
+TOKENS = {'operator': 'factory-operator', 'api': 'factory-api'}
+# R2, D42: the pods that run as a ServiceAccount of the chart's: these, the orchestrator's without its token, and the
+# workers', whose token only their result sidecar mounts, through the volume `token` (R4)
+ACCOUNTS = TOKENS | {'orchestrator': 'factory-orchestrator', WORKER: 'factory-worker'}
 SIDECAR = 'result-sidecar'
 RESULT_DIR = '/opt/factory/result'  # R4: the `emptyDir` `result`, FACTORY_RESULT_DIR (worker R39, R40)
 ACCOUNT_DIR = '/var/run/secrets/kubernetes.io/serviceaccount'  # R4: where the sidecar mounts the volume `token`
@@ -104,8 +105,6 @@ OBJECTS = {
     ('Service', 'orchestrator'): 'orchestrator',
     ('Service', 'orchestrator-pods'): 'orchestrator',
     ('ServiceAccount', 'factory-orchestrator'): 'orchestrator',
-    ('Role', 'factory-orchestrator'): 'orchestrator',
-    ('RoleBinding', 'factory-orchestrator'): 'orchestrator',
     ('Deployment', 'operator'): 'operator',
     ('ServiceAccount', 'factory-operator'): 'operator',
     ('Role', 'factory-operator'): 'operator',
@@ -140,12 +139,7 @@ SECRETS = {
     'rabbitmq': {RABBITMQ_PASSWORD},
     'postgres': {POSTGRES_PASSWORD},
     'api': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, API_TOKEN, *API_S3},
-    'orchestrator': {
-        RABBITMQ_PASSWORD,
-        POSTGRES_PASSWORD,
-        OPERATOR_TOKEN,
-        ('factory-env-docker-file', MOUNTED),
-    },
+    'orchestrator': {POSTGRES_PASSWORD, OPERATOR_TOKEN, ('factory-env-docker-file', MOUNTED)},  # no broker (D49)
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'operator': {OPERATOR_TOKEN},
     WORKER: {('factory-env-docker', ALL)},
@@ -281,10 +275,10 @@ def token_mounts(found: Mapping[str, dict[str, Any]]) -> set[tuple[str, str]]:
 def test_no_container_but_the_operators_the_orchestrators_the_apis_and_the_sidecar_mounts_a_token(
     rendered: list[dict[str, Any]],
 ) -> None:
-    """k8s A1: R2, D8; A12: D42: the operator's and the orchestrator's pods mount their tokens; the workers' pod runs
-    as factory-worker without one, and only its init container, the result sidecar, mounts the token's volume; A13:
-    D43: the API's pod alone runs as factory-api, and mounts its token; R4's grace period (D44), and R2's for every
-    other pod."""
+    """k8s A1: R2, D8; A12: D42: the operator's pod mounts its token; the workers' pod runs as factory-worker without
+    one, and only its init container, the result sidecar, mounts the token's volume; A13: D43: the API's pod alone runs
+    as factory-api, and mounts its token; from M9's cleanup the orchestrator's runs as factory-orchestrator without
+    one (orchestrator D49); R4's grace period (D44), and R2's for every other pod."""
     found = pods(rendered)
     assert set(found) == {*WORKLOADS, WORKER}
     for name, pod in found.items():
@@ -340,18 +334,23 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
     assert token_mounts(found) == {(WORKER, SIDECAR)}
 
 
-def test_the_values_name_no_service_account_and_runs_off() -> None:
-    """k8s A13: D43: no `serviceAccount.name`; D46: `api.runs` false by default."""
+def test_the_values_name_no_service_account_and_no_api_runs() -> None:
+    """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; D37: the chart's version."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
-    assert values['api']['runs'] is False
+    assert 'runs' not in values['api']
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.6.0'
 
 
-def test_api_runs_gives_the_apis_factory_api_runs(tmp_path: Path) -> None:
-    """k8s A13: D46: `api.runs` true renders FACTORY_API_RUNS `true`, as a string."""
-    values = yaml.safe_load(CHART_VALUES.read_text()) | {'api': {'runs': True}}
-    env = k8s_env(only_container(workloads(helm_template(write_values(tmp_path, values)))['api']['spec']['template']))
-    assert env['FACTORY_API_RUNS'] == 'true'
+def test_values_that_still_set_api_runs_render_the_same(tmp_path: Path) -> None:
+    """k8s A13, D46: a deployment's values that still set `api.runs` render the API as without it, with no
+    FACTORY_API_RUNS: the chart has no values schema, and reads the value no more."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    api = values.get('api', {}) | {'runs': True}
+    without = workloads(helm_template(write_values(tmp_path, values)))['api']
+    with_runs = workloads(helm_template(write_values(tmp_path, values | {'api': api})))['api']
+    assert with_runs == without
+    assert 'FACTORY_API_RUNS' not in k8s_env(only_container(with_runs['spec']['template']))
 
 
 # --- A2: R3, R1, R6, R10 ---
@@ -506,30 +505,24 @@ def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
 
 def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> None:
     """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, k8s D35, R10, orchestrator R23,
-    R45, linear R45); the other variables' values go unchecked. A12: R10's `orchestrator`, without S3 or AWS
-    (orchestrator D44)."""
+    linear R45); the other variables' values go unchecked. A12: R10's `orchestrator`, without S3 or AWS
+    (orchestrator D44); A13: without the broker (orchestrator D49)."""
     env = {name: k8s_env(only_container(pod)) for name, pod in pods(rendered).items()}
     for variable in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
         assert env['rabbitmq'][variable].startswith('-setcookie $(FACTORY_RABBITMQ_PASSWORD)'), variable
     assert set(env['orchestrator']) == {  # orchestrator R23, R10's table: these and no other
-        'FACTORY_RABBITMQ_PASSWORD',
         'FACTORY_POSTGRES_PASSWORD',
         'FACTORY_OPERATOR_TOKEN',
         'DATABASE_URL',
-        'AMQP_URL',
-        'RABBITMQ_MANAGEMENT_URL',
-        'FACTORY_WORKER_AMQP_URL',
         'FACTORY_ENV_FILE',
         'FACTORY_LINEAR_KEYS',
     }
-    # orchestrator R23, R45: the management API's URL as the API has it, and the workers' login as theirs
-    assert env['orchestrator']['RABBITMQ_MANAGEMENT_URL'] == env['api']['RABBITMQ_MANAGEMENT_URL']
-    assert env['orchestrator']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
+    assert not any('amqp' in value or 'rabbitmq' in value for value in env['orchestrator'].values())
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
     assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
-    # A13: D46, api R1: FACTORY_API_RUNS `false` by default; api R31, R10: the workers' login as theirs
-    assert env['api']['FACTORY_API_RUNS'] == 'false'
+    # A13: D46, api R1: no FACTORY_API_RUNS; api R31, R10: the workers' login as theirs
+    assert 'FACTORY_API_RUNS' not in env['api']
     assert env['api']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
 
 
@@ -1365,9 +1358,10 @@ def claims(name: str) -> list[dict[str, Any]]:
 def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list[dict[str, Any]]) -> None:
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; A10: the operator's
-    and the orchestrator's Roles and RoleBindings (R2; orchestrator D39); A12: the operator's `jobresults`, and the
-    workers' Role and RoleBinding (R2, D42); A13: the operator's rights for the runs and their messages (R2), and
-    factory-api's Role, `playbookruns` and `runmessages` create and get alone, and its RoleBinding (R2, D43)."""
+    Role and RoleBinding (R2); A12: the operator's `jobresults`, and the workers' Role and RoleBinding (R2, D42); A13:
+    the operator's rights for the runs and their messages (R2), factory-api's Role, `playbookruns` and `runmessages`
+    create and get alone, and its RoleBinding (R2, D43), and from M9's cleanup no Role of the orchestrator's (R2;
+    orchestrator D49)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1423,9 +1417,6 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
                 'verbs': ['get', 'create', 'update', 'patch'],
             },
             {'apiGroups': ['', 'events.k8s.io'], 'resources': ['events'], 'verbs': ['create', 'patch']},
-        ],
-        'factory-orchestrator': [
-            {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['factoryjobs'], 'verbs': ['create']},
         ],
         'factory-api': [  # A13: R2, D43
             {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['playbookruns'], 'verbs': ['create', 'get']},
