@@ -8,8 +8,10 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJobSpec;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.resource.JobResult;
 import io.crichter.shibuiruntime.operator.resource.JobResultSpec;
+import io.crichter.shibuiruntime.operator.resource.Playbook;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRunSpec;
+import io.crichter.shibuiruntime.operator.resource.PlaybookSpec;
 import io.crichter.shibuiruntime.operator.resource.RunMessage;
 import io.crichter.shibuiruntime.operator.resource.RunMessageSpec;
 import io.crichter.shibuiruntime.operator.resource.RunMessageType;
@@ -53,6 +55,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -64,11 +67,12 @@ import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's, A2's, A5's, A6's and A7's cluster: fabric8's mock server in CRUD mode, with the committed definitions
- * of FactoryJob, JobResult, PlaybookRun and RunMessage applied, so the `status` subresources behave as on a cluster (the
- * definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync call and run
- * call stubbed, and the operator on it, both controllers registered as it runs (FactoryJobReconciler.register,
- * PlaybookRunReconciler.register), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods,
+ * Operator A1's, A2's, A5's to A8's cluster: fabric8's mock server in CRUD mode, with the committed definitions of
+ * FactoryJob, JobResult, PlaybookRun, RunMessage and Playbook applied, so the `status` subresources behave as on a
+ * cluster (the definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync
+ * call, run call and playbook call stubbed, and the operator on it, the three controllers registered as it runs
+ * (FactoryJobReconciler.register, PlaybookRunReconciler.register, PlaybookReconciler.register, the last with the
+ * maximum interval a test may set), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods,
  * and no garbage collector deletes what an owner reference names: the tests play the Job controller and the kubelet.
  */
 public final class MockCluster implements AutoCloseable {
@@ -82,7 +86,8 @@ public final class MockCluster implements AutoCloseable {
             new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml"),
             new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"),
             new File("../charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml"),
-            new File("../charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml"));
+            new File("../charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/playbooks.shibui-runtime.crichter.io-v1.yml"));
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     public static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
     public static final String ACCESS_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
@@ -105,6 +110,8 @@ public final class MockCluster implements AutoCloseable {
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
     private RegisteredController<PlaybookRun> runs;
+    private RegisteredController<Playbook> playbooks;
+    private Duration playbookInterval = PlaybookReconciler.MAX_INTERVAL;
     private volatile boolean leaseRights = true;
     private volatile Review review = Review.NOT_ALLOWED;
 
@@ -230,7 +237,13 @@ public final class MockCluster implements AutoCloseable {
         SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
         registered = FactoryJobReconciler.register(operator, new FactoryJobReconciler(settings, call, clock));
         runs = PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(call, clock));
+        playbooks = PlaybookReconciler.register(operator, new PlaybookReconciler(call, clock), playbookInterval);
         operator.start();
+    }
+
+    /** The playbook controller's maximum interval (D35) for the operator's next start, shorter in a test of it. */
+    void playbookInterval(Duration interval) {
+        playbookInterval = interval;
     }
 
     void stop() {
@@ -252,6 +265,51 @@ public final class MockCluster implements AutoCloseable {
     /** The configuration the run controller was registered with, the last time the operator started. */
     ControllerConfiguration<PlaybookRun> runConfiguration() {
         return runs.getConfiguration();
+    }
+
+    /** The configuration the playbook controller was registered with, the last time the operator started. */
+    ControllerConfiguration<Playbook> playbookConfiguration() {
+        return playbooks.getConfiguration();
+    }
+
+    // playbooks (M10)
+
+    /** A Playbook as `kubectl apply` makes it (R32), named `name`, with `files`. */
+    static Playbook playbook(String name, Map<String, String> files) {
+        PlaybookSpec spec = new PlaybookSpec();
+        spec.setFiles(new LinkedHashMap<>(files));
+        Playbook playbook = new Playbook();
+        playbook.setMetadata(
+                new ObjectMetaBuilder().withName(name).withNamespace(NAMESPACE).build());
+        playbook.setSpec(spec);
+        return playbook;
+    }
+
+    Playbook createPlaybook(String name, Map<String, String> files) {
+        return client.resource(playbook(name, files)).create();
+    }
+
+    Playbook readPlaybook(String name) {
+        return client.resources(Playbook.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .get();
+    }
+
+    void deletePlaybook(String name) {
+        client.resources(Playbook.class).inNamespace(NAMESPACE).withName(name).delete();
+    }
+
+    /** A change of the Playbook's spec, as `kubectl apply` makes it: its `files` replaced whole. */
+    Playbook changePlaybook(String name, Map<String, String> files) {
+        Playbook playbook = readPlaybook(name);
+        playbook.getSpec().setFiles(new LinkedHashMap<>(files));
+        return client.resource(playbook).update();
+    }
+
+    /** The Playbook `name` once `done` holds for it (null once it is gone), `what` naming the wait. */
+    Playbook awaitPlaybook(String name, String what, Predicate<Playbook> done) {
+        return await(name + " " + what, WAIT, () -> readPlaybook(name), done);
     }
 
     // runs and messages (M9)
@@ -777,6 +835,7 @@ public final class MockCluster implements AutoCloseable {
     static final String FACTORYJOBS = GROUP_PATH + "/factoryjobs";
     static final String PLAYBOOKRUNS = GROUP_PATH + "/playbookruns";
     static final String RUNMESSAGES = GROUP_PATH + "/runmessages";
+    static final String PLAYBOOKS = GROUP_PATH + "/playbooks";
     static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";
     static final String JOBRESULTS =
             "/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/" + NAMESPACE + "/jobresults";

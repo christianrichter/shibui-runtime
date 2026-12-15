@@ -66,7 +66,10 @@ import tools.jackson.databind.node.ObjectNode;
  * reconcile is retried.
  */
 public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
-    /** D30, R31: the finalizer that holds a run until the orchestrator has recorded its deletion. */
+    /**
+     * D30, R31: the finalizer that holds a run until the orchestrator has recorded its deletion; from M10 a Playbook's
+     * too, until the orchestrator has answered the call that says it is deleted (D34, R36).
+     */
     static final String RECORD = "shibui-runtime.crichter.io/record";
     /** R24, R25: a message's label, its run's name. */
     static final String RUN_LABEL = "shibui-runtime.crichter.io/run";
@@ -277,13 +280,13 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                 && !REFUSED.equals(phase(message));
     }
 
-    private static List<String> plus(List<String> finalizers, String finalizer) {
+    static List<String> plus(List<String> finalizers, String finalizer) {
         List<String> all = new ArrayList<>(Objects.requireNonNullElse(finalizers, List.of()));
         all.add(finalizer);
         return all;
     }
 
-    private static List<String> minus(List<String> finalizers, String finalizer) {
+    static List<String> minus(List<String> finalizers, String finalizer) {
         List<String> all = new ArrayList<>(Objects.requireNonNullElse(finalizers, List.of()));
         all.remove(finalizer);
         return all;
@@ -295,10 +298,11 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R25, D30: fields of a run's or a message's metadata written by a JSON Patch on the resourceVersion read, each
-     * replaced whole, so the spec is never sent (D27's rule) and a write on a stale read fails (409).
+     * R25, D30: fields of a run's or a message's metadata, from M10 a Playbook's finalizers (R33, R36), written by a
+     * JSON Patch on the resourceVersion read, each replaced whole, so the spec is never sent (D27's rule, operator
+     * Stops) and a write on a stale read fails (409).
      */
-    private static <R extends HasMetadata> R metadata(
+    static <R extends HasMetadata> R metadata(
             KubernetesClient client, Class<R> type, HasMetadata read, Map<String, Object> fields) {
         List<Map<String, Object>> operations = new ArrayList<>();
         operations.add(Map.of(
@@ -570,7 +574,14 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
         List<Condition> conditions =
                 new ArrayList<>(Objects.requireNonNullElse(before.getConditions(), List.<Condition>of()));
         if (reply.recorded()) {
-            condition(conditions, RECORDED, true, RECORDED, "the orchestrator recorded the run", generation);
+            condition(
+                    conditions,
+                    RECORDED,
+                    true,
+                    RECORDED,
+                    "the orchestrator recorded the run",
+                    generation,
+                    clock.instant());
         }
         condition(
                 conditions,
@@ -578,7 +589,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                 reply.deciding(),
                 reply.deciding() ? "DecisionDue" : "NoDecisionDue",
                 reply.deciding() ? "the orchestrator has a decision due" : "no decision due",
-                generation);
+                generation,
+                clock.instant());
         status.setConditions(conditions);
         status.setObservedGeneration(generation);
         if (SERIALIZATION.asJson(before).equals(SERIALIZATION.asJson(status))) {
@@ -603,11 +615,17 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * The condition `type` set to `value` in `conditions`, in its place; its `lastTransitionTime` changes only when its
-     * status does.
+     * The condition `type` set to `value` in `conditions`, in its place; its `lastTransitionTime` is `now` for a new
+     * condition and changes, to `now`, only when its status does (R29; from M10 a Playbook's `Ready`, R35).
      */
-    private void condition(
-            List<Condition> conditions, String type, boolean value, String reason, String message, Long generation) {
+    static void condition(
+            List<Condition> conditions,
+            String type,
+            boolean value,
+            String reason,
+            String message,
+            Long generation,
+            Instant now) {
         String status = value ? "True" : "False";
         int at = -1;
         for (int i = 0; i < conditions.size(); i++) {
@@ -617,7 +635,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
         }
         String since = at >= 0 && status.equals(conditions.get(at).getStatus())
                 ? conditions.get(at).getLastTransitionTime()
-                : clock.instant().truncatedTo(ChronoUnit.SECONDS).toString();
+                : now.truncatedTo(ChronoUnit.SECONDS).toString();
         Condition condition = new ConditionBuilder()
                 .withType(type)
                 .withStatus(status)

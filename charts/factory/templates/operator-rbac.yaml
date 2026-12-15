@@ -7,9 +7,10 @@
 # them (operator R25), and `delete`, which the admission plugin OwnerReferencesPermissionEnforcement, where a cluster
 # has it on, asks of whoever changes an object's owner references (the operator deletes no message); the status of
 # both (operator R29). No `playbookruns/finalizers`: the owner references it sets carry no `blockOwnerDeletion`
-# (operator R28), which the cluster checks only on such a reference. Not the definitions, and not the
-# SelfSubjectAccessReview of its start (operator R2a) or the SelfSubjectRulesReview of its leader election, which
-# `system:basic-user` allows (operator R20).
+# (operator R28), which the cluster checks only on such a reference. From M10 the playbooks (operator D33): `playbooks`
+# for their finalizer (operator R33, R36), and `playbooks/status` for their status (operator R35), which no other Role
+# of the chart names (k8s D47). Not the definitions, and not the SelfSubjectAccessReview of its start (operator R2a) or
+# the SelfSubjectRulesReview of its leader election, which `system:basic-user` allows (operator R20).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -39,13 +40,13 @@ rules:
     resources: [jobresults]
     verbs: [create, get]
   - apiGroups: [shibui-runtime.crichter.io]
-    resources: [playbookruns]
+    resources: [playbookruns, playbooks]
     verbs: [get, list, watch, update, patch]
   - apiGroups: [shibui-runtime.crichter.io]
     resources: [runmessages]
     verbs: [get, list, watch, patch, delete]
   - apiGroups: [shibui-runtime.crichter.io]
-    resources: [playbookruns/status, runmessages/status]
+    resources: [playbookruns/status, runmessages/status, playbooks/status]
     verbs: [update, patch]
   - apiGroups: ['']
     resources: [pods]

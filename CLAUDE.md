@@ -25,7 +25,7 @@ delegated to the factory into a task.
   `gh run list --branch <branch>`); merge only on green checks.
 - **A change under `operator/` runs `make operator-check` before pushing:** CI's `operator` job runs it (operator D16,
   D19), with the JDK 25 on `PATH` (the image's, worker D44). A change to the classes of the `FactoryJob`, `JobResult`,
-  `PlaybookRun` or `RunMessage` resource runs `make operator-crd` and commits the definitions it writes into
+  `PlaybookRun`, `RunMessage` or `Playbook` resource runs `make operator-crd` and commits the definitions it writes into
   `charts/factory/crds/`; `make operator-check` fails while one is stale (operator R22).
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
@@ -61,12 +61,13 @@ examples/                    values.yaml, an example values file for the chart w
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 operator/                    The operator (Java 25, Gradle, JOSDK on fabric8; docs/specs/operator.md): the FactoryJob,
-                             JobResult, PlaybookRun and RunMessage resources' classes, its two reconcilers, the sync
-                             call's and the run call's classes generated from docs/specs/schemas/, the versions in
-                             gradle/libs.versions.toml, the locks and gradle/verification-metadata.xml
+                             JobResult, PlaybookRun, RunMessage and Playbook resources' classes, its three reconcilers,
+                             the sync call's, the run call's and the playbook call's classes generated from
+                             docs/specs/schemas/, the versions in gradle/libs.versions.toml, the locks and
+                             gradle/verification-metadata.xml
 charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35); crds/, the
-                             definitions of FactoryJob, JobResult, PlaybookRun and RunMessage, generated from the
-                             operator's classes (`make operator-crd`)
+                             definitions of FactoryJob, JobResult, PlaybookRun, RunMessage and Playbook, generated from
+                             the operator's classes (`make operator-crd`)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config, and in

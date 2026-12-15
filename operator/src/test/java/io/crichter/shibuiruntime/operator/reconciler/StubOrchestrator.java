@@ -20,16 +20,19 @@ import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
- * The orchestrator's side of the small sync call (orchestrator R43) and from M9 of the run call (R47), stubbed
- * in-process for operator A2 and A7: it records every request; it answers a report (`/jobs/…`) with the next answer a
- * test queued, or else that it recorded the report, and a run's call (`/runs/…`) with what the test's function gives,
- * by default 404, as the orchestrator before M9's second step answers.
+ * The orchestrator's side of the small sync call (orchestrator R43), from M9 of the run call (R47) and from M10 of the
+ * playbook call (R57), stubbed in-process for operator A2, A7 and A8: it records every request; it answers a report
+ * (`/jobs/…`) with the next answer a test queued, or else that it recorded the report, a run's call (`/runs/…`) with
+ * what the test's function gives, by default 404, as the orchestrator before M9's second step answers, and a playbook's
+ * call (`/playbooks/…`) with what the test's function for those gives, by default 404, as the orchestrator before M10's
+ * second step answers.
  */
 final class StubOrchestrator implements AutoCloseable {
     static final String TOKEN = "test-sync-token-7f3a9c";
     static final Answer RECORDED = new Answer(200, "{\"version\": 1, \"recorded\": true}", Duration.ZERO);
     static final Answer NOT_FOUND = Answer.of(404, "{\"detail\": \"Not Found\"}");
     static final String RUNS = "/runs/";
+    static final String PLAYBOOKS = "/playbooks/";
 
     /** A request as the stub received it. */
     record Request(String method, String path, String authorization, String contentType, String body, Instant at) {}
@@ -46,6 +49,7 @@ final class StubOrchestrator implements AutoCloseable {
     private final List<Request> requests = new CopyOnWriteArrayList<>();
     private final Queue<Answer> answers = new ConcurrentLinkedQueue<>();
     private volatile Function<Request, Answer> runs = request -> NOT_FOUND;
+    private volatile Function<Request, Answer> playbooks = request -> NOT_FOUND;
 
     StubOrchestrator() {
         try {
@@ -74,7 +78,12 @@ final class StubOrchestrator implements AutoCloseable {
         runs = answer;
     }
 
-    /** Every request, both routes, in order. */
+    /** The answers to the playbook calls from now on: `answer` applied to each request (R34). */
+    void playbooks(Function<Request, Answer> answer) {
+        playbooks = answer;
+    }
+
+    /** Every request, every route, in order. */
     List<Request> all() {
         return List.copyOf(requests);
     }
@@ -82,7 +91,8 @@ final class StubOrchestrator implements AutoCloseable {
     /** The reports' requests (`/jobs/…`), in order. */
     List<Request> requests() {
         return requests.stream()
-                .filter(request -> !request.path().startsWith(RUNS))
+                .filter(request ->
+                        !request.path().startsWith(RUNS) && !request.path().startsWith(PLAYBOOKS))
                 .toList();
     }
 
@@ -90,6 +100,13 @@ final class StubOrchestrator implements AutoCloseable {
     List<Request> runCalls() {
         return requests.stream()
                 .filter(request -> request.path().startsWith(RUNS))
+                .toList();
+    }
+
+    /** The playbook calls' requests (`/playbooks/…`), in order. */
+    List<Request> playbookCalls() {
+        return requests.stream()
+                .filter(request -> request.path().startsWith(PLAYBOOKS))
                 .toList();
     }
 
@@ -103,9 +120,14 @@ final class StubOrchestrator implements AutoCloseable {
                 body,
                 Instant.now());
         requests.add(request);
-        Answer answer = request.path().startsWith(RUNS)
-                ? runs.apply(request)
-                : Objects.requireNonNullElse(answers.poll(), RECORDED);
+        Answer answer;
+        if (request.path().startsWith(RUNS)) {
+            answer = runs.apply(request);
+        } else if (request.path().startsWith(PLAYBOOKS)) {
+            answer = playbooks.apply(request);
+        } else {
+            answer = Objects.requireNonNullElse(answers.poll(), RECORDED);
+        }
         try {
             Thread.sleep(answer.delay());
         } catch (InterruptedException e) {

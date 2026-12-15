@@ -4,6 +4,7 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.sync.JobObserved;
 import io.crichter.shibuiruntime.operator.sync.JobObservedAnswer;
+import io.crichter.shibuiruntime.operator.sync.PlaybookObserved;
 import io.crichter.shibuiruntime.operator.sync.RunObserved;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.io.IOException;
@@ -18,13 +19,16 @@ import java.util.Optional;
 
 /**
  * The small sync call (operator R17, R17a, D14; orchestrator R43): a FactoryJob's start or end, sent to the orchestrator
- * as the contracts' `JobObserved` with the sync call's token; and from M9 the run call (R27, D28; orchestrator R47): a
- * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`, with the same token (R20). The token is only ever
- * in the request's header, never in what a call returns, which the reconcilers log and put into an event.
+ * as the contracts' `JobObserved` with the sync call's token; from M9 the run call (R27, D28; orchestrator R47): a
+ * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`; and from M10 the playbook call (R34, D33;
+ * orchestrator R57): a Playbook's files sent as `PlaybookObserved`, its answer read as `PlaybookAnswer`; each with the
+ * same token (R20). The token is only ever in the request's header, never in what a call returns, which the reconcilers
+ * log and put into an event.
  */
 public final class SyncCall {
     /**
-     * D14, D28: either call may wait for the orchestrator's lock, which a decision holds for about two minutes at most.
+     * D14, D28, R34: each call may wait for the orchestrator's lock, which a decision holds for about two minutes at
+     * most.
      */
     static final Duration TIMEOUT = Duration.ofMinutes(5);
 
@@ -105,6 +109,22 @@ public final class SyncCall {
                 .orElseThrow(() -> new Failed("200 with an answer that isn't a RunAnswer: " + body));
     }
 
+    /**
+     * R34, D33: sends the Playbook `name` as `PlaybookObserved` to `POST /playbooks/<name>/sync` and reads the answer,
+     * a 200, as `PlaybookAnswer`. Anything else, no answer within the timeout, another status (a 404 from an
+     * orchestrator that doesn't serve the route yet) or a 200 that isn't a `PlaybookAnswer`, is raised with what came
+     * back instead.
+     */
+    PlaybookReply playbook(String name, PlaybookObserved observed) throws Failed {
+        HttpResponse<String> response = post("/playbooks/" + name + "/sync", observed);
+        String body = shown(response.body());
+        if (response.statusCode() != 200) {
+            throw new Failed(response.statusCode() + ": " + body);
+        }
+        return PlaybookReply.read(response.body())
+                .orElseThrow(() -> new Failed("200 with an answer that isn't a PlaybookAnswer: " + body));
+    }
+
     /** A call that got no answer, or not the one it asks for: what came back instead, never the token. */
     static final class Failed extends Exception {
         private static final long serialVersionUID = 1L;
@@ -114,8 +134,8 @@ public final class SyncCall {
         }
     }
 
-    // R17, R27: a POST of `body` as JSON under the orchestrator's URL, with the token's header, over HTTP/1.1, within
-    // the timeout
+    // R17, R27, R34: a POST of `body` as JSON under the orchestrator's URL, with the token's header, over HTTP/1.1,
+    // within the timeout
     private HttpResponse<String> post(String path, Object body) throws Failed {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(orchestratorUrl + path))

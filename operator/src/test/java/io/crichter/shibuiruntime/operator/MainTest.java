@@ -9,8 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.crichter.shibuiruntime.operator.reconciler.MockCluster;
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.crichter.shibuiruntime.operator.resource.Playbook;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRunSpec;
+import io.crichter.shibuiruntime.operator.resource.PlaybookSpec;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.authorization.v1.ResourceAttributes;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
@@ -42,6 +44,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -133,8 +136,8 @@ class MainTest {
     /**
      * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
      * 4xx; R2a: the access review asked before the leader election's; the reconcile threads Main.RECONCILE_THREADS sets
-     * for R17 and R27; R20: its CRD check off; D26, R19: both controllers on the one operator, under its leader
-     * election.
+     * for R17, R27 and R34; R20: its CRD check off; D26, D33, R19: the three controllers on the one operator, under its
+     * leader election, the playbook controller with its maximum interval of 10 minutes (D35).
      */
     @Test
     void itIsReadyOnceStarted() throws Exception {
@@ -172,10 +175,16 @@ class MainTest {
             assertFalse(service.checkCRDAndValidateLocalModel());
             assertTrue(service.getLeaderElectionConfiguration().isPresent());
             assertEquals(
-                    Set.of(FactoryJob.class, PlaybookRun.class),
+                    Set.of(FactoryJob.class, PlaybookRun.class, Playbook.class),
                     running.operator().getRegisteredControllers().stream()
                             .map(controller -> controller.getConfiguration().getResourceClass())
                             .collect(Collectors.toSet()));
+            assertEquals(
+                    List.of(Optional.of(Duration.ofMinutes(10))),
+                    running.operator().getRegisteredControllers().stream()
+                            .filter(controller -> controller.getConfiguration().getResourceClass() == Playbook.class)
+                            .map(controller -> controller.getConfiguration().maxReconciliationInterval())
+                            .toList());
         }
     }
 
@@ -265,8 +274,8 @@ class MainTest {
 
     /**
      * Operator R19, R3 and D13: while another pod holds the Lease, the operator is a standby, ready, that reconciles
-     * nothing, neither a FactoryJob nor, from M9, a run (D26); once the holder stops renewing it, the operator takes the
-     * Lease in its namespace and reconciles both.
+     * nothing, neither a FactoryJob nor, from M9, a run (D26) nor, from M10, a Playbook (D33); once the holder stops
+     * renewing it, the operator takes the Lease in its namespace and reconciles all three.
      */
     @Test
     void aStandbyReconcilesNothingUntilItHoldsTheLease() throws Exception {
@@ -293,11 +302,16 @@ class MainTest {
                 assertEquals(200, status("GET", port, "/ready"));
                 String name = cluster.create(1).getMetadata().getName();
                 PlaybookRun run = cluster.client.resource(runOf(1)).create();
+                cluster.client.resource(playbookOf("summarize")).create();
                 Thread.sleep(3_000);
                 assertNull(cluster.read(name).getStatus());
                 PlaybookRun standing = readRun(cluster, run);
                 assertNull(standing.getStatus());
                 assertTrue(standing.getMetadata().getFinalizers().isEmpty());
+                assertTrue(readPlaybook(cluster, "summarize")
+                        .getMetadata()
+                        .getFinalizers()
+                        .isEmpty());
 
                 cluster.client
                         .resources(Lease.class)
@@ -316,6 +330,11 @@ class MainTest {
                         held -> held.getStatus() != null
                                 && "Pending".equals(held.getStatus().getPhase())
                                 && held.getMetadata().getFinalizers().contains("shibui-runtime.crichter.io/record"));
+                MockCluster.await(
+                        "the Playbook held",
+                        MockCluster.WAIT,
+                        () -> readPlaybook(cluster, "summarize"),
+                        held -> held.getMetadata().getFinalizers().contains("shibui-runtime.crichter.io/record"));
                 Lease lease = cluster.client
                         .resources(Lease.class)
                         .inNamespace(MockCluster.NAMESPACE)
@@ -341,6 +360,27 @@ class MainTest {
                 .build());
         run.setSpec(spec);
         return run;
+    }
+
+    /** A Playbook as `kubectl apply` makes it (R32). */
+    private static Playbook playbookOf(String name) {
+        PlaybookSpec spec = new PlaybookSpec();
+        spec.setFiles(Map.of("playbook.md", "The prose.\n"));
+        Playbook playbook = new Playbook();
+        playbook.setMetadata(new ObjectMetaBuilder()
+                .withName(name)
+                .withNamespace(MockCluster.NAMESPACE)
+                .build());
+        playbook.setSpec(spec);
+        return playbook;
+    }
+
+    private static Playbook readPlaybook(MockCluster cluster, String name) {
+        return cluster.client
+                .resources(Playbook.class)
+                .inNamespace(MockCluster.NAMESPACE)
+                .withName(name)
+                .get();
     }
 
     private static PlaybookRun readRun(MockCluster cluster, PlaybookRun run) {
