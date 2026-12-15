@@ -99,9 +99,9 @@ val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
                     // every generated class keeps the fields its schema doesn't name in a map (the CLI's default,
                     // unlike the Maven plugin's, drops them), so RunAnswer's class keeps `job`, an object without
                     // fields in its schema, whole (contracts R22); RunReply still takes each `job` from the answer's
-                    // JSON tree. PlaybookObserved's class carries `files`, file name to text, in that map (contracts
-                    // R23). The sync call's classes get the map too, which writes nothing while empty, so their JSON
-                    // is unchanged
+                    // JSON tree. PlaybookObserved's `files`, an object whose values are strings in its schema, gets a
+                    // class of its own, Files, whose map carries each file name with its text (contracts R23). The sync
+                    // call's classes get the map too, which writes nothing while empty, so their JSON is unchanged
                     "--enable-additional-properties",
                     "--annotation-style",
                     "JACKSON3",

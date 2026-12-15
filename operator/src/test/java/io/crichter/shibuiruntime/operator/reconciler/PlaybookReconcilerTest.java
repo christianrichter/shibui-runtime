@@ -189,15 +189,19 @@ class PlaybookReconcilerTest {
     }
 
     /**
-     * R35: an answer with `ready` false writes `Ready` `False` with `Invalid` and its message, keeps `version` while
-     * the answer has one and removes it when it has none; `lastTransitionTime` changes only with `Ready`'s status, and
-     * each change of the message has a Warning event naming it.
+     * R35, decision 13: an answer with `ready` false writes `Ready` `False` with `Invalid` and its message, keeps
+     * `version` while the answer has one and removes it when it has none; `lastTransitionTime` changes only with
+     * `Ready`'s status; a change of the message alone, under the same version, and a change of the version alone each
+     * have a Warning event naming the message.
      */
     @Test
     void aNotReadyAnswerWritesInvalidAndKeepsOrRemovesTheVersion() {
         try (MockCluster cluster = MockCluster.started(4)) {
-            List<Answer> answers = new CopyOnWriteArrayList<>(
-                    List.of(ready(V1), invalid(V1, "job.md: broken"), invalid(null, "job.md: still broken")));
+            List<Answer> answers = new CopyOnWriteArrayList<>(List.of(
+                    ready(V1),
+                    invalid(V1, "job.md: broken"),
+                    invalid(V1, "job.md: still broken"),
+                    invalid(null, "job.md: still broken")));
             cluster.orchestrator.playbooks(request -> answers.size() > 1 ? answers.removeFirst() : answers.getFirst());
             cluster.createPlaybook(NAME, FILES);
             String checkedAt = readyOf(awaitAnswered(cluster, NAME, 1, "True"))
@@ -215,21 +219,33 @@ class PlaybookReconcilerTest {
             String invalidAt = invalid.getLastTransitionTime();
             assertNotEquals(checkedAt, invalidAt);
 
+            // the message alone changes, the version stays V1
             cluster.clock.advance(Duration.ofMinutes(1));
             cluster.changePlaybook(NAME, files("Still a broken prose.\n"));
             Playbook still = awaitAnswered(cluster, NAME, 3, "False");
             Condition stillInvalid = readyOf(still).orElseThrow();
             assertEquals("job.md: still broken", stillInvalid.getMessage());
             assertEquals(invalidAt, stillInvalid.getLastTransitionTime());
-            assertNull(still.getStatus().getVersion());
-
-            List<Event> warnings = MockCluster.await(
-                    "two Invalid events",
+            assertEquals(V1, still.getStatus().getVersion());
+            MockCluster.await(
+                    "the event of the message's change",
                     MockCluster.WAIT,
                     () -> events(cluster, NAME, PlaybookReconciler.INVALID),
                     seen -> seen.size() >= 2);
+
+            // the version alone changes: the answer has none
+            cluster.changePlaybook(NAME, files("Broken again.\n"));
+            Playbook unversioned = awaitAnswered(cluster, NAME, 4, "False");
+            assertNull(unversioned.getStatus().getVersion());
+            assertEquals(invalidAt, readyOf(unversioned).orElseThrow().getLastTransitionTime());
+
+            List<Event> warnings = MockCluster.await(
+                    "three Invalid events",
+                    MockCluster.WAIT,
+                    () -> events(cluster, NAME, PlaybookReconciler.INVALID),
+                    seen -> seen.size() >= 3);
             assertEquals(
-                    List.of("Warning job.md: broken", "Warning job.md: still broken"),
+                    List.of("Warning job.md: broken", "Warning job.md: still broken", "Warning job.md: still broken"),
                     warnings.stream()
                             .map(event -> event.getType() + " " + event.getMessage())
                             .sorted()
@@ -311,6 +327,39 @@ class PlaybookReconcilerTest {
             assertEquals(2, calls(cluster, NAME).size());
             // an answer that changes neither the version nor Ready: no event but the first
             assertEquals(1, events(cluster, NAME, PlaybookReconciler.CHECKED).size());
+        }
+    }
+
+    /**
+     * R35, decision 13: `observedGeneration` is the generation read before the call, also when the spec changes while
+     * the call waits for its answer; the change's own call, here answered 404, then leaves that status as it was.
+     */
+    @Test
+    void theStatusNamesTheGenerationReadBeforeTheCall() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Map<String, String> changed = files("Changed during the call.\n");
+            List<Boolean> first = new CopyOnWriteArrayList<>(List.of(true));
+            cluster.orchestrator.playbooks(request -> {
+                if (first.isEmpty()) {
+                    return StubOrchestrator.NOT_FOUND;
+                }
+                first.clear();
+                cluster.changePlaybook(NAME, changed);
+                return ready(V1);
+            });
+            cluster.createPlaybook(NAME, FILES);
+            List<StubOrchestrator.Request> calls = awaitCalls(cluster, NAME, 2);
+            assertEquals(
+                    json(SERIALIZATION.asJson(FILES)), json(calls.get(0).body()).path("files"));
+            assertEquals(
+                    json(SERIALIZATION.asJson(changed)),
+                    json(calls.get(1).body()).path("files"));
+            Playbook answered = cluster.awaitPlaybook(
+                    NAME, "with a status", playbook -> playbook != null && playbook.getStatus() != null);
+            assertEquals(2L, answered.getMetadata().getGeneration());
+            assertEquals(1L, answered.getStatus().getObservedGeneration());
+            assertEquals(1L, readyOf(answered).orElseThrow().getObservedGeneration());
+            assertEquals(V1, answered.getStatus().getVersion());
         }
     }
 
