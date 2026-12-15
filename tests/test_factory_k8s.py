@@ -1066,6 +1066,31 @@ def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
     ]
 
 
+def run_build_step(
+    name: str, tmp_path: Path, cwd: Path, stubs: Mapping[str, str], *, timeout: float = 120, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """k8s A4: the `build` job's step `name`, run as GitHub runs it (`bash --noprofile --norc -eo pipefail`) in `cwd`,
+    with each of `stubs`, a command's name and its script, first on PATH, the step's own variables given fake values,
+    and `env`."""
+    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
+    [step] = [step for step in steps if step.get('name') == name]
+    stub_dir = tmp_path / 'bin'
+    stub_dir.mkdir()
+    for command, script in stubs.items():
+        (stub_dir / command).write_text(script)
+        (stub_dir / command).chmod(0o755)
+    fake = {variable: f'fake-{variable.lower()}' for variable in step.get('env', {})}
+    return subprocess.run(  # noqa: S603 (the workflow's step, with stubs)
+        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']],  # noqa: S607 (GitHub's bash)
+        cwd=cwd,
+        env=child_env(tmp_path, PATH=f'{stub_dir}:{os.environ["PATH"]}', **fake, **env),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
 # helm for the publish step's test: the registry's answer as the test sets it, `registry login` and `push` stubbed, the
 # rest the real helm's; every call logged
 STUB_HELM = """#!/bin/bash
@@ -1098,33 +1123,19 @@ def test_the_chart_is_published_once_per_version(make_repo: tuple[Path, str], tm
     answers in REGISTRY_ANSWERS."""
     repo, tag = make_repo
     status, answer = REGISTRY_ANSWERS[version_is]
-    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
-    [publish] = [step for step in steps if step.get('name') == 'Publish the chart']
-    stubs = tmp_path / 'bin'
-    stubs.mkdir()
-    (stubs / 'helm').write_text(STUB_HELM)
-    (stubs / 'helm').chmod(0o755)
     log = tmp_path / 'helm.log'
     runner_temp = tmp_path / 'runner'
     runner_temp.mkdir()
-    env = child_env(
+    done = run_build_step(
+        'Publish the chart',
         tmp_path,
-        PATH=f'{stubs}:{os.environ["PATH"]}',
+        repo,
+        {'helm': STUB_HELM},
         HELM_LOG=str(log),
         REAL_HELM=helm_path(),
         REGISTRY_STATUS=str(status),
         REGISTRY_ANSWER=answer,
         RUNNER_TEMP=str(runner_temp),
-        **{name: f'fake-{name.lower()}' for name in publish['env']},
-    )
-    done = subprocess.run(  # noqa: S603 (the workflow's step, with stubs)
-        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', publish['run']],  # noqa: S607 (GitHub's bash)
-        cwd=repo,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
     )
     version = yaml.safe_load((CHART / 'Chart.yaml').read_text())['version']
     calls = log.read_text().splitlines()
@@ -1187,12 +1198,20 @@ PUSH_CASES = {
         push_warnings('upload', 1, 2, 3),
         False,
     ),
-    'pushed-at-third-try-then-given-up': (
+    'upload-at-third-try-operator-given-up': (
         2,
         3,
         [
-            *('make upload', 'sleep 10', 'make upload', 'sleep 30', 'make upload'),
-            *('make operator-upload', 'sleep 10', 'make operator-upload', 'sleep 30', 'make operator-upload'),
+            'make upload',
+            'sleep 10',
+            'make upload',
+            'sleep 30',
+            'make upload',
+            'make operator-upload',
+            'sleep 10',
+            'make operator-upload',
+            'sleep 30',
+            'make operator-upload',
         ],
         push_warnings('upload', 1, 2) + push_warnings('operator-upload', 1, 2, 3),
         False,
@@ -1205,30 +1224,19 @@ def test_each_image_push_is_tried_up_to_three_times(tmp_path: Path, case: str) -
     """k8s A4: D37's tries of the image pushes: the workflow's push step, run as GitHub runs it, in each case of
     PUSH_CASES."""
     upload_fails, operator_upload_fails, calls, warnings, succeeds = PUSH_CASES[case]
-    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
-    [push] = [step for step in steps if step.get('name') == 'Push the images']
-    stubs = tmp_path / 'bin'
-    stubs.mkdir()
-    for name, body in STUB_PUSH_COMMANDS.items():
-        (stubs / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "$PUSH_LOG"\n{body}\n')
-        (stubs / name).chmod(0o755)
     log = tmp_path / 'push.log'
-    env = child_env(
+    stubs = {
+        name: f'#!/bin/bash\necho "{name} $*" >> "$PUSH_LOG"\n{body}\n' for name, body in STUB_PUSH_COMMANDS.items()
+    }
+    done = run_build_step(
+        'Push the images',
         tmp_path,
-        PATH=f'{stubs}:{os.environ["PATH"]}',
+        tmp_path,
+        stubs,
+        timeout=60,
         PUSH_LOG=str(log),
         UPLOAD_FAILS=str(upload_fails),
         OPERATOR_UPLOAD_FAILS=str(operator_upload_fails),
-        **{name: f'fake-{name.lower()}' for name in push['env']},
-    )
-    done = subprocess.run(  # noqa: S603 (the workflow's step, with stubs)
-        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', push['run']],  # noqa: S607 (GitHub's bash)
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
     )
     login = 'docker login ghcr.io --username fake-ghcr_user --password-stdin'
     assert log.read_text().splitlines() == [login, *calls]
