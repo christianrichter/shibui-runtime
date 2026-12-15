@@ -688,12 +688,13 @@ orchestrator checks and records (R1, D61).
 
 ### Loading and checking
 
-- **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the
-  ones it replays, each looked up in both, or in the built-in directory alone when it has no workspace directory (one
-  in neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops
-  the start, with an error naming its file and the check (M10: a built-in one, and until M10's cleanup a mounted
-  folder; a `Playbook` that fails one is `Ready` false and changes nothing, [orchestrator](orchestrator.md) R58, R60,
-  and a recorded one that fails at the orchestrator's start is skipped, [orchestrator](orchestrator.md) R62):
+- **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the ones
+  it replays, each looked up in both, or in the built-in directory alone when it has no workspace directory (one in
+  neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops the
+  start, with an error naming its file and the check (M10: a built-in one, and until M10's cleanup a mounted folder; a
+  `Playbook` that fails one is `Ready` false and changes nothing, [orchestrator](orchestrator.md) R58, R60, and a
+  recorded one that fails at the orchestrator's start is skipped, but one whose name a new image gives a built-in stops
+  it, [orchestrator](orchestrator.md) R62):
   - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook;
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or

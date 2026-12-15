@@ -311,11 +311,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   orchestrator has answered the call that says it is deleted (R36) (Christian, Dec 15 2026). Why: without it a delete
   never reaches the orchestrator, which would keep the playbook in use, so a deleted playbook would still take new
   runs ([orchestrator](orchestrator.md) R61). A finalizer removed by hand leaves the playbook in use (Not in scope).
-- **D35** (M10) The `Playbook` controller reconciles each `Playbook` at least every 10 minutes (its maximum interval,
-  as found), so each one's call is made again without a change (Christian, Dec 15 2026). Why: the orchestrator checks
-  the record's playbooks again at its start and skips one that its new image refuses, a check made stricter or a
-  built-in of the same name ([orchestrator](orchestrator.md) R62); the next call brings `Ready` false within 10
-  minutes, at one call per `Playbook` every 10 minutes.
+- **D35** (M10) The `Playbook` controller reconciles each `Playbook` at least every 10 minutes (its maximum interval, as
+  found), so each one's call is made again without a change (Christian, Dec 15 2026). Why: the orchestrator checks the
+  record's playbooks again at its start and skips one that its new image refuses by a check made stricter
+  ([orchestrator](orchestrator.md) R62); the next call brings `Ready` false within 10 minutes, at one call per
+  `Playbook` every 10 minutes.
 
 ## Requirements
 
