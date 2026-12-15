@@ -83,8 +83,8 @@ class PlaybookCallTest {
     }
 
     /**
-     * R34: anything but a 200 that reads as `PlaybookAnswer` fails the call, named in what is raised, which never
-     * holds the token.
+     * R34: anything but a 200 that reads as `PlaybookAnswer` fails the call, named in what is raised. That what is
+     * raised never holds the token is SyncCall.Failed's own rule, which no spec line states.
      */
     @Test
     void anythingButAnAnswerFails() {
