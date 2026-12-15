@@ -1560,8 +1560,9 @@ async def test_d30_a_start_whose_link_is_refused_fails_for_now_and_links_once_re
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
     """D30, R8, R21, A4: a start whose link the record refuses, its task not yet recorded: the transaction rolls back,
-    the prompt stays unhandled and uncounted, R8 logs it; each next try sends the same request with the same ID, the
-    third sets nothing aside, and once the task is recorded the link holds and the prompt is `started`."""
+    the prompt stays unhandled and uncounted, R8 logs it at INFO; each next try sends the same request with the same ID,
+    the third sets nothing aside, and once the task is recorded the link holds and the prompt is `started`."""
+    caplog.set_level(logging.INFO)
     worker = await world.started()
     world.session()
     world.record.tables.tasks = set()  # the store's tasks: none yet
@@ -1577,7 +1578,9 @@ async def test_d30_a_start_whose_link_is_refused_fails_for_now_and_links_once_re
     first, *others = world.api.bodies('submit')
     assert len(others) == 3
     assert all(body == first for body in others)  # the same request, with the same ID (R10)
-    assert f'task {task_id} is not recorded yet' in caplog.text
+    waits = [r for r in caplog.records if f'task {task_id} is not recorded yet' in r.getMessage()]
+    assert waits
+    assert {r.levelno for r in waits} == {logging.INFO}
     world.record.tables.tasks.add(task_id)  # the orchestrator recorded the run
     await worker.tick()
     assert world.outcome(start.id) == 'started'
