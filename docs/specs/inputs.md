@@ -192,25 +192,23 @@ R18, R20 and R22 rest on, which a job can't look up.
   the reason, in this order: a name the task's inputs already hold, refused messages' included (D5); then the task's
   limits (D7), the file being the first that takes the task past one, and the detail naming that limit, the 50 files
   before the 100 MiB when one file passes both.
-- **R6** The upload: the API draws the ID of the message the files come with (the task's first message, or the reply,
-  whose `request_id` is its ID, [api](api.md) R25; from M9, for a run, the task's own ID, D18) before it puts each file
-  at `input_key(task, message, name)`, `inputs/<task id>/<message id>/<name>`, after R4's and R5's checks and before its
-  transaction ([api](api.md) R6, [api](api.md) R9), in a thread, each put tried three times as [worker](worker.md) R20's
-  uploads are. A put that still fails: 503, and nothing written; the objects already put stay until the bucket's
-  lifecycle rule removes them ([RUNTIME.md](../RUNTIME.md), 90 days). The transaction writes one `inputs` row per file
-  (R8). A unique violation on the task and the name (two replies at once, D5): 422, nothing written. Two requests at
-  once can pass the task's limits together; accepted. (M9, D18) For a task with a run there is no transaction: after the
-  puts, the API creates the run or the message with the files' references ([api](api.md) R27, R28), and R23 writes the
-  rows; two replies at once with one name both pass the API, and R23 refuses the second.
+- **R6** The upload: the API draws the ID of the message the files come with (a new task's own ID, its run's prompt
+  message's, or the reply's, whose `request_id` is its ID, [api](api.md) R25; D18) before it puts each file at
+  `input_key(task, message, name)`, `inputs/<task id>/<message id>/<name>`, after R4's and R5's checks and before it
+  creates the run or the message with the files' references ([api](api.md) R27, R28), in a thread, each put tried three
+  times as [worker](worker.md) R20's uploads are. A put that still fails: 503, and nothing created; the objects already
+  put stay until the bucket's lifecycle rule removes them ([RUNTIME.md](../RUNTIME.md), 90 days). The API writes no
+  `inputs` row: R23 writes them when the orchestrator records the run or the message; two replies at once with one name
+  both pass the API, and R23 refuses the second. Two requests at once can pass the task's limits together; accepted.
 - **R7** `GET /tasks/{id}` ([api](api.md) R8): each message with its inputs, each its name, bytes and SHA-256, by name;
   `[]` without.
 
 ### The store
 
 - **R8** `0010_inputs.sql` creates `inputs`: its task and its message (foreign keys), name, S3 key, SHA-256, bytes and
-  when it was written; unique on the task and the name. It changes no row. The API writes it, in its message's
-  transaction ([store](store.md) R13 gains it), and from M9 the orchestrator writes a task with a run's (R23,
-  [store](store.md) R36); no component updates or deletes a row ([store](store.md) R12). The
+  when it was written; unique on the task and the name. It changes no row. The orchestrator writes it, in the
+  transaction that records its message (R23, [store](store.md) R36); the rows the API wrote before M9's cleanup stay;
+  no component updates or deletes a row ([store](store.md) R12). The
   memory store behaves as Postgres does ([store](store.md) D11): it refuses a name twice in a task, and checks a row's
   task and message on insert, as [store](store.md) R26 checks the other tables' foreign keys.
 
@@ -253,7 +251,7 @@ R18, R20 and R22 rest on, which a job can't look up.
   `local_state/inputs/` is created, and each input downloaded to `local_state/inputs/<name>`, stopped past its
   `bytes`, its size and SHA-256 checked. A missing object, another size or SHA-256, or a download that fails three
   times (as [worker](worker.md) R20's uploads are tried; a missing object isn't tried again): `failed` with `setup`,
-  the input named in the detail. A cancel during the downloads stops them as [worker](worker.md) R30 stops the
+  the input named in the detail. A SIGTERM during the downloads stops them as [worker](worker.md) R41 stops the
   preparation.
 - **R14** The manifest (D8): after R13, the worker writes `local_state/manifest.json`, replacing a file or a symlink
   at that path (a symlink is removed, not followed); a directory there fails with `setup`. Its JSON is

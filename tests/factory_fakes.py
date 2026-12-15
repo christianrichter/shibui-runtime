@@ -1,8 +1,7 @@
 """Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A18): no network. Also the
 helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which installs the
 SIGTERM's handler), a real SIGTERM to it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's
-repos.toml read apart from the loader. And the orchestrator's Kubernetes client and RabbitMQ's management API
-(orchestrator A16 to A18)."""
+repos.toml read apart from the loader. And RabbitMQ's management API, for the API's start (api A12)."""
 
 from __future__ import annotations
 

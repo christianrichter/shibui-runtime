@@ -2181,7 +2181,7 @@ async def test_the_input_routes_check_a_task_not_yet_recorded_as_running(api: Ap
     assert await written(api) == (0, 0, 0)
 
 
-# --- A12 (M9): the writes to runs and messages (R25, R27, R28, D24, D25, D30) ---
+# --- A12 (M9): the writes to runs and messages (R25, R27, R28, D24, D25) ---
 
 
 async def test_a_new_task_is_one_playbookrun_and_no_row() -> None:

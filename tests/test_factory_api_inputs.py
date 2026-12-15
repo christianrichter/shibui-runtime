@@ -293,7 +293,7 @@ async def test_the_body_limit_by_content_length_reads_no_body() -> None:
 
 
 async def test_the_body_limit_passes_the_lifespan() -> None:
-    """inputs R3 (api R13)."""
+    """inputs R3: a scope other than HTTP passes untouched."""
     assert await through_the_limit({'type': 'lifespan'}) == (['lifespan'], [], [])
 
 

@@ -460,7 +460,7 @@ class Orchestrator:
     async def _run_message(
         self, tx: Tx, task_id: UUID, message: c.ObservedMessage, listed: frozenset[str]
     ) -> tuple[c.MessageVerdict, bool]:
-        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now (R10a). Returns its verdict,
+        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now. Returns its verdict,
         and whether it took a reply or an approval, which marks a decision due."""
         task = await tx.get_task(task_id)
         assert task is not None

@@ -635,7 +635,7 @@ def test_a_spec_without_inputs_keeps_version_1() -> None:
         c.DEAD_LETTER_EXCHANGE,
         'amq.default',  # RabbitMQ's name for the default exchange: a write there reaches every queue
         'amq.topic',
-        'factory.worker.0a1b2c3d.0a1b2c3d',  # a status queue of the worker's, until M9's cleanup (worker D23, D51)
+        'factory.worker.0a1b2c3d.0a1b2c3d',  # a status queue of the worker's, before M9's cleanup (worker D51)
     ],
 )
 def test_the_worker_account_can_not_touch(name: str) -> None:

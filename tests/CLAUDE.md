@@ -2,10 +2,10 @@
 
 - The helpers: the package's `shibui_runtime.factory.testing` (playbooks R19: `Story`, the task's, job's and
   message's rows, the clock, a prompt's steps, a template's allow and deny rules, the prose's sections, `RESTATED`),
-  `factory_fakes.py` (stub claude, broker, S3, git; the orchestrator's Kubernetes client; the management API, for the
-  orchestrator's start and the API's), `test_factory_api.py`'s `FakeCluster` (the API's Kubernetes client, api A12),
-  `factory_rows.py` (the received, outbox and decision rows, `later`), `factory_router.py` (the router's stub claude),
-  `factory_world.py` (the orchestrator's world),
+  `factory_fakes.py` (stub claude, broker, S3, git; the management API, for the API's start),
+  `test_factory_api.py`'s `FakeCluster` (the API's Kubernetes client, api A12), `factory_rows.py` (the decision rows,
+  `later`), `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world: each task a
+  run and each input a `RunMessage` through the run call, the status events from the record),
   `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
   `FakeApi`, used by the `srt` and TUI suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
   (every built-in playbook's rendered case), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service

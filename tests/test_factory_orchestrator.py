@@ -3016,7 +3016,7 @@ def verdicts(answer: c.RunAnswer) -> list[tuple[str, str, str | None]]:
 
 async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(world: World) -> None:
     """A22, inputs A7: R48, R7, R53, R54, R56, D50, inputs R8, R23, D18: the task, `running`, its ID the run's name and
-    its `run_uid` the run's uid, recorded as api R6 records one; its prompt under the task's ID, with its files' rows;
+    its `run_uid` the run's uid, recorded as R48 has it; its prompt under the task's ID, with its files' rows;
     R7's first job `queued` without a `FactoryJob` from the orchestrator; the answer names that job's `FactoryJob` with
     its stored spec; its status events recorded."""
     task_id, uid = uuid4(), uuid4()
@@ -3314,7 +3314,7 @@ async def test_a_stored_spec_that_no_longer_validates_is_failed_and_not_listed(w
 
 
 async def test_two_messages_in_one_call_are_taken_in_order(world: World) -> None:
-    """A22: R50, R10a, R8, R38: the second judged on the task as the first left it: the first reply is taken and marks
+    """A22: R50, R8, R38: the second judged on the task as the first left it: the first reply is taken and marks
     a decision due, so the second is refused, recorded as refused (R6a); the answer says `deciding`; the decision
     follows the answer, and its job gets no `FactoryJob` from the orchestrator (R56)."""
     task_id, uid, _ = await done_run(world)

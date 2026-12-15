@@ -93,8 +93,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   2026). Why: one resource per job counts nothing twice, which the starter's count of a queue's depth had to guard
   against (the starter's D3, before M7), and the queue is visible where the rest of the cluster is.
 - **D3** The operator reads and writes Kubernetes objects and calls the orchestrator's small sync call, and from M9
-  its run call (D28), and nothing else: no RabbitMQ, Postgres or S3. The orchestrator creates the `FactoryJob`s
-  ([orchestrator](orchestrator.md) D35), from M9 only those of a task without a run, until M9's cleanup (D26)
+  its run call (D28), and nothing else: no RabbitMQ, Postgres or S3. The operator creates the `FactoryJob`s, a run's
+  from the orchestrator's answer (D26); before M9's cleanup the orchestrator created those of a task without a run
   (Christian, Dec 6 2026; replaces Dec 5 2026's operator that read the jobs queue). Why: one job per component, and
   the operator keeps no credential of the factory's but the sync call's token.
 - **D4** The kind is `FactoryJob`, namespaced, short name `fj`, in the group and version
@@ -200,11 +200,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   worker during a rollout no longer drops a valid outcome.
 - **D22** (M8) The operator reports a job's start once its worker container is ready, which the worker's ready file
   and the template's readiness probe give ([worker](worker.md) D46), not once the container has started
-  (Christian, Dec 8 2026). Why: the orchestrator repeats a cancelled task's `cancelled` at the start
-  ([orchestrator](orchestrator.md) R44), and the worker hears it only once it has subscribed, after its
-  configuration check; and a ready container has passed the check, so no pre-start end follows it (R11). From M9 a
-  run's cancel deletes its `FactoryJob`s instead (D29), and from M9's cleanup the repeat and the subscription go
-  ([worker](worker.md) D51); the second reason holds on.
+  (Christian, Dec 8 2026). Why: a ready container has passed the worker's configuration check, so no pre-start end
+  follows it (R11). Until M9 the orchestrator also repeated a cancelled task's `cancelled` at the start, which the
+  worker heard only once it had subscribed; a cancel deletes a run's `FactoryJob`s instead (D29), and the repeat and
+  the subscription went at M9's cleanup ([worker](worker.md) D51).
 - **D23** (M8) A finalizer holds each `FactoryJob` until its end is reported; a `FactoryJob` deleted before its end has
   its Job deleted and is reported `Deleted`, and its job fails without a retry ([orchestrator](orchestrator.md) R44). No
   finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand, by its cleanup or, from
@@ -229,8 +228,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **D26** (M9) A second controller reconciles each `PlaybookRun` (R23), with its `RunMessage`s (R24) and its
   `FactoryJob`s as secondary resources (R25), and the operator creates a run's `FactoryJob`s from the orchestrator's
   answer, owned by the run (R28); the `FactoryJob` controller (R4 to R19) stays as it is (Christian, Dec 10 2026). It
-  replaces D3's "the orchestrator creates the `FactoryJob`s" for a task with a run; the orchestrator creates those of
-  a task without a run, one from before M9's switch, until M9's cleanup ([orchestrator](orchestrator.md) D49). Why: a
+  replaces D3's "the orchestrator creates the `FactoryJob`s"; since M9's cleanup the orchestrator creates none
+  ([orchestrator](orchestrator.md) D49). Why: a
   task from the API and one from `kubectl apply` take one path, the orchestrator becomes a decision service without
   Kubernetes access ([orchestrator](orchestrator.md) D45), and deleting a run deletes what it owns.
 - **D27** (M9) The kinds `PlaybookRun`, short name `pbr`, and `RunMessage`, short name `rmsg`, namespaced, in

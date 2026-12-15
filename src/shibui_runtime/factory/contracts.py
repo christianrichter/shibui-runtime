@@ -271,7 +271,7 @@ FailureReason = Literal[
     'no_structured_output',  # no structured_output, or error_max_structured_output_retries
     'invalid_result',  # structured_output that doesn't match the result_schema
     'claude_error',  # error_during_execution, no result event, or a crash
-    'cancelled',  # the task was cancelled and the worker stopped the job (contracts D7, worker R30)
+    'cancelled',  # the job of a cancelled task, its FactoryJob deleted (contracts D7, orchestrator R55)
     # a finished whose artifacts the worker couldn't write, or whose result it couldn't hand to its sidecar or was above
     # 512 KiB (contracts D21, worker D48, R20)
     'upload',

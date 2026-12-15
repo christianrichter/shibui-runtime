@@ -2,8 +2,7 @@
 ServiceAccount and Role, and their result sidecar): what `helm template`
 renders of the chart charts/factory/ with the test values (D35), and with other values, checked directly; the
 Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
-in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, which the orchestrator's
-`FactoryJob` validates against (orchestrator A19), `JobResult`'s (operator D24), and from M9 `PlaybookRun`'s and
+in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator D24), and from M9 `PlaybookRun`'s and
 `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2). Nothing reaches a cluster."""
 
 from __future__ import annotations

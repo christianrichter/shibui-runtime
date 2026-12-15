@@ -58,7 +58,7 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api` and, until M9's cleanup, `orchestrator` |
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq` and `api` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 | `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
@@ -82,18 +82,15 @@ line without a line break whole:
 No command here prints a value or reads one back to check it.
 
 RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
-start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the
-orchestrator's, which makes it at its start ([specs/orchestrator.md](specs/orchestrator.md) R45), and from M9's step 3
-the API's too ([specs/api.md](specs/api.md) D28). So after RabbitMQ's volume is replaced, restart the orchestrator
-(orchestrator D38), and from M9's cleanup, which leaves the account to the API alone, the API:
+start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the API's, which
+makes it at its start ([specs/api.md](specs/api.md) R31, D28). So after RabbitMQ's volume is replaced, restart the API:
 
 ```bash
-kubectl -n factory rollout restart statefulset/orchestrator
 kubectl -n factory rollout restart deployment/api
 ```
 
-Removing the volume loses the commands and results waiting in its queues; the jobs waiting to start are `FactoryJob`s,
-which the broker doesn't hold ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
+Removing the volume loses only the messages in `factory.dead-letters`: the jobs waiting to start are `FactoryJob`s,
+and a task's state is Postgres's ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
 
 ## The S3 bucket and the workers' identity
 
@@ -440,8 +437,9 @@ its file's name in the command, before the deploy of M9's step 1 ([specs/contrac
 
 ## The operator
 
-The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which the orchestrator
-creates for each job ([specs/orchestrator.md](specs/orchestrator.md) D35).
+The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which it creates for each
+job the orchestrator names in its answer to the run call ([specs/operator.md](specs/operator.md) D26,
+[specs/orchestrator.md](specs/orchestrator.md) R53).
 
 Before the deploy that brings the operator (k8s R11, D40):
 
@@ -511,11 +509,9 @@ From M9 a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessa
 deployed in six steps ([specs/contracts.md](specs/contracts.md) D28). Before the deploy of its step 1, both
 definitions are applied ("The definition of `FactoryJob`", above).
 
-The switch, M9's step 5, by hand: from its step 3 the chart's value `api.runs` (default `false`) chooses the API's
-write path ([specs/k8s.md](specs/k8s.md) D46). Set it to `true` in the deployment's values and deploy: from then on a
-new task is a `PlaybookRun`, and a reply, an approval or a cancel to a task with a run a `RunMessage`; a task from
-before goes on through the commands. `false` again switches back; the runs made meanwhile keep their path. The tasks
-on the cluster, and the input each run took:
+Every new task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage`; a task from before M9 has no
+run and takes no input (the API answers 409, [specs/api.md](specs/api.md) R28). The tasks on the cluster, and the
+input each run took:
 
 ```bash
 kubectl -n factory get pbr
