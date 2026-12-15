@@ -1,5 +1,5 @@
-"""RabbitMQ's management API, shared by the API (api R14, R31) and the orchestrator (orchestrator R45): the queues'
-depths, and the workers' broker account (contracts R5a), its URL's check and its three `PUT`s."""
+"""RabbitMQ's management API, the API's (api R14, R31): the queues' depths, and the workers' broker account (contracts
+R5a), its URL's check and its three `PUT`s."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def split_credentials(url: str) -> tuple[str, tuple[str, str] | None]:
 
 
 def worker_login(url: str, privileged: Collection[str]) -> tuple[str, str]:
-    """api R31, orchestrator R45: `FACTORY_WORKER_AMQP_URL` names a user and a password, and a user other than the
+    """api R31: `FACTORY_WORKER_AMQP_URL` names a user and a password, and a user other than the
     `privileged` ones, whose rights the `PUT`s would overwrite. Returns the user and the password; otherwise the start
     stops, with a message that names no password."""
     _, credentials = split_credentials(url)
@@ -83,9 +83,10 @@ class ManagementClient:
             raise ManagementUnavailableError(f'the management API answered {response.status_code} to PUT {path}')
 
     async def ensure_worker_user(self, user: str, password: str) -> None:
-        """Orchestrator R45, contracts R5a: the worker's account on the default vhost, as it should be, whatever was
-        there. No tags, so it can't log in to the management API. The topic permissions come first: without any,
-        RabbitMQ allows every routing key, while an account without vhost permissions can do nothing."""
+        """api R31, contracts R5a: the worker's account on the default vhost, as it should be, whatever was there, so
+        an existing account is narrowed too. No tags, so it can't log in to the management API. The topic permissions
+        come first: without any, RabbitMQ allows every routing key, while an account without vhost permissions can do
+        nothing."""
         name = quote(user, safe='')
         await self._put(f'/api/users/{name}', {'password': password, 'tags': ''})
         await self._put(

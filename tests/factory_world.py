@@ -1,7 +1,7 @@
-"""The orchestrator's tests' world (orchestrator A1 to A22): the in-memory store, a fake publisher and fake
-deliveries, a fake Kubernetes client, the operator's reports (R43, R44) with a job's result in them (R46) and from M9
-its run call (R47), the stub `claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests
-move."""
+"""The orchestrator's tests' world (orchestrator A1 to A22): the in-memory store, the operator's run call (R47) that
+brings each task as a run and each reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's
+result in them (R46), the stub `claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests
+move. The status events are read from `status_events` (R54)."""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ from typing import Any
 from uuid import UUID
 from uuid import uuid4
 
-from pydantic import BaseModel
-
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import job_name
@@ -26,42 +24,18 @@ from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import MessageRow
-from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import Clock
 from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
-from tests.factory_fakes import FakeFactoryJobs
 from tests.factory_router import RouterStub
 from tests.factory_samples import sample
 
 ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 BOOKS = load_playbooks(PLAYBOOKS)
-
-
-class FakePublisher:
-    def __init__(self, log: list[str]) -> None:
-        self.log = log
-        self.events: list[tuple[BaseModel, str]] = []
-
-    async def publish_event(self, event: BaseModel, routing_key: str) -> None:
-        self.log.append(f'event {event.kind} {event.seq}')  # type: ignore[attr-defined]
-        self.events.append((event, routing_key))
-
-
-class FakeDelivery:
-    def __init__(self, body: bytes, log: list[str]) -> None:
-        self.body = body
-        self.log = log
-
-    async def ack(self) -> None:
-        self.log.append('ack')
-
-    async def reject(self, requeue: bool) -> None:
-        self.log.append(f'reject requeue={requeue}')
 
 
 def db_failure(error: BaseException) -> bool:
@@ -120,21 +94,21 @@ def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: A
 
 
 class World:
-    """The in-memory store, a fake publisher, the stub `claude` behind the real call (orchestrator R32), the
-    checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13). The jobs go out
-    as `FactoryJob`s to the fake cluster (`cluster`, D39)."""
+    """The in-memory store, the stub `claude` behind the real call (orchestrator R32), the checkout's playbooks.
+    `call_takes` moves the test's clock during each call (the lock's hold, D13). A task comes as a run, and each input
+    as a `RunMessage`, through the operator's run call (R47 to R53); a test that wants the status events since a point
+    calls `clear_events` there, as a follower would start following then."""
 
     def __init__(self, tmp_path: Path, **orchestrator: Any) -> None:
         self.log: list[str] = []
         self.store = MemoryStore()
         self.store.log = self.log
         self.clock = Clock()
-        self.cluster = FakeFactoryJobs(self.log)
-        self.publisher = FakePublisher(self.log)
         self.router = RouterStub(tmp_path)
         self.call_takes = 0.0
         self.timeout_s = 10.0
         self.during_call: Callable[[], Awaitable[None]] | None = None  # runs inside each call, the lock held
+        self.cleared = 0  # the rows of `status_events` before the latest `clear_events`
         self.orch = self.orchestrator(**orchestrator)
 
     async def call(self, prompt: str, model: str) -> CallResult:
@@ -157,22 +131,15 @@ class World:
             'call': self.call,
             'claude_version': '2.1.316',
             'now': self.clock,
-            'db_retry_s': 0,
             'is_db_failure': db_failure,
             'linear_keys': ('ENG',),  # the suite's Linear key (factory_linear.py), not the code's default (R36)
-            'factory_jobs': self.cluster,
         }
         values.update(fields)
-        return Orchestrator(self.store, self.publisher, **values)
-
-    async def start(self) -> None:
-        await self.orch.start()
-        self.log.clear()
-        self.publisher.events.clear()
+        return Orchestrator(self.store, **values)
 
     async def new_task(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> UUID:
-        """What the API writes for POST /tasks (store R13, api R6): the task of `playbook` (a task of another playbook
-        than `job` carries no job template) and its prompt."""
+        """A task from before M9, without a run, as the old API wrote it (store R13): the task of `playbook` (a task of
+        another playbook than `job` carries no job template) and its prompt."""
         if playbook != 'job':
             fields.setdefault('template', None)
         task = task_row(self.clock(), playbook=playbook, **fields)
@@ -181,32 +148,72 @@ class World:
             await tx.insert_message(message_row(task.id, self.clock(), text=text))
         return task.id
 
-    async def created(self, task_id: UUID) -> list[str]:
-        return await self.command(c.TaskCreated(**self.cmd(task_id)))
-
-    async def submit(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> tuple[UUID, JobRow]:
-        """A new task, its TaskCreated, and its first job (orchestrator R7); none when it has none (R7's question)."""
-        task_id = await self.new_task(playbook, text, **fields)
-        await self.created(task_id)
+    async def submit(
+        self, playbook: str = 'job', text: str = TEMPLATE['prompt'], *, files: tuple[str, ...] = (), **spec: Any
+    ) -> tuple[UUID, JobRow]:
+        """A run of `playbook` with `text` as its prompt and `source` `api` (`spec` adds to the run's spec), recorded as
+        its task with its first job (R48, R7), then the operator's next call, which lists the `FactoryJob`s the answer
+        named, as the operator does once it has created them (R51). Each name in `files` is a file of the run, its
+        size its name's length. Returns the task's ID and its first job, none when it has none (R7's question)."""
+        task_id, uid = uuid4(), uuid4()
+        body = run_spec(playbook, prompt=text, source='api') | spec
+        if files:
+            body['files'] = [run_file(task_id, task_id, name, len(name)) for name in files]
+        answer = await self.run_call(task_id, body, uid=uid)
+        assert answer.recorded, answer.refused
+        if answer.factory_jobs:
+            created = [{'name': job.name, 'phase': 'Pending'} for job in answer.factory_jobs]
+            await self.run_call(task_id, body, uid=uid, factory_jobs=created)
         jobs = await self.jobs(task_id)
         return task_id, jobs[-1] if jobs else None  # type: ignore[return-value]
 
-    def cmd(self, task_id: UUID) -> dict[str, Any]:
-        return {'command_id': uuid4(), 'task_id': task_id, 'sent_at': self.clock(), 'source': 'tui'}
+    async def listed(self, task_id: UUID) -> list[dict[str, Any]]:
+        """The `FactoryJob`s the operator has of the task: its queued and running jobs' current attempts (R51)."""
+        return [
+            {'name': job_name(job.id, job.attempt), 'phase': 'Running' if job.state == 'running' else 'Pending'}
+            for job in await self.jobs(task_id)
+            if job.state in ('queued', 'running')
+        ]
 
-    async def reply(self, task_id: UUID, text: str = 'And now?') -> tuple[UUID, list[str]]:
-        message = message_row(task_id, self.clock(), kind='reply', text=text)
-        async with self.store.transaction() as tx:
-            await tx.insert_message(message)
-        return message.id, await self.command(c.UserMessage(**self.cmd(task_id), user_message_id=message.id))
+    async def message(
+        self,
+        task_id: UUID,
+        kind: str,
+        *,
+        message_id: UUID | None = None,
+        factory_jobs: list[dict[str, Any]] | None = None,
+        **fields: Any,
+    ) -> tuple[UUID, c.MessageVerdict]:
+        """A `RunMessage` of `kind` (`reply`, `approval` or `cancel`) in the operator's next call of the task's run
+        (operator R24, R27), `source` `api` unless `fields` say otherwise, with the task's `FactoryJob`s as `listed`
+        gives them unless `factory_jobs` says otherwise; the decisions due follow its answer (R38). Returns the
+        message's ID, `message_id` when given, and its verdict (R50)."""
+        message_id = message_id or uuid4()
+        body = run_message(kind, message_id, **({'source': 'api'} | fields))
+        jobs = await self.listed(task_id) if factory_jobs is None else factory_jobs
+        answer = await self.run_call(task_id, uid=await self.uid(task_id), messages=[body], factory_jobs=jobs)
+        [verdict] = answer.messages
+        return message_id, verdict
 
-    async def deliver(self, queue: str, body: bytes) -> list[str]:
-        self.log.clear()
-        await self.orch.handle(queue, FakeDelivery(body, self.log))
-        return list(self.log)
+    async def reply(self, task_id: UUID, text: str = 'And now?', **fields: Any) -> tuple[UUID, c.MessageVerdict]:
+        """A reply (orchestrator R8, R50)."""
+        return await self.message(task_id, 'reply', text=text, **fields)
 
-    async def command(self, command: BaseModel) -> list[str]:
-        return await self.deliver(c.COMMANDS_QUEUE, command.model_dump_json().encode())
+    async def approve(
+        self, task_id: UUID, approved: bool = True, text: str = '', **fields: Any
+    ) -> tuple[UUID, c.MessageVerdict]:
+        """An approval, or with `approved` false a rejection (orchestrator R9, R50)."""
+        return await self.message(task_id, 'approval', approved=approved, text=text, **fields)
+
+    async def cancel(self, task_id: UUID, **fields: Any) -> tuple[UUID, c.MessageVerdict]:
+        """A cancel (orchestrator R10, R55)."""
+        return await self.message(task_id, 'cancel', **fields)
+
+    async def uid(self, task_id: UUID) -> UUID:
+        """The uid of the task's run, as the task holds it (store R35)."""
+        uid = (await self.task(task_id)).run_uid
+        assert uid is not None
+        return uid
 
     def outcome(self, job: JobRow, state: str = 'finished', **fields: Any) -> c.JobOutcome:
         """The worker's outcome (contracts D19) with its state's fields, its costs (0.02 its own, 0.03 the session's)
@@ -246,30 +253,25 @@ class World:
         async with self.store.transaction() as tx:
             return await tx.messages_of_task(task_id)
 
-    async def received(self, message_id: UUID) -> ReceivedRow:
-        async with self.store.transaction() as tx:
-            row = await tx.get_received(message_id)
-        assert row is not None
-        return row
+    def clear_events(self) -> None:
+        """`status_events` and `task_statuses` give the rows written after this point."""
+        self.cleared = len(self.store.tables.status_events)
 
-    async def effect(self, command: Any) -> str:
-        return (await self.received(command.command_id)).effect
+    def events(self) -> list[dict[str, Any]]:
+        """Every task's status events written since `clear_events`, in the order they were written (R54)."""
+        return [row.event for row in list(self.store.tables.status_events.values())[self.cleared :]]
+
+    def rows(self, task_id: UUID) -> list[dict[str, Any]]:
+        """The task's status events written since `clear_events`, in the order they were written (R54)."""
+        return [event for event in self.events() if event['task_id'] == str(task_id)]
 
     def task_statuses(self, task_id: UUID) -> list[tuple[str, str | None]]:
-        """(state, question) of each of the task's `TaskStatus` events, in the order they were published (R22)."""
-        return [
-            (e.state, e.question)
-            for e, key in self.publisher.events
-            if isinstance(e, c.TaskStatus) and key == c.task_status_key(task_id)
-        ]
+        """(state, question) of each of the task's `TaskStatus` events (R22)."""
+        return [(e['state'], e['question']) for e in self.rows(task_id) if e['kind'] == 'task_status']
 
     def status_events(self, task_id: UUID) -> list[tuple[str, int, str | None]]:
-        """(kind, seq, state) of the task's status events, in the order they were published."""
-        return [
-            (e.kind, e.seq, e.state)  # type: ignore[attr-defined]
-            for e, key in self.publisher.events
-            if key == c.task_status_key(task_id)
-        ]
+        """(kind, seq, state) of the task's status events."""
+        return [(e['kind'], e['seq'], e['state']) for e in self.rows(task_id)]
 
     async def recorded_events(self, task_id: UUID) -> list[dict[str, Any]]:
         """R54: the task's rows of `status_events`, each its event's JSON, by `seq`."""
@@ -291,7 +293,7 @@ class World:
         factory_jobs: list[dict[str, Any]] | None = None,
     ) -> c.RunAnswer:
         """The operator's call of the run `name` (contracts R22), and the decisions due after its answer when it took
-        a reply or an approval (R38); `log` holds what its unit did."""
+        a reply or an approval (R38); `log` holds the commits of its unit and of the decisions."""
         run = c.RunObserved.model_validate(
             {
                 'uid': str(uid),

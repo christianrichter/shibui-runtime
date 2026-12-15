@@ -31,12 +31,12 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 ```
 
 - **API:** what `srt`, the TUI and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
-  asks the router, applies the decision, and creates a `FactoryJob` for each job. **Operator:** starts one worker
+  asks the router, applies the decision, and names a `FactoryJob` for each job. **Operator:** starts one worker
   container per `FactoryJob`, and reports its end with its outcome and, from M8b, its result, which the worker's
   sidecar wrote into the job's `JobResult`. **Worker:** runs one job and exits.
 - **From M9** a task is a `PlaybookRun` on the cluster, and each reply, approval or cancel a `RunMessage`: the API
   creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates the
-  `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue goes at M9's
+  `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue went at M9's
   cleanup, and RabbitMQ keeps only the workers' live output (DESIGN.md "Runs and messages").
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
@@ -255,7 +255,7 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's
-  token, Postgres's password, the broker's accounts (the workers' can't touch the commands, contracts R5a), Linear's
+  token, Postgres's password, the broker's accounts (the workers' may only publish job events, contracts R5a), Linear's
   signature, and no ServiceAccount token in its container (from M8b its pod's sidecar holds one, out of its reach,
   which may only patch `JobResult`s; k8s R17, D42). These are deferred with the other security items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which

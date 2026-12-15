@@ -23,8 +23,7 @@ cluster's NetworkPolicies, and runs on a cluster whose network plugin enforces n
 authorization either, and from M8b it needs one that limits each token to its Role (RBAC), since each worker's pod
 holds a token in its sidecar (D1, D42). So the factory keeps jobs away from what they mustn't use with credentials, not
 with networks: a token for the API, a password for Postgres, the broker's accounts as they are, and no ServiceAccount
-token in any of its pods but the operator's, the orchestrator's until M9's cleanup, the API's from M9 and, from M8b,
-the workers' sidecars'. The
+token in any of its pods but the operator's, the API's from M9 and, from M8b, the workers' sidecars'. The
 [operator](operator.md) starts the workers as Jobs, one at a time for each `FactoryJob`. The Tailscale Kubernetes
 operator publishes `/hooks/linear` through Funnel and puts the API on the tailnet, where `srt` and the TUI on the host
 reach it with the token. Linear's webhook points at the deployment.
@@ -61,8 +60,8 @@ Proposed with this spec:
   create the `FactoryJob`s ([orchestrator](orchestrator.md) D39), and each is root over everything they run on (M7,
   Christian, Dec 6 2026: they replace the starter's token, the only one before). The workers still get none; from M8b
   each worker's pod gets one in its sidecar alone, with `patch` on `jobresults` and nothing else (D42). From M9 the
-  API's pod mounts its token, to create runs and messages (D43), and from M9's cleanup the orchestrator's mounts none
-  ([orchestrator](orchestrator.md) D49).
+  API's pod mounts its token, to create runs and messages (D43), and since M9's cleanup the orchestrator's mounts none:
+  it creates no `FactoryJob` ([orchestrator](orchestrator.md) D49).
 - **D9** The image is CI's build of a master commit, `ghcr.io/christianrichter/shibui-runtime:<commit hash>`,
   deployed by that tag, and CI triggers the deploy of every merge to master (Christian, Nov 10 2026; the deploy of every
   merge kept, Nov 11 2026; the workflow and ghcr.io since Dec 4 2026, D37):
@@ -113,7 +112,7 @@ Proposed with this spec:
   mended by deploying the fix (Kubernetes documents this "forced rollback" for `OrderedReady`); one replica still means
   one pod, by its name. On 1.36 with `Parallel`, k8s replaces a crashing singleton's pod by itself once a deploy mends
   its template, within seconds (O8), so nothing is deleted by hand (R11). The API, of which two for a moment do no harm
-  (its outbox's double publish is taken once, [api](api.md) D4), stays a Deployment, its strategy D28's.
+  (each write is a create of a resource named by its ID, [api](api.md) D25), stays a Deployment, its strategy D28's.
 - **D24** Readiness means the port listens, not `/health`: k8s takes a pod that isn't ready out of its Service, and
   `/health` answers 503 while the broker or Postgres is away ([api](api.md) R3, [linear](linear.md) R3), when the API
   still serves reads from Postgres and the adapter still has to answer Linear. RabbitMQ and Postgres are ready when
@@ -196,8 +195,8 @@ Christian's, Nov 30 2026:
     `ghcr.io/christianrichter/shibui-runtime-operator` and `image.tag`'s value, R5), `linear.enabled` (the Linear
     adapter, off by default, D36), `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations` (the
     ServiceAccount of `api`, and until M8b's step 2 the workers', off by default, below; from M9's step 3 the
-    annotations of `factory-api` and `factory-worker`, and no `serviceAccount.name`, D43) and, from M9 until its
-    cleanup, `api.runs` (D46). What R2 to R6 fix besides is no value. The render fails with a message naming the value
+    annotations of `factory-api` and `factory-worker`, and no `serviceAccount.name`, D43). What R2 to R6 fix besides is
+    no value. The render fails with a message naming the value
     without `workspace.repos` (or with it empty), with `image.repository` set empty, without `image.tag` in a chart
     without an `appVersion` (a chart rendered from a clone: `Chart.yaml` has none), for an enabled Ingress without its
     `className` or `host`, for an enabled `ingress.hooks` without `linear.enabled`, naming both (D36), and for an
@@ -333,7 +332,7 @@ Christian's, Dec 7 2026, with M7's spec:
     `RunMessage` before M9's step 1 (D45);
   - the Deployment `operator`, one replica, its ServiceAccount `factory-operator` and its Role (R2), the worker's Job
     template mounted (R4);
-  - the orchestrator's ServiceAccount `factory-orchestrator` and its Role (R2), until M9's cleanup, and the Service
+  - the orchestrator's ServiceAccount `factory-orchestrator`, with no Role since M9's cleanup (R2), and the Service
     `orchestrator` for the sync call (R3), from M9 the run call's too ([orchestrator](orchestrator.md) R47);
   - the sync call's token, `FACTORY_OPERATOR_TOKEN`, a fourth key of `factory-env` (R9), which the operator and the
     orchestrator take by key and no worker gets. Why `factory-env`: it is the Secret of `docker/.env`, which no worker
@@ -385,11 +384,8 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   chart's `crds/` beside `FactoryJob`'s and `JobResult`'s, generated by the operator's build, and applied by hand
   before M9's step 1 ([contracts](contracts.md) D28), as D40 has it (Christian, Dec 10 2026). Why: Helm never
   upgrades `crds/` ([operator](operator.md) D15), and the operator of step 1 watches both kinds.
-- **D46** (M9) The value `api.runs`, `false` by default, gives the API `FACTORY_API_RUNS` (`true` or `false`), which
-  chooses whether a new task becomes a `PlaybookRun` and an input a `RunMessage` ([api](api.md) D24, D30); a deployment
-  sets it to `true` by hand once M9's steps 1 to 4 are deployed, the switch ([contracts](contracts.md) D28's step 5),
-  and sets it back to go back. It goes at M9's cleanup, with the outbox (Christian, Dec 10 2026). Why: the switch has
-  a way back until the cleanup, as M7's `orchestrator.jobDelivery` had (D39).
+- **D46** Removed (M9's cleanup, [contracts](contracts.md) D29): the chart has no `api.runs`, and the API no
+  `FACTORY_API_RUNS`; values that still set it render the same, since the chart has no values schema.
 
 ## Requirements
 
@@ -404,9 +400,9 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   namespace and its `default` ServiceAccount aren't the chart's: the deployment makes them (R9), and they are asked no
   labels. The playbooks' ConfigMaps a deployment makes for the chart are asked no labels, and neither is the definition
   in `crds/`, which Helm installs as the operator's build wrote it ([operator](operator.md) R22).
-- **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the operator's, the orchestrator's
-  until M9's cleanup and, from M9's step 3, the API's, which mount their tokens, D8, D43; from M8b a worker's sidecar
-  mounts its pod's through a projected volume, D42), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault`
+- **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the operator's and, from M9's step 3,
+  the API's, which mount their tokens, D8, D43; from M8b a worker's sidecar mounts its pod's through a projected
+  volume, D42), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault`
   (a pod runs without one unless it asks, and the kubelets don't set one by default) and
   `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed against; k8s's default is 30), but the workers'
   Job template, from M9 60 (D44). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false`
@@ -424,8 +420,7 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   far as I know Kubernetes' docs), `pods` (get, list, watch), `leases` (get, create, update, patch: fabric8's leader
   election renews and takes the Lease with PATCH) and
   `events`, in the core group and in `events.k8s.io` (create, patch). The orchestrator's pod runs as the ServiceAccount
-  `factory-orchestrator`, with a Role for `factoryjobs` (create) alone ([orchestrator](orchestrator.md) D39), until M9's
-  cleanup; from it its pod mounts no token and the chart gives its ServiceAccount no Role
+  `factory-orchestrator`, mounts no token, and the chart gives its ServiceAccount no Role
   ([orchestrator](orchestrator.md) D49). From M9's step 3 the API's pod runs as the ServiceAccount `factory-api`, with a
   Role for `playbookruns` (create, get) and `runmessages` (create, get) alone (D43). From M8b's step 2 the chart makes
   the ServiceAccount `factory-worker`, with `automountServiceAccountToken: false` and, with `serviceAccount.enabled`,
@@ -458,8 +453,7 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/` (D34). The checks are readiness probes; nothing
   has a liveness or startup probe but, from M8, the worker's container its liveness probe (R4, D41). A worker's pod
   reaches every pod and Service (D1, R17). k8s adds the `KUBERNETES_*` variables to every container, which
-  `enableServiceLinks: false` doesn't remove (the operator's, the orchestrator's until M9's cleanup and, from M9, the
-  API's Kubernetes clients use them).
+  `enableServiceLinks: false` doesn't remove (the operator's and, from M9, the API's Kubernetes clients use them).
   RabbitMQ's node is `rabbit@rabbitmq-0`, the StatefulSet's pod's name. There is no start order: a service that can't
   reach Postgres or the broker at its start exits non-zero ([store](store.md) R4, [api](api.md) R2,
   [orchestrator](orchestrator.md) R1) and k8s restarts it; the operator asks the orchestrator again until it answers
@@ -611,7 +605,7 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
   | `api` | `factory-env`: the broker's and Postgres's passwords and the API's token; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
-  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE`; nothing of `factory-env-docker` ([orchestrator](orchestrator.md) D44) |
+  | `orchestrator` | `factory-env`: Postgres's password and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE`; nothing of `factory-env-docker` ([orchestrator](orchestrator.md) D44) |
   | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `operator` | `factory-env`: the sync call's token |
   | a worker | `factory-env-docker` only |
@@ -619,17 +613,15 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   A pod takes `factory-env`'s variables by key (`secretKeyRef`), only those named; a worker takes all of
   `factory-env-docker` (`envFrom`), `api` only its bucket's key by key and its three optional keys by key with
   `optional: true`, which a Secret without them satisfies, and `linear`, with `linear.enabled`, all of
-  `factory-env-linear`. Until M9's cleanup the orchestrator takes the broker's password, for its `AMQP_URL` and
-  `RABBITMQ_MANAGEMENT_URL` ([orchestrator](orchestrator.md) R1, R45); from the cleanup it has neither, nor
-  `FACTORY_WORKER_AMQP_URL`, and takes Postgres's password and the sync call's token alone
-  ([orchestrator](orchestrator.md) D49). From M9's step 3 the API also gets `FACTORY_WORKER_AMQP_URL`, the workers'
-  `AMQP_URL` of R4, which holds no secret, for the workers' account it makes ([api](api.md) R31). A URL that holds a
-  password is built in the pod's environment from the Secret's variable
-  (`amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/`), so no Secret holds a URL. k8s expands `$(X)` only from a
-  variable defined earlier in the same container (in its `env` above, or by its `envFrom`), and leaves any other `$(X)`
-  as it is, without an error: so each variable a value refers to comes before that value. A misordered
-  `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` would set the Erlang cookie to the public text `$(FACTORY_RABBITMQ_PASSWORD)`
-  and still pass every check (A2).
+  `factory-env-linear`. The orchestrator takes no broker password: it has no `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` or
+  `FACTORY_WORKER_AMQP_URL`, only Postgres's password and the sync call's token ([orchestrator](orchestrator.md) D49).
+  From M9's step 3 the API also gets `FACTORY_WORKER_AMQP_URL`, the workers' `AMQP_URL` of R4, which holds no secret,
+  for the workers' account it makes ([api](api.md) R31). A URL that holds a password is built in the pod's environment
+  from the Secret's variable (`amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/`), so no Secret holds a URL. k8s
+  expands `$(X)` only from a variable defined earlier in the same container (in its `env` above, or by its `envFrom`),
+  and leaves any other `$(X)` as it is, without an error: so each variable a value refers to comes before that value. A
+  misordered `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` would set the Erlang cookie to the public text
+  `$(FACTORY_RABBITMQ_PASSWORD)` and still pass every check (A2).
 
 ### Deploying
 
@@ -738,7 +730,7 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, with D35's ServiceAccount off and on, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
-  orchestrator R23, orchestrator R45 and linear R45, offline.
+  orchestrator R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [operator](operator.md) D8, offline.
 - **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37 and D38, offline.
 - **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
@@ -763,9 +755,11 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 - **A12** (M8b) `tests/test_factory_k8s.py`: R2's `factory-worker` and its Role, and the operator's `jobresults`;
   R4's sidecar, its volumes and `FACTORY_RESULT_DIR`; R6's sidecar; R10's `orchestrator` from the cleanup; D35's
   annotations and D42, offline.
-- **A13** (M9) `tests/test_factory_k8s.py`: D43 to D46, R1's and R2's `factory-api` with its Role and token, R2's new
-  rights of the operator's Role, R4's grace period, R10's `api` and, from M9's cleanup, R2's and R10's `orchestrator`,
-  and the definitions of `PlaybookRun` and `RunMessage` in `charts/factory/crds/`, offline.
+- **A13** (M9) `tests/test_factory_k8s.py`: D43 to D45, D46's end (the values without `api.runs`, and values that
+  still set it rendered the same), R1's and R2's `factory-api` with its Role and token, R2's new rights of the
+  operator's Role, R4's grace period, R10's `api`, R2's and R10's `orchestrator` without a token, a Role or the broker
+  ([orchestrator](orchestrator.md) D49), the chart's version 0.6.0, and the definitions of `PlaybookRun` and
+  `RunMessage` in `charts/factory/crds/`, offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

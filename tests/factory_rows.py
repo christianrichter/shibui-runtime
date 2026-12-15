@@ -10,40 +10,14 @@ from uuid import UUID
 from uuid import uuid4
 
 from shibui_runtime.factory.store import DecisionRow
-from shibui_runtime.factory.store import OutboxRow
-from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.testing import T0
-
-
-def received_row(at: datetime = T0, **fields: Any) -> ReceivedRow:
-    values: dict[str, Any] = {
-        'id': uuid4(),
-        'queue': 'factory.results',
-        'type': 'heartbeat',
-        'body': {},
-        'received_at': at,
-    }
-    values.update(fields)
-    return ReceivedRow.model_validate(values)
-
-
-def outbox_row(task_id: UUID, at: datetime = T0, **fields: Any) -> OutboxRow:
-    values: dict[str, Any] = {
-        'command_id': uuid4(),
-        'task_id': task_id,
-        'type': 'task_created',
-        'body': {},
-        'created_at': at,
-    }
-    values.update(fields)
-    return OutboxRow.model_validate(values)
 
 
 def decision_row(task_id: UUID, at: datetime = T0, **fields: Any) -> DecisionRow:
     values: dict[str, Any] = {
         'id': uuid4(),
         'task_id': task_id,
-        'trigger': {'kind': 'reply', 'received_id': str(uuid4()), 'message_id': str(uuid4())},
+        'trigger': {'kind': 'reply', 'message_id': str(uuid4())},
         'call': 1,
         'input': {'task': {'id': str(task_id)}},
         'playbook': 'test-flow',

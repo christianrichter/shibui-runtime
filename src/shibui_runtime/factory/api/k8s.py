@@ -3,7 +3,7 @@
 token, CA and namespace are read for each call, since the kubelet rotates the token; each call times out after 30
 seconds. It makes only R25's and R27 to R30's calls: `create` and `get` of `playbookruns` and `runmessages` in its
 namespace. Neither the token nor the header is logged, and no error's text holds them. `app.py` sees it as `Cluster`,
-so that the tests use a fake (A12). The orchestrator's client (`orchestrator/k8s.py`) is its model, not imported."""
+so that the tests use a fake (A12)."""
 
 from __future__ import annotations
 

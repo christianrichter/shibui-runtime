@@ -10,7 +10,6 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from shibui_runtime.factory.contracts import Command
 from shibui_runtime.factory.contracts import Event
 from shibui_runtime.factory.contracts import JobObserved
 from shibui_runtime.factory.contracts import JobObservedAnswer
@@ -22,7 +21,6 @@ from shibui_runtime.factory.contracts import RunObserved
 ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'job': TypeAdapter(JobSpec),
     'event': TypeAdapter(Event),
-    'command': TypeAdapter(Command),
     'job-observed': TypeAdapter(JobObserved),
     'job-observed-answer': TypeAdapter(JobObservedAnswer),
     'job-outcome': TypeAdapter(JobOutcome),  # contracts D19

@@ -260,19 +260,6 @@ def test_tool_result_preview_is_capped() -> None:
         c.ToolResult(**fields, is_error=False, preview='x' * 2001)
 
 
-def test_commands_by_type() -> None:
-    adapter: TypeAdapter = TypeAdapter(c.Command)
-    base = {'command_id': uuid4(), 'task_id': uuid4(), 'sent_at': NOW, 'source': 'tui'}
-    commands = [
-        c.TaskCreated(**base),
-        c.UserMessage(**base, user_message_id=uuid4()),
-        c.Approval(**base, user_message_id=uuid4(), approved=True),
-        c.Cancel(**base, reason='not needed'),
-    ]
-    for command in commands:
-        assert adapter.validate_json(command.model_dump_json()) == command
-
-
 OBSERVED_REASONS = (
     'Completed',
     'Error',
@@ -563,19 +550,19 @@ def test_a_run_answers_job_is_an_object_without_fields() -> None:
 def test_source_takes_kubectl() -> None:
     """contracts A7: D26; api R4's `source`."""
     assert 'kubectl' in get_args(c.Source)
-    command = c.Cancel(command_id=uuid4(), task_id=uuid4(), sent_at=NOW, source='kubectl')
-    assert command.source == 'kubectl'
     assert NewTask(repo='runtime', prompt='Say hello.', source='kubectl').source == 'kubectl'
 
 
 def test_broker_names() -> None:
-    """A1, R1: the names of contracts.md's table, as literals, and the functions that build the others."""
-    assert (c.COMMANDS_QUEUE, c.EVENTS_EXCHANGE) == ('factory.commands', 'factory.events')
+    """A1, R1, R4, D29: the names of contracts.md's table, as literals, and the functions that build the others; no
+    commands queue."""
+    assert c.EVENTS_EXCHANGE == 'factory.events'
     assert (c.DEAD_LETTER_EXCHANGE, c.DEAD_LETTER_QUEUE) == ('factory.dlx', 'factory.dead-letters')
+    assert not hasattr(c, 'COMMANDS_QUEUE')
     task = UUID('00000000-0000-4000-8000-000000000001')
     job_id = UUID('00000000-0000-4000-8000-000000000002')
     assert c.job_event_key(task, job_id, 'text') == f'task.{task}.job.{job_id}.text'
-    assert c.task_status_key(task) == f'task.{task}.status'
+    assert c.events_key(task) == f'task.{task}.job.#'
 
 
 def test_s3_keys() -> None:
@@ -641,13 +628,14 @@ def test_a_spec_without_inputs_keeps_version_1() -> None:
 @pytest.mark.parametrize(
     'name',
     [
-        c.COMMANDS_QUEUE,
+        'factory.commands',  # gone at M9's cleanup (contracts D29), deleted by hand
         'factory.results',  # gone at M8's cleanup (contracts D20), deleted by hand
         'factory.results-in',
         c.DEAD_LETTER_QUEUE,
         c.DEAD_LETTER_EXCHANGE,
         'amq.default',  # RabbitMQ's name for the default exchange: a write there reaches every queue
         'amq.topic',
+        'factory.worker.0a1b2c3d.0a1b2c3d',  # a status queue of the worker's, before M9's cleanup (worker D51)
     ],
 )
 def test_the_worker_account_can_not_touch(name: str) -> None:
@@ -657,28 +645,23 @@ def test_the_worker_account_can_not_touch(name: str) -> None:
 
 
 def test_the_worker_account_can_do_its_job() -> None:
-    """Contracts R5a, worker R30, orchestrator R45: what `AmqpBroker` does, and no more; no write on
-    `factory.results-in` since M8's cleanup."""
-    status_queue = 'factory.worker.0a1b2c3d.0a1b2c3d'  # worker D23
-    assert re.search(c.WORKER_CONFIGURE, status_queue)
-    assert re.search(c.WORKER_WRITE, status_queue)  # binding it
-    assert re.search(c.WORKER_READ, status_queue)
-    assert not re.search(c.WORKER_CONFIGURE, c.EVENTS_EXCHANGE)
-    assert c.WORKER_READ == r'^(factory\.events|factory\.worker\..*)$'  # R5a, D16: the events and its own queues
-    assert c.WORKER_WRITE == r'^(factory\.events|factory\.worker\..*)$'  # R5a: the events and binding its queue
+    """Contracts R5a, D29, api R31: what `AmqpBroker` does, and no more: write on `factory.events` alone; configure and
+    read withheld, as `^$`, which matches no name."""
+    assert c.WORKER_WRITE == r'^factory\.events$'
     assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)
-    assert re.search(c.WORKER_READ, c.EVENTS_EXCHANGE)
+    assert not re.search(c.WORKER_WRITE, f'{c.EVENTS_EXCHANGE}x')
+    assert (c.WORKER_CONFIGURE, c.WORKER_READ, c.WORKER_TOPIC_READ) == ('^$', '^$', '^$')
+    for pattern in (c.WORKER_CONFIGURE, c.WORKER_READ, c.WORKER_TOPIC_READ):
+        assert not re.search(pattern, c.EVENTS_EXCHANGE)
 
 
 def test_the_worker_account_on_the_events_exchange() -> None:
-    """Contracts R4, R5a: job keys to publish and status keys to bind, and nothing broader. R4a stops a status that
-    gets onto the exchange another way."""
+    """Contracts R4, R5a, D29: job keys to publish, and nothing broader; no key to bind."""
     task, job_id = uuid4(), uuid4()
     for kind in ('thinking', 'text', 'tool_use', 'tool_result', 'result_delta'):
         assert re.search(c.WORKER_TOPIC_WRITE, c.job_event_key(task, job_id, kind)), kind
-    assert not re.search(c.WORKER_TOPIC_WRITE, c.task_status_key(task))
-    assert re.search(c.WORKER_TOPIC_READ, c.task_status_key(task))
-    for key in ('#', 'task.#', f'task.{task}.#', 'task.*.status', c.job_event_key(task, job_id, 'text')):
+    for key in (f'task.{task}.status', '#', 'task.#', f'task.{task}.#', 'task.*.status', c.events_key(task)):
+        assert not re.search(c.WORKER_TOPIC_WRITE, key), key
         assert not re.search(c.WORKER_TOPIC_READ, key), key
 
 
@@ -710,12 +693,6 @@ def test_amqp_properties() -> None:
         'content_type': 'application/json',
         'type': 'claude',
         'message_id': f'{spec.job_id}:1',
-    }
-    cancel = c.Cancel(command_id=uuid4(), task_id=uuid4(), sent_at=NOW, source='api')
-    assert c.amqp_properties(cancel) == {
-        'content_type': 'application/json',
-        'type': 'cancel',
-        'message_id': str(cancel.command_id),
     }
     event = c.TextDelta(task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, text='x')
     assert c.amqp_properties(event) == {'content_type': 'application/json', 'type': 'text'}

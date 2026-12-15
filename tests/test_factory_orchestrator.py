@@ -1,51 +1,38 @@
-"""The orchestrator (docs/specs/orchestrator.md A1 to A22): every unit with the in-memory store, a fake publisher and
-fake deliveries, and the router's call through a stub `claude` (tests/factory_router.py) that records its command line,
-environment and stdin and answers what a test sets, or else by the `job` and `question` playbooks' prose; the
-broker's wiring with aio-pika's robust channel over a mocked one. From M7 the Kubernetes client against httpx's mock
-transport, its fake beside the other fakes (tests/factory_fakes.py), the sync call through httpx's ASGI transport or
-served by uvicorn, and the management API's fake. From M9 the run call, and the status events in the record."""
+"""The orchestrator (docs/specs/orchestrator.md A1 to A22): every unit with the in-memory store, each task a run and
+each reply, approval or cancel a `RunMessage` brought by the operator's run call (R47 to R53), and the router's call
+through a stub `claude` (tests/factory_router.py) that records its command line, environment and stdin and answers
+what a test sets, or else by the `job` and `question` playbooks' prose; the sync calls through httpx's ASGI transport
+or served by uvicorn; the status events from the record (R54)."""
 
 from __future__ import annotations
 
 import asyncio
 import copy
-import gc
 import hashlib
 import json
 import logging
-import re
+import os
 import socket
-import weakref
-from datetime import UTC
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from typing import get_args
 from unittest.mock import AsyncMock
-from unittest.mock import MagicMock
 from uuid import UUID
 from uuid import uuid4
 
-import aio_pika
-import aiormq
 import asyncpg
 import httpx
 import pytest
-from aio_pika.robust_channel import RobustChannel
 from asyncpg.exceptions._base import DataError as ClientDataError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator import core as core_module
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
-from shibui_runtime.factory.orchestrator.core import JobRefusedError
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import default_db_failure
 from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.orchestrator.core import parse_job_name
-from shibui_runtime.factory.orchestrator.k8s import K8sFactoryJobs
-from shibui_runtime.factory.orchestrator.k8s import factory_job
-from shibui_runtime.factory.orchestrator.main import AmqpPublisher
 from shibui_runtime.factory.orchestrator.main import Config
-from shibui_runtime.factory.orchestrator.main import consume
 from shibui_runtime.factory.orchestrator.main import credentials
 from shibui_runtime.factory.orchestrator.main import run
 from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
@@ -53,6 +40,7 @@ from shibui_runtime.factory.orchestrator.questions import refused_question
 from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.orchestrator.sync import create_sync_app
 from shibui_runtime.factory.orchestrator.sync import serving
+from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import InputRow
@@ -65,11 +53,6 @@ from shibui_runtime.factory.store.postgres import is_db_failure
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import job_row
 from shibui_runtime.factory.testing import message_row
-from shibui_runtime.factory.testing import task_row
-from tests.factory_fakes import FakeFactoryJobs
-from tests.factory_fakes import FakeManagement
-from tests.factory_fakes import job_spec
-from tests.factory_fakes import make_job
 from tests.factory_http import serve
 from tests.factory_samples import sample
 from tests.factory_world import PLAYBOOKS
@@ -88,9 +71,7 @@ from tests.factory_world import sha256_of
 
 @pytest.fixture
 async def world(tmp_path: Path) -> World:
-    w = World(tmp_path)
-    await w.start()
-    return w
+    return World(tmp_path)
 
 
 NAMES = ['README.md', 'api.md', 'clients.md']
@@ -99,14 +80,9 @@ COUNT = {'files': 3, 'names': NAMES}
 CORE_LOG = 'shibui_runtime.factory.orchestrator.core'
 
 
-async def answer(world: World, task_id: UUID, approved: bool = True, text: str = '') -> tuple[UUID, c.Approval]:
-    """An approval or a rejection as the API writes it (api R10), and its command."""
-    message = message_row(task_id, world.clock(), kind='approval', approved=approved, text=text)
-    async with world.store.transaction() as tx:
-        await tx.insert_message(message)
-    command = c.Approval(**world.cmd(task_id), user_message_id=message.id, approved=approved)
-    await world.command(command)
-    return message.id, command
+async def answer(world: World, task_id: UUID, approved: bool = True, text: str = '') -> tuple[UUID, c.MessageVerdict]:
+    """An approval or a rejection as a `RunMessage` (R9, R50), and its verdict."""
+    return await world.approve(task_id, approved, text)
 
 
 async def decisions(world: World, task_id: UUID) -> list[DecisionRow]:
@@ -141,102 +117,52 @@ async def lose(world: World, job: JobRow) -> None:
     await world.lost(job)
 
 
-# --- the commands and replies (R6 to R10a, R41, R44's repeat of a cancel; A1, A5, A11, A14) ---
+# --- a run's task and its inputs (R6a to R10, R41; A1, A5, A11, A14) ---
 
 
-async def test_task_created_starts_the_templates_job(world: World) -> None:
-    task_id = await world.new_task()
-    command = c.TaskCreated(**world.cmd(task_id))
-    log = await world.command(command)
+async def test_a_runs_task_starts_its_templates_job(world: World) -> None:
+    """A1, R7, R2: the run's unit records the task and its first job, `queued`, in one transaction, with its status
+    events in `seq` order; the prompt names the job; the answer names its `FactoryJob` (R53, R56), and the operator's
+    listing of it is the job's publication (R51)."""
+    task_id, uid = uuid4(), uuid4()
+    answer = await world.run_call(task_id, run_spec('job', source='api'), uid=uid)
+    assert world.log == ['commit']  # R2: the unit's transaction, then the answer
     [job] = await world.jobs(task_id)
     assert job.state == 'queued'
-    # R2, A4: the commit, the job's `FactoryJob` and its record (R20), the events in seq order, the ack
-    assert log == [
-        'commit',
-        f'factoryjob {str(job.id)[:8]}',
-        'commit',
-        'event task_status 0',
-        'event job_status 1',
-        'ack',
-        'commit',
-    ]
+    assert [j.name for j in answer.factory_jobs] == [fj(job)]
     assert world.status_events(task_id) == [('task_status', 0, 'running'), ('job_status', 1, 'queued')]
     assert (await world.task(task_id)).status_seq == 2
-    assert job.published_at is not None  # R20: the creation is recorded
     assert (await world.messages(task_id))[0].job_id == job.id
-    assert await world.effect(command) == 'applied'
-    assert world.cluster.jobs[0].job_id == job.id
-
-
-async def test_task_created_twice_or_after_a_cancel_is_refused(world: World) -> None:
-    task_id, _job = await world.submit()
-    again = c.TaskCreated(**world.cmd(task_id))
-    await world.command(again)
-    assert await world.effect(again) == 'refused'
-    assert len(await world.jobs(task_id)) == 1
-    assert (await world.messages(task_id))[0].refused is True  # R6a: the prompt shows it
-
-    cancelled = await world.new_task(state='cancelled')
-    command = c.TaskCreated(**world.cmd(cancelled))
-    log = await world.command(command)
-    assert await world.effect(command) == 'refused'
-    assert await world.jobs(cancelled) == []
-    assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
-
-
-@pytest.mark.parametrize('state', ['waiting', 'done', 'failed'])
-async def test_task_created_for_a_task_that_isnt_running_is_refused(world: World, state: str) -> None:
-    """A1, R7, R6a: a `task_created` for a task without a job that isn't `running` is refused, its prompt message
-    marked refused, and no job starts (a cancelled one: test_task_created_twice_or_after_a_cancel_is_refused)."""
-    fields: dict[str, Any] = {'state': state}
-    if state == 'waiting':
-        fields['question'] = '?'
-    else:
-        fields['ended_at'] = world.clock()
-    task_id = await world.new_task(**fields)
-    before = await world.task(task_id)
-    command = c.TaskCreated(**world.cmd(task_id))
-    log = await world.command(command)
-    assert await world.effect(command) == 'refused'
-    assert await world.jobs(task_id) == []
-    [prompt] = await world.messages(task_id)
-    assert (prompt.kind, prompt.refused) == ('prompt', True)
-    assert await world.task(task_id) == before
-    assert world.cluster.jobs == []
-    assert world.status_events(task_id) == []
-    assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
+    assert job.published_at is None
+    await world.run_call(task_id, uid=uid, factory_jobs=[{'name': fj(job), 'phase': 'Pending'}])
+    assert (await world.job(job.id)).published_at is not None
 
 
 @pytest.mark.parametrize(
-    ('state', 'job_state', 'effect'),
+    ('state', 'job_state', 'verdict'),
     [
-        ('done', 'finished', 'applied'),
-        ('failed', 'failed', 'applied'),
-        ('waiting', 'finished', 'applied'),
+        ('done', 'finished', 'accepted'),
+        ('failed', 'failed', 'accepted'),
+        ('waiting', 'finished', 'accepted'),
         ('running', 'running', 'refused'),
         ('running', 'queued', 'refused'),
         ('cancelled', 'finished', 'refused'),
-        ('done', 'running', 'refused'),  # R10a: a job runs, whatever the task's state says
+        ('done', 'running', 'refused'),  # R50: a job runs, whatever the task's state says
     ],
 )
-async def test_a_reply_for_each_task_state(world: World, state: str, job_state: str, effect: str) -> None:
+async def test_a_reply_for_each_task_state(world: World, state: str, job_state: str, verdict: str) -> None:
     task_id, job = await world.submit()
     async with world.store.transaction() as tx:
         await tx.update_job(job.id, state=job_state, reported_session_id=job.session_id)
         await tx.update_task(task_id, state=state, question='?' if state == 'waiting' else None)
-    world.publisher.events.clear()
-    reply = message_row(task_id, world.clock(), kind='reply', text='And now?')
-    async with world.store.transaction() as tx:
-        await tx.insert_message(reply)
-    command = c.UserMessage(**world.cmd(task_id), user_message_id=reply.id)
-    await world.command(command)
-    assert await world.effect(command) == effect  # A1, R8: the effect in `received`
-    message_id = reply.id
+    world.clear_events()
+    message_id, taken = await world.reply(task_id)
+    assert taken.verdict == verdict  # A1, R8, R50
     jobs = await world.jobs(task_id)
     async with world.store.transaction() as tx:
         message = await tx.get_message(message_id)
     assert message is not None
-    if effect == 'refused':
+    if verdict == 'refused':
         assert len(jobs) == 1
         assert message.refused is True  # R6a
         assert world.status_events(task_id) == []
@@ -255,7 +181,7 @@ async def test_a_reply_for_each_task_state(world: World, state: str, job_state: 
 
 async def test_a_reply_is_taken_and_marks_the_decision_due(world: World) -> None:
     """R8, R30: the message taken, the task running, the decision due in the unit; the decision under the lock
-    after the ack, its input built from the store, the due cleared once applied."""
+    after the answer, its input built from the store, the due cleared once applied."""
     task_id, job = await world.submit('question', 'What does the operator do?')
     await world.run_job(job, {'answer': 'It starts workers.'})  # the stub's rule: complete
     assert (await world.task(task_id)).state == 'done'
@@ -266,9 +192,8 @@ async def test_a_reply_is_taken_and_marks_the_decision_due(world: World) -> None
         seen['messages'] = await world.messages(task_id)
 
     world.during_call = during
-    reply_id, log = await world.reply(task_id, 'And the orchestrator?')
-    assert log.index('ack') < log.index('commit', 2)  # the decision after the acknowledgement
-    task = seen['task']
+    reply_id, _ = await world.reply(task_id, 'And the orchestrator?')
+    task = seen['task']  # the decision after the unit's commit
     assert (task.state, task.question, task.decision_due_at is not None) == ('running', None, True)
     assert (task.decision_trigger.kind, task.decision_trigger.message_id) == ('reply', reply_id)  # store R18
     taken = next(m for m in seen['messages'] if m.id == reply_id)
@@ -288,7 +213,7 @@ async def test_a_reply_is_taken_and_marks_the_decision_due(world: World) -> None
 
 
 async def attach(world: World, message: Any, *names: str) -> list[InputRow]:
-    """What the API writes with a message's files (inputs R6, R8): their rows, the message written first."""
+    """A message's files' rows, written by hand (inputs R8), the message written first."""
     rows = [
         InputRow(
             task_id=message.task_id, message_id=message.id, name=name, key=c.input_key(message.task_id, message.id, name),
@@ -304,32 +229,23 @@ async def attach(world: World, message: Any, *names: str) -> list[InputRow]:
     return rows
 
 
-async def test_the_first_job_gets_its_prompts_inputs_alone(world: World) -> None:
-    """inputs A3, R10 (orchestrator D29): a reply stored before `task_created` was taken."""
-    task_id = await world.new_task('question', 'What does the PNG show?')
-    [prompt] = await world.messages(task_id)
-    await attach(world, prompt, 'shot.png', 'notes.txt')
-    await attach(world, message_row(task_id, world.clock(), kind='reply', text='early'), 'early.log')
-    await world.created(task_id)
-    [job] = await world.jobs(task_id)
+async def test_the_first_job_gets_its_prompts_inputs(world: World) -> None:
+    """inputs A3, R10, A7 (orchestrator R7, R48): the run's files are its prompt's, by name."""
+    task_id, job = await world.submit('question', 'What does the PNG show?', files=('shot.png', 'notes.txt'))
     spec = c.ClaudeJob.model_validate(job.spec)
     assert [(i.name, i.key) for i in spec.inputs] == [
-        ('notes.txt', c.input_key(task_id, prompt.id, 'notes.txt')),
-        ('shot.png', c.input_key(task_id, prompt.id, 'shot.png')),
+        ('notes.txt', c.input_key(task_id, task_id, 'notes.txt')),
+        ('shot.png', c.input_key(task_id, task_id, 'shot.png')),
     ]
 
 
 async def test_a_decision_sees_the_replys_inputs_and_its_job_gets_them(world: World) -> None:
     """inputs A3, R10, R11."""
-    task_id = await world.new_task('question', 'What does the PNG show?')
-    [prompt] = await world.messages(task_id)
-    await attach(world, prompt, 'shot.png')
-    await world.created(task_id)
-    [first] = await world.jobs(task_id)
+    task_id, first = await world.submit('question', 'What does the PNG show?', files=('shot.png',))
     await world.run_job(first, {'answer': 'A heron.'})
-    reply = message_row(task_id, world.clock(), kind='reply', text='And in this one?')
-    await attach(world, reply, 'second.png')
-    await world.command(c.UserMessage(**world.cmd(task_id), user_message_id=reply.id))
+    reply_id = uuid4()
+    files = [run_file(task_id, reply_id, 'second.png', len('second.png'))]
+    await world.reply(task_id, 'And in this one?', message_id=reply_id, files=files)
     sent = world.router.inputs()[-1]
     assert sent['trigger']['inputs'] == [{'name': 'second.png', 'bytes': len('second.png')}]
     assert [m['inputs'] for m in sent['messages'] if m['kind'] in ('prompt', 'reply')] == [
@@ -343,11 +259,7 @@ async def test_a_decision_sees_the_replys_inputs_and_its_job_gets_them(world: Wo
 
 async def test_a_retry_keeps_its_first_attempts_inputs(world: World) -> None:
     """inputs A3, R10 (orchestrator R29): the task holds another input by the retry."""
-    task_id = await world.new_task('test-flow', 'Count the specs.')
-    [prompt] = await world.messages(task_id)
-    await attach(world, prompt, 'list.txt')
-    await world.created(task_id)
-    [count] = await world.jobs(task_id)
+    task_id, count = await world.submit('test-flow', 'Count the specs.', files=('list.txt',))
     await attach(world, message_row(task_id, world.clock(), kind='reply', text='later'), 'later.txt')
     await lose(world, count)
     row = await world.job(count.id)
@@ -371,9 +283,11 @@ async def test_a_reply_while_a_decision_is_due_is_refused(world: World) -> None:
 
 
 async def test_the_rendered_job_carries_the_templates_fields(world: World) -> None:
+    """R7, R53: the job the answer names to the operator."""
     task_id, job = await world.submit()
-    spec = world.cluster.jobs[-1]
-    assert c.ClaudeJob.model_validate(spec.model_dump(mode='json')) == spec
+    [created] = (await world.run_call(task_id, uid=await world.uid(task_id))).factory_jobs
+    spec = c.ClaudeJob.model_validate(created.job)
+    assert created.name == fj(job)
     assert (spec.repo, spec.ref, spec.model, spec.effort, spec.pool) == (
         'alpha',
         'master',
@@ -418,11 +332,13 @@ async def test_without_a_reported_session_the_reply_starts_a_new_one(world: Worl
 
 
 async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
+    """R10, R55: a cancel ends the task and leaves its running job, whose `FactoryJob` the call lists; a second cancel
+    is recorded refused (R6a)."""
     task_id, job = await world.submit()
     await world.started(job)
-    world.publisher.events.clear()
-    cancel = c.Cancel(**world.cmd(task_id), reason='not needed')
-    await world.command(cancel)
+    world.clear_events()
+    _, cancelled = await world.cancel(task_id, text='not needed')
+    assert cancelled.verdict == 'accepted'
     task = await world.task(task_id)
     assert (task.state, task.ended_at is not None) == ('cancelled', True)
     assert (await world.job(job.id)).state == 'running'
@@ -431,33 +347,31 @@ async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     await world.finished(job)
     assert (await world.job(job.id)).state == 'finished'
     assert (await world.task(task_id)).state == 'cancelled'
-    # R6a: a refused cancel is only in `received`
-    again = c.Cancel(**world.cmd(task_id))
-    messages_before = await world.messages(task_id)
-    await world.command(again)
-    assert await world.effect(again) == 'refused'
-    assert await world.messages(task_id) == messages_before
+    # R6a: a run's cancel is a message, and a refused one is marked
+    again_id, again = await world.cancel(task_id)
+    assert again.verdict == 'refused'
+    assert (await message(world, again_id)).refused is True
 
 
 @pytest.mark.parametrize(
-    ('state', 'job_state', 'due', 'effect'),
+    ('state', 'job_state', 'due', 'verdict'),
     [
-        pytest.param('running', 'queued', False, 'applied', id='running-queued'),
-        pytest.param('running', 'running', False, 'applied', id='running-running'),
-        pytest.param('running', 'finished', True, 'applied', id='running-due'),
-        pytest.param('waiting', 'finished', False, 'applied', id='waiting'),
-        pytest.param('done', 'finished', False, 'applied', id='done'),
-        pytest.param('failed', 'failed', False, 'applied', id='failed'),
+        pytest.param('running', 'queued', False, 'accepted', id='running-queued'),
+        pytest.param('running', 'running', False, 'accepted', id='running-running'),
+        pytest.param('running', 'finished', True, 'accepted', id='running-due'),
+        pytest.param('waiting', 'finished', False, 'accepted', id='waiting'),
+        pytest.param('done', 'finished', False, 'accepted', id='done'),
+        pytest.param('failed', 'failed', False, 'accepted', id='failed'),
         pytest.param('cancelled', 'finished', False, 'refused', id='cancelled'),
     ],
 )
-async def test_a_cancel_for_each_task_state(world: World, state: str, job_state: str, due: bool, effect: str) -> None:
+async def test_a_cancel_for_each_task_state(world: World, state: str, job_state: str, due: bool, verdict: str) -> None:
     """A1, R10 (store R6): a cancel of a task not yet cancelled makes it `cancelled` and ends it at the cancel's time,
     its question (store R6: only while it waits) and its decision due cleared, with one `TaskStatus` that takes the old
-    `status_seq`; its job's row stays as it is and nothing is published. A `done` or `failed` task ends again at the
-    cancel: its earlier `ended_at` is replaced (orchestrator R10, api R11, and linear R28's end key, which a new
-    `ended_at` lets the chat post again). A cancelled task refuses it: nothing changes, and no message is marked
-    (R6a)."""
+    `status_seq`; its job's row stays as it is, its `FactoryJob` listed (R55). A `done` or `failed` task ends again at
+    the cancel: its earlier `ended_at` is replaced (orchestrator R10, api R11, and linear R28's end key, which a new
+    `ended_at` lets the chat post again). A cancelled task refuses it: nothing changes but the cancel's message,
+    recorded refused (R6a)."""
     task_id, job = await world.submit()
     at = world.clock()
     job_fields: dict[str, Any] = {'state': job_state}
@@ -473,27 +387,32 @@ async def test_a_cancel_for_each_task_state(world: World, state: str, job_state:
     if state in ('done', 'failed', 'cancelled'):
         task_fields['ended_at'] = world.clock()  # the earlier end
     if due:
-        trigger = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
+        trigger = {'kind': 'result', 'job_id': str(job.id), 'attempt': 1}
         task_fields |= {'decision_due_at': world.clock(), 'decision_trigger': trigger}
     async with world.store.transaction() as tx:
         await tx.update_job(job.id, **job_fields)
         await tx.update_task(task_id, **task_fields)
     world.clock.advance(60)
     before, job_before, messages = await world.task(task_id), await world.job(job.id), await world.messages(task_id)
-    published = len(world.cluster.jobs)
-    world.publisher.events.clear()
+    world.clear_events()
     start = world.clock.at
-    cancel = c.Cancel(**world.cmd(task_id), reason='not needed')
-    log = await world.command(cancel)
-    assert await world.effect(cancel) == effect
+    cancel_id, cancelled = await world.cancel(task_id, text='not needed')
+    log = list(world.log)
+    assert cancelled.verdict == verdict
     assert await world.job(job.id) == job_before  # R10: the job's row stays as it is
-    assert len(world.cluster.jobs) == published
-    assert await world.messages(task_id) == messages  # the orchestrator marks no message for a cancel (R6a)
+    *same, cancel = await world.messages(task_id)
+    assert same == messages
+    assert (cancel.id, cancel.kind, cancel.text, cancel.refused) == (
+        cancel_id,
+        'cancel',
+        'not needed',
+        verdict == 'refused',
+    )
+    assert log == ['commit']  # R2: one unit, and no decision follows a cancel
     task = await world.task(task_id)
-    if effect == 'refused':
+    if verdict == 'refused':
         assert task == before
         assert world.status_events(task_id) == []
-        assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
         return
     assert (task.state, task.question, task.decision_due_at, task.decision_trigger) == ('cancelled', None, None, None)
     assert task.ended_at is not None
@@ -509,37 +428,12 @@ async def test_a_failure_with_the_reason_cancelled_is_taken_like_any_other(world
     R44: an outcome like any other."""
     task_id, job = await world.submit()
     await world.started(job)
-    await world.command(c.Cancel(**world.cmd(task_id)))
+    await world.cancel(task_id)
     await world.failed(job, reason='cancelled', cost_usd=0.02)
     row = await world.job(job.id)
     assert (row.state, row.failure_reason, row.cost_usd) == ('failed', 'cancelled', 0.02)
     task = await world.task(task_id)
     assert (task.state, task.cost_usd) == ('cancelled', 0.02)
-
-
-async def test_a_start_report_repeats_a_cancelled_tasks_cancel(world: World) -> None:
-    """A11, A20: R44's start report, D17: a cancelled task's `TaskStatus` (`cancelled`) once more, with the next `seq`
-    and nothing else changed, so the job's worker, subscribed before its ready file, stops the job."""
-    task_id, job = await world.submit('question')
-    await world.command(c.Cancel(**world.cmd(task_id)))
-    world.publisher.events.clear()
-    await world.started(job)
-    events = [(e.kind, e.seq, e.state) for e, _ in world.publisher.events]  # type: ignore[attr-defined]
-    seq = events[0][1]
-    assert events == [('job_status', seq, 'running'), ('task_status', seq + 1, 'cancelled')]
-    task = await world.task(task_id)
-    assert (task.state, task.status_seq) == ('cancelled', seq + 2)
-    calls = len(world.router.calls())
-    await world.failed(job, reason='cancelled')
-    assert (await world.task(task_id)).state == 'cancelled'
-    assert len(world.router.calls()) == calls  # nothing follows
-
-
-async def test_a_command_for_a_task_without_a_row(world: World) -> None:
-    command = c.Cancel(**world.cmd(uuid4()))
-    log = await world.command(command)
-    assert await world.effect(command) == 'unknown'
-    assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
 
 
 @pytest.mark.parametrize('end', ['done', 'failed'])
@@ -613,8 +507,8 @@ async def test_an_approval_or_a_rejection_starts_no_stint(world: World, approved
     world.router.decide(ask('Approve?', count.id))
     await world.run_job(count, COUNT)
     world.router.decide(begin('confirm') if approved else {'action': 'fail', 'reason': 'the user rejected it'})
-    _, command = await answer(world, task_id, approved=approved)
-    assert await world.effect(command) == 'applied'
+    _, taken = await answer(world, task_id, approved=approved)
+    assert taken.verdict == 'accepted'
     assert (await world.task(task_id)).stint_started_at is None
 
 
@@ -625,16 +519,12 @@ async def test_an_approval_of_a_running_task_is_refused(world: World) -> None:
     """R9 (M3): an approval is a decision's trigger only for a waiting task (A8, A9 in the M3 tests); this one is
     refused, its message marked (R6a), and nothing else changes."""
     task_id, _ = await world.submit()
-    message = message_row(task_id, world.clock(), kind='approval', approved=True)
-    async with world.store.transaction() as tx:
-        await tx.insert_message(message)
-    approval = c.Approval(**world.cmd(task_id), user_message_id=message.id, approved=True)
     before = await world.task(task_id)
-    log = await world.command(approval)
-    assert await world.effect(approval) == 'refused'
+    message_id, approval = await world.approve(task_id)
+    assert world.log == ['commit']  # R2: one unit, and no decision follows
+    assert approval.verdict == 'refused'
     assert (await world.task(task_id)).state == before.state
-    assert (await world.messages(task_id))[-1].refused is True
-    assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
+    assert (await message(world, message_id)).refused is True
     assert world.router.calls() == []
 
 
@@ -652,26 +542,22 @@ async def test_an_approval_of_an_ended_task_is_refused(world: World, state: str,
         await tx.update_job(job.id, state=job_state, ended_at=world.clock(), reported_session_id=job.session_id)
         await tx.update_task(task_id, state=state, ended_at=world.clock())
         await tx.insert_message(question)
-    message = message_row(task_id, world.clock(), kind='approval', approved=True)
-    async with world.store.transaction() as tx:
-        await tx.insert_message(message)
     before, job_before = await world.task(task_id), await world.job(job.id)
-    world.publisher.events.clear()
-    approval = c.Approval(**world.cmd(task_id), user_message_id=message.id, approved=True)
-    log = await world.command(approval)
-    assert await world.effect(approval) == 'refused'
-    assert (await world.messages(task_id))[-1].refused is True
+    world.clear_events()
+    message_id, approval = await world.approve(task_id)
+    assert world.log == ['commit']  # R2: one unit, and no decision follows
+    assert approval.verdict == 'refused'
+    assert (await message(world, message_id)).refused is True
     assert await world.task(task_id) == before
     assert await world.job(job.id) == job_before
     assert world.status_events(task_id) == []
-    assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
     assert world.router.calls() == []
 
 
 async def test_an_approval_of_a_task_that_isnt_waiting_is_refused(world: World) -> None:
     task_id, _count = await count_finished(world)
-    _, command = await answer(world, task_id)  # count is queued
-    assert await world.effect(command) == 'refused'
+    _, approval = await answer(world, task_id)  # count is queued
+    assert approval.verdict == 'refused'
 
 
 async def test_an_approval_to_a_question_that_names_no_job_is_refused(world: World) -> None:
@@ -683,8 +569,8 @@ async def test_an_approval_to_a_question_that_names_no_job_is_refused(world: Wor
     await world.reply(task_id, 'hm')
     assert (await world.task(task_id)).state == 'waiting'
     for approved in (True, False):
-        message_id, command = await answer(world, task_id, approved)
-        assert await world.effect(command) == 'refused'
+        message_id, approval = await answer(world, task_id, approved)
+        assert approval.verdict == 'refused'
         assert (await message(world, message_id)).refused is True
     assert (await world.task(task_id)).state == 'waiting'
 
@@ -710,8 +596,8 @@ async def test_a_rejected_count_is_recounted_and_keeps_confirm_refused(world: Wo
     """A9 (R9, R33.4): after a rejection the router's `confirm` is refused, and a `count` again passes."""
     task_id, count = await counted(world)
     world.router.decide(begin('confirm'), begin('count', notes='Count again.'))
-    _, command = await answer(world, task_id, approved=False, text='count again')
-    assert await world.effect(command) == 'applied'
+    _, rejection = await answer(world, task_id, approved=False, text='count again')
+    assert rejection.verdict == 'accepted'
     rows = await decisions(world, task_id)
     assert rows[-2].verdict.startswith(
         f'approval: confirm needs the approval of the newest count job, {str(count.id)[:8]}'
@@ -720,7 +606,9 @@ async def test_a_rejected_count_is_recounted_and_keeps_confirm_refused(world: Wo
     assert rows[-1].verdict == 'ok'
     recount = (await world.jobs(task_id))[-1]
     assert (recount.template, recount.id != count.id) == ('count', True)
-    assert (world.cluster.jobs[-1].prompt or '').endswith('## Notes from the router\n\nCount again.\n')
+    assert (c.ClaudeJob.model_validate(recount.spec).prompt or '').endswith(
+        '## Notes from the router\n\nCount again.\n'
+    )
 
 
 async def test_a_failed_newest_count_counts_for_nothing(world: World) -> None:
@@ -799,7 +687,7 @@ async def test_a_first_approval_verdict_alone_names_nothing(world: World) -> Non
 
 async def to_plan(world: World, **fields: Any) -> tuple[UUID, JobRow, JobRow]:
     """A software-change task with its spec approved and its plan finished, waiting for the plan's approval; `fields`
-    change the task."""
+    add to its run's spec."""
     task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.', **fields)
     world.router.decide(ask('Do you approve the spec?', shape.id))
     await world.run_job(shape)
@@ -807,7 +695,7 @@ async def to_plan(world: World, **fields: Any) -> tuple[UUID, JobRow, JobRow]:
     await answer(world, task_id, text='go')
     plan = (await world.jobs(task_id))[-1]
     assert plan.template == 'plan'
-    assert '## Notes from the router' not in (world.cluster.jobs[-1].prompt or '')
+    assert '## Notes from the router' not in (c.ClaudeJob.model_validate(plan.spec).prompt or '')
     world.router.decide(ask('Do you approve the plan?', plan.id))
     await world.run_job(plan)
     return task_id, shape, plan
@@ -936,19 +824,6 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
     )
     assert (row2.cost_usd, row2.session_cost_usd) == (None, None)  # R18: no cost, neither changes
     assert (await world.task(other)).state == 'failed'
-
-
-async def test_a_repeat_by_id_changes_nothing(world: World) -> None:
-    """R4, contracts R10: a command takes effect once; a repeat of its ID changes nothing and is acknowledged."""
-    task_id, job = await world.submit()
-    repeat = c.TaskCreated(**world.cmd(task_id))
-    await world.command(repeat)
-    assert await world.effect(repeat) == 'refused'  # R7: the task has a job
-    before = await world.job(job.id)
-    log = await world.command(repeat)
-    assert log == ['commit', 'ack', 'commit']  # R4; R30, R38: the decisions due read after the ack
-    assert await world.job(job.id) == before
-    assert await world.effect(repeat) == 'refused'
 
 
 async def test_a_late_result_of_a_lost_job(world: World) -> None:
@@ -1139,9 +1014,9 @@ async def test_a_spec_with_a_nul_leaves_u_fffd_in_the_task_copy(world: World, mo
     handed: list[Any] = []
     mark_due = world.orch._mark_due
 
-    async def spy(tx: Any, fx: Any, task: Any, trigger: dict[str, Any]) -> Any:
+    async def spy(tx: Any, task: Any, trigger: dict[str, Any]) -> Any:
         handed.append(task)
-        return await mark_due(tx, fx, task, trigger)
+        return await mark_due(tx, task, trigger)
 
     monkeypatch.setattr(world.orch, '_mark_due', spy)
     world.router.decide(ask('Do you approve the spec?', shape.id))
@@ -1174,25 +1049,26 @@ async def test_a_lost_job_of_a_cancelled_or_waiting_task_is_neither_retried_nor_
     task_id, job = await world.submit('question')
     await world.started(job)
     if state == 'cancelled':
-        await world.command(c.Cancel(**world.cmd(task_id)))
+        await world.cancel(task_id)
     else:
         async with world.store.transaction() as tx:
             await tx.update_task(task_id, state='waiting', question='Which one?')
     before = await world.task(task_id)
-    created = list(world.cluster.creates)
     calls = len(world.router.calls())
     await world.lost(job, 'OOMKilled', exit_code=137)
     row = await world.job(job.id)
     assert (row.state, row.attempt, row.failure_detail) == ('lost', 1, 'OOMKilled, exit 137: ')
     task = await world.task(task_id)
     assert (task.state, task.question, task.decision_due_at) == (before.state, before.question, None)
-    assert world.cluster.creates == created
+    assert (await world.job(job.id)).attempt == 1  # no retry
     assert len(world.router.calls()) == calls
 
 
 async def test_a_fresh_retry(world: World) -> None:
+    """R29, R44, R53: attempt 2, `queued`, in a new session; its `FactoryJob`, `<job id>-a2`, is named in the run
+    call's next answer (R56)."""
     task_id, count = await world.submit('test-flow')
-    world.publisher.events.clear()
+    world.clear_events()
     calls = len(world.router.calls())
     await lose(world, count)
     row = await world.job(count.id)
@@ -1201,11 +1077,10 @@ async def test_a_fresh_retry(world: World) -> None:
     assert spec.session.mode == 'new'
     assert spec.session.session_id != count.session_id
     assert row.session_id == spec.session.session_id
-    assert (row.started_at, row.ended_at, row.worker, row.failure_detail) == (None,) * 4
-    assert row.published_at is not None  # published after the commit (R20)
-    assert world.cluster.jobs[-1] == spec
-    assert spec.created_at == world.cluster.jobs[-1].created_at
-    states = [(e.state, e.attempt) for e, _ in world.publisher.events if isinstance(e, c.JobStatus)]
+    assert (row.started_at, row.ended_at, row.worker, row.failure_detail, row.published_at) == (None,) * 5
+    [created] = (await world.run_call(task_id, uid=await world.uid(task_id))).factory_jobs
+    assert (created.name, c.ClaudeJob.model_validate(created.job)) == (fj(count, 2), spec)
+    states = [(e['state'], e['attempt']) for e in world.rows(task_id) if e['kind'] == 'job_status']
     assert states == [('running', 1), ('lost', 1), ('queued', 2)]
     assert (await world.task(task_id)).state == 'running'
     assert len(world.router.calls()) == calls  # code, not the router (D12)
@@ -1248,11 +1123,11 @@ async def test_a_resume_retry_and_attempt_2_lost_goes_to_the_router(world: World
 async def test_a_retry_resets_what_attempt_1_left(
     world: World, caplog: pytest.LogCaptureFixture, playbook: str, text: str, mode: str
 ) -> None:
-    """A10, R29 (R20, R22, R44): attempt 1 left every field R29 names set, a second worker among them (seeded: one
+    """A10, R29 (R22, R44, R53): attempt 1 left every field R29 names set, a second worker among them (seeded: one
     started twice before M8's cleanup, store R33), and R44's loss its failure detail. The retry gives attempt 2,
-    `queued`, with the new spec and session; its publication is attempt 2's own (R20), and the start, end, worker,
-    second worker and failure detail are gone; R44's WARNING line keeps attempt 1's detail; `JobStatus` (`queued`,
-    attempt 2), the spec published, the task as it was, the router not called."""
+    `queued`, with the new spec and session; the publication, start, end, worker, second worker and failure detail are
+    gone; R44's WARNING line keeps attempt 1's detail; `JobStatus` (`queued`, attempt 2), the spec named in the next
+    answer (R56), the task as it was, the router not called."""
     task_id, job = await world.submit(playbook, text)
     at = world.clock()
     async with world.store.transaction() as tx:
@@ -1268,7 +1143,7 @@ async def test_a_retry_resets_what_attempt_1_left(
     world.clock.advance(1)
     before = await world.task(task_id)
     calls = len(world.router.calls())
-    world.publisher.events.clear()
+    world.clear_events()
     with caplog.at_level(logging.WARNING, logger=CORE_LOG):
         await world.lost(job, 'Hung', exit_code=137)
     assert f'the report of {fj(job)} (Hung): the job is lost: Hung, exit 137: ' in caplog.messages
@@ -1286,12 +1161,12 @@ async def test_a_retry_resets_what_attempt_1_left(
     else:
         assert (spec.session.mode, spec.session.source_session_id) == ('resume', job.session_id)
         assert row.session_id == job.session_id
-    assert row.published_at is not None
-    assert row.published_at > at  # published again, after the report's commit (R20)
-    assert (row.started_at, row.ended_at, row.worker, row.second_worker, row.failure_detail) == (None,) * 5
-    states = [(e.state, e.attempt) for e, _ in world.publisher.events if isinstance(e, c.JobStatus)]
+    fields = ('published_at', 'started_at', 'ended_at', 'worker', 'second_worker', 'failure_detail')
+    assert [getattr(row, f) for f in fields] == [None] * 6
+    states = [(e['state'], e['attempt']) for e in world.rows(task_id) if e['kind'] == 'job_status']
     assert states == [('lost', 1), ('queued', 2)]
-    assert world.cluster.jobs[-1] == spec
+    [created] = (await world.run_call(task_id, uid=await world.uid(task_id))).factory_jobs
+    assert (created.name, c.ClaudeJob.model_validate(created.job)) == (fj(job, 2), spec)
     task = await world.task(task_id)
     fields = ('state', 'phase', 'question', 'decision_due_at', 'decision_trigger')
     assert [getattr(task, f) for f in fields] == [getattr(before, f) for f in fields]
@@ -1314,53 +1189,7 @@ async def test_retry_none_goes_to_the_router(world: World) -> None:
     assert world.router.inputs()[-1]['trigger']['kind'] == 'lost'
 
 
-# --- the sweep (R2 to R5, R19 to R21a, D9; A3, A4) ---
-
-
-async def test_a_job_not_created_stays_unpublished_for_the_sweep(world: World) -> None:
-    """R20, R21, D7: a `FactoryJob` not created leaves its job for the next sweep."""
-    world.cluster.down = True
-    _task_id, job = await world.submit()
-    assert (await world.job(job.id)).published_at is None
-    await world.orch.tick()
-    assert (await world.job(job.id)).published_at is None
-    world.cluster.down = False
-    await world.orch.tick()
-    assert (await world.job(job.id)).published_at is not None
-    assert [j.job_id for j in world.cluster.jobs] == [job.id]
-
-
-async def test_a_create_whose_record_fails_goes_out_again_in_the_sweep(world: World) -> None:
-    """R20, D7, R19: the `FactoryJob` is created, but its creation can't be recorded: the job stays unpublished, and
-    the next sweep creates it again (D35: one that exists already counts as created)."""
-    task_id = await world.new_task()
-    create = world.cluster.create
-
-    async def then_the_database_fails(job: c.ClaudeJob) -> None:
-        await create(job)
-        world.store.unavailable = StoreUnavailableError('down')
-
-    world.cluster.create = then_the_database_fails  # type: ignore[method-assign]
-    await world.created(task_id)
-    world.cluster.create = create  # type: ignore[method-assign]
-    world.store.unavailable = None
-    [job] = await world.jobs(task_id)
-    assert (job.state, job.published_at, len(world.cluster.jobs)) == ('queued', None, 1)
-    await world.orch.tick()  # the sweep, which creates it again (R21)
-    assert [j.job_id for j in world.cluster.jobs] == [job.id, job.id]
-    assert (await world.job(job.id)).published_at is not None
-
-
-async def test_the_unpublished_jobs_go_out_at_start_oldest_first(tmp_path: Path) -> None:
-    """R1, R21: the jobs whose `FactoryJob` isn't created yet, oldest first."""
-    w = World(tmp_path)
-    w.cluster.down = True
-    _first, job1 = await w.submit()
-    _second, job2 = await w.submit()
-    w.cluster.down = False
-    restarted = w.orchestrator()
-    await restarted.start()
-    assert [j.job_id for j in w.cluster.jobs] == [job1.id, job2.id]
+# --- a stored spec that no longer validates (R21a, R53), the sweep (R19, R38), D9; A3, A4 ---
 
 
 STALE = 'version: Input should be 1'  # what validation_errors makes of a spec of contract version 2
@@ -1372,23 +1201,22 @@ async def stored_by_an_older_image(w: World, job: JobRow) -> None:
         await tx.update_job(job.id, spec={**job.spec, 'version': 2})
 
 
-async def unpublished(w: World) -> tuple[UUID, JobRow]:
-    w.cluster.down = True
-    task_id, job = await w.submit()
-    w.cluster.down = False
-    return task_id, job
+async def unlisted(w: World) -> tuple[UUID, UUID, JobRow]:
+    """A `job` run whose first job's `FactoryJob` the operator hasn't created yet: its task, its uid and that job."""
+    task_id, uid, _ = await w.new_run('job')
+    [job] = await w.jobs(task_id)
+    return task_id, uid, job
 
 
-async def test_a_stored_spec_that_no_longer_validates_fails_at_start(tmp_path: Path) -> None:
-    """Orchestrator R21a, at start (R1)."""
-    w = World(tmp_path)
-    task_id, stale = await unpublished(w)
-    _other, valid = await unpublished(w)
-    await stored_by_an_older_image(w, stale)
-    w.publisher.events.clear()
-    await w.orchestrator().start()
-    assert [j.job_id for j in w.cluster.jobs] == [valid.id]
-    row = await w.job(stale.id)
+async def test_a_stored_spec_that_no_longer_validates_fails_at_the_run_call(world: World) -> None:
+    """Orchestrator R21a, R53: the job fails in the call's unit, `invalid_spec` with the validation's errors, and isn't
+    named in the answer; the running task waits with R21a's question, a `question` message that names no job."""
+    task_id, uid, stale = await unlisted(world)
+    await stored_by_an_older_image(world, stale)
+    world.clear_events()
+    answer = await world.run_call(task_id, uid=uid)
+    assert answer.factory_jobs == ()
+    row = await world.job(stale.id)
     assert (row.state, row.failure_reason, row.failure_detail, row.published_at) == (
         'failed',
         'invalid_spec',
@@ -1397,46 +1225,25 @@ async def test_a_stored_spec_that_no_longer_validates_fails_at_start(tmp_path: P
     )
     assert row.ended_at is not None
     question = f"The job job {str(stale.id)[:8]} couldn't be started: its stored spec no longer validates: {STALE}."
-    task = await w.task(task_id)
+    task = await world.task(task_id)
     assert (task.state, task.question) == ('waiting', question)
-    message = (await w.messages(task_id))[-1]
+    message = (await world.messages(task_id))[-1]
     assert (message.kind, message.source, message.text, message.approves_job_id) == (
         'question',
         'factory',
         question,
         None,
     )
-    assert w.status_events(task_id) == [('job_status', 2, 'failed'), ('task_status', 3, 'waiting')]
-
-
-async def test_a_stored_spec_that_no_longer_validates_fails_in_the_sweep_and_the_decisions_due_follow(
-    world: World,
-) -> None:
-    """Orchestrator R21a, in the sweep (R19, R38)."""
-    task_id, stale = await unpublished(world)
-    await stored_by_an_older_image(world, stale)
-    other, job = await world.submit()
-    await world.run_job(job)
-    due = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
-    async with world.store.transaction() as tx:
-        await tx.update_task(other, state='running', decision_due_at=world.clock(), decision_trigger=due)
-    calls = len(world.router.calls())
-    await world.orch.tick()
-    row = await world.job(stale.id)
-    assert (row.state, row.failure_reason) == ('failed', 'invalid_spec')
-    assert (await world.task(task_id)).state == 'waiting'
-    assert len(world.router.calls()) == calls + 1
-    task = await world.task(other)
-    assert (task.state, task.decision_due_at) == ('done', None)
+    assert world.status_events(task_id) == [('job_status', 2, 'failed'), ('task_status', 3, 'waiting')]
 
 
 async def test_a_reply_to_r21as_question_goes_to_the_router(world: World) -> None:
-    """Orchestrator R21a, R8."""
-    task_id, stale = await unpublished(world)
+    """Orchestrator R21a, R53, R8."""
+    task_id, uid, stale = await unlisted(world)
     await stored_by_an_older_image(world, stale)
-    await world.orch.tick()
+    await world.run_call(task_id, uid=uid)
     calls = len(world.router.calls())
-    message_id, _log = await world.reply(task_id, 'Start it again.')
+    message_id, _ = await world.reply(task_id, 'Start it again.')
     async with world.store.transaction() as tx:
         message = await tx.get_message(message_id)
     assert message is not None
@@ -1455,14 +1262,14 @@ async def test_a_reply_to_r21as_question_goes_to_the_router(world: World) -> Non
 async def test_a_stored_spec_that_no_longer_validates_fails_without_a_question(
     world: World, state: str, question: str | None
 ) -> None:
-    """Orchestrator R21a."""
-    task_id, stale = await unpublished(world)
+    """Orchestrator R21a, R53."""
+    task_id, uid, stale = await unlisted(world)
     await stored_by_an_older_image(world, stale)
     async with world.store.transaction() as tx:
         await tx.update_task(task_id, state=state, question=question)
     messages = await world.messages(task_id)
-    world.publisher.events.clear()
-    await world.orch.tick()
+    world.clear_events()
+    await world.run_call(task_id, uid=uid)
     row = await world.job(stale.id)
     assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', STALE)
     task = await world.task(task_id)
@@ -1479,78 +1286,42 @@ def test_r21as_question_for_a_job_without_a_template() -> None:
     )
 
 
-async def test_a_sweep_failure_is_logged_and_the_next_sweep_runs(
-    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_a_failing_read_of_the_decisions_due_is_logged_and_the_next_sweep_takes_them(
+    world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R19: an error in the sweep is logged, and the next sweep runs."""
-    world.cluster.down = True
-    _task_id, job = await world.submit()
-    world.cluster.down = False
-    publish = world.orch.publish_unpublished
-
-    async def broken() -> None:
-        raise RuntimeError('a bug')
-
-    monkeypatch.setattr(world.orch, 'publish_unpublished', broken)
+    """R19, R38: a sweep whose read of the decisions due fails is logged, and the next sweep takes them."""
+    task_id, job = await world.submit('question')
+    await world.run_job(job, {'answer': 'a'})
+    due = {'kind': 'result', 'job_id': str(job.id), 'attempt': 1}
+    async with world.store.transaction() as tx:
+        await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
+    world.store.unavailable = StoreUnavailableError('down')
     caplog.clear()
     with caplog.at_level(logging.ERROR, logger=CORE_LOG):
-        await world.orch.tick()
-    assert [r.message for r in caplog.records if r.name == CORE_LOG] == ['the sweep failed']
-    assert (await world.job(job.id)).published_at is None
-    monkeypatch.setattr(world.orch, 'publish_unpublished', publish)
-    await world.orch.tick()
-    assert (await world.job(job.id)).published_at is not None
-
-
-async def test_an_invalid_message_is_dead_lettered(world: World) -> None:
-    assert await world.deliver(c.COMMANDS_QUEUE, b'{"type": "task_created"}') == ['reject requeue=False']
-    body = json.loads(c.Cancel(**world.cmd(uuid4())).model_dump_json()) | {'version': 2}
-    assert await world.deliver(c.COMMANDS_QUEUE, json.dumps(body).encode()) == ['reject requeue=False']
-    assert await world.deliver(c.COMMANDS_QUEUE, b'{"type": "started"}') == ['reject requeue=False']
-    assert await world.deliver(c.COMMANDS_QUEUE, b'not json') == ['reject requeue=False']
-
-
-async def test_a_lost_database_requeues_and_a_data_error_dead_letters(world: World) -> None:
-    task_id, _job = await world.submit()
-    world.store.unavailable = ConnectionError('connection reset')
-    assert await world.command(c.Cancel(**world.cmd(task_id))) == ['reject requeue=True']
+        await world.orch.take_due()
     world.store.unavailable = None
-    await world.command(c.Cancel(**world.cmd(task_id)))
-    message_id = uuid4()
-    async with world.store.transaction() as tx:
-        await tx.insert_message(message_row(task_id, world.clock(), id=message_id, kind='reply'))
-    world.store.unavailable = ValueError('a value the database refuses')  # an error about the data
-    log = await world.command(c.UserMessage(**world.cmd(task_id), user_message_id=message_id))
-    assert log == ['reject requeue=False']  # D9
-    world.store.unavailable = None
-    async with world.store.transaction() as tx:
-        assert (await tx.get_message(message_id)).refused is False  # type: ignore[union-attr]  # rolled back
+    [line] = [r.getMessage() for r in caplog.records if r.name == CORE_LOG]
+    assert line.startswith('reading the decisions due failed: ')
+    assert (await world.task(task_id)).decision_due_at is not None
+    await world.orch.take_due()
+    assert (await world.task(task_id)).state == 'done'
 
 
-async def test_events_follow_the_jobs_and_precede_the_ack_in_seq_order(world: World) -> None:
-    """R2, R30, R38: the unit's commit, its jobs and events, a command's ack or a report's answer; then the decisions
-    due, read, each under the lock: its read, the transaction that applies it, its job, the job's confirm, its
-    events."""
+async def test_each_unit_writes_its_events_in_its_transaction_in_seq_order(world: World) -> None:
+    """R2, R22, R54, R30, R38: a unit is its transaction, its status events written in it; then the answer, and the
+    decisions due, each under the lock: its reads and the transaction that applies it. Nothing else follows a
+    commit."""
     task_id, job = await world.submit()
     await world.started(job)
+    world.clear_events()
     log = await world.finished(job)
-    # the unit's commit and its event, then the decision's reads, its record and event
-    assert log == ['commit', 'event job_status 3', 'commit', 'commit', 'commit', 'event task_status 4']
-    _, log = await world.reply(task_id)
+    assert log == ['commit', 'commit', 'commit', 'commit']  # the report's unit, the decision's read, call and record
+    assert world.status_events(task_id) == [('job_status', 3, 'finished'), ('task_status', 4, 'done')]
+    await world.reply(task_id)
+    assert world.log == ['commit', 'commit', 'commit', 'commit']  # the run call's unit, then the decision's
     new = (await world.jobs(task_id))[-1]
-    assert log == [
-        'commit',
-        'event task_status 5',
-        'ack',
-        'commit',
-        'commit',
-        'commit',
-        f'factoryjob {str(new.id)[:8]}',
-        'commit',
-        'event job_status 6',
-    ]
-    seqs = [e[1] for e in world.status_events(task_id)]
-    assert seqs == sorted(seqs)
+    assert world.status_events(task_id)[2:] == [('task_status', 5, 'running'), ('job_status', 6, 'queued')]
+    assert new.state == 'queued'
 
 
 @pytest.mark.parametrize(
@@ -1580,87 +1351,28 @@ def test_the_stores_classifier_of_database_failures(error: BaseException, failur
 
 
 @pytest.mark.parametrize(
-    ('error', 'log'),
+    ('error', 'status'),
     [
-        (asyncpg.exceptions.AdminShutdownError('terminating connection'), ['reject requeue=True']),
-        (
-            asyncpg.exceptions.UntranslatableCharacterError('unsupported Unicode escape sequence'),
-            ['reject requeue=False'],
-        ),
+        (asyncpg.exceptions.AdminShutdownError('terminating connection'), 503),
+        (asyncpg.exceptions.UntranslatableCharacterError('unsupported Unicode escape sequence'), 500),
     ],
 )
-async def test_the_default_classifier_requeues_a_lost_database_and_dead_letters_a_data_error(
-    error: BaseException, log: list[str], tmp_path: Path
+async def test_the_default_classifier_answers_a_lost_database_503_and_a_data_error_500(
+    error: BaseException, status: int, tmp_path: Path
 ) -> None:
+    """D9, R47: with D9's own classifier, a run call whose unit hits a lost database is answered 503, and one whose
+    unit hits an error about the data 500; neither changes anything."""
     w = World(tmp_path)
     w.orch = w.orchestrator(is_db_failure=None)  # D9's own classifier
-    await w.start()
     task_id, _job = await w.submit()
+    body = run_body(task_id, await w.uid(task_id), messages=[run_message('cancel')])
+    before = await tables(w)
     w.store.unavailable = error  # type: ignore[assignment]
-    assert await w.command(c.Cancel(**w.cmd(task_id))) == log
-
-
-async def test_a_reconnect_restores_the_consumer(tmp_path: Path) -> None:
-    """R1: aio-pika's robust channel restores only the queues declared on it: a queue only looked up
-    (`get_queue(ensure=False)`) kept no consumer after a reconnect, and the orchestrator consumed nothing."""
-    underlay = MagicMock()
-    underlay.basic_qos = AsyncMock()
-    underlay.queue_declare = AsyncMock(side_effect=lambda queue, **_: aiormq.spec.Queue.DeclareOk(queue=queue))
-    underlay.basic_consume = AsyncMock(return_value=aiormq.spec.Basic.ConsumeOk(consumer_tag='ctag'))
-    channels: list[RobustChannel] = []
-
-    class Connection:
-        async def channel(self, **_: Any) -> RobustChannel:
-            channel = RobustChannel(MagicMock())
-            channel.ready = AsyncMock()  # type: ignore[method-assign]
-            channel.get_underlay_channel = AsyncMock(return_value=underlay)  # type: ignore[method-assign]
-            channels.append(channel)
-            return channel
-
-    w = World(tmp_path)
-    await consume(Connection(), c.COMMANDS_QUEUE, w.orch)  # type: ignore[arg-type]
-    for channel in channels:
-        await channel._on_open()  # what aio-pika runs on each channel once the connection is back
-    consumed = [call.kwargs['queue'] for call in underlay.basic_consume.await_args_list]
-    assert consumed == [c.COMMANDS_QUEUE, c.COMMANDS_QUEUE]
-    declared = underlay.queue_declare.await_args_list[0].kwargs
-    assert (declared['durable'], declared['arguments']) == (True, dict(c.DURABLE_QUEUE_ARGUMENTS))  # contracts R2
-
-
-async def test_the_consumers_channel_outlives_a_garbage_collection(tmp_path: Path) -> None:
-    """R1: aio-pika's robust connection holds its channels in a WeakSet and restores after a reconnect only those
-    still alive. Nothing but the publisher refers to a consumer's channel once the connection drops, so after a broker
-    outage long enough for a garbage collection the orchestrator consumed nothing (orchestrator I10's run, Nov 2 2026:
-    2 channels of 4 restored, `factory.commands` and `factory.results` without a consumer)."""
-    underlay = MagicMock()
-    underlay.basic_qos = AsyncMock()
-    underlay.queue_declare = AsyncMock(side_effect=lambda queue, **_: aiormq.spec.Queue.DeclareOk(queue=queue))
-    underlay.basic_consume = AsyncMock(return_value=aiormq.spec.Basic.ConsumeOk(consumer_tag='ctag'))
-
-    class Connection:
-        """As aio-pika's RobustConnection: its channels in a WeakSet, nothing else held."""
-
-        def __init__(self) -> None:
-            self.channels: weakref.WeakSet[RobustChannel] = weakref.WeakSet()
-
-        async def channel(self, **_: Any) -> RobustChannel:
-            channel = RobustChannel(MagicMock(spec=[]))
-            channel.ready = AsyncMock()  # type: ignore[method-assign]
-            channel.get_underlay_channel = AsyncMock(return_value=underlay)  # type: ignore[method-assign]
-            self.channels.add(channel)
-            return channel
-
-    w = World(tmp_path)
-    connection = Connection()
-    publisher = AmqpPublisher(connection)  # type: ignore[arg-type]
-    await publisher.consume(w.orch)
-    underlay.basic_consume.reset_mock()
-    gc.collect()  # the outage: the old connection's references are gone
-    assert len(connection.channels) == 1  # R1: `factory.commands` alone
-    for channel in list(connection.channels):
-        await channel._on_open()  # the reconnect
-    consumed = [call.kwargs['queue'] for call in underlay.basic_consume.await_args_list]
-    assert consumed == [c.COMMANDS_QUEUE]
+    async with sync_client(w) as client:
+        response = await client.post(f'/runs/{task_id}/sync', json=body, headers=BEARER)
+    w.store.unavailable = None
+    assert response.status_code == status
+    assert await tables(w) == before
 
 
 # --- decisions (R24 to R38, R41; A7, A8, A12, A13) ---
@@ -1682,7 +1394,7 @@ async def test_test_flow_end_to_end(world: World) -> None:
     assert (question.kind, question.source, question.approves_job_id) == ('question', 'factory', count.id)
     world.router.decide(begin('confirm', 'rule: after an approval'))
     approval_id, approval = await answer(world, task_id, text='looks right')
-    assert await world.effect(approval) == 'applied'
+    assert approval.verdict == 'accepted'
     approved = await message(world, approval_id)
     assert (approved.approves_job_id, approved.taken_at is not None) == (count.id, True)
     jobs = await world.jobs(task_id)
@@ -1691,7 +1403,7 @@ async def test_test_flow_end_to_end(world: World) -> None:
     assert approved.job_id == confirm.id  # R34: a trigger that is an approval records the job
     task = await world.task(task_id)
     assert (task.state, task.phase, task.question, task.decision_due_at) == ('running', 'confirm', None, None)
-    spec = world.cluster.jobs[-1]
+    spec = c.ClaudeJob.model_validate(confirm.spec)
     assert spec.job_id == confirm.id
     assert 'counted 3 files' in (spec.prompt or '')
     world.router.decide(COMPLETE)
@@ -1720,7 +1432,7 @@ async def test_test_flow_end_to_end(world: World) -> None:
     assert first.duration_s is not None
     assert task.cost_usd == pytest.approx(0.02 + 0.01 + 3 * ROUTER)  # R18
     # the status stream: the phase with each job (R22)
-    phases = [(e.state, e.phase) for e, _ in world.publisher.events if isinstance(e, c.TaskStatus)]
+    phases = [(e['state'], e['phase']) for e in world.rows(task_id) if e['kind'] == 'task_status']
     assert ('running', 'count') in phases
     assert ('running', 'confirm') in phases
     assert phases[-1] == ('done', 'confirm')
@@ -1763,26 +1475,26 @@ def test_a_user_field_value_as_it_stands() -> None:
 
 
 async def test_each_change_stores_its_triggers_kind(world: World) -> None:
-    """store R18 (orchestrator R8, R9, R15, R26, R30, R44): a result's, a rejection's, a reply's, an approval's and a
-    loss's trigger, each with what it names, as each decision records it; a report's names no received message."""
+    """store R18 (orchestrator R8, R9, R15, R26, R30, R44, R50): a result's, a rejection's, a reply's, an approval's and
+    a loss's trigger, each with what it names, as each decision records it: a message its message, a report its job and
+    attempt, and none a received message."""
     task_id, count = await count_finished(world)
     world.router.decide(ask('Approve?', count.id), ask('Approve now?', count.id), ask('And now?', count.id))
     await world.started(count)
     await world.finished(count, result=COUNT)
-    rejection_id, rejection = await answer(world, task_id, approved=False)
+    rejection_id, _ = await answer(world, task_id, approved=False)
     reply_id, _ = await world.reply(task_id, 'Count again?')
     world.router.decide(begin('confirm'))
-    approval_id, approval = await answer(world, task_id)
+    approval_id, _ = await answer(world, task_id)
     confirm = (await world.jobs(task_id))[-1]
     world.router.decide({'action': 'fail', 'reason': 'confirm was lost'})
     await lose(world, confirm)
     triggers = [r.trigger for r in await decisions(world, task_id)]
-    assert triggers[2].received_id is not None  # the reply's command, which World.reply makes
     assert triggers == [
         Trigger(kind='result', job_id=count.id, attempt=1),
-        Trigger(kind='rejection', received_id=rejection.command_id, message_id=rejection_id),
-        Trigger(kind='reply', received_id=triggers[2].received_id, message_id=reply_id),
-        Trigger(kind='approval', received_id=approval.command_id, message_id=approval_id),
+        Trigger(kind='rejection', message_id=rejection_id),
+        Trigger(kind='reply', message_id=reply_id),
+        Trigger(kind='approval', message_id=approval_id),
         Trigger(kind='lost', job_id=confirm.id, attempt=1),
     ]
 
@@ -1868,15 +1580,18 @@ async def test_the_limit_guard(world: World) -> None:
 
 
 async def test_the_render_guard(world: World) -> None:
-    """R33.5: a job above 256 KiB doesn't render; the decision goes back to the router."""
+    """R33.5: a job above 256 KiB doesn't render; the decision goes back to the router. Its trigger is a reply that
+    the run call's check would refuse (R50), written by hand with its decision due."""
     task_id, job = await world.submit('question', 'What does the operator do?')
     world.router.decide(COMPLETE)
     await world.run_job(job, {'answer': 'It starts workers.'})
-    big = message_row(task_id, world.clock(), kind='reply', text='x' * (256 * 1024 + 10))  # past the API's check
+    big = message_row(task_id, world.clock(), kind='reply', text='x' * (256 * 1024 + 10))
+    due = {'kind': 'reply', 'message_id': str(big.id)}
     async with world.store.transaction() as tx:
         await tx.insert_message(big)
+        await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
     world.router.decide(begin('answer'), {'action': 'fail', 'reason': 'too big'})
-    await world.command(c.UserMessage(**world.cmd(task_id), user_message_id=big.id))
+    await world.orch.take_due()
     rows = await decisions(world, task_id)
     assert rows[-2].verdict.startswith('render: the job spec of answer is ')
     assert rows[-2].verdict.endswith('above 262144 (256 KiB)')
@@ -1891,7 +1606,7 @@ async def test_the_mr_guard_refuses_complete_and_shows_in_the_input(world: World
     await world.run_job(step, {'done': True})
     mr = (await world.jobs(task_id))[-1]
     assert (mr.template, mr.params) == ('mr', {'title': 'Fix ENG-1 in the test'})
-    assert 'Fix ENG-1 in the test' in (world.cluster.jobs[-1].prompt or '')
+    assert 'Fix ENG-1 in the test' in (c.ClaudeJob.model_validate(mr.spec).prompt or '')
     world.router.decide(COMPLETE, COMPLETE)
     await world.run_job(mr, {'mr_title': 'Fix ENG-1 in the test'})
     task = await world.task(task_id)
@@ -1922,7 +1637,7 @@ async def test_the_mr_guard_takes_the_tasks_own_issue(
     """linear R42, R36 (D16): the orchestrator passes the task's `linear_issue` to the MR guard, so a description that
     ends with `Closes <the task's issue>` passes guard 6 and the task completes; another issue, or any issue on a task
     without one, is a violation, in the router's input and in the refusal of `complete`."""
-    task_id, _shape, _plan = await to_plan(world, linear_issue=own)
+    task_id, _shape, _plan = await to_plan(world, linearIssue=own)
     world.router.decide(begin('implement'))
     await answer(world, task_id)
     implement = (await world.jobs(task_id))[-1]
@@ -1949,7 +1664,6 @@ async def test_without_linear_keys_the_mr_guard_finds_no_issue(tmp_path: Path) -
     """orchestrator R36, D34: with no keys, `mr`'s result naming ENG-1 gets the verdict `ok`, and the first `complete`
     is applied."""
     world = World(tmp_path, linear_keys=())
-    await world.start()
     task_id, step = await world.submit('test-guards', 'start mr with the title Fix ENG-1 in the test')
     world.router.decide(begin('mr', params={'title': 'Fix ENG-1 in the test'}))
     await world.run_job(step, {'done': True})
@@ -1967,9 +1681,7 @@ async def test_without_linear_keys_the_mr_guard_finds_no_issue(tmp_path: Path) -
 
 def test_an_orchestrator_built_without_linear_keys_has_none() -> None:
     """orchestrator D34."""
-    orchestrator = Orchestrator(
-        MemoryStore(), MagicMock(), playbooks={}, call=AsyncMock(), factory_jobs=FakeFactoryJobs()
-    )
+    orchestrator = Orchestrator(MemoryStore(), playbooks={}, call=AsyncMock())
     assert orchestrator.linear_keys == ()
 
 
@@ -2027,30 +1739,30 @@ async def test_the_orchestrators_call(world: World) -> None:
 
 
 async def test_a_decision_due_left_by_a_crash_is_taken_at_start_and_in_the_sweep(world: World) -> None:
-    """R38: a decision due found at start (after the consumers start) or in a sweep is taken; one a cancel cleared in
-    between is not."""
+    """R1, R19, R38: a decision due found at start (once the sync calls' server listens) or in a sweep is taken; one a
+    cancel cleared in between is not. A stored trigger that names a received command, one from before M9's cleanup,
+    is taken too."""
     task_id, job = await world.submit('question')
     await world.run_job(job, {'answer': 'a'})
     due = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
     async with world.store.transaction() as tx:
         await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
     restarted = world.orchestrator()
-    await restarted.start()
     await restarted.take_due()
     assert (await world.task(task_id)).state == 'done'
     # in the sweep
     async with world.store.transaction() as tx:
         await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
     calls = len(world.router.calls())
-    await world.orch.tick()
+    await world.orch.take_due()  # the sweep (R19)
     assert (await world.task(task_id)).state == 'done'
     assert len(world.router.calls()) == calls + 1
     # a cancel in between clears it (R10)
     async with world.store.transaction() as tx:
         await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
-    await world.command(c.Cancel(**world.cmd(task_id)))
+    await world.cancel(task_id)
     assert (await world.task(task_id)).decision_due_at is None
-    await world.orch.tick()
+    await world.orch.take_due()
     assert len(world.router.calls()) == calls + 1
 
 
@@ -2061,7 +1773,7 @@ async def test_a_decision_due_no_longer_due_when_its_turn_comes_is_not_taken(wor
     for _task_id, job in started:
         await world.run_job(job, {'answer': 'a'})
     for task_id, job in started:
-        due = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
+        due = {'kind': 'result', 'job_id': str(job.id), 'attempt': 1}
         async with world.store.transaction() as tx:
             await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
         world.clock.advance(1)
@@ -2116,7 +1828,7 @@ async def test_a_database_failure_in_a_decision_leaves_it_due(world: World) -> N
     world.during_call = None
     task = await world.task(task_id)
     assert (task.state, task.decision_due_at is not None) == ('running', True)
-    await world.orch.tick()  # the sweep, then the decision due
+    await world.orch.take_due()  # the sweep (R19)
     assert (await world.task(task_id)).state == 'done'
 
 
@@ -2144,21 +1856,7 @@ async def test_a_failure_to_record_a_failed_decision_is_logged(
     assert (task.state, task.decision_due_at is not None) == ('running', True)
 
 
-# --- the first job's render and the credential (R7, D29, R40; A13) ---
-
-
-async def test_a_cancel_stored_before_task_created_stays_out_of_the_first_prompt(world: World) -> None:
-    """orchestrator R7, D29: the API stores a cancel's message for a running task (api R11); one stored before
-    `task_created` is taken isn't the task's text, so shape's prompt, which lists every message, doesn't show it."""
-    task_id = await world.new_task('software-change', 'Count the specs.')
-    cancel = message_row(task_id, world.clock(), kind='cancel', text='Stop it.')
-    async with world.store.transaction() as tx:
-        await tx.insert_message(cancel)
-    await world.created(task_id)
-    [first] = await world.jobs(task_id)
-    prompt = c.ClaudeJob.model_validate(first.spec).prompt
-    assert 'Count the specs.' in prompt
-    assert 'Stop it.' not in prompt
+# --- the credential (R40; A13) ---
 
 
 OTHERS = 'GITHUB_TOKEN=gh-1\nGITLAB_TOKEN=gl-2\nX_BEARER_TOKEN=x-4\n'  # the file's other variables
@@ -2228,7 +1926,6 @@ async def test_a_playbook_that_fails_its_checks_stops_the_start(
     (bad / 'playbook.md').write_text('no front matter\n')
     env = OPERATOR_ENV | {
         'DATABASE_URL': 'postgresql://nowhere',
-        'AMQP_URL': 'amqp://admin:x@nowhere/',
         'FACTORY_ENV_FILE': str(tmp_path / 'env'),
         'FACTORY_PLAYBOOKS_DIR': str(tmp_path / 'playbooks'),
     }
@@ -2268,7 +1965,6 @@ async def test_a_doubled_or_missing_credential_stops_the_start(
     env_file.write_text(lines)
     env = OPERATOR_ENV | {
         'DATABASE_URL': 'postgresql://nowhere',
-        'AMQP_URL': 'amqp://admin:x@nowhere/',
         'FACTORY_ENV_FILE': str(env_file),
         'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
     }
@@ -2291,7 +1987,6 @@ async def test_a_name_in_both_directories_stops_the_start(tmp_path: Path, monkey
     shutil.copytree(PLAYBOOKS / 'question', workspace / 'question')
     env = OPERATOR_ENV | {
         'DATABASE_URL': 'postgresql://nowhere',
-        'AMQP_URL': 'amqp://admin:x@nowhere/',
         'FACTORY_ENV_FILE': str(tmp_path / 'env'),
         'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
     }
@@ -2306,16 +2001,16 @@ async def test_a_name_in_both_directories_stops_the_start(tmp_path: Path, monkey
 @pytest.mark.parametrize(
     'credential', [('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1'), ('ANTHROPIC_API_KEY', 'sk-1')], ids=['token', 'api key']
 )
-async def test_the_ready_file_once_the_consumers_run(
+async def test_the_ready_file_once_the_sync_server_listens(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     workspace: str,
     credential: tuple[str, str],
 ) -> None:
-    """R42, R1, k8s D29: the start runs (the in-memory store, a broker connection that answers), and the file exists
-    once the consumers run, before the decisions due; the start's log (R1; playbooks R1), with the fixture workspace
-    and without a workspace directory. R40, R32: with each credential."""
+    """R42, R1, k8s D29: the start runs (the in-memory store), and the file exists once the sync calls' server listens,
+    before the decisions due; the start's log (R1; playbooks R1), with the fixture workspace and without a workspace
+    directory. R40, R32: with each credential."""
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
     workspace_dir = orchestrator_main.WORKSPACE_PLAYBOOKS_DIR
@@ -2331,39 +2026,25 @@ async def test_the_ready_file_once_the_consumers_run(
 
     monkeypatch.setattr(orchestrator_main, 'load_playbooks', load_and_record)
     seen: dict[str, Any] = {}
+    port = free_port()
 
     async def connect(url: str) -> MemoryStore:
         return MemoryStore()
 
-    async def connect_robust(url: str, **_: Any) -> MagicMock:
-        return MagicMock(is_closed=False)
-
-    async def setup(self: AmqpPublisher) -> None:
-        pass
-
-    async def consume(self: AmqpPublisher, orchestrator: Orchestrator) -> None:
-        seen['consume'] = ready.exists()
-
     async def take_due(self: Orchestrator) -> None:
-        seen['take_due'] = ready.exists()
+        seen['take_due'] = (ready.exists(), listening(port))
         seen['credential'] = self.call.credential  # type: ignore[attr-defined]  # the RouterCall run made
         raise RuntimeError('the test ends the run here')
 
     monkeypatch.setattr(PgStore, 'connect', connect)
-    monkeypatch.setattr(aio_pika, 'connect_robust', connect_robust)
-    monkeypatch.setattr(AmqpPublisher, 'setup', setup)
-    monkeypatch.setattr(AmqpPublisher, 'consume', consume)
     monkeypatch.setattr(Orchestrator, 'take_due', take_due)
-    monkeypatch.setattr(orchestrator_main, 'ManagementClient', FakeManagement().client)  # R45
-    monkeypatch.setattr(orchestrator_main, 'K8sFactoryJobs', lambda **_: FakeFactoryJobs())  # D39
-    monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', free_port())  # R43
+    monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', port)  # R43
     env_file = tmp_path / '.env.docker'
     env_file.write_text(f'{credential[0]}={credential[1]}\n')
     no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
     no_claude.mkdir()
     env = OPERATOR_ENV | {
         'DATABASE_URL': 'postgresql://nowhere',
-        'AMQP_URL': 'amqp://admin:x@nowhere/',
         'FACTORY_ENV_FILE': str(env_file),
         'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
         'PATH': str(no_claude),
@@ -2371,7 +2052,7 @@ async def test_the_ready_file_once_the_consumers_run(
     caplog.set_level(logging.INFO, logger=orchestrator_main.__name__)
     with pytest.raises(RuntimeError, match='ends the run here'):
         await run(env)
-    assert seen == {'consume': False, 'take_due': True, 'credential': credential}
+    assert seen == {'take_due': (True, True), 'credential': credential}
     assert credential[1] not in caplog.text
     [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('playbooks ')]
     names, read = started.split(', looked up in ', 1)
@@ -2406,86 +2087,33 @@ async def test_the_first_job_of_the_job_playbook_is_the_tasks_template(world: Wo
     assert (await world.task(task_id)).phase == 'job'
 
 
-async def test_a_first_job_that_doesnt_render_waits(world: World) -> None:
+async def test_a_first_job_that_doesnt_render_waits(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """R7: its question, which a reply hands to the router."""
-    task = task_row(world.clock(), playbook='job', template=None)  # `job` runs the task's template: there is none
-    async with world.store.transaction() as tx:
-        await tx.insert_task(task)
-        await tx.insert_message(message_row(task.id, world.clock(), text='hi'))
-    await world.created(task.id)
-    waiting = await world.task(task.id)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RenderError('it does not render')
+
+    monkeypatch.setattr(core_module, 'render_job', broken)
+    task_id, job = await world.submit('question', 'hi')
+    monkeypatch.undo()
+    assert job is None
+    waiting = await world.task(task_id)
     assert waiting.state == 'waiting'
-    assert waiting.question == (
-        "The first job of playbook job couldn't be rendered: playbook job runs the task template, and the task "
-        'carries none.'
-    )
-    assert world.task_statuses(task.id)[-1] == ('waiting', waiting.question)  # R22, R7
-    assert await world.jobs(task.id) == []
-    world.router.decide({'action': 'fail', 'reason': 'no template'})
-    await world.reply(task.id, 'Then fail.')
-    assert (await world.task(task.id)).state == 'failed'
+    assert waiting.question == "The first job of playbook question couldn't be rendered: it does not render."
+    assert world.task_statuses(task_id)[-1] == ('waiting', waiting.question)  # R22, R7
+    assert await world.jobs(task_id) == []
+    world.router.decide({'action': 'fail', 'reason': 'no job'})
+    await world.reply(task_id, 'Then fail.')
+    assert (await world.task(task_id)).state == 'failed'
     assert world.router.inputs()[-1]['history'] == []
 
 
-@pytest.mark.parametrize('url', ['amqp://nouser/', 'amqp://factory-worker:x@rabbitmq/'])
-def test_another_broker_user_is_refused_at_the_start(url: str) -> None:
-    """Contracts R4a: the broker would refuse every status event's `user_id`, and followers would see none."""
-    env = OPERATOR_ENV | {'AMQP_URL': url}
-    with pytest.raises(SystemExit, match='AMQP_URL must name the user admin'):
-        Config.from_env(env)
-
-
-async def test_every_status_event_carries_the_orchestrators_stamp() -> None:
-    """Contracts R4a: without it the API and the workers drop the event."""
-    publisher = AmqpPublisher.__new__(AmqpPublisher)
-    publisher._events = MagicMock(publish=AsyncMock())
-    event = c.TaskStatus(task_id=uuid4(), seq=0, sent_at=datetime.now(UTC), state='cancelled')
-    await publisher.publish_event(event, c.task_status_key(event.task_id))
-    message = publisher._events.publish.call_args.args[0]
-    assert message.user_id == c.ORCHESTRATOR_USER
-
-
-# --- M7: the FactoryJobs (R1, R2, R7, R19 to R21a, R29, R34, D35, D39, D41; A16) ---
+# --- the FactoryJobs' names, a retry's, a refusal (R29, R44, R51, R53, R56; A16) ---
 
 
 def fj(job: JobRow, attempt: int = 1) -> str:
-    """A job's `FactoryJob` name (R20)."""
+    """A job's `FactoryJob` name (R44, operator R4)."""
     return f'{job.id}-a{attempt}'
-
-
-K8S_ENV = {'KUBERNETES_SERVICE_HOST': '10.152.183.1', 'KUBERNETES_SERVICE_PORT': '16443'}
-REFUSAL = 'FactoryJob.shibui-runtime.crichter.io "x-a1" is invalid: spec.extra: Invalid value: field not declared'
-
-
-def service_account(tmp_path: Path) -> Path:
-    """The pod's ServiceAccount files, without the CA (a test that needs no transport of its own has none)."""
-    path = tmp_path / 'serviceaccount'
-    path.mkdir()
-    (path / 'token').write_text('sa-token-1\n')
-    (path / 'namespace').write_text('factory\n')
-    return path
-
-
-def test_a_jobs_factoryjob() -> None:
-    """R20, operator R4, R17b, D35: the name `<job id>-a<attempt>` and the finalizer, no other metadata; `spec.job`
-    the job's spec, its IDs, attempt, repo and pool beside it."""
-    job = make_job()
-    assert factory_job(job) == {
-        'apiVersion': 'shibui-runtime.crichter.io/v1alpha1',
-        'kind': 'FactoryJob',
-        'metadata': {'name': f'{job.job_id}-a1', 'finalizers': ['shibui-runtime.crichter.io/report']},
-        'spec': {
-            'job': json.loads(job.model_dump_json()),
-            'taskId': str(job.task_id),
-            'jobId': str(job.job_id),
-            'attempt': 1,
-            'repo': 'alpha',
-            'pool': 'default',
-        },
-    }
-    retried = make_job(attempt=2)
-    assert factory_job(retried)['metadata']['name'] == f'{retried.job_id}-a2'
-    assert factory_job(retried)['spec']['attempt'] == 2
 
 
 def test_a_factoryjob_name_parses_only_as_r44_names_it() -> None:
@@ -2511,401 +2139,32 @@ def test_a_factoryjob_name_parses_only_as_r44_names_it() -> None:
         assert parse_job_name(bad) is None, bad
 
 
-async def test_the_client_creates_with_strict_validation(tmp_path: Path) -> None:
-    """D39, R20, k8s R2: one `POST` of the `FactoryJob` to the namespace's `factoryjobs`, with `fieldValidation=Strict`,
-    the pod's token, read again for each call, and a timeout of 30 seconds."""
-    account = service_account(tmp_path)
-    requests: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(201, json={'kind': 'FactoryJob'})
-
-    client = K8sFactoryJobs(environ=K8S_ENV, service_account=account, transport=httpx.MockTransport(handler))
-    job = make_job()
-    await client.create(job)
-    (account / 'token').write_text('sa-token-2\n')  # the kubelet rotated it
-    await client.create(make_job(attempt=2))
-    first, _second = requests
-    assert (first.method, str(first.url)) == (
-        'POST',
-        'https://10.152.183.1:16443/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/factory/factoryjobs'
-        '?fieldValidation=Strict',
-    )
-    assert json.loads(first.content) == factory_job(job)
-    assert [r.headers['authorization'] for r in requests] == ['Bearer sa-token-1', 'Bearer sa-token-2']
-    assert first.extensions['timeout'] == {'connect': 30.0, 'read': 30.0, 'write': 30.0, 'pool': 30.0}
-
-
-@pytest.mark.parametrize(
-    ('status', 'body', 'refused'),
-    [
-        (201, {'kind': 'FactoryJob'}, None),
-        (200, {'kind': 'FactoryJob'}, None),
-        (409, {'kind': 'Status', 'reason': 'AlreadyExists'}, None),
-        (400, {'kind': 'Status', 'message': REFUSAL}, REFUSAL),
-        (422, {'kind': 'Status', 'message': REFUSAL}, REFUSAL),
-        (422, 'spec.attempt: Required value', 'spec.attempt: Required value'),
-        (400, '{"kind": "Status", "message": ""}', '{"kind": "Status", "message": ""}'),  # an empty message: none
-        (422, '{"kind": "Status", "reason": "Invalid"}', '{"kind": "Status", "reason": "Invalid"}'),  # no message
-        (401, {'kind': 'Status'}, 'other'),
-        (403, {'kind': 'Status', 'message': 'forbidden'}, 'other'),
-        (404, {'kind': 'Status'}, 'other'),
-        (500, 'internal', 'other'),
-        (503, 'unavailable', 'other'),
-        (None, None, 'other'),  # no answer within the timeout
-    ],
-)
-async def test_each_answer_of_the_api_server(
-    tmp_path: Path, status: int | None, body: Any, refused: str | None
-) -> None:
-    """R20, D35: 201, 200 and 409 are created; 400 and 422 refuse the object with the API server's message, the
-    `Status` object's, or the body's text when it has none (no `message`, or an empty one); anything else is a failure
-    that isn't a refusal."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if status is None:
-            raise httpx.ReadTimeout('no answer', request=request)
-        if isinstance(body, str):
-            return httpx.Response(status, text=body)
-        return httpx.Response(status, json=body)
-
-    client = K8sFactoryJobs(
-        environ=K8S_ENV, service_account=service_account(tmp_path), transport=httpx.MockTransport(handler)
-    )
-    if refused is None:
-        await client.create(make_job())
-        return
-    with pytest.raises(Exception) as raised:  # noqa: PT011 (any failure but a refusal)
-        await client.create(make_job())
-    if refused == 'other':
-        assert not isinstance(raised.value, JobRefusedError)
-    else:
-        assert isinstance(raised.value, JobRefusedError)
-        assert str(raised.value) == refused
-
-
-@pytest.mark.parametrize(
-    'missing', ['token', 'namespace', 'ca.crt', 'KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT']
-)
-async def test_a_missing_file_or_variable_creates_nothing(tmp_path: Path, missing: str) -> None:
-    """D39, R20: without its token, CA or namespace file, or the in-cluster variables, no call goes out, and the create
-    fails, not as a refusal."""
-    account = service_account(tmp_path)
-    requests: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(201)
-
-    if missing in ('token', 'namespace'):
-        (account / missing).unlink()
-    environ = {k: v for k, v in K8S_ENV.items() if k != missing}
-    transport = None if missing == 'ca.crt' else httpx.MockTransport(handler)  # the CA is read without a transport
-    client = K8sFactoryJobs(environ=environ, service_account=account, transport=transport)
-    with pytest.raises((OSError, LookupError)):
-        await client.create(make_job())
-    assert requests == []
-
-
-async def test_a_new_job_gets_its_factoryjob_before_the_events(world: World) -> None:
-    """D35, R2, R7, R20: the unit's commit, the job's `FactoryJob`, its record as the job's publication, the events,
-    the acknowledgement."""
-    w = world
-    task_id = await w.new_task()
-    log = await w.created(task_id)
-    [job] = await w.jobs(task_id)
-    assert log[: log.index('ack') + 1] == [
-        'commit',
-        f'factoryjob {str(job.id)[:8]}',
-        'commit',
-        'event task_status 0',
-        'event job_status 1',
-        'ack',
-    ]
-    assert job.published_at is not None
-    assert list(w.cluster.objects) == [fj(job)]
-    assert w.cluster.objects[fj(job)]['spec']['job'] == job.spec
-
-
-async def test_a_routers_start_job_gets_its_factoryjob(world: World) -> None:
-    """R34, R20: the job a decision starts gets its `FactoryJob` after the commit."""
-    w = world
-    task_id, job = await w.submit('question', 'What does the operator do?')
-    w.router.decide(COMPLETE)
-    await w.run_job(job, {'answer': 'It starts workers.'})
-    w.router.decide(begin('answer'))
-    await w.reply(task_id, 'And the worker?')
-    new = (await w.jobs(task_id))[-1]
-    assert (new.id != job.id, new.state, new.published_at is not None) == (True, 'queued', True)
-    assert list(w.cluster.objects) == [fj(job), fj(new)]
-
-
-async def test_a_retry_gets_the_factoryjob_of_attempt_2(world: World) -> None:
-    """R29, R20, operator D6: attempt 2 is a new `FactoryJob`, `<job id>-a2`, with attempt 2's spec."""
-    w = world
-    _task_id, count = await w.submit('test-flow')
-    await lose(w, count)
-    row = await w.job(count.id)
-    assert (row.attempt, row.state, row.published_at is not None) == (2, 'queued', True)
-    assert list(w.cluster.objects) == [fj(count), fj(count, 2)]
-    spec = w.cluster.objects[fj(count, 2)]['spec']
-    assert (spec['attempt'], spec['job']) == (2, row.spec)
-
-
-async def test_a_create_answered_already_exists_runs_no_job_twice(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """D35, D7, R21: the `FactoryJob` is created but its record fails; in the next sweep the create goes out again,
-    the cluster answers that it exists, and that counts as created: one `FactoryJob`."""
-    w = world
-    task_id = await w.new_task()
-    create = w.cluster.create
-
-    async def then_the_database_fails(job: c.ClaudeJob) -> None:
-        await create(job)
-        w.store.unavailable = StoreUnavailableError('down')
-
-    monkeypatch.setattr(w.cluster, 'create', then_the_database_fails)
-    await w.created(task_id)
-    monkeypatch.setattr(w.cluster, 'create', create)
-    w.store.unavailable = None
-    [job] = await w.jobs(task_id)
-    assert job.published_at is None
-    await w.orch.tick()  # the sweep's creates (R21)
-    assert w.cluster.creates == [fj(job), fj(job)]
-    assert list(w.cluster.objects) == [fj(job)]
-    assert (await w.job(job.id)).published_at is not None
-
-
-async def test_a_refused_factoryjob_fails_its_job_after_the_events(world: World) -> None:
-    """R20, D1, contracts R16: a `FactoryJob` the cluster refuses fails its job as R21a does, with the API server's
-    message, in a unit of its own after the creating unit's events; a running task waits with R20's question, which
-    names no job."""
-    w = world
-    w.cluster.refusal = REFUSAL
-    task_id = await w.new_task()
-    log = await w.created(task_id)
-    [job] = await w.jobs(task_id)
-    assert log[: log.index('ack') + 1] == [
-        'commit',
-        f'factoryjob refused {str(job.id)[:8]}',
-        'event task_status 0',
-        'event job_status 1',
-        'commit',
-        'event job_status 2',
-        'event task_status 3',
-        'ack',
-    ]
-    assert (job.state, job.failure_reason, job.failure_detail, job.published_at) == (
-        'failed',
-        'invalid_spec',
-        REFUSAL,
-        None,
-    )
-    assert job.ended_at is not None
-    question = f"The job job {str(job.id)[:8]} couldn't be started: the cluster refused its FactoryJob: {REFUSAL}."
-    task = await w.task(task_id)
-    assert (task.state, task.question) == ('waiting', question)
-    message = (await w.messages(task_id))[-1]
-    assert (message.kind, message.source, message.text, message.approves_job_id) == (
-        'question',
-        'factory',
-        question,
-        None,
-    )
-    assert w.cluster.objects == {}
-
-
-async def test_a_refused_job_whose_failing_hits_a_database_failure_waits_for_the_sweep(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """R20, D9: failing a refused job is a unit of its own; a database failure there is logged, the message is still
-    acknowledged, and the job stays not created, so the sweep tries again and fails it then."""
-    w = world
-    w.cluster.refusal = REFUSAL
-    fail = w.orch._fail_unstarted
-
-    async def down(*args: Any) -> None:
-        raise StoreUnavailableError('down')
-
-    monkeypatch.setattr(w.orch, '_fail_unstarted', down)
-    task_id = await w.new_task()
-    log = await w.created(task_id)
-    assert 'ack' in log
-    [job] = await w.jobs(task_id)
-    assert (job.state, job.published_at) == ('queued', None)
-    monkeypatch.setattr(w.orch, '_fail_unstarted', fail)
-    await w.orch.tick()  # the sweep's creates (R21): refused again
-    assert (await w.job(job.id)).state == 'failed'
+async def test_a_retry_is_named_as_the_factoryjob_of_attempt_2(world: World) -> None:
+    """R29, R53, operator D6: attempt 2 is a new `FactoryJob`, `<job id>-a2`, with attempt 2's spec, which the next
+    answer names, attempt 1's listed one no longer."""
+    task_id, count = await world.submit('test-flow')
+    await lose(world, count)
+    row = await world.job(count.id)
+    assert (row.attempt, row.state, row.published_at) == (2, 'queued', None)
+    listed = [{'name': fj(count), 'phase': 'Failed'}]
+    [created] = (await world.run_call(task_id, uid=await world.uid(task_id), factory_jobs=listed)).factory_jobs
+    assert (created.name, created.job) == (fj(count, 2), row.spec)
 
 
 async def test_a_refused_factoryjob_of_a_task_that_isnt_running_asks_nothing(world: World) -> None:
-    """R20, R21a: the job fails; a cancelled task is left as it is, without a question."""
-    w = world
-    w.cluster.down = True
-    task_id, job = await w.submit()
-    await w.command(c.Cancel(**w.cmd(task_id)))
-    w.cluster.down = False
-    w.cluster.refuse[job.id] = 'refused'
-    messages = await w.messages(task_id)
-    w.publisher.events.clear()
-    await w.orch.tick()
-    row = await w.job(job.id)
+    """R51, R20, R21a: the job fails; a cancelled task is left as it is, without a question."""
+    task_id, job = await world.submit()
+    await world.cancel(task_id)  # its `FactoryJob` listed: the job stays queued (R55)
+    assert (await world.job(job.id)).state == 'queued'
+    messages = await world.messages(task_id)
+    world.clear_events()
+    await world.run_call(task_id, uid=await world.uid(task_id), factory_jobs=[{'name': fj(job), 'refused': 'refused'}])
+    row = await world.job(job.id)
     assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', 'refused')
-    task = await w.task(task_id)
+    task = await world.task(task_id)
     assert (task.state, task.question) == ('cancelled', None)
-    assert await w.messages(task_id) == messages
-    assert [(e[0], e[2]) for e in w.status_events(task_id)] == [('job_status', 'failed')]
-
-
-async def test_a_create_that_fails_otherwise_waits_for_the_sweep(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    """R20, R21, D7: a create that gets no answer is logged as an error, and the job stays not created until the next
-    sweep creates it."""
-    w = world
-    w.cluster.down = True
-    with caplog.at_level(logging.ERROR, logger=CORE_LOG):
-        _task_id, job = await w.submit()
-    assert (await w.job(job.id)).published_at is None
-    [record] = [r for r in caplog.records if r.name == CORE_LOG]
-    assert record.levelno == logging.ERROR
-    assert record.getMessage().startswith(f'job {job.id}: its FactoryJob is not created, the next sweep tries again')
-    w.cluster.down = False
-    await w.orch.tick()
-    assert (await w.job(job.id)).published_at is not None
-    assert w.cluster.creates == [fj(job)]
-
-
-async def test_the_outbox_at_start_oldest_first_and_the_others_go_on(tmp_path: Path) -> None:
-    """R1, R21, R21a, R20: at start the jobs whose `FactoryJob` isn't created yet, oldest first; a stored spec that no
-    longer validates fails its job with R21a's question, which says it couldn't be started; a refused one fails; the
-    others are created."""
-    w = World(tmp_path)
-    w.cluster.down = True
-    _first, first = await w.submit()
-    _refused, refused = await w.submit()
-    stale_task, stale = await w.submit()
-    _last, last = await w.submit()
-    await stored_by_an_older_image(w, stale)
-    w.cluster.down = False
-    w.cluster.refuse[refused.id] = REFUSAL
-    await w.orchestrator().start()
-    assert w.cluster.creates == [fj(first), fj(last)]
-    assert [(await w.job(j.id)).state for j in (first, refused, stale, last)] == [
-        'queued',
-        'failed',
-        'failed',
-        'queued',
-    ]
-    assert (await w.job(refused.id)).failure_detail == REFUSAL
-    question = f"The job job {str(stale.id)[:8]} couldn't be started: its stored spec no longer validates: {STALE}."
-    assert (await w.task(stale_task)).question == question
-
-
-@pytest.mark.parametrize('at', ['start', 'sweep'])
-async def test_a_create_that_fails_otherwise_ends_the_round(world: World, at: str) -> None:
-    """Orchestrator R21, D41, at start (R1) and in the sweep (R19); the next sweep creates them all, oldest first."""
-    w = world
-    w.cluster.down = True
-    jobs = [(await w.submit())[1] for _ in range(3)]
-    orch = w.orchestrator() if at == 'start' else w.orch
-    w.log.clear()
-    await (orch.start() if at == 'start' else orch.tick())
-    assert w.log.count('factoryjob not created') == 1
-    assert [(await w.job(j.id)).published_at for j in jobs] == [None, None, None]
-    w.cluster.down = False
-    await orch.tick()
-    assert w.cluster.creates == [fj(j) for j in jobs]
-
-
-async def test_a_refused_job_fails_and_the_round_ends_at_the_failing_create(world: World) -> None:
-    """Orchestrator R21, D41, R20; the next sweep tries the failing job first."""
-    w = world
-    w.cluster.down = True
-    _refused_task, refused = await w.submit()
-    _failing_task, failing = await w.submit()
-    _last_task, last = await w.submit()
-    w.cluster.down = False
-    w.cluster.refuse[refused.id] = REFUSAL
-    w.cluster.fail.add(failing.id)
-    w.log.clear()
-    await w.orch.tick()
-    assert [e for e in w.log if e.startswith('factoryjob')] == [
-        f'factoryjob refused {str(refused.id)[:8]}',
-        'factoryjob not created',
-    ]
-    row = await w.job(refused.id)
-    assert (row.state, row.failure_detail) == ('failed', REFUSAL)
-    rows = [await w.job(j.id) for j in (failing, last)]
-    assert [(r.state, r.published_at) for r in rows] == [('queued', None), ('queued', None)]
-    assert w.cluster.creates == []
-    w.cluster.fail.clear()
-    await w.orch.tick()
-    assert w.cluster.creates == [fj(failing), fj(last)]
-
-
-async def test_the_round_logs_the_jobs_it_left(world: World, caplog: pytest.LogCaptureFixture) -> None:
-    """Orchestrator R21, D41: the count of the jobs after the failing one, none when it is the last."""
-    w = world
-    w.cluster.down = True
-    first, second, third = [(await w.submit())[1] for _ in range(3)]
-    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
-        caplog.clear()
-        await w.orch.tick()
-        failure, left = [r for r in caplog.records if r.name == CORE_LOG]
-        assert failure.levelno == logging.ERROR
-        assert failure.getMessage().startswith(f'job {first.id}: its FactoryJob is not created')
-        assert (left.levelno, left.getMessage()) == (
-            logging.WARNING,
-            f'job {first.id}: the jobs after it wait for the next sweep: 2',
-        )
-        w.cluster.down = False
-        w.cluster.fail.add(third.id)
-        caplog.clear()
-        await w.orch.tick()
-        assert [r.getMessage() for r in caplog.records if 'the jobs after it' in r.getMessage()] == []
-    assert w.cluster.creates == [fj(first), fj(second)]
-
-
-async def test_a_units_own_failing_create_ends_nothing_for_its_other_jobs(world: World) -> None:
-    """Orchestrator R21, D41, R20: a report's retry of a lost job (R29, R44) whose create fails leaves it for the
-    sweep, and the next unit's create goes out; the sweep's round then tries the first again."""
-    w = world
-    first, second = [(await w.submit('test-flow'))[1] for _ in range(2)]
-    w.cluster.fail.add(first.id)
-    w.cluster.creates.clear()
-    for job in (first, second):
-        await w.started(job)
-        await w.lost(job)
-    assert w.cluster.creates == [fj(second, 2)]
-    rows = [await w.job(j.id) for j in (first, second)]
-    assert [(r.attempt, r.published_at is not None) for r in rows] == [(2, False), (2, True)]
-    w.log.clear()
-    await w.orch.tick()
-    assert w.log.count('factoryjob not created') == 1  # the round's first job, again
-
-
-async def test_a_stale_spec_after_the_failing_create_waits_for_the_next_sweep(world: World) -> None:
-    """Orchestrator R21, D41, R21a: it fails when a later round reaches it."""
-    w = world
-    w.cluster.down = True
-    _failing_task, failing = await w.submit()
-    stale_task, stale = await w.submit()
-    await stored_by_an_older_image(w, stale)
-    w.cluster.down = False
-    w.cluster.fail.add(failing.id)
-    await w.orch.tick()
-    row = await w.job(stale.id)
-    assert (row.state, row.failure_reason) == ('queued', None)
-    task = await w.task(stale_task)
-    assert (task.state, task.question) == ('running', None)
-    w.cluster.fail.clear()
-    await w.orch.tick()
-    assert w.cluster.creates == [fj(failing)]
-    row = await w.job(stale.id)
-    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', STALE)
+    assert await world.messages(task_id) == messages
+    assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'failed')]
 
 
 # --- M7: a FactoryJob's end (R30, R43, R44, D36, D42; A17) ---
@@ -2934,12 +2193,12 @@ async def test_reports_that_change_nothing(
     text = result_text()
     outcome = world.outcome(job, result_sha256=sha256_of(text)) if with_outcome else None
     before = await world.job(job.id)
-    world.publisher.events.clear()
+    world.clear_events()
     with caplog.at_level(logging.INFO, logger=CORE_LOG):
         sent = report(reason, 'bad', outcome=outcome, result=text if with_outcome else None)
         assert await world.orch.observe(name, sent) is False
     assert await world.job(job.id) == before
-    assert world.publisher.events == []
+    assert world.events() == []
     why = {
         'no parse': 'the name does not parse',
         'no row': 'no such job',
@@ -2982,7 +2241,7 @@ async def test_a_failed_factoryjob_fails_its_job_and_marks_a_decision_due(
     task_id, job = await world.submit()
     if started:
         await world.started(job)
-    world.publisher.events.clear()
+    world.clear_events()
     calls = len(world.router.calls())
     assert await world.orch.observe(fj(job), report(reason, 'the end of its log')) is True
     row = await world.job(job.id)
@@ -3023,7 +2282,7 @@ async def test_an_end_without_an_outcome_makes_the_job_lost(
     task_id, job = await world.submit()
     if started:
         await world.started(job)
-    world.publisher.events.clear()
+    world.clear_events()
     calls = len(world.router.calls())
     end = report(reason, 'the end of its log', exit_code=exit_code)
     assert await world.orch.observe(fj(job), end) is True
@@ -3046,10 +2305,10 @@ async def test_a_report_sent_again_changes_nothing_more(world: World) -> None:
     task_id, job = await world.submit()
     assert await world.orch.observe(fj(job), report('InvalidJobFile', 'bad')) is True
     row = await world.job(job.id)
-    events = list(world.publisher.events)
+    events = world.events()
     assert await world.orch.observe(fj(job), report('InvalidJobFile', 'bad')) is False
     assert await world.job(job.id) == row
-    assert world.publisher.events == events
+    assert world.events() == events
     assert (await world.task(task_id)).decision_due_at is not None
 
 
@@ -3076,7 +2335,7 @@ async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, sta
     task_id, job = await world.submit()
     if started:
         await world.started(job)
-    world.publisher.events.clear()
+    world.clear_events()
     text = result_text({'answer': 'kestrel'})
     outcome = world.outcome(job, result_sha256=sha256_of(text))
     assert await world.orch.observe(fj(job), ended(outcome, result=text)) is True
@@ -3192,7 +2451,7 @@ async def test_a_start_report_makes_a_queued_job_running(world: World, caplog: p
     its worker and its `started_at` as its start, and a `JobStatus` (`running`); its Claude Code version comes only
     from its outcome; R46 checks nothing, even for an outcome and a result the report carries."""
     task_id, job = await world.submit()
-    world.publisher.events.clear()
+    world.clear_events()
     at = world.clock()
     text = result_text()
     outcome = world.outcome(job, result_sha256=sha256_of(text))
@@ -3224,13 +2483,13 @@ async def test_a_start_report_of_a_job_in_any_other_state_changes_nothing(
     async with world.store.transaction() as tx:
         await tx.update_job(job.id, state=state, started_at=world.clock(), worker='w1')
     before = await world.job(job.id)
-    world.publisher.events.clear()
+    world.clear_events()
     world.clock.advance(5)
     start = report('Started', phase='Running', exit_code=None, pod='w2', started_at=world.clock())
     with caplog.at_level(logging.INFO, logger=CORE_LOG):
         assert await world.orch.observe(fj(job), start) is False
     assert await world.job(job.id) == before
-    assert world.publisher.events == []
+    assert world.events() == []
     assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == CORE_LOG] == [
         (logging.INFO, f'the report of {fj(job)} (Started): no change: the job is {state}')
     ]
@@ -3279,7 +2538,6 @@ async def test_a_deleted_factoryjob_is_not_retried(world: World) -> None:
     """A20: R44, D42, R29."""
     task_id, count = await world.submit('test-flow')  # `count`: a fresh retry
     await world.started(count)
-    creates = list(world.cluster.creates)
     assert await world.orch.observe(fj(count), report('Deleted', 'deleted by hand')) is True
     row = await world.job(count.id)
     assert (row.state, row.attempt, row.failure_reason, row.failure_detail) == (
@@ -3288,7 +2546,6 @@ async def test_a_deleted_factoryjob_is_not_retried(world: World) -> None:
         'deleted',
         'deleted by hand',
     )
-    assert world.cluster.creates == creates
     assert (await world.task(task_id)).decision_due_at is not None
 
 
@@ -3364,7 +2621,7 @@ async def test_a_report_is_answered_200_recorded(world: World) -> None:
     async with sync_client(world) as client:
         response = await client.post(f'/jobs/{fj(job)}/observed', json=body, headers=BEARER)
     assert (response.status_code, response.json()) == (200, {'version': 1, 'recorded': True})
-    assert world.log == ['commit', 'event job_status 2']
+    assert world.log == ['commit']
     assert ((await world.job(job.id)).state, (await world.job(job.id)).worker) == ('running', 'w1')
 
 
@@ -3525,76 +2782,52 @@ async def test_no_log_line_holds_the_token(world: World, caplog: pytest.LogCaptu
     assert 'Bearer' not in caplog.text
 
 
-# --- M7: the start (R1, R42, R45, D38; A16, A18) ---
+# --- the start (R1, R42, D49; A16, A22) ---
 
 # R1's required variables (the start's tests above take them too)
 OPERATOR_ENV = {
     'DATABASE_URL': 'postgresql://x',
-    'AMQP_URL': 'amqp://admin:x@x/',
     'FACTORY_ENV_FILE': '/x',
     'FACTORY_OPERATOR_TOKEN': OPERATOR_TOKEN,
+}
+# what an older chart gave the orchestrator, which it no longer reads (D49)
+BROKER_ENV = {
+    'AMQP_URL': 'amqp://factory-worker:x@rabbitmq/',  # not even the admin user
     'RABBITMQ_MANAGEMENT_URL': 'http://admin:mgmt-pw@rabbitmq:15672',
-    'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:worker-pw@rabbitmq/',
+    'FACTORY_WORKER_AMQP_URL': 'amqp://admin:worker-pw@rabbitmq/',  # a privileged user
 }
 
 
 def test_the_operators_variables() -> None:
-    """R1, R43, R45: the sync call's token, the management API's URL and the workers' login, out of the repr."""
+    """R1, R43: the sync call's token, out of the repr."""
     config = Config.from_env(OPERATOR_ENV)
     assert config.operator_token == OPERATOR_TOKEN
-    assert config.management_url == 'http://admin:mgmt-pw@rabbitmq:15672'
-    assert config.worker_credentials == ('factory-worker', 'worker-pw')
-    for secret in (OPERATOR_TOKEN, 'mgmt-pw', 'worker-pw'):
-        assert secret not in repr(config)
+    assert OPERATOR_TOKEN not in repr(config)
 
 
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
 @pytest.mark.parametrize('name', list(OPERATOR_ENV))
 def test_each_required_variable_stops_the_start(name: str, value: str | None) -> None:
-    """R1: each required variable, the operator's three among them, missing or empty stops the start, named."""
+    """R1: each of the three required variables missing or empty stops the start, named."""
     env = {k: v for k, v in OPERATOR_ENV.items() if k != name} | ({} if value is None else {name: value})
     with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
         Config.from_env(env)
 
 
-@pytest.mark.parametrize(
-    ('management', 'worker', 'message'),
-    [
-        (None, 'amqp://rabbitmq/', 'FACTORY_WORKER_AMQP_URL names no user and password'),
-        (None, 'amqp://factory-worker@rabbitmq/', 'FACTORY_WORKER_AMQP_URL names no user and password'),
-        (None, 'amqp://factory-worker:@rabbitmq/', 'FACTORY_WORKER_AMQP_URL names no user and password'),
-        (None, 'amqp://admin:secret-pw@rabbitmq/', 'FACTORY_WORKER_AMQP_URL names the privileged user admin'),
-        (
-            'http://ops:mgmt-pw@rabbitmq:15672',
-            'amqp://ops:secret-pw@rabbitmq/',
-            'FACTORY_WORKER_AMQP_URL names the privileged user ops',
-        ),
-    ],
-)
-def test_the_workers_url_is_checked(management: str | None, worker: str, message: str) -> None:
-    """R45: the workers' URL names a user and a password, and a user other than the orchestrator's and the management
-    API's; the message names no password."""
-    env = OPERATOR_ENV | {'FACTORY_WORKER_AMQP_URL': worker}
-    if management is not None:
-        env['RABBITMQ_MANAGEMENT_URL'] = management
-    with pytest.raises(SystemExit) as raised:
-        Config.from_env(env)
-    assert str(raised.value) == message
-    assert 'secret-pw' not in message
-    assert 'mgmt-pw' not in message
+def test_the_brokers_variables_are_ignored() -> None:
+    """R1, D49: `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL`, still set, change nothing."""
+    assert Config.from_env(OPERATOR_ENV | BROKER_ENV) == Config.from_env(OPERATOR_ENV)
 
 
 class Start:
-    """`run()` up to the decisions due (R1, R42): the in-memory store, a broker connection that answers, the fake
-    management API and cluster, the sync call on a free port; `steps` records the start's order."""
+    """`run()` up to the decisions due (R1, R42): the in-memory store, the sync calls' server on a free port, no
+    Kubernetes variables and no ServiceAccount token; `steps` records the start's order."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.steps: list[str] = []
         self.ready = tmp_path / 'ready'
         self.port = free_port()
         self.store = MemoryStore()
-        self.management = FakeManagement(self.steps)
-        self.cluster = FakeFactoryJobs(self.steps)
         self.orchestrator: Orchestrator | None = None
         env_file = tmp_path / '.env.docker'
         env_file.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
@@ -3604,51 +2837,31 @@ class Start:
         start = self
 
         async def connect(url: str) -> MemoryStore:
+            start.steps.append('migrations')
             return start.store
-
-        async def connect_robust(url: str, **_: Any) -> MagicMock:
-            return MagicMock(is_closed=False)
-
-        async def setup(self: AmqpPublisher) -> None:
-            start.steps.append('declarations')
-
-        async def consume(self: AmqpPublisher, orchestrator: Orchestrator) -> None:
-            start.steps.append(f'consume: listening {listening(start.port)}, ready {start.ready.exists()}')
 
         async def take_due(self: Orchestrator) -> None:
             start.orchestrator = self
+            task_id, uid = uuid4(), uuid4()
             async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{start.port}', headers=BEARER) as client:
                 try:
-                    status = (await client.post(f'/jobs/{uuid4()}-a1/observed', json=observed())).status_code
+                    report = (await client.post(f'/jobs/{uuid4()}-a1/observed', json=observed())).status_code
+                    run = (await client.post(f'/runs/{task_id}/sync', json=run_body(task_id, uid))).status_code
                 except httpx.ConnectError:
-                    status = None
-            start.steps.append(f'take_due: ready {start.ready.exists()}, a report answered {status}')
+                    report = run = None
+            start.steps.append(f'take_due: ready {start.ready.exists()}, a report answered {report}, a run {run}')
             raise RuntimeError('the test ends the run here')
 
+        for name in [name for name in os.environ if name.startswith('KUBERNETES_')]:
+            monkeypatch.delenv(name)
         monkeypatch.setattr(orchestrator_main, 'READY_FILE', self.ready)
         monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', self.port)
-        monkeypatch.setattr(orchestrator_main, 'ManagementClient', self.management.client)
-        monkeypatch.setattr(orchestrator_main, 'K8sFactoryJobs', lambda **_: self.cluster)
         monkeypatch.setattr(PgStore, 'connect', connect)
-        monkeypatch.setattr(aio_pika, 'connect_robust', connect_robust)
-        monkeypatch.setattr(AmqpPublisher, 'setup', setup)
-        monkeypatch.setattr(AmqpPublisher, 'consume', consume)
         monkeypatch.setattr(Orchestrator, 'take_due', take_due)
 
     async def run(self, env: dict[str, str]) -> None:
         with pytest.raises(RuntimeError, match='ends the run here'):
             await run(env | self.env)
-
-    async def unsent_job(self) -> JobRow:
-        """A queued job whose `FactoryJob` isn't created yet (R21)."""
-        task = task_row()
-        job_id = uuid4()
-        spec = job_spec(job_id=str(job_id), task_id=str(task.id))
-        job = job_row(task.id, id=job_id, spec=spec)
-        async with self.store.transaction() as tx:
-            await tx.insert_task(task)
-            await tx.insert_job(job)
-        return job
 
 
 @pytest.fixture
@@ -3656,73 +2869,26 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Start:
     return Start(tmp_path, monkeypatch)
 
 
-async def test_the_operators_start_in_order(start: Start) -> None:
-    """R1, R42, R45, D38: the declarations, the workers' account with its three `PUT`s (contracts R5a, whose read is
-    the events and the workers' own queues alone, contracts D16), the `FactoryJob`s not yet created, the sync call's
-    server listening with the consumer, the ready file, then the decisions due, a report answered meanwhile; at the
-    stop the server and the management client are closed."""
-    job = await start.unsent_job()
-    await start.run(OPERATOR_ENV)
-    assert start.steps == [
-        'declarations',
-        'PUT /api/users/factory-worker',
-        'PUT /api/topic-permissions/%2F/factory-worker',
-        'PUT /api/permissions/%2F/factory-worker',
-        f'factoryjob {str(job.id)[:8]}',
-        'consume: listening True, ready False',
-        'take_due: ready True, a report answered 200',
-    ]
-    bodies = [body for _, _, body in start.management.requests]
-    assert bodies == [
-        {'password': 'worker-pw', 'tags': ''},
-        {'exchange': c.EVENTS_EXCHANGE, 'write': c.WORKER_TOPIC_WRITE, 'read': c.WORKER_TOPIC_READ},
-        {'configure': c.WORKER_CONFIGURE, 'write': c.WORKER_WRITE, 'read': c.WORKER_READ},
-    ]
-    assert not re.match(bodies[-1]['write'], 'factory.results-in')  # R45: no write on it since M8's cleanup
-    read = bodies[-1]['read']  # contracts R5a, D16: the events and the workers' own queues, nothing else
-    assert re.match(read, c.EVENTS_EXCHANGE)
-    assert re.match(read, 'factory.worker.0a1b2c3d.0a1b2c3d')  # worker D23
-    for name in (
-        c.COMMANDS_QUEUE,
-        'factory.results',
-        'factory.results-in',
-        c.DEAD_LETTER_QUEUE,
-        'factory.other.default',
-    ):
-        assert not re.match(read, name), name
+@pytest.mark.parametrize('extra', [{}, BROKER_ENV], ids=['three', 'with-the-broker'])
+async def test_the_operators_start_in_order(start: Start, extra: dict[str, str]) -> None:
+    """R1, R42, D49 (A22): with its three variables alone, no Kubernetes variables and no token file, the migrations,
+    the sync calls' server, the ready file, then the decisions due, a report and a run call answered meanwhile; the
+    broker's variables of an older chart change nothing; at the stop the server is closed."""
+    await start.run(OPERATOR_ENV | extra)
+    assert start.steps == ['migrations', 'take_due: ready True, a report answered 200, a run 200']
+    assert not any(name.startswith('KUBERNETES_') for name in os.environ)
     assert start.orchestrator is not None
-    assert start.orchestrator.factory_jobs is start.cluster
-    [management] = start.management.clients
-    assert management.client.is_closed
     assert not listening(start.port)
 
 
-@pytest.mark.parametrize('failure', ['down', 'refused'])
-async def test_a_failing_account_call_fails_the_start(start: Start, failure: str) -> None:
-    """R45, R42: a management API that doesn't answer, or refuses a `PUT`, stops the start before the `FactoryJob`s
-    not yet created, with no ready file and no password in the message."""
-    start.management.down = failure == 'down'
-    start.management.status = 500
-    await start.unsent_job()
-    with pytest.raises(SystemExit, match=r"^the workers' broker account \(R45\) could not be made: ") as raised:
-        await run(OPERATOR_ENV | start.env)
-    for secret in ('worker-pw', 'mgmt-pw', OPERATOR_TOKEN):
-        assert secret not in str(raised.value)
-    assert start.steps[0] == 'declarations'
-    assert start.cluster.creates == []
-    assert not start.ready.exists()
-    assert start.management.clients[0].client.is_closed
-
-
 async def test_a_taken_port_fails_the_start(start: Start) -> None:
-    """R42, R43: a port the sync call can't listen on stops the start, naming the port, before the consumers and with
-    no ready file."""
+    """R42, R43: a port the sync calls can't listen on stops the start, naming the port, with no ready file."""
     with socket.socket() as taken:
         taken.bind(('0.0.0.0', start.port))  # noqa: S104
         taken.listen()
         with pytest.raises(SystemExit, match=f'^the sync call cannot listen on port {start.port}: '):
             await run(OPERATOR_ENV | start.env)
-    assert not any(step.startswith('consume') for step in start.steps)
+    assert not any(step.startswith('take_due') for step in start.steps)
     assert not start.ready.exists()
 
 
@@ -3732,62 +2898,54 @@ async def test_a_taken_port_fails_the_start(start: Start) -> None:
 async def test_the_start_needs_no_s3(
     start: Start, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A21: R1, R42, D44: without FACTORY_S3_BUCKET or any AWS variable the start succeeds and its sweeps follow its
-    ready file; its log holds no bucket check."""
+    """A21: R1, R19, R42, D44: without FACTORY_S3_BUCKET or any AWS variable the start succeeds and its sweeps, which
+    take the decisions due, follow its ready file; its log holds no bucket check."""
+    taken: list[bool] = []
 
     async def take_due(self: Orchestrator) -> None:
-        start.steps.append(f'take_due: ready {start.ready.exists()}')
-
-    async def tick(self: Orchestrator) -> None:
-        start.steps.append(f'tick: ready {start.ready.exists()}')
-        raise RuntimeError('the test ends the run here')
+        taken.append(start.ready.exists())
+        if len(taken) == 2:
+            raise RuntimeError('the test ends the run here')
 
     monkeypatch.setattr(Orchestrator, 'take_due', take_due)
-    monkeypatch.setattr(Orchestrator, 'tick', tick)
     caplog.set_level(logging.INFO)
     env = OPERATOR_ENV | {'FACTORY_SWEEP_S': '0.01'}
     assert not [name for name in env | start.env if name.startswith('AWS_') or 'S3' in name]
     await start.run(env)
-    assert start.steps[-2:] == ['take_due: ready True', 'tick: ready True']
+    assert taken == [True, True]  # at start, then the sweep's
     assert not [r.getMessage() for r in caplog.records if 'bucket check' in r.getMessage()]
 
 
 # --- M9: the status events in the record (R22, R54, D47; A22) ---
 
 
-def published_json(world: World, task_id: UUID) -> list[dict[str, Any]]:
-    """The task's status events as they were published, each as its JSON (R22)."""
-    return [json.loads(e.model_dump_json()) for e, key in world.publisher.events if key == c.task_status_key(task_id)]
-
-
-async def test_every_status_event_is_recorded_with_its_seq_and_published_as_the_same_json(world: World) -> None:
-    """A22: R54, D47, R22: each `JobStatus` and `TaskStatus` of a task without a run, R44's repeated `cancelled`
-    included, is in `status_events` with its `seq`, without a gap, and is published as before, the same JSON."""
+async def test_every_status_event_is_recorded_with_its_seq(world: World) -> None:
+    """A22: R54, D47, R22: each `JobStatus` and `TaskStatus` is in `status_events` with its `seq`, without a gap, and
+    the start report of a cancelled task's job repeats no `cancelled` (R44)."""
     task_id, job = await world.submit()
     await world.run_job(job, {'answer': 'heron'})
     assert (await world.task(task_id)).state == 'done'
     await world.reply(task_id)
     second = (await world.jobs(task_id))[-1]
     assert second.state == 'queued'
-    await world.command(c.Cancel(**world.cmd(task_id)))
-    await world.started(second)  # D17: the cancel once more
+    await world.cancel(task_id)  # its `FactoryJob` listed: the job stays, for its `Deleted` report (R55)
+    await world.started(second)
     await world.failed(second, reason='cancelled')
     recorded = await world.recorded_events(task_id)
-    assert recorded == published_json(world, task_id)
+    assert recorded == world.rows(task_id)
     assert [e['seq'] for e in recorded] == list(range((await world.task(task_id)).status_seq))
-    assert [(e['kind'], e['state']) for e in recorded][-4:] == [
+    assert [(e['kind'], e['state']) for e in recorded][-3:] == [
         ('task_status', 'cancelled'),
         ('job_status', 'running'),
-        ('task_status', 'cancelled'),
         ('job_status', 'failed'),
     ]
 
 
 async def test_a_rolled_back_unit_leaves_no_status_event(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A22: R54: a unit that fails after its `JobStatus` writes none, and publishes none."""
+    """A22: R54: a unit that fails after its `JobStatus` writes none."""
     task_id, job = await world.submit()
     await world.started(job)
-    before, published = await world.recorded_events(task_id), list(world.publisher.events)
+    before = await world.recorded_events(task_id)
 
     async def broken(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError('a bug')
@@ -3796,7 +2954,6 @@ async def test_a_rolled_back_unit_leaves_no_status_event(world: World, monkeypat
     with pytest.raises(RuntimeError, match='a bug'):
         await world.finished(job)
     assert await world.recorded_events(task_id) == before
-    assert world.publisher.events == published
     assert (await world.job(job.id)).state == 'running'
 
 
@@ -3807,13 +2964,13 @@ async def test_a_rolled_back_unit_leaves_no_status_event(world: World, monkeypat
 async def test_a_deleted_report_of_a_cancelled_tasks_job_fails_it_as_cancelled(
     world: World, caplog: pytest.LogCaptureFixture, started: bool
 ) -> None:
-    """A22: R55, R44: a `Deleted` report of a job whose task is cancelled, here one without a run, fails it with
-    `cancelled` in place of `deleted`, without a retry, logged at INFO; nothing follows."""
+    """A22: R55, R44: a `Deleted` report of a job whose task is cancelled fails it with `cancelled` in place of
+    `deleted`, without a retry, logged at INFO; nothing follows."""
     task_id, job = await world.submit('test-flow')  # `count`: a fresh retry
     if started:
         await world.started(job)
-    await world.command(c.Cancel(**world.cmd(task_id)))
-    creates, calls = list(world.cluster.creates), len(world.router.calls())
+    await world.cancel(task_id)  # its `FactoryJob` listed, which the operator deletes
+    calls = len(world.router.calls())
     with caplog.at_level(logging.INFO, logger=CORE_LOG):
         assert await world.orch.observe(fj(job), report('Deleted', 'deleted by hand')) is True
     row = await world.job(job.id)
@@ -3823,7 +2980,6 @@ async def test_a_deleted_report_of_a_cancelled_tasks_job_fails_it_as_cancelled(
         'cancelled',
         'deleted by hand',
     )
-    assert world.cluster.creates == creates
     task = await world.task(task_id)
     assert (task.state, task.decision_due_at) == ('cancelled', None)
     assert len(world.router.calls()) == calls
@@ -3860,7 +3016,7 @@ def verdicts(answer: c.RunAnswer) -> list[tuple[str, str, str | None]]:
 
 async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(world: World) -> None:
     """A22, inputs A7: R48, R7, R53, R54, R56, D50, inputs R8, R23, D18: the task, `running`, its ID the run's name and
-    its `run_uid` the run's uid, recorded as api R6 records one; its prompt under the task's ID, with its files' rows;
+    its `run_uid` the run's uid, recorded as R48 has it; its prompt under the task's ID, with its files' rows;
     R7's first job `queued` without a `FactoryJob` from the orchestrator; the answer names that job's `FactoryJob` with
     its stored spec; its status events recorded."""
     task_id, uid = uuid4(), uuid4()
@@ -3886,7 +3042,6 @@ async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(wo
     ]
     assert (job.state, job.attempt, job.template, job.published_at) == ('queued', 1, 'answer', None)
     assert [i['name'] for i in job.spec['inputs']] == ['a.png', 'note.txt']  # inputs R10: by name
-    assert world.cluster.creates == []  # R56
     assert answer == c.RunAnswer(
         recorded=True,
         state='running',
@@ -3900,7 +3055,6 @@ async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(wo
         ('task_status', 0, 'running'),
         ('job_status', 1, 'queued'),
     ]
-    assert await world.recorded_events(task_id) == published_json(world, task_id)
 
 
 async def test_a_job_run_takes_its_template_and_its_spec_wins(world: World) -> None:
@@ -3930,10 +3084,9 @@ async def test_the_same_run_call_again_changes_nothing(world: World) -> None:
     task_id, uid = uuid4(), uuid4()
     spec = run_spec(files=[run_file(task_id, task_id)])
     first = await world.run_call(task_id, spec, uid=uid)
-    before, published = await tables(world), len(world.publisher.events)
+    before = await tables(world)
     again = await world.run_call(task_id, spec, uid=uid)
     assert await tables(world) == before
-    assert len(world.publisher.events) == published
     assert again == first
 
 
@@ -4051,15 +3204,13 @@ async def test_each_check_of_post_tasks_refuses_a_run_with_the_apis_reason(
     assert answer.refused.startswith(reason.replace('{t}', str(task_id)))
     assert answer == c.RunAnswer(recorded=False, refused=answer.refused)
     assert await tables(world) == before
-    assert world.publisher.events == []
-    assert world.cluster.creates == []
 
 
 async def test_a_run_whose_name_is_a_task_of_another_uid_or_of_none_is_refused(world: World) -> None:
     """A22: R49, D50, R52: a run named after a task recorded with another uid, or after a task without a run, is
     refused, deleted or not, and nothing is written."""
     task_id, _, _ = await world.new_run()
-    plain, _ = await world.submit()
+    plain = await world.new_task()  # a task from before M9
     before = await tables(world)
     for name in (task_id, plain):
         for deleted in (False, True):
@@ -4071,7 +3222,7 @@ async def test_a_run_whose_name_is_a_task_of_another_uid_or_of_none_is_refused(w
 async def test_a_run_whose_name_isnt_a_uuid_or_is_a_messages_id_is_refused(world: World) -> None:
     """A22: R48, D50: a name that isn't a UUID in its lower-case form, or that is a recorded message's ID (its prompt
     would take it), refuses the run; nothing is written."""
-    task_id, _ = await world.submit()
+    task_id = await world.new_task()  # a task from before M9, whose prompt's ID isn't the task's
     [prompt] = await world.messages(task_id)
     before = await tables(world)
     upper = str(uuid4()).upper()
@@ -4117,8 +3268,10 @@ async def test_a_listed_factoryjob_of_another_tasks_job_changes_nothing(world: W
     task_id, uid, _ = await world.new_run()
     other_id, _, _ = await world.new_run()
     [theirs] = await world.jobs(other_id)
-    world.cluster.down = True  # the job of a task without a run stays not created
-    plain_id, plain = await world.submit()
+    plain_id = await world.new_task()  # a task from before M9, with a queued job
+    plain = job_row(plain_id, world.clock())
+    async with world.store.transaction() as tx:
+        await tx.insert_job(plain)
     before = [await world.task(other_id), theirs, await world.task(plain_id), await world.job(plain.id)]
     for job in (theirs, plain):
         for listed in ({'name': fj(job), 'phase': 'Pending'}, {'name': fj(job), 'refused': 'no'}):
@@ -4139,7 +3292,6 @@ async def test_a_refused_factoryjob_fails_its_job_with_the_api_servers_message_a
     question = refused_question(row, message)
     assert (answer.state, answer.question, answer.factory_jobs) == ('waiting', question, ())
     assert (await world.task(task_id)).question == question
-    assert world.cluster.creates == []
 
 
 async def test_a_stored_spec_that_no_longer_validates_is_failed_and_not_listed(world: World) -> None:
@@ -4162,7 +3314,7 @@ async def test_a_stored_spec_that_no_longer_validates_is_failed_and_not_listed(w
 
 
 async def test_two_messages_in_one_call_are_taken_in_order(world: World) -> None:
-    """A22: R50, R10a, R8, R38: the second judged on the task as the first left it: the first reply is taken and marks
+    """A22: R50, R8, R38: the second judged on the task as the first left it: the first reply is taken and marks
     a decision due, so the second is refused, recorded as refused (R6a); the answer says `deciding`; the decision
     follows the answer, and its job gets no `FactoryJob` from the orchestrator (R56)."""
     task_id, uid, _ = await done_run(world)
@@ -4179,7 +3331,6 @@ async def test_two_messages_in_one_call_are_taken_in_order(world: World) -> None
     assert replies == [(first['name'], False, True), (second['name'], True, False)]
     jobs = await world.jobs(task_id)
     assert [j.state for j in jobs] == ['finished', 'queued']  # the router's `start_job` after the answer (R38)
-    assert world.cluster.creates == []
     later = await world.run_call(task_id, uid=uid)
     assert (later.deciding, [j.name for j in later.factory_jobs]) == (False, [fj(jobs[1])])
 
@@ -4190,14 +3341,13 @@ async def test_a_message_sent_again_gets_its_first_verdict(world: World) -> None
     task_id, uid, _ = await done_run(world)
     first, second = run_message('reply'), run_message('reply')
     await world.run_call(task_id, uid=uid, messages=[first, second])
-    before, published = await tables(world), len(world.publisher.events)
+    before = await tables(world)
     answer = await world.run_call(task_id, uid=uid, messages=[second, first])
     assert verdicts(answer) == [
         (second['name'], 'refused', 'refused when it was recorded'),
         (first['name'], 'accepted', None),
     ]
     assert await tables(world) == before
-    assert len(world.publisher.events) == published
 
 
 async def test_messages_of_another_task_or_kind_or_name_or_type_are_refused_and_not_recorded(world: World) -> None:
@@ -4384,13 +3534,12 @@ async def test_a_listed_job_stays_at_a_cancel_and_fails_cancelled_at_its_delete(
     listed = [{'name': fj(count), 'phase': 'Pending'}]
     await world.run_call(task_id, uid=uid, factory_jobs=listed, messages=[run_message('cancel')])
     assert ((await world.task(task_id)).state, (await world.job(count.id)).state) == ('cancelled', 'queued')
-    world.publisher.events.clear()
+    world.clear_events()
     await world.started(count)
-    assert [(e.kind, e.state) for e, _ in world.publisher.events] == [('job_status', 'running')]  # type: ignore[attr-defined]
+    assert [(e['kind'], e['state']) for e in world.events()] == [('job_status', 'running')]
     assert await world.orch.observe(fj(count), report('Deleted', 'deleted by the operator')) is True
     row = await world.job(count.id)
     assert (row.state, row.attempt, row.failure_reason) == ('failed', 1, 'cancelled')
-    assert world.cluster.creates == []
     assert (await world.task(task_id)).decision_due_at is None
 
 
@@ -4410,46 +3559,22 @@ async def test_a_deleted_run_cancels_its_unended_task_and_its_queued_job(world: 
     assert await tables(world) == before
 
 
-async def test_a_run_creates_no_factoryjob_at_the_start_the_sweep_a_retry_or_a_start_job(world: World) -> None:
-    """A22: R56, R20, R21, R29, R34: a task with a run gets no `FactoryJob` from the orchestrator: not at the start or
-    in a sweep, not for a retry, not for a router's `start_job`; a task without a run still gets them."""
-    world.cluster.down = True
-    _, plain_job = await world.submit()
+async def test_a_run_gets_no_factoryjob_from_the_orchestrator_for_a_retry_or_a_start_job(world: World) -> None:
+    """A22: R56, R29, R34, R53: the orchestrator creates no `FactoryJob` (it has no Kubernetes client, D49): a retry's
+    and a router's `start_job`'s are named in the run call's next answer."""
     task_id, uid, _ = await world.new_run('test-flow')  # `count`: a fresh retry
     [count] = await world.jobs(task_id)
-    world.cluster.down = False
-    await world.orch.start()
-    await world.orch.tick()
-    assert world.cluster.creates == [fj(plain_job)]
     await world.started(count)
     await world.lost(count)
     retried = await world.job(count.id)
     assert (retried.state, retried.attempt) == ('queued', 2)
-    await world.orch.tick()
-    assert world.cluster.creates == [fj(plain_job)]
     answer = await world.run_call(task_id, uid=uid)
     assert [j.name for j in answer.factory_jobs] == [fj(count, 2)]
     reply_id, reply_uid, _ = await done_run(world)
     await world.run_call(reply_id, uid=reply_uid, messages=[run_message('reply')])
-    assert [j.state for j in await world.jobs(reply_id)] == ['finished', 'queued']  # the router's `start_job`
-    assert world.cluster.creates == [fj(plain_job)]
-
-
-async def test_a_command_for_a_task_with_a_run_is_refused(world: World) -> None:
-    """A22: R56, R6a: a `message`, `approval` or `cancel` command for a task with a run is `refused`, and a reply's or
-    an approval's message is marked."""
-    task_id, _, _ = await done_run(world)
-    message_id, _ = await world.reply(task_id)
-    [received] = [r for r in world.store.tables.received.values() if r.task_id == task_id]
-    assert received.effect == 'refused'
-    assert (await message(world, message_id)).refused
-    approval_id, command = await answer(world, task_id)
-    assert await world.effect(command) == 'refused'
-    assert (await message(world, approval_id)).refused
-    cancel = c.Cancel(**world.cmd(task_id))
-    await world.command(cancel)
-    assert await world.effect(cancel) == 'refused'
-    assert (await world.task(task_id)).state == 'done'
+    jobs = await world.jobs(reply_id)
+    assert [j.state for j in jobs] == ['finished', 'queued']  # the router's `start_job`
+    assert [j.name for j in (await world.run_call(reply_id, uid=reply_uid)).factory_jobs] == [fj(jobs[1])]
 
 
 # --- M9: the run call's route (R47; A22) ---

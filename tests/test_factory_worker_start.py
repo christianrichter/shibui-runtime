@@ -191,7 +191,7 @@ async def test_all_checks_pass_then_the_job_file_is_read(tmp_path: Path) -> None
     start = Start(tmp_path)
     assert await start({**ENV, 'FACTORY_JOB_FILE': str(path)}) == EXIT_INVALID
     assert start.broker_connected
-    assert start.broker.log == []
+    assert start.broker.events == []
     assert start.broker.closed
     assert ['git', 'config', '--global', '--replace-all', 'user.name', 'Claude'] in start.runner.commands()
     assert ['git', 'config', '--global', '--replace-all', 'user.email', 'claude@localhost'] in start.runner.commands()
@@ -208,7 +208,7 @@ async def test_a_job_file_that_cannot_be_read_exits_3(
     start = Start(tmp_path)
     assert await start({**ENV, 'FACTORY_JOB_FILE': str(path)}) == EXIT_CONFIG
     assert start.broker_connected  # after R2's other checks
-    assert start.broker.log == []
+    assert start.broker.events == []
     assert start.broker.closed
     assert 'configuration check failed: the job file' in caplog.text
 

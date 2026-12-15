@@ -1,9 +1,8 @@
-"""The orchestrator's start (R1) and its broker: the events without confirms (R22), and the commands consumed with a
-prefetch of 1. From M3: the playbooks first, the
-router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). From M7: the workers' broker account
-after the declarations (R45, D38), the `FactoryJob`s through the Kubernetes client (D35, D39) and the sync call (R43).
-Once the consumers run and the sync call's server listens, it writes `READY_FILE`, which k8s's readiness probe looks
-for (R42, k8s D29). It has no S3 client, bucket or AWS settings (D44)."""
+"""The orchestrator's start (R1): the playbooks first, the router's credential from `FACTORY_ENV_FILE` (R40) and the
+router's call (R32), then the store's migrations, then the sync calls' server (R43, R47). Once it listens, it writes
+`READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29), then takes the decisions due, and every
+`FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres, its playbooks and the router's call: no broker,
+no Kubernetes API and no S3 (D44, D49)."""
 
 from __future__ import annotations
 
@@ -16,20 +15,11 @@ from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
 
-import aio_pika
-from pydantic import BaseModel
-
-from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.envfile import CLAUDE_CREDENTIALS
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.envfile import read_env_file
-from shibui_runtime.factory.management import ManagementClient
-from shibui_runtime.factory.management import ManagementUnavailableError
-from shibui_runtime.factory.management import split_credentials
-from shibui_runtime.factory.management import worker_login
 from shibui_runtime.factory.orchestrator.core import Orchestrator
-from shibui_runtime.factory.orchestrator.k8s import K8sFactoryJobs
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
 from shibui_runtime.factory.orchestrator.sync import create_sync_app
 from shibui_runtime.factory.orchestrator.sync import serving
@@ -40,38 +30,24 @@ from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import TIMEOUT_S
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
-from shibui_runtime.factory.topology import declare_durable_queue
-from shibui_runtime.factory.topology import declare_orchestrator_topology
 
 log = logging.getLogger(__name__)
-
-EVENT_PUBLISH_TIMEOUT_S = 2.0
 
 READY_FILE = Path('/tmp/ready')  # noqa: S108 (R42, k8s D29: the readiness probe's file, written once)
 
 # R1: each one missing or empty stops the start
-REQUIRED = (
-    'DATABASE_URL',
-    'AMQP_URL',
-    'FACTORY_ENV_FILE',
-    'FACTORY_OPERATOR_TOKEN',
-    'RABBITMQ_MANAGEMENT_URL',
-    'FACTORY_WORKER_AMQP_URL',
-)
+REQUIRED = ('DATABASE_URL', 'FACTORY_ENV_FILE', 'FACTORY_OPERATOR_TOKEN')
 
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the orchestrator's settings, from its environment. The operator's token, the management URL and the
-    workers' credentials stay out of its repr; the database's and the broker's URLs, which hold passwords too, are in
-    it."""
+    """R1: the orchestrator's settings, from its environment. The operator's token stays out of its repr; the
+    database's URL, which holds a password too, is in it. A variable it doesn't read, such as a broker's URL an older
+    chart set, is ignored (D49)."""
 
     database_url: str
-    amqp_url: str
     env_file: Path
     operator_token: str = field(repr=False)  # R43
-    management_url: str = field(repr=False)  # R45
-    worker_credentials: tuple[str, str] = field(repr=False)  # R45
     sweep_s: float = 30.0
     playbooks_dir: Path = PLAYBOOKS_DIR
     linear_keys: tuple[str, ...] = ()  # R36, D34: no default
@@ -82,31 +58,16 @@ class Config:
         missing = [name for name in REQUIRED if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
-        _, broker_login = split_credentials(env['AMQP_URL'])
-        if broker_login is None or broker_login[0] != c.ORCHESTRATOR_USER:
-            # the broker would refuse every status event's `user_id` (contracts R4a)
-            raise SystemExit(f'AMQP_URL must name the user {c.ORCHESTRATOR_USER}')
         keys = tuple(k.strip() for k in env.get('FACTORY_LINEAR_KEYS', '').split(',') if k.strip())
         return cls(
             database_url=env['DATABASE_URL'],
-            amqp_url=env['AMQP_URL'],
             env_file=Path(env['FACTORY_ENV_FILE']),
             operator_token=env['FACTORY_OPERATOR_TOKEN'],
-            management_url=env['RABBITMQ_MANAGEMENT_URL'],
-            worker_credentials=worker_credentials(env),
             sweep_s=float(env.get('FACTORY_SWEEP_S') or 30),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
             linear_keys=keys,
             router_timeout_s=float(env.get('FACTORY_ROUTER_TIMEOUT_S') or TIMEOUT_S),
         )
-
-
-def worker_credentials(env: Mapping[str, str]) -> tuple[str, str]:
-    """R45: `FACTORY_WORKER_AMQP_URL` names a user and a password, and a user other than the orchestrator's and the
-    management API's, whose rights the `PUT`s would overwrite. A message names no password. The rule is
-    `management.worker_login`, which the API shares (api R31)."""
-    _, management = split_credentials(env['RABBITMQ_MANAGEMENT_URL'])
-    return worker_login(env['FACTORY_WORKER_AMQP_URL'], {c.ORCHESTRATOR_USER, *(management[:1] if management else ())})
 
 
 def credentials(config: Config) -> tuple[str, str]:
@@ -118,74 +79,6 @@ def credentials(config: Config) -> tuple[str, str]:
         return claude_credential(values, f'the env file {config.env_file}')
     except EnvFileError as e:
         raise SystemExit(str(e)) from None
-
-
-class AmqpPublisher:
-    """The orchestrator's side of the broker, and the owner of every channel it opens. aio-pika's robust connection
-    holds its channels weakly and restores after a reconnect only those still alive; a channel nothing else refers to
-    is freed by the garbage collector once the connection drops, so each one is kept here, for the orchestrator's life
-    (orchestrator I10 found the consumers' channels gone after a broker outage of 6 minutes)."""
-
-    def __init__(self, connection: aio_pika.abc.AbstractRobustConnection) -> None:
-        self.connection = connection
-        self._topology: aio_pika.abc.AbstractChannel | None = None
-        self._events_channel: aio_pika.abc.AbstractChannel | None = None
-        self._events: aio_pika.abc.AbstractExchange | None = None
-        self._consumers: list[aio_pika.abc.AbstractChannel] = []
-
-    async def setup(self) -> None:
-        """R1: the declarations (contracts R3)."""
-        self._topology = await self.connection.channel(publisher_confirms=False)
-        await declare_orchestrator_topology(self._topology)
-        self._events_channel = await self.connection.channel(publisher_confirms=False)
-        self._events = await self._events_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
-
-    async def consume(self, orchestrator: Orchestrator) -> None:
-        """R1: `factory.commands`, on a channel of its own, kept (above)."""
-        self._consumers.append(await consume(self.connection, c.COMMANDS_QUEUE, orchestrator))
-
-    async def publish_event(self, event: BaseModel, routing_key: str) -> None:
-        assert self._events is not None
-        try:
-            # not mandatory: an event nobody follows is dropped, not returned
-            await self._events.publish(
-                c.amqp_message(event, persistent=False, user_id=c.ORCHESTRATOR_USER),
-                routing_key=routing_key,
-                mandatory=False,
-                timeout=EVENT_PUBLISH_TIMEOUT_S,
-            )
-        except Exception as e:
-            log.warning('event %s lost: %r', routing_key, e)
-
-
-class AmqpDelivery:
-    def __init__(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
-        self.message = message
-        self.body = message.body
-
-    async def ack(self) -> None:
-        await self.message.ack()
-
-    async def reject(self, requeue: bool) -> None:
-        await self.message.reject(requeue=requeue)
-
-
-async def consume(
-    connection: aio_pika.abc.AbstractRobustConnection, queue_name: str, orchestrator: Orchestrator
-) -> aio_pika.abc.AbstractChannel:
-    """R1: the queue on its own channel with a prefetch of 1; the units take turns (D1). The queue is declared on that
-    channel, so the robust channel restores it, and its consumer, after a reconnect; a queue it only looks up
-    (`get_queue(ensure=False)`) isn't restored, and the orchestrator would consume nothing after a broker outage.
-    Returns the channel, which the caller keeps (AmqpPublisher): the connection doesn't."""
-    channel = await connection.channel()
-    await channel.set_qos(prefetch_count=1)
-    queue = await declare_durable_queue(channel, queue_name)
-
-    async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-        await orchestrator.handle(queue_name, AmqpDelivery(message))
-
-    await queue.consume(on_message)
-    return channel
 
 
 async def run(env: Mapping[str, str] | None = None) -> None:
@@ -215,48 +108,22 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         version,
     )
     store = await PgStore.connect(config.database_url)  # store R4: the migrations first
-    async with contextlib.AsyncExitStack() as stack:  # closed in reverse: the sync call's server, then the clients
+    async with contextlib.AsyncExitStack() as stack:  # closed in reverse: the sync calls' server, then the store
         stack.push_async_callback(store.close)
-        connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)
-        publisher = AmqpPublisher(connection)
-        await publisher.setup()
-        await workers_account(config, stack)  # R45: after the declarations, before the FactoryJobs not yet created
         orchestrator = Orchestrator(
-            store,
-            publisher,
-            playbooks=playbooks,
-            call=call,
-            claude_version=version,
-            linear_keys=config.linear_keys,
-            factory_jobs=K8sFactoryJobs(environ=environ),  # D39
+            store, playbooks=playbooks, call=call, claude_version=version, linear_keys=config.linear_keys
         )
-        await orchestrator.start()
-        await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))  # R43
-        await publisher.consume(orchestrator)
+        await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
-        log.info('consuming %s, a sweep every %.0f s', c.COMMANDS_QUEUE, config.sweep_s)
-        await orchestrator.take_due()  # R1, R38: after the jobs not yet sent, the decisions due
+        log.info('a sweep every %.0f s', config.sweep_s)
+        await orchestrator.take_due()  # R1, R38
         while True:
             await asyncio.sleep(config.sweep_s)
-            await orchestrator.tick()
-
-
-async def workers_account(config: Config, stack: contextlib.AsyncExitStack) -> None:
-    """R45, D38: the workers' broker account (contracts R5a), through the management client the API shares, closed
-    when the orchestrator stops. A call that fails stops the start."""
-    management = ManagementClient(config.management_url)
-    stack.push_async_callback(management.close)
-    try:
-        await management.ensure_worker_user(*config.worker_credentials)
-    except ManagementUnavailableError as e:
-        raise SystemExit(f"the workers' broker account (R45) could not be made: {e}") from None
-    log.info("the workers' broker account %s is made", config.worker_credentials[0])
+            await orchestrator.take_due()  # R19
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-    for name in ('aiormq', 'aio_pika'):
-        logging.getLogger(name).setLevel(logging.WARNING)
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(run())
     return 1  # it runs until stopped; k8s restarts it (R23)

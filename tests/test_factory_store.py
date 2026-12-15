@@ -39,8 +39,6 @@ from tests.factory_pg import postgres_store
 from tests.factory_pg import prepared_database_url
 from tests.factory_rows import decision_row
 from tests.factory_rows import later
-from tests.factory_rows import outbox_row
-from tests.factory_rows import received_row
 
 # --- A1: the runner, with the connection mocked ---
 
@@ -606,35 +604,6 @@ async def test_the_queued_count(store: Store) -> None:
         assert await tx.count_queued_jobs() == 2
 
 
-async def test_the_unpublished_jobs_oldest_first(store: Store) -> None:
-    task = await add_task(store)
-    newer = job_row(task, later(5))
-    older = job_row(task, later(1))
-    published = job_row(task, later(2), published_at=later(3))
-    running = job_row(task, later(0), state='running')
-    async with store.transaction() as tx:
-        for job in (newer, older, published, running):
-            await tx.insert_job(job)
-    async with store.transaction() as tx:
-        assert [j.id for j in await tx.unpublished_jobs()] == [older.id, newer.id]
-        await tx.update_job(older.id, published_at=later(9))
-    async with store.transaction() as tx:
-        assert [j.id for j in await tx.unpublished_jobs()] == [newer.id]
-
-
-async def test_the_unpublished_jobs_leave_out_a_runs_tasks(store: Store) -> None:
-    """orchestrator R56: a task with a run gets its `FactoryJob`s from the operator, so R21's round leaves its jobs."""
-    plain = await add_task(store)
-    run = await add_task(store, run_uid=uuid4())
-    mine, theirs = job_row(plain, later(1)), job_row(run, later(0))
-    async with store.transaction() as tx:
-        await tx.insert_job(mine)
-        await tx.insert_job(theirs)
-    async with store.transaction() as tx:
-        assert [j.id for j in await tx.unpublished_jobs()] == [mine.id]
-        assert await tx.count_queued_jobs() == 2
-
-
 async def test_a_tasks_run_uid_is_written_with_it_and_no_update_takes_it(store: Store) -> None:
     """store A16, R35: written with the task, read back by every read, never taken by an update; a task without one
     reads empty."""
@@ -757,7 +726,6 @@ async def test_nul_is_replaced_before_it_is_written(store: Store) -> None:
         await tx.insert_job(job)
         await tx.update_job(job.id, failure_reason='claude_error', failure_detail='late \x00')
         await tx.insert_message(message_row(task, text='hi\x00'))
-        await tx.insert_received(received_row(task_id=task, body={'detail': 'x\x00y'}))
         await tx.update_task(task, question='still \x00')
     async with store.transaction() as tx:
         row = await tx.get_task(task)
@@ -770,31 +738,6 @@ async def test_nul_is_replaced_before_it_is_written(store: Store) -> None:
         assert stored.result == {'k�': ['v�']}
         assert stored.warnings == ['w�']
         assert (await tx.messages_of_task(task))[0].text == 'hi�'
-
-
-async def test_received_takes_an_id_once(store: Store) -> None:
-    row = received_row()
-    async with store.transaction() as tx:
-        assert await tx.insert_received(row) is True
-        assert await tx.insert_received(row.model_copy(update={'type': 'finished'})) is False
-        await tx.set_received_effect(row.id, 'after_end')
-    async with store.transaction() as tx:
-        stored = await tx.get_received(row.id)
-        assert stored is not None
-        assert (stored.type, stored.effect) == ('heartbeat', 'after_end')
-
-
-async def test_the_outbox_oldest_first(store: Store) -> None:
-    task = await add_task(store)
-    newer, older = outbox_row(task, later(2)), outbox_row(task, later(1), type='cancel')
-    async with store.transaction() as tx:
-        await tx.insert_outbox(newer)
-        await tx.insert_outbox(older)
-    async with store.transaction() as tx:
-        assert [r.command_id for r in await tx.unpublished_commands()] == [older.command_id, newer.command_id]
-        await tx.mark_published(older.command_id, later(3))
-    async with store.transaction() as tx:
-        assert [r.command_id for r in await tx.unpublished_commands()] == [newer.command_id]
 
 
 async def test_jobs_and_messages_in_order(store: Store) -> None:
@@ -1011,8 +954,6 @@ async def test_an_update_of_a_missing_row_raises_lookup_error(store: Store) -> N
         ('tasks', lambda tx: tx.update_task(missing, state='done')),
         ('jobs', lambda tx: tx.update_job(missing, state='lost')),
         ('messages', lambda tx: tx.update_message(missing, refused=True)),
-        ('received', lambda tx: tx.set_received_effect(missing, 'unknown')),
-        ('outbox', lambda tx: tx.mark_published(missing, T0)),
         ('tasks', lambda tx: tx.next_status_seq(missing)),
     ]
     for table, write in writes:

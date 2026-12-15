@@ -2,7 +2,7 @@
 clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
 (every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a `.claude/` folder nested below a
-`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R30 (the setup runner's process group)."""
+`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the setup runner's process group)."""
 
 from __future__ import annotations
 

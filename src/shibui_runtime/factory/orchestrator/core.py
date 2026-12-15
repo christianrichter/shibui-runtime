@@ -1,22 +1,20 @@
 """The orchestrator's state machine (docs/specs/orchestrator.md): one unit at a time (D1, R2), each a transaction, then
-the jobs it sends, then its events, then the message's acknowledgement or the sync call's answer; and from M3, after
-each message's unit, the decisions due, each under the lock on its own (D12, D13, R30 to R35, R38).
+the call's answer; and from M3, after a unit that marked a decision due, the decisions due, each under the lock on its
+own (D12, D13, R30 to R35, R38).
 
-A job goes out as its `FactoryJob` (D35, R20, R21), and a create the cluster refuses fails the job after the unit's
-events. The operator reports each `FactoryJob`'s start and end (R43, R44, D42): the start report makes a `queued` job
-`running`; an end with the worker's outcome ends the job as the outcome says, a `finished` one's result taken from the
-report and checked against the outcome's hash in the unit (R46, D44); an end without one fails the job (its job file,
-its restarts, its delete) or makes it lost at once, retried or decided as its template says (R29, R30).
+The operator's run call (R47 to R53) records a `PlaybookRun` as a task and each of its `RunMessage`s as a message,
+checked again with the API's checks (`checks.py`, D46), and answers which `FactoryJob`s the operator should create: the
+orchestrator creates none itself (R56), and a cancel fails the task's jobs not yet created (R55). The operator reports
+each `FactoryJob`'s start and end (R43, R44, D42): the start report makes a `queued` job `running`; an end with the
+worker's outcome ends the job as the outcome says, a `finished` one's result taken from the report and checked against
+the outcome's hash in the unit (R46, D44); an end without one fails the job (its job file, its restarts, its delete) or
+makes it lost at once, retried or decided as its template says (R29, R30). Each status event is written into
+`status_events` in its unit's transaction (R54, D47); nothing is published, and the orchestrator reaches neither the
+broker nor Kubernetes (D49).
 
-From M9 each status event is also written into `status_events` in its unit's transaction (R54, D47), and the
-operator's run call (R47 to R53) records a `PlaybookRun` as a task and each of its `RunMessage`s as a message, checked
-again with the API's checks (`checks.py`, D46), and answers which `FactoryJob`s the operator should create: a task
-with a run gets none from the orchestrator (R56), and its cancel fails its jobs not yet created (R55).
-
-The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39) and the router's call behind
-`Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A22).
-The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow needs comes from the
-playbooks' front matter.
+The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
+(orchestrator A1 to A22). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
+needs comes from the playbooks' front matter.
 """
 
 from __future__ import annotations
@@ -29,19 +27,14 @@ import re
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
-from dataclasses import dataclass
-from dataclasses import field
 from datetime import UTC
 from datetime import datetime
 from typing import Any
-from typing import Protocol
 from typing import cast
 from typing import get_args
 from uuid import UUID
 from uuid import uuid4
 
-from pydantic import BaseModel
-from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import checks
@@ -80,11 +73,9 @@ from shibui_runtime.factory.router.input import frame_version
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
 from shibui_runtime.factory.store import DecisionRow
-from shibui_runtime.factory.store import Effect
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
-from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
@@ -97,7 +88,6 @@ from shibui_runtime.factory.store.base import scrub
 
 log = logging.getLogger(__name__)
 
-DB_RETRY_S = 5.0  # D9: a database failure requeues the message after 5 seconds
 RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbooks D4)
 # R44, D42: the reasons that fail the job at once, without a retry (operator R13, R14, R15b), and the failure reason
 # each gives
@@ -108,8 +98,6 @@ _UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 _JOB_NAME = re.compile(rf'({_UUID})-a([1-9][0-9]*)')
 _NAME = re.compile(_UUID)
 SOURCES = frozenset(get_args(c.Source))
-
-COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
 
 
 def utcnow() -> datetime:
@@ -129,7 +117,7 @@ def cut_text(text: str) -> str:
 
 
 def job_name(job_id: UUID, attempt: int) -> str:
-    """R20, R44, operator R4: a job's `FactoryJob` is named `<job id>-a<attempt>`."""
+    """R44, R51, R53, operator R4: a job's `FactoryJob` is named `<job id>-a<attempt>`."""
     return f'{job_id}-a{attempt}'
 
 
@@ -161,182 +149,44 @@ def check_result(outcome: c.JobOutcome, text: str | None) -> dict[str, Any] | st
     return result
 
 
-class JobRefusedError(Exception):
-    """R20: the cluster refused the `FactoryJob` (a 400 or 422); its text is the API server's message."""
-
-
-class FactoryJobs(Protocol):
-    async def create(self, job: c.ClaudeJob) -> None:
-        """R20, D35, D39: the job's `FactoryJob`, created; one that exists already counts as created. Raises
-        `JobRefusedError` when the cluster refuses it, and anything else when it isn't created."""
-        ...
-
-
-class Publisher(Protocol):
-    async def publish_event(self, event: BaseModel, routing_key: str) -> None:
-        """R22: transient, without a confirm; never raises."""
-        ...
-
-
-class Delivery(Protocol):
-    body: bytes
-
-    async def ack(self) -> None: ...
-
-    async def reject(self, requeue: bool) -> None: ...
-
-
-@dataclass
-class Effects:
-    """What a unit does after its commit: the jobs it sends (their `FactoryJob`s), then its events (R2)."""
-
-    jobs: list[c.ClaudeJob] = field(default_factory=list)
-    events: list[tuple[BaseModel, str]] = field(default_factory=list)
-
-
 class Orchestrator:
     def __init__(
         self,
         store: Store,
-        publisher: Publisher,
         *,
         playbooks: Mapping[str, Playbook],
         call: Call,
         claude_version: str = 'unknown',
         linear_keys: Sequence[str] = (),
         now: Callable[[], datetime] = utcnow,
-        db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,
-        factory_jobs: FactoryJobs,
     ) -> None:
-        """`factory_jobs`: where a job's `FactoryJob` is created (D35, D39)."""
         self.store = store
-        self.publisher = publisher
-        self.factory_jobs = factory_jobs
         self.playbooks = dict(playbooks)
         self.call = call
         self.claude_version = claude_version
         self.frame_version = frame_version()
         self.linear_keys = tuple(linear_keys)
         self.now = now
-        self.db_retry_s = db_retry_s
         self.is_db_failure = is_db_failure or default_db_failure
         self.lock = asyncio.Lock()
 
-    # --- units: a transaction, then its jobs and events (`_after`, R2) ---
-
-    async def _after(self, effects: Effects) -> None:
-        """R2, R20, R22: the unit's jobs, then its events; then each job whose `FactoryJob` the cluster refused fails,
-        each in a unit of its own, so the status events keep their `seq` order (D1, contracts R16)."""
-        refused = []
-        for job in effects.jobs:
-            failure = await self._send_job(job)
-            if isinstance(failure, JobRefusedError):
-                refused.append((job.job_id, str(failure)))
-        for event, key in effects.events:
-            await self.publisher.publish_event(event, key)
-        for job_id, message in refused:
-            await self._fail_refused(job_id, message)
-
-    async def _send_job(self, job: c.ClaudeJob) -> Exception | None:
-        """D35, R20: the job's `FactoryJob` is created, and recorded as its publication. Returns None once it is
-        created, whether or not its record worked; the `JobRefusedError` when the cluster refused it; and any other
-        failure, which leaves the job for the next sweep (R21, D7) and ends R21's round (D41)."""
-        try:
-            await self.factory_jobs.create(job)
-        except JobRefusedError as e:
-            log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.job_id, e)
-            return e
-        except Exception as e:
-            log.error('job %s: its FactoryJob is not created, the next sweep tries again: %r', job.job_id, e)
-            return e
-        try:
-            async with self.store.transaction() as tx:
-                await tx.update_job(job.job_id, published_at=self.now())
-        except Exception as e:
-            # the `FactoryJob` is created; unrecorded, it is created again, and one that exists already counts as
-            # created (D7, D35)
-            log.error('recording the publish of job %s failed: %r', job.job_id, e)
-        return None
-
-    async def publish_unpublished(self) -> None:
-        """R21: the queued jobs whose `FactoryJob` isn't created yet, oldest first; R21a: a stored spec that no longer
-        validates fails its job, and the others go out. R20: a job whose `FactoryJob` the cluster refuses fails, and the
-        others go on. D41: any other failure ends the round, and the jobs after it wait for the next sweep."""
-        async with self.store.transaction() as tx:
-            rows = await tx.unpublished_jobs()
-        for i, row in enumerate(rows):
-            try:
-                spec = c.ClaudeJob.model_validate(row.spec)
-            except ValidationError as e:
-                error = validation_errors(e)
-                log.error('job %s: its stored spec no longer validates, it fails: %s', row.id, error)
-                await self._fail_unstarted(row.id, error, invalid_spec_question)
-                continue
-            failure = await self._send_job(spec)
-            if isinstance(failure, JobRefusedError):
-                await self._fail_refused(spec.job_id, str(failure))
-            elif failure is not None:
-                left = len(rows) - i - 1
-                if left:
-                    log.warning('job %s: the jobs after it wait for the next sweep: %d', spec.job_id, left)
-                return
-
-    async def _fail_refused(self, job_id: UUID, message: str) -> None:
-        """R20: a job whose `FactoryJob` the cluster refused fails as R21a fails it, with the API server's message. A
-        failure here leaves the job not created, for the next sweep."""
-        try:
-            await self._fail_unstarted(job_id, message, refused_question)
-        except Exception as e:
-            log.error('job %s: failing it failed, the next sweep tries again: %r', job_id, e)
-
-    async def _fail_unstarted(self, job_id: UUID, detail: str, question: Callable[[JobRow, str], str]) -> None:
-        """R20, R21a, as one unit: a queued job that gets no `FactoryJob` becomes
-        `failed` (`invalid_spec`), with `detail`; a `running` task waits with the question about it, which names no
-        job."""
-        fx = Effects()
-        async with self.store.transaction() as tx:
-            job = await tx.get_job(job_id)
-            assert job is not None
-            await self._fail_unstarted_in(tx, fx, job, detail, question)
-        await self._after(fx)
-
-    async def _fail_unstarted_in(
-        self, tx: Tx, fx: Effects, job: JobRow, detail: str, question: Callable[[JobRow, str], str]
-    ) -> None:
-        """`_fail_unstarted`'s change in the caller's unit: R51's refused `FactoryJob` and R53's stored spec that no
-        longer validates fail their job in the run call's transaction."""
+    async def _fail_unstarted(self, tx: Tx, job: JobRow, detail: str, question: Callable[[JobRow, str], str]) -> None:
+        """R51's `FactoryJob` the cluster refused (R20) and R53's stored spec that no longer validates (R21a), in the run
+        call's transaction: the queued job becomes `failed` (`invalid_spec`), with `detail`; a `running` task waits with
+        the question about it, which names no job."""
         await tx.update_job(
             job.id, state='failed', ended_at=self.now(), failure_reason='invalid_spec', failure_detail=detail
         )
-        await self._job_status(tx, fx, job, 'failed')
+        await self._job_status(tx, job, 'failed')
         task = await tx.get_task(job.task_id)
         if task is not None and task.state == 'running':
-            await self._ask(tx, fx, task, question(job, detail))
-
-    async def start(self) -> None:
-        """R1, after the migrations, the declarations and the workers' account: the jobs not yet sent (R21). The
-        decisions due follow once the consumers run (`take_due`, R38)."""
-        async with self.lock:
-            await self.publish_unpublished()
-
-    async def tick(self) -> None:
-        """Every FACTORY_SWEEP_S seconds, the sweep (R19): the `FactoryJob`s not yet created (R21), then the decisions
-        due (R38), each under the lock on its own. A sweep that fails is logged, and the next one tries again."""
-        async with self.lock:
-            try:
-                await self.publish_unpublished()
-            except Exception as e:
-                if self.is_db_failure(e):
-                    log.error('the sweep hit a database failure: %r', e)
-                else:
-                    log.exception('the sweep failed')
-                return
-        await self.take_due()
+            await self._ask(tx, task, question(job, detail))
 
     async def take_due(self) -> None:
-        """R38: every task with a decision due, oldest first, each under the lock on its own, so that a message
-        waiting meanwhile goes in between; each only if it is still due when its turn comes."""
+        """R38: every task with a decision due, oldest first, each under the lock on its own, so that a call waiting
+        meanwhile goes in between; each only if it is still due when its turn comes. At start, in each sweep (R19), and
+        after each unit that marked one due."""
         try:
             async with self.store.transaction() as tx:
                 due = await tx.due_tasks()
@@ -347,53 +197,22 @@ class Orchestrator:
             async with self.lock:
                 await self._decide_safely(task.id)
 
-    async def handle(self, queue: str, delivery: Delivery) -> None:
-        """One command, as one unit (R2 to R5); then the decisions due, as R38 takes them (R30)."""
-        async with self.lock:
-            try:
-                message = COMMANDS.validate_json(delivery.body)
-            except ValidationError as e:
-                log.error('%s: a message that does not validate is dead-lettered: %s', queue, e)  # R3
-                await _reject(delivery, requeue=False)
-                return
-            effects = Effects()
-            try:
-                async with self.store.transaction() as tx:
-                    await self._apply(queue, message, delivery.body, tx, effects)
-            except Exception as e:
-                if self.is_db_failure(e):
-                    log.error('%s: a database failure, requeued in %.0f s: %r', queue, self.db_retry_s, e)  # D9
-                    await asyncio.sleep(self.db_retry_s)
-                    await _reject(delivery, requeue=True)
-                else:
-                    log.exception('%s: the message failed and is dead-lettered', queue)  # R5
-                    await _reject(delivery, requeue=False)
-                return
-            await self._after(effects)
-            try:
-                await delivery.ack()
-            except Exception as e:  # redelivered, then recognised by its ID (R4)
-                log.warning('the acknowledgement failed: %r', e)
-        await self.take_due()
-
     async def observe(self, name: str, report: c.JobObserved) -> bool:
         """R43, R44 (D36, D42): the start or the end of the `FactoryJob` `name`, as one unit (R2) under the lock: its
-        transaction, with R46's check of a `finished` outcome's result (D44), then its events; the caller answers.
-        Returns whether it ended the job, so that the caller takes the decisions due after its answer (R30, R38). A
-        database failure in the unit changes nothing, and is logged and raised (D9)."""
+        transaction, with R46's check of a `finished` outcome's result (D44); the caller answers. Returns whether it
+        ended the job, so that the caller takes the decisions due after its answer (R30, R38). A database failure in the
+        unit changes nothing, and is logged and raised (D9)."""
         async with self.lock:
-            effects = Effects()
             try:
                 async with self.store.transaction() as tx:
-                    ended = await self._observed(tx, effects, name, report)
+                    ended = await self._observed(tx, name, report)
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('the report of %s hit a database failure: %r', name, e)
                 raise
-            await self._after(effects)
         return ended
 
-    async def _observed(self, tx: Tx, fx: Effects, name: str, report: c.JobObserved) -> bool:
+    async def _observed(self, tx: Tx, name: str, report: c.JobObserved) -> bool:
         """R44's cases in order, by the name `<job id>-a<attempt>`. A report that changes its job records its pod and
         start first (`_record_start`), so before R29's retry."""
         parsed = parse_job_name(name)
@@ -419,26 +238,22 @@ class Orchestrator:
                 return False
             job = await self._record_start(tx, job, report)
             await tx.update_job(job.id, state='running')
-            await self._job_status(tx, fx, job, 'running')
-            if task.state == 'cancelled' and task.run_uid is None:
-                # D17: the cancel again, which the job's worker, subscribed before its ready file (worker R38), takes;
-                # a task with a run's cancel deletes its `FactoryJob`s instead (D48)
-                await self._task_status(tx, fx, task)
+            await self._job_status(tx, job, 'running')
             log.info('the report of %s (%s): the job is running, its worker %s', name, report.reason, job.worker)
             return False
         job = await self._record_start(tx, job, report)
         if outcome is not None:
-            state = await self._outcome_end(tx, fx, task, job, outcome, report.result)
+            state = await self._outcome_end(tx, task, job, outcome, report.result)
             log.info('the report of %s (%s): the job is %s by its outcome', name, report.reason, state)
             return True
         reason = FAILING_REASONS.get(report.reason)
         if reason is not None and report.reason == 'Deleted' and task.state == 'cancelled':
-            # R55: the delete of a cancelled task's `FactoryJob`, a run's cancel (D48) or one by hand; no retry
+            # R55: the delete of a cancelled task's `FactoryJob`, its run's cancel (D48) or one by hand; no retry
             log.info(
                 'job %s: its FactoryJob was deleted, its task cancelled, the job fails: %s', job.id, report.message
             )
             fields = {'failure_reason': 'cancelled', 'failure_detail': report.message}
-            await self._end(tx, fx, task, job, 'failed', fields, None, None)
+            await self._end(tx, task, job, 'failed', fields, None, None)
             return True
         if reason is not None:  # D42: its job file, its restarts or its delete; no retry
             # D42: a delete is someone's deliberate act, a warning; a bad job file or too many restarts, an error
@@ -447,9 +262,9 @@ class Orchestrator:
                 level, 'job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message
             )
             fields = {'failure_reason': reason, 'failure_detail': report.message}
-            await self._end(tx, fx, task, job, 'failed', fields, None, None)
+            await self._end(tx, task, job, 'failed', fields, None, None)
             return True
-        await self._lose(tx, fx, task, job, name, report)
+        await self._lose(tx, task, job, name, report)
         return True
 
     async def _record_start(self, tx: Tx, job: JobRow, report: c.JobObserved) -> JobRow:
@@ -465,7 +280,7 @@ class Orchestrator:
         await tx.update_job(job.id, **fields)
         return job.model_copy(update=scrub(fields))  # store R12a: the text as written
 
-    async def _lose(self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, name: str, report: c.JobObserved) -> None:
+    async def _lose(self, tx: Tx, task: TaskRow, job: JobRow, name: str, report: c.JobObserved) -> None:
         """R44's end without an outcome of a job that may have run (D42): the job, `queued` or `running`, is `lost` at
         once, with `<reason>, exit <code>: <message>` as its detail; then, unless its task is `cancelled` or
         `waiting`, attempt 1 of a `fresh` or `resume` template is retried (R29), and any other lost job is the trigger
@@ -474,18 +289,18 @@ class Orchestrator:
         detail = f'{report.reason}{code}: {report.message}'
         log.warning('the report of %s (%s): the job is lost: %s', name, report.reason, detail)
         await tx.update_job(job.id, state='lost', ended_at=self.now(), failure_detail=detail)
-        await self._job_status(tx, fx, job, 'lost')
+        await self._job_status(tx, job, 'lost')
         if task.state in ('cancelled', 'waiting'):
             return
         template = self._template(task, job)
         retry = template.front.retry if template is not None else 'none'
         if job.attempt == 1 and retry in RETRIED:
-            await self._retry(tx, fx, task, job, retry)
+            await self._retry(tx, task, job, retry)
         else:
-            await self._mark_due(tx, fx, task, Trigger(kind='lost', job_id=job.id, attempt=job.attempt))
+            await self._mark_due(tx, task, Trigger(kind='lost', job_id=job.id, attempt=job.attempt))
 
     async def _outcome_end(
-        self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, outcome: c.JobOutcome, text: str | None
+        self, tx: Tx, task: TaskRow, job: JobRow, outcome: c.JobOutcome, text: str | None
     ) -> c.JobState:
         """R44's end with an outcome (D42): R15 for a `finished` one whose result passes R46's check (D44), the report's
         `result` its text; R16 for a `failed` one, which ignores `text`, and for a `finished` one whose result fails
@@ -512,7 +327,7 @@ class Orchestrator:
                 'duration_s': outcome.duration_s,
                 'warnings': list(outcome.warnings),
             }
-        await self._end(tx, fx, task, job, state, fields, outcome.own_cost_usd, result)
+        await self._end(tx, task, job, state, fields, outcome.own_cost_usd, result)
         return state
 
     # --- M9: the run call (R47 to R56; D45 to D50) ---
@@ -520,22 +335,20 @@ class Orchestrator:
     async def run_sync(self, name: str, run: c.RunObserved) -> tuple[c.RunAnswer, bool]:
         """R47 (D45): the call of the `PlaybookRun` `name`, as one unit (R2) under the lock: in one transaction the run
         (R48, R49, or R52's for a name that names no task), its `FactoryJob`s (R51), its messages in order (R50), its
-        deletion (R52) and the answer read after them (R53); then its events. Returns the answer and whether the unit
-        took a reply or an approval, so that the caller takes the decisions due after its answer (R38). A database
-        failure in the unit changes nothing, and is logged and raised (D9)."""
+        deletion (R52) and the answer read after them (R53). Returns the answer and whether the unit took a reply or an
+        approval, so that the caller takes the decisions due after its answer (R38). A database failure in the unit
+        changes nothing, and is logged and raised (D9)."""
         async with self.lock:
-            effects = Effects()
             try:
                 async with self.store.transaction() as tx:
-                    answer, marked = await self._run(tx, effects, name, run)
+                    answer, marked = await self._run(tx, name, run)
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('the run call of %s hit a database failure: %r', name, e)
                 raise
-            await self._after(effects)
         return answer, marked
 
-    async def _run(self, tx: Tx, fx: Effects, name: str, run: c.RunObserved) -> tuple[c.RunAnswer, bool]:
+    async def _run(self, tx: Tx, name: str, run: c.RunObserved) -> tuple[c.RunAnswer, bool]:
         """R47's transaction. A run that R48 or R49 refuses ends it with nothing written."""
         uid = UUID(run.uid)  # Kubernetes' `metadata.uid`, always a UUID
         task_id = name_id(name)
@@ -544,7 +357,7 @@ class Orchestrator:
             if run.deleted:  # R52: a run never recorded
                 log.info('the run %s is deleted and names no task: nothing to record', name)
                 return c.RunAnswer(recorded=True), False
-            refusal = await self._new_run(tx, fx, name, uid, run.spec)
+            refusal = await self._new_run(tx, name, uid, run.spec)
             if refusal is not None:
                 log.warning('the run %s is refused: %s', name, refusal)
                 return c.RunAnswer(recorded=False, refused=refusal), False
@@ -554,10 +367,10 @@ class Orchestrator:
             return c.RunAnswer(recorded=False, refused=refusal), False
         assert task_id is not None  # the run's task, recorded now or before
         listed = frozenset(job.name for job in run.factory_jobs)
-        await self._listed_jobs(tx, fx, task_id, run.factory_jobs)
+        await self._listed_jobs(tx, task_id, run.factory_jobs)
         verdicts, marked = [], False
         for message in run.messages:
-            verdict, took = await self._run_message(tx, fx, task_id, message, listed)
+            verdict, took = await self._run_message(tx, task_id, message, listed)
             verdicts.append(verdict)
             marked = marked or took
         if run.deleted:  # R52: after its messages, an unended task is cancelled as R10 cancels one, with R55
@@ -565,15 +378,15 @@ class Orchestrator:
             assert task is not None
             if task.state in ('running', 'waiting'):
                 log.info('the run %s is deleted: its task is cancelled', name)
-                await self._cancel(tx, fx, task, listed)
-        return await self._answer(tx, fx, task_id, listed, verdicts), marked
+                await self._cancel(tx, task, listed)
+        return await self._answer(tx, task_id, listed, verdicts), marked
 
-    async def _new_run(self, tx: Tx, fx: Effects, name: str, uid: UUID, spec: c.RunSpec) -> str | None:
+    async def _new_run(self, tx: Tx, name: str, uid: UUID, spec: c.RunSpec) -> str | None:
         """R48 (D46, D50): a run whose name names no task: its name a UUID and no recorded message's ID, its spec read
         as `POST /tasks`'s body and checked as the API checks one, its files' references as inputs R23 checks them, the
-        first failure's reason returned and nothing written; otherwise its task, recorded as api R6 records one, with
-        its uid, its prompt message under the task's ID and its files' rows (inputs D18), then R7's first job, which
-        gets no `FactoryJob` from the orchestrator (R56). Every row takes the orchestrator's clock."""
+        first failure's reason returned and nothing written; otherwise its task, `running`, with its uid, its prompt
+        message under the task's ID and its files' rows (inputs D18), then R7's first job, recorded as the prompt's,
+        which gets no `FactoryJob` from the orchestrator (R56). Every row takes the orchestrator's clock."""
         task_id = name_id(name)
         if task_id is None:
             return f'the name {name} is not a UUID in lower case'
@@ -607,7 +420,9 @@ class Orchestrator:
         )
         await tx.insert_message(prompt)
         await self._insert_inputs(tx, prompt, files)
-        await self._task_created(tx, fx, task)
+        job = await self._first_job(tx, task, prompt, await tx.inputs_of_task(task_id))
+        if job is not None:
+            await tx.update_message(prompt.id, job_id=job.id)
         log.info('the run %s is recorded as its task, of playbook %s', name, playbook.name)
         return None
 
@@ -625,11 +440,9 @@ class Orchestrator:
             )
             await tx.insert_input(row)
 
-    async def _listed_jobs(
-        self, tx: Tx, fx: Effects, task_id: UUID, factory_jobs: Sequence[c.ObservedFactoryJob]
-    ) -> None:
+    async def _listed_jobs(self, tx: Tx, task_id: UUID, factory_jobs: Sequence[c.ObservedFactoryJob]) -> None:
         """R51: a listed `FactoryJob` of a `queued` job's current attempt of the task is the job's publication, once;
-        one the cluster refused fails its job as R20 does. A listed `phase` changes nothing, and so does a name that
+        one the cluster refused fails its job as R20 has it. A listed `phase` changes nothing, and so does a name that
         doesn't parse or names no such job."""
         for listed in factory_jobs:
             parsed = parse_job_name(listed.name)
@@ -640,14 +453,14 @@ class Orchestrator:
                 continue
             if listed.refused is not None:
                 log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.id, listed.refused)
-                await self._fail_unstarted_in(tx, fx, job, listed.refused, refused_question)
+                await self._fail_unstarted(tx, job, listed.refused, refused_question)
             elif job.published_at is None:
                 await tx.update_job(job.id, published_at=self.now())
 
     async def _run_message(
-        self, tx: Tx, fx: Effects, task_id: UUID, message: c.ObservedMessage, listed: frozenset[str]
+        self, tx: Tx, task_id: UUID, message: c.ObservedMessage, listed: frozenset[str]
     ) -> tuple[c.MessageVerdict, bool]:
-        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now (R10a). Returns its verdict,
+        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now. Returns its verdict,
         and whether it took a reply or an approval, which marks a decision due."""
         task = await tx.get_task(task_id)
         assert task is not None
@@ -699,11 +512,11 @@ class Orchestrator:
         await tx.insert_message(row)
         await self._insert_inputs(tx, row, files)
         if message.type == 'reply':
-            reason = await self._take_reply(tx, fx, task, row, None)
+            reason = await self._take_reply(tx, task, row)
         elif message.type == 'approval':
-            reason = await self._take_approval(tx, fx, task, row, None)
+            reason = await self._take_approval(tx, task, row)
         else:
-            reason = await self._cancel(tx, fx, task, listed)
+            reason = await self._cancel(tx, task, listed)
             if reason is not None:
                 await tx.update_message(row.id, refused=True)  # R6a: a run's cancel is a message
         if reason is not None:
@@ -712,11 +525,11 @@ class Orchestrator:
         return c.MessageVerdict(name=name, verdict='accepted'), message.type != 'cancel'
 
     async def _answer(
-        self, tx: Tx, fx: Effects, task_id: UUID, listed: frozenset[str], verdicts: Sequence[c.MessageVerdict]
+        self, tx: Tx, task_id: UUID, listed: frozenset[str], verdicts: Sequence[c.MessageVerdict]
     ) -> c.RunAnswer:
         """R53, read in the unit's transaction after its changes: the task's state, phase, question and cost; each
         message's verdict; each `queued` job whose `FactoryJob` the call doesn't list, with its stored spec (one that
-        no longer validates fails as R21a, and isn't listed); and whether a decision is due."""
+        no longer validates fails as R21a has it, and isn't listed); and whether a decision is due."""
         create = []
         for job in await tx.jobs_of_task(task_id):
             name = job_name(job.id, job.attempt)
@@ -727,7 +540,7 @@ class Orchestrator:
             except ValidationError as e:
                 error = validation_errors(e)
                 log.error('job %s: its stored spec no longer validates, it fails: %s', job.id, error)
-                await self._fail_unstarted_in(tx, fx, job, error, invalid_spec_question)
+                await self._fail_unstarted(tx, job, error, invalid_spec_question)
                 continue
             create.append(c.FactoryJobToCreate(name=name, job=spec.model_dump(mode='json')))
         task = await tx.get_task(task_id)
@@ -743,38 +556,17 @@ class Orchestrator:
             factory_jobs=tuple(create),
         )
 
-    # --- every message (R4, R6) ---
-
-    async def _apply(self, queue: str, command: Any, body: bytes, tx: Tx, fx: Effects) -> None:
-        row = ReceivedRow(
-            id=command.command_id,
-            queue=queue,
-            type=command.type,
-            task_id=command.task_id,
-            body=json.loads(body),
-            received_at=self.now(),
-        )
-        if not await tx.insert_received(row):  # R4, contracts R10: a repeat by its ID changes nothing
-            log.info('%s %s is a repeat: no change', command.type, command.command_id)
-            return
-        effect = await self._command(tx, fx, command)
-        if effect != 'applied':
-            await tx.set_received_effect(command.command_id, effect)
-        level = logging.INFO if effect == 'applied' else logging.WARNING
-        log.log(level, '%s %s of task %s: %s', command.type, command.command_id, command.task_id, effect)
-
     # --- events (R22, R54) ---
 
-    async def _status(self, tx: Tx, fx: Effects, event: c.JobStatus | c.TaskStatus) -> None:
-        """R54 (D47): the event into `status_events` in the unit's transaction, with its `seq`; R22: published after
-        the commit, the same JSON, until M9's cleanup."""
+    async def _status(self, tx: Tx, event: c.JobStatus | c.TaskStatus) -> None:
+        """R22, R54 (D47): the event into `status_events` in the unit's transaction, with its `seq`; nothing is
+        published (D49)."""
         row = StatusEventRow(
             task_id=event.task_id, seq=event.seq, event=event.model_dump(mode='json'), created_at=event.sent_at
         )
         await tx.insert_status_event(row)
-        fx.events.append((event, c.task_status_key(event.task_id)))
 
-    async def _job_status(self, tx: Tx, fx: Effects, job: JobRow, state: c.JobState) -> None:
+    async def _job_status(self, tx: Tx, job: JobRow, state: c.JobState) -> None:
         event = c.JobStatus(
             task_id=job.task_id,
             seq=await tx.next_status_seq(job.task_id),
@@ -784,9 +576,9 @@ class Orchestrator:
             state=state,
             template=job.template,
         )
-        await self._status(tx, fx, event)
+        await self._status(tx, event)
 
-    async def _task_status(self, tx: Tx, fx: Effects, task: TaskRow) -> None:
+    async def _task_status(self, tx: Tx, task: TaskRow) -> None:
         event = c.TaskStatus(
             task_id=task.id,
             seq=await tx.next_status_seq(task.id),
@@ -795,26 +587,25 @@ class Orchestrator:
             phase=task.phase,
             question=task.question,
         )
-        await self._status(tx, fx, event)
+        await self._status(tx, event)
 
-    async def _set_task(self, tx: Tx, fx: Effects, task: TaskRow, **fields: Any) -> TaskRow:
+    async def _set_task(self, tx: Tx, task: TaskRow, **fields: Any) -> TaskRow:
         """Changes the task; a change of its state, phase or question is a TaskStatus (R22)."""
         now = self.now()
         await tx.update_task(task.id, updated_at=now, **fields)
         new = task.model_copy(update=scrub({**fields, 'updated_at': now}))  # store R12a: the text as written
         if (new.state, new.phase, new.question) != (task.state, task.phase, task.question):
-            await self._task_status(tx, fx, new)
+            await self._task_status(tx, new)
         return new
 
-    async def _end_task(self, tx: Tx, fx: Effects, task: TaskRow, state: c.TaskState) -> TaskRow:
+    async def _end_task(self, tx: Tx, task: TaskRow, state: c.TaskState) -> TaskRow:
         return await self._set_task(
-            tx, fx, task, state=state, question=None, ended_at=self.now(), decision_due_at=None, decision_trigger=None
+            tx, task, state=state, question=None, ended_at=self.now(), decision_due_at=None, decision_trigger=None
         )
 
     async def _ask(
         self,
         tx: Tx,
-        fx: Effects,
         task: TaskRow,
         question: str,
         approves: UUID | None = None,
@@ -832,16 +623,15 @@ class Orchestrator:
         )
         await tx.insert_message(message)
         new = await self._set_task(
-            tx, fx, task, state='waiting', question=question, ended_at=None, decision_due_at=None, decision_trigger=None
+            tx, task, state='waiting', question=question, ended_at=None, decision_due_at=None, decision_trigger=None
         )
         return new, message
 
-    async def _mark_due(self, tx: Tx, fx: Effects, task: TaskRow, trigger: Trigger, **task_fields: Any) -> TaskRow:
+    async def _mark_due(self, tx: Tx, task: TaskRow, trigger: Trigger, **task_fields: Any) -> TaskRow:
         """R30: the decision due, marked in the change's own transaction; the task `running`, its question cleared;
         with `task_fields`, a new stint's start too (R8, R41)."""
         new = await self._set_task(
             tx,
-            fx,
             task,
             state='running',
             question=None,
@@ -877,71 +667,24 @@ class Orchestrator:
         return row
 
     async def _start_rendered(
-        self, tx: Tx, fx: Effects, task: TaskRow, rendered: RenderedJob, **task_fields: Any
+        self, tx: Tx, task: TaskRow, rendered: RenderedJob, **task_fields: Any
     ) -> tuple[TaskRow, JobRow]:
         """R7, R34: the job `queued`, the task `running` with the template's phase (playbooks R10) and no question;
-        the job's `FactoryJob` created after the commit (R20), for a task without a run (R56)."""
+        the job's `FactoryJob` is the operator's, which R53's answer names to it (R56)."""
         job = await self._insert_rendered(tx, task, rendered)
         task = await self._set_task(
-            tx, fx, task, state='running', phase=rendered.phase, question=None, ended_at=None, **task_fields
+            tx, task, state='running', phase=rendered.phase, question=None, ended_at=None, **task_fields
         )
-        await self._job_status(tx, fx, job, 'queued')
-        self._send(fx, task, rendered.spec)
+        await self._job_status(tx, job, 'queued')
         return task, job
 
-    @staticmethod
-    def _send(fx: Effects, task: TaskRow, spec: c.ClaudeJob) -> None:
-        """R20, R56: a queued job's `FactoryJob`, created after the commit, for a task without a run; a task with a
-        run gets its `FactoryJob`s from the operator, which R53's answer names them to."""
-        if task.run_uid is None:
-            fx.jobs.append(spec)
+    # --- a run's task and messages (R7 to R10, R48, R50) ---
 
-    # --- commands (R7 to R10a) ---
-
-    async def _command(self, tx: Tx, fx: Effects, command: Any) -> Effect:
-        task = await tx.get_task(command.task_id)  # R10a: the task as it is now
-        if task is None:
-            return 'unknown'  # R6
-        if isinstance(command, c.TaskCreated):
-            return await self._task_created(tx, fx, task)
-        if task.run_uid is not None:  # R56: a task with a run takes its inputs as `RunMessage`s (R50)
-            message_id = getattr(command, 'user_message_id', None)
-            message = await tx.get_message(message_id) if message_id is not None else None
-            if message is not None and message.task_id == task.id:
-                await tx.update_message(message.id, refused=True)  # R6a
-            return 'refused'
-        if isinstance(command, c.UserMessage):
-            return await self._reply(tx, fx, task, command)
-        if isinstance(command, c.Approval):
-            return await self._approval(tx, fx, task, command)
-        assert isinstance(command, c.Cancel)
-        # R6a: a refused cancel is only in `received`; R10: its jobs stay as they are until their ends (R44)
-        return 'refused' if await self._cancel(tx, fx, task) is not None else 'applied'
-
-    async def _task_created(self, tx: Tx, fx: Effects, task: TaskRow) -> Effect:
-        """R7: the playbook's first template, rendered with no decision."""
-        messages = await tx.messages_of_task(task.id)
-        prompt_message = next((m for m in messages if m.kind == 'prompt'), None)
-        if await tx.jobs_of_task(task.id) or task.state != 'running':
-            if prompt_message is not None:
-                await tx.update_message(prompt_message.id, refused=True)  # R6a
-            return 'refused'
-        job = await self._first_job(tx, fx, task, messages, await tx.inputs_of_task(task.id))
-        if job is not None and prompt_message is not None:
-            await tx.update_message(prompt_message.id, job_id=job.id)
-        return 'applied'
-
-    async def _first_job(
-        self, tx: Tx, fx: Effects, task: TaskRow, messages: list[MessageRow], inputs: list[InputRow]
-    ) -> JobRow | None:
-        """R7: the first template of the task's playbook (playbooks R7 to R9; R4 for a `task_template` playbook); a
-        job that doesn't render or validate puts the task into waiting with R7's question.
-
-        It renders from the task's prompt alone (D29): the cancels the API stored before `task_created` was taken are
-        the task's only other messages then, and they aren't the task's text; so its inputs are its prompt's (inputs
-        R10)."""
+    async def _first_job(self, tx: Tx, task: TaskRow, prompt: MessageRow, inputs: list[InputRow]) -> JobRow | None:
+        """R7: the first template of the task's playbook (playbooks R7 to R9; R4 for a `task_template` playbook),
+        rendered from the task's prompt alone (D29), with its inputs (inputs R10); a job that doesn't render or validate
+        puts the task into waiting with R7's question."""
         playbook = self.playbooks.get(task.playbook)
-        prompt_only = [m for m in messages if m.kind == 'prompt']
         try:
             if playbook is None:
                 raise RenderError(f'playbook {task.playbook} is not loaded')
@@ -949,38 +692,21 @@ class Orchestrator:
                 playbook,
                 playbook.front.first,
                 task=task,
-                messages=prompt_only,
+                messages=[prompt],
                 jobs=[],
                 created_at=self.now(),
                 inputs=inputs,
             )
         except RenderError as e:
-            await self._ask(tx, fx, task, first_job_question(task.playbook, str(e)))
+            await self._ask(tx, task, first_job_question(task.playbook, str(e)))
             return None
-        _, job = await self._start_rendered(tx, fx, task, rendered)
+        _, job = await self._start_rendered(tx, task, rendered)
         return job
 
-    async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage) -> Effect:
-        """R8's command: its stored message, taken by `_take_reply`."""
-        message = await tx.get_message(command.user_message_id)
-        if message is None or message.task_id != task.id:
-            return 'unknown'
-        return 'refused' if await self._take_reply(tx, fx, task, message, command.command_id) else 'applied'
-
-    async def _approval(self, tx: Tx, fx: Effects, task: TaskRow, command: c.Approval) -> Effect:
-        """R9's command: its stored message, taken by `_take_approval`."""
-        message = await tx.get_message(command.user_message_id)
-        if message is None or message.task_id != task.id:
-            return 'unknown'
-        return 'refused' if await self._take_approval(tx, fx, task, message, command.command_id) else 'applied'
-
-    async def _take_reply(
-        self, tx: Tx, fx: Effects, task: TaskRow, message: MessageRow, received_id: UUID | None
-    ) -> str | None:
+    async def _take_reply(self, tx: Tx, task: TaskRow, message: MessageRow) -> str | None:
         """R8: a reply to a task in `done`, `failed` or `waiting`, with no job queued or running and no decision due,
-        is the trigger of a decision, and starts a new stint (R41, D32); the trigger names the received command, or
-        none for a run's message (R50, store R18). Any other is refused, its message marked (R6a), and the reason
-        returned, in the API's words (api R9)."""
+        is the trigger of a decision, and starts a new stint (R41, D32); the trigger names its message (R50, store
+        R18). Any other is refused, its message marked (R6a), and the reason returned, in the API's words (api R9)."""
         jobs = await tx.jobs_of_task(task.id)
         if task.state not in ('done', 'failed', 'waiting'):
             reason: str | None = f'task {task.id} is {task.state}: a reply waits for its end'
@@ -995,18 +721,15 @@ class Orchestrator:
             return reason
         now = self.now()
         await tx.update_message(message.id, taken_at=now)  # store R19
-        trigger = Trigger(kind='reply', received_id=received_id, message_id=message.id)
+        trigger = Trigger(kind='reply', message_id=message.id)
         # R41, store R24: the new stint's start and base
-        await self._mark_due(tx, fx, task, trigger, stint_started_at=now, stint_base_cost_usd=task.cost_usd)
+        await self._mark_due(tx, task, trigger, stint_started_at=now, stint_base_cost_usd=task.cost_usd)
         return None
 
-    async def _take_approval(
-        self, tx: Tx, fx: Effects, task: TaskRow, message: MessageRow, received_id: UUID | None
-    ) -> str | None:
+    async def _take_approval(self, tx: Tx, task: TaskRow, message: MessageRow) -> str | None:
         """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
-        a decision, and approves (or rejects) that job; the trigger names the received command, or none for a run's
-        message (R50, store R18). Any other is refused, its message marked (R6a), and the reason returned, in the
-        API's words (api R10)."""
+        a decision, and approves (or rejects) that job; the trigger names its message (R50, store R18). Any other is
+        refused, its message marked (R6a), and the reason returned, in the API's words (api R10)."""
         busy_now = busy(await tx.jobs_of_task(task.id))
         question = newest_question(await tx.messages_of_task(task.id))
         names = question.approves_job_id if question is not None else None
@@ -1024,33 +747,28 @@ class Orchestrator:
             await tx.update_message(message.id, refused=True)  # R6a
             return reason
         await tx.update_message(message.id, approves_job_id=names, taken_at=self.now())  # store R19
-        trigger = Trigger(
-            kind='rejection' if message.approved is False else 'approval',
-            received_id=received_id,
-            message_id=message.id,
-        )
-        await self._mark_due(tx, fx, task, trigger)
+        trigger = Trigger(kind='rejection' if message.approved is False else 'approval', message_id=message.id)
+        await self._mark_due(tx, task, trigger)
         return None
 
-    async def _cancel(self, tx: Tx, fx: Effects, task: TaskRow, listed: frozenset[str] = frozenset()) -> str | None:
-        """R10: a task not yet cancelled becomes `cancelled` and ends; R55: for a task with a run, its `queued` jobs
-        whose `FactoryJob` the run call doesn't list (`listed`, their names) fail in the same unit. A cancelled task
-        refuses it, and the reason is returned, in the API's words (api R11)."""
+    async def _cancel(self, tx: Tx, task: TaskRow, listed: frozenset[str]) -> str | None:
+        """R10: a task not yet cancelled becomes `cancelled` and ends; R55: its `queued` jobs whose `FactoryJob` the run
+        call doesn't list (`listed`, their names) fail in the same unit. A cancelled task refuses it, and the reason is
+        returned, in the API's words (api R11)."""
         if task.state == 'cancelled':
             return f'task {task.id} is cancelled already'
-        await self._end_task(tx, fx, task, 'cancelled')
-        if task.run_uid is not None:
-            for job in await tx.jobs_of_task(task.id):
-                if job.state == 'queued' and job_name(job.id, job.attempt) not in listed:
-                    log.info('job %s: its task is cancelled before its FactoryJob was created, it fails', job.id)
-                    await tx.update_job(
-                        job.id,
-                        state='failed',
-                        ended_at=self.now(),
-                        failure_reason='cancelled',
-                        failure_detail=CANCELLED_BEFORE_CREATE,
-                    )
-                    await self._job_status(tx, fx, job, 'failed')
+        await self._end_task(tx, task, 'cancelled')
+        for job in await tx.jobs_of_task(task.id):
+            if job.state == 'queued' and job_name(job.id, job.attempt) not in listed:
+                log.info('job %s: its task is cancelled before its FactoryJob was created, it fails', job.id)
+                await tx.update_job(
+                    job.id,
+                    state='failed',
+                    ended_at=self.now(),
+                    failure_reason='cancelled',
+                    failure_detail=CANCELLED_BEFORE_CREATE,
+                )
+                await self._job_status(tx, job, 'failed')
         return None
 
     # --- a job's end (R15 to R18, R44) ---
@@ -1069,7 +787,6 @@ class Orchestrator:
     async def _end(
         self,
         tx: Tx,
-        fx: Effects,
         task: TaskRow,
         job: JobRow,
         state: c.JobState,
@@ -1085,7 +802,7 @@ class Orchestrator:
         now = self.now()
         jobs = await tx.jobs_of_task(task.id)  # read for their order and the newer jobs, which the update doesn't write
         await tx.update_job(job.id, state=state, ended_at=now, **fields)
-        await self._job_status(tx, fx, job, state)
+        await self._job_status(tx, job, state)
         newest = jobs[-1].id == job.id
         task = await self._add_cost(tx, task, own_cost)  # R18; a cost alone is a change too (store R6)
         template = self._template(task, job)
@@ -1093,10 +810,10 @@ class Orchestrator:
         if result is not None and template is not None and not self._gave_spec(task, newer):
             spec = template.spec_of(result)
             if spec is not None:
-                task = await self._set_task(tx, fx, task, spec=spec)  # R15, playbooks R10
+                task = await self._set_task(tx, task, spec=spec)  # R15, playbooks R10
         if newest and (task.state == 'running' or (task.state == 'waiting' and job.second_worker is None)):
             trigger = Trigger(kind='result', job_id=job.id, attempt=job.attempt)
-            await self._mark_due(tx, fx, task, trigger)
+            await self._mark_due(tx, task, trigger)
 
     def _gave_spec(self, task: TaskRow, jobs: Sequence[JobRow]) -> bool:
         """playbooks D5: whether one of these jobs finished with a value of its template's `spec_field`."""
@@ -1108,10 +825,10 @@ class Orchestrator:
 
     # --- a lost job's retry (R29) ---
 
-    async def _retry(self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, mode: str) -> None:
+    async def _retry(self, tx: Tx, task: TaskRow, job: JobRow, mode: str) -> None:
         """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to;
-        attempt 1's publication, start, end, worker, second worker and failure detail cleared; its `FactoryJob`
-        created after the commit for a task without a run (R56)."""
+        attempt 1's publication, start, end, worker, second worker and failure detail cleared; its `FactoryJob` is the
+        operator's, from R53's answer (R56)."""
         now = self.now()
         if mode == 'fresh':
             session = c.SessionSpec(mode='new', session_id=uuid4())
@@ -1135,8 +852,7 @@ class Orchestrator:
         }
         await tx.update_job(job.id, **retried)
         log.warning('job %s retried as attempt 2 (%s)', job.id, mode)
-        await self._job_status(tx, fx, job.model_copy(update=retried), 'queued')
-        self._send(fx, task, spec)
+        await self._job_status(tx, job.model_copy(update=retried), 'queued')
 
     # --- a decision, step by step (R30 to R35, R38) ---
 
@@ -1156,13 +872,11 @@ class Orchestrator:
                 log.error('task %s: recording the failed decision failed: %r', short(task_id), e2)
 
     async def _decision_failed(self, task_id: UUID, error: str) -> None:
-        fx = Effects()
         async with self.store.transaction() as tx:
             task = await tx.get_task(task_id)
             if task is None or task.decision_due_at is None:
                 return
-            await self._ask(tx, fx, task, decision_failed_question(error))
-        await self._after(fx)
+            await self._ask(tx, task, decision_failed_question(error))
 
     @staticmethod
     def _still_due(task: TaskRow | None, jobs: Sequence[JobRow]) -> bool:
@@ -1320,7 +1034,6 @@ class Orchestrator:
         """R34: an `ok` decision, applied in one transaction with its record; the decision due cleared."""
         decision = attempt.decision
         assert decision is not None
-        fx = Effects()
         async with self.store.transaction() as tx:
             task = await tx.get_task(task_id)
             assert task is not None
@@ -1329,23 +1042,22 @@ class Orchestrator:
             cleared = {'decision_due_at': None, 'decision_trigger': None}
             if decision.action == 'start_job':
                 assert attempt.rendered is not None
-                task, job = await self._start_rendered(tx, fx, task, attempt.rendered, **cleared)
+                task, job = await self._start_rendered(tx, task, attempt.rendered, **cleared)
                 job_id = job.id
                 if trigger.message_id is not None:  # R34: a reply, an approval or a rejection records the job
                     await tx.update_message(trigger.message_id, job_id=job.id)  # store R8
             elif decision.action == 'ask_user':
                 jobs = await tx.jobs_of_task(task_id)
                 text, approves = self._question(decision, jobs, task)
-                task, question = await self._ask(tx, fx, task, text, approves)  # R34
+                task, question = await self._ask(tx, task, text, approves)  # R34
                 message_id = question.id
             elif decision.action == 'complete':
-                task = await self._end_task(tx, fx, task, 'done')
+                task = await self._end_task(tx, task, 'done')
             else:
-                task = await self._end_task(tx, fx, task, 'failed')
+                task = await self._end_task(tx, task, 'failed')
             row = self._decision_row(task_id, playbook, trigger, attempt, call, job_id=job_id, message_id=message_id)
             await tx.insert_decision(row)
         log.info('task %s: %s (%s)', short(task_id), decision.action, decision.reason)
-        await self._after(fx)
 
     def _question(self, decision: Decision, jobs: Sequence[JobRow], task: TaskRow) -> tuple[str, UUID | None]:
         """R34's question: the router's, the newest job's `user_field` value (D23), and R34's last line when it asks
@@ -1374,7 +1086,6 @@ class Orchestrator:
     ) -> None:
         """R35: the second broken call recorded, and the task waits with both verdicts; a second `approval:` verdict
         names the newest job of its rule's `after` to approve, when it has finished."""
-        fx = Effects()
         async with self.store.transaction() as tx:
             task = await tx.get_task(task_id)
             assert task is not None
@@ -1387,17 +1098,9 @@ class Orchestrator:
                 if newest is not None and newest.state == 'finished':
                     text = f'{text}\n\n{approve_line(newest)}'
                     approves = newest.id
-            _, question = await self._ask(tx, fx, task, text, approves)
+            _, question = await self._ask(tx, task, text, approves)
             await tx.insert_decision(self._decision_row(task_id, playbook, trigger, second, 2, message_id=question.id))
         log.warning('task %s: the decisions broke the guards twice, it waits', short(task_id))
-        await self._after(fx)
-
-
-async def _reject(delivery: Delivery, *, requeue: bool) -> None:
-    try:
-        await delivery.reject(requeue=requeue)
-    except Exception as e:  # the broker requeues an unacknowledged message by itself
-        log.warning('the reject failed: %r', e)
 
 
 def default_db_failure(error: BaseException) -> bool:

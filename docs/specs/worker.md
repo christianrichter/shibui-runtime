@@ -5,14 +5,13 @@
   M8b (the result handed to the pod's sidecar, which writes it into the job's `JobResult`); M9 (the stop on SIGTERM,
   and from its cleanup no cancel through the status events).
 - **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `topology.py`
-  (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` (the conf directory, and the
-  target repos, their context repos and their MCP servers from its `repos.toml`, D29 to D31; the clone paths, the forge,
-  git's credential helper), `proc.py` (a setup command in its own process group, D19; shared with the router's call),
-  `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude Code's credential, shared with the orchestrator
-  and `srt replay`) and `storage.py` (S3, shared with the API, [inputs](inputs.md) R6 and [api](api.md) R26). From
-  M8b the result sidecar, `src/shibui_runtime/factory/sidecar/` (D49).
-  Contracts: [contracts.md](contracts.md).
+- **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `repos.py`
+  (the conf directory, and the target repos, their context repos and their MCP servers from its `repos.toml`, D29 to
+  D31; the clone paths, the forge, git's credential helper), `proc.py` (a setup command in its own process group, D19;
+  shared with the router's call), `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude Code's credential,
+  shared with the orchestrator and `srt replay`) and `storage.py` (S3, shared with the API, [inputs](inputs.md) R6 and
+  [api](api.md) R26). From M8b the result sidecar, `src/shibui_runtime/factory/sidecar/` (D49). Contracts:
+  [contracts.md](contracts.md).
 
 ## The task
 
@@ -22,7 +21,7 @@ the session and the job's files to S3, from M8b hands a finished job's result to
 the job's `JobResult`, and writes its outcome as its container's termination message (M8). It keeps
 nothing: no mounts but the workspace's files and its job file (R24), no memory, no database. The [operator](operator.md)
 starts it and delivers the job (D42), and `srt` shows what it does. From M9 it stops on SIGTERM, which a cancel sends
-it when the operator deletes its `FactoryJob` (D50).
+it when the operator deletes its `FactoryJob` (D50); it takes nothing from the broker (D51).
 
 ## Decisions
 
@@ -81,10 +80,8 @@ it when the operator deletes its `FactoryJob` (D50).
   the job fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
   killed with the group after 10 seconds, and the output is read for up to 10 seconds more; one that left the group is
   left behind (taken while implementing, by the implementing session, Nov 2 2026).
-- **D20** (M3) A cancel stops a running job: the worker listens for its task's status events and, on `cancelled`,
-  stops the run as at its limit and reports `failed` with the reason `cancelled` ([orchestrator](orchestrator.md) D17,
-  [contracts](contracts.md) D7) (Christian, Nov 3 2026). Until M9's cleanup: from M9 the cancel of a run's task
-  reaches the worker as SIGTERM (D50), and from the cleanup that is its only way (D51).
+- **D20** Replaced by D50 (M9's cleanup, D51): a cancel reaches the worker as SIGTERM, which stops the job without an
+  outcome; the worker listens for no status event.
 - **D21** (M3) The workspace rules reach a job as a file the worker writes above the repo,
   `/home/factory/work/CLAUDE.md`, for every job: the image's factory workspace file, then the workspace's rules
   (the workspace's `workspace.md`, D35), then the lines naming the job's context repos and MCP servers (R31)
@@ -99,12 +96,7 @@ it when the operator deletes its `FactoryJob` (D50).
   secrets, its X API keys (`X_CONSUMER_KEY`, `X_CONSUMER_SECRET`, `X_BEARER_TOKEN`, `X_ACCESS_TOKEN`,
   `X_ACCESS_TOKEN_SECRET`) and its email server's password (`MCP_EMAIL_SERVER_PASSWORD`), which nothing in the factory
   reads, aren't dropped and reach every job, the review job included.
-- **D23** (M3) The worker names its status queue (R30) `factory.worker.<the job's 8 hex digits>.<8 random hex digits>`
-  rather than leaving the name to the broker: aio-pika's robust channel declares a queue again by its name after a
-  reconnect, which a broker-named queue (`amq.gen-…`) can't be, and the management API shows whose queue it is, as the
-  API's own (api D12). A watch that fails (the broker refuses the declaration or the binding) is logged and the job
-  runs without its cancel, as a job whose cancel was missed does (orchestrator D17) (taken while implementing, by the
-  implementing session, Nov 3 2026). Until M9's cleanup (D51).
+- **D23** Removed (M9's cleanup, D51): the worker declares no status queue.
 - **D24** The worker creates `local_state/` in every clone, as an empty directory, so a job's scratch files have their
   place ([playbooks](playbooks.md) D47) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`;
   the worker doesn't check it; [RUNTIME.md](../RUNTIME.md)'s "Adding a target repo" asks for it. D11's "no shared
@@ -114,9 +106,8 @@ it when the operator deletes its `FactoryJob` (D50).
   ([store](store.md) R23), and the broker's admin password is in nothing a job gets ([contracts](contracts.md) R5a).
   Approvals come only through the API.
   - Jobs running at once share a node's bridge, and a job is root through the image's `sudo`. With `NET_RAW` it could
-    spoof ARP on that bridge and read or forge another worker's plaintext AMQP, past [contracts](contracts.md) R4a, so
-    the worker drops it ([k8s](k8s.md) R4). Accepted: one job can reach a port another has open, while no job serves
-    anything.
+    spoof ARP on that bridge and read or forge another worker's plaintext AMQP, so the worker drops it ([k8s](k8s.md)
+    R4). Accepted: one job can reach a port another has open, while no job serves anything.
   - Accepted, with no firewall: a job reaches every pod and Service of the cluster, the LAN, the tailnet and the host's
     ports open on all interfaces ([k8s](k8s.md) D1, R17).
 - **D26** The image installs no plugin (Christian, Nov 6 2026). A private plugin left it, with the Dockerfile's step
@@ -395,11 +386,10 @@ it when the operator deletes its `FactoryJob` (D50).
 - **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
   file, which the worker touches from its start every `heartbeat_s` from a task of its event loop, so that a
   worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written
-  once the worker has read its job and subscribed to its task's status events, the job's start for the operator
-  (R38) (Christian, Dec 8 2026). Why: the probe replaces the heartbeats and the lease; the ready file keeps what
-  `started` meant, so that the `cancelled` the orchestrator repeats at a job's start reaches a worker that listens
-  ([orchestrator](orchestrator.md) R44), which a start at the container's start wouldn't: the worker's
-  configuration check comes first (R2). From M9's cleanup the ready file waits for no subscription (D51).
+  once the worker has read and validated its job, the job's start for the operator (R38) (Christian, Dec 8 2026;
+  without the wait for a status subscription from M9's cleanup, D51). Why: the probe replaces the heartbeats and the
+  lease; the ready file keeps what `started` meant, a worker past its configuration check (R2), which a start at the
+  container's start wouldn't be.
 - **D47** Replaced by D48 (M8b's cleanup, Dec 10 2026).
 - **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
@@ -610,8 +600,7 @@ it when the operator deletes its `FactoryJob` (D50).
 - **R19** The outcome comes from the last `result` event, whatever the exit code:
   - subtype `success` with a `structured_output` that is valid against `result_schema`: `finished`, even if it came
     after the limit;
-  - otherwise, if the worker stopped the run on a cancel (R30, M3, until M9's cleanup): `failed`, `cancelled`; if it
-    stopped it at the limit (R18): `failed`, `timeout`;
+  - otherwise, if the worker stopped the run at the limit (R18): `failed`, `timeout`;
   - `success` with a `structured_output` that isn't valid: `failed`, `invalid_result`;
   - `success` without `structured_output`, or `error_max_structured_output_retries`: `failed`, `no_structured_output`
     (a schema the model can't satisfy ends with `success` and no `structured_output`, O1);
@@ -708,23 +697,9 @@ it when the operator deletes its `FactoryJob` (D50).
 - **R29** Removed (Nov 15 2026); who creates and changes the bucket and the identity: D17 and
   [RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers' identity".
 
-### M3: the cancel and the workspace file
+### M3: the workspace file
 
-- **R30** The cancel (D20), until M9's cleanup (D51): before it writes its ready file (R38), the worker declares on its
-  connection an exclusive, auto-delete queue of its own name (D23), binds it to `factory.events` with
-  `task.<task id>.status` (contracts R4), and consumes it, taking only the orchestrator's events
-  ([contracts](contracts.md) R4a); a reconnect declares and binds it again. A failure to declare or bind is logged, and
-  the job runs without its cancel (D23). A message that doesn't validate as the contracts' `Event` is dropped, and so
-  is a `TaskStatus` of another task. On a `TaskStatus` whose `state` is `cancelled`:
-  - during the preparation (R9 to R13): the setup command that runs is killed with its process group (D19), Claude Code
-    doesn't start, and the job fails with `cancelled`;
-  - during the run: the worker stops it as at the limit (R18), and the outcome is R19's: `failed` with `cancelled`,
-    unless a `success` with a valid `structured_output` came first, which stays `finished`;
-  - after the run: nothing.
-
-  The uploads (R20) and the outcome (R36) follow as after any run. A
-  cancel published while the worker's connection was down doesn't reach it, and the job runs to its end
-  ([orchestrator](orchestrator.md) D17).
+- **R30** Removed (M9's cleanup, D51): the worker subscribes to no status event; a cancel reaches it as SIGTERM (R41).
 - **R31** The workspace file (D21, D35): for every job, as step 4 of R9's order, the worker writes
   `/home/factory/work/CLAUDE.md`: the image's `/opt/factory/workspace.md` (`docker/workspace.md`, what
   holds for every job of the factory, [playbooks](playbooks.md) D47: a fresh clone at its path (D7), worked in
@@ -800,10 +775,8 @@ it when the operator deletes its `FactoryJob` (D50).
 - **R37** The alive file (D46): from its start, before R2's check, until it exits, the worker touches
   `/tmp/factory-alive` every `heartbeat_s` (R1), from a task of its event loop. A touch that fails is logged, and
   the next one is tried at the next interval.
-- **R38** The ready file (D46): once it has read and validated its job (R5, R6), subscribed to its task's status
-  events (R30, until M9's cleanup, D51), and before the preparation (R9), the worker
-  creates `/tmp/factory-ready`, an empty file. It never removes it. A subscription that failed (R30) doesn't keep
-  it from writing the file.
+- **R38** The ready file (D46, D51): once it has read and validated its job (R5, R6), and before the preparation (R9),
+  the worker creates `/tmp/factory-ready`, an empty file. It never removes it.
 
 ### M8b: the result's handover
 
@@ -850,8 +823,8 @@ it when the operator deletes its `FactoryJob` (D50).
 - **R41** (D50) From its start the worker handles SIGTERM; a second SIGTERM changes nothing. Its log names the
   SIGTERM and what it stopped. On it:
   - before its job is read and validated (R2, R5, R6): it exits with 143 (R22), and writes no outcome;
-  - during the preparation (R9 to R13); once its job is validated and before the preparation starts (R30's
-    subscription, R38's ready file), and then the preparation doesn't start; or once the preparation has succeeded and
+  - during the preparation (R9 to R13); once its job is validated and before the preparation starts (R38's ready
+    file), and then the preparation doesn't start; or once the preparation has succeeded and
     before Claude Code starts: the setup command that runs is killed with its process group (D19), and Claude Code
     doesn't start;
   - during the run, before a `success` with a valid `structured_output` (R19): it stops the run as at the limit (R18);
@@ -859,14 +832,9 @@ it when the operator deletes its `FactoryJob` (D50).
     the artifacts, `result.json` without a `result` event), hands nothing over (R39), writes nothing to
     `/dev/termination-log`, leaving the file empty (a text a job wrote there before is removed, D45), and exits with
     143, whatever the run's last `result` event says;
-  - once such a `success` came, the run has ended (R19), or the preparation has ended in a failure (`setup`,
-    `session_restore`, or R30's `cancelled`): it finishes as without the SIGTERM, with R20's uploads, R39's handover,
-    R36's outcome and R22's exit code.
-
-  Until M9's cleanup (D51), R30's cancel and the SIGTERM each take effect when they arrive: a SIGTERM while R30's
-  cancel stops the run or the preparation is one during it, and a cancel after the SIGTERM changes nothing more; a
-  SIGTERM once a run that R30 stopped has ended, or once R30's cancel has ended the preparation, finishes as without
-  it, with R30's `failed` and `cancelled`.
+  - once such a `success` came, the run has ended (R19), or the preparation has ended in a failure (`setup` or
+    `session_restore`): it finishes as without the SIGTERM, with R20's uploads, R39's handover, R36's outcome and R22's
+    exit code.
 
   The uploads, the handover and the outcome keep their own limits; what the pod's grace period ([k8s](k8s.md) D44)
   leaves undone, the kubelet's SIGKILL cuts, and the operator then finds no outcome, as for any end without one
@@ -914,7 +882,7 @@ Offline, in CI:
 - **A7** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`: R1 to R3, offline.
 - **A8** `tests/test_factory_worker_repo.py`: R9, offline.
 - **A9** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R9 and D24, offline.
-- **A10** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_repo.py`: R30 and D23, offline.
+- **A10** Removed (M9's cleanup): R30 and D23 went.
 - **A11** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R10, R31 and D29, offline.
 - **A12** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_context.py`,
   `tests/test_factory_worker_repo.py`: R9, R32, R33 and D18, offline.
@@ -941,9 +909,8 @@ Offline, in CI:
 - **A26** (M9) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R41 (a SIGTERM before the
   job is read, before the preparation, during a setup command, during a preparation that swallows its cancel and
   then fails, as the preparation succeeds, after a failed preparation, during the run, after a valid or an invalid
-  `success`, after the run, beside R30's cancel in the preparation and in the run, and a second SIGTERM), R22's 143,
-  R36's emptied file and D50; and D51's worker, without the status subscription (R30) and with R38's ready file once
-  the job is read, offline.
+  `success`, after the run, and a second SIGTERM), R22's 143, R36's emptied file and D50; and D51's worker, without a
+  status subscription and with R38's ready file once the job is read and validated, offline.
 
 Integration runs with Haiku, by hand:
 

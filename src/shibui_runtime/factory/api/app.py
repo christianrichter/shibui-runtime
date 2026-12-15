@@ -7,11 +7,10 @@ written. inputs R1 to R7: a new task and a reply take files, which the API puts 
 writes their message and their rows; a request's body is at most 28 MiB (`limits.py`). R26 (D21): a session's files,
 listed and read from S3 one by one, for `srt session pull`.
 
-M9 (D24 to D30, R25, R27 to R30): with `FACTORY_API_RUNS` on, a new task is a `PlaybookRun`; a reply, an approval or
-a cancel to a task with a run is a `RunMessage`, whatever the value says. The API creates them through its Kubernetes
-client (`k8s.py`) and writes no row for them; a task without a run keeps its rows and the outbox. R25's lookup reads
-Postgres, then the cluster. A task Postgres doesn't hold is answered from its run (R29). A stream reads its task's
-status events from Postgres itself (R30); its job events come from the broker."""
+M9 (D24 to D29, R25, R27 to R30): a new task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage`,
+which the API creates through its Kubernetes client (`k8s.py`); it writes no row. A task made before runs takes no
+input (R28's 409). R25's lookup reads Postgres, then the cluster. A task Postgres doesn't hold is answered from its run
+(R29). A stream reads its task's status events from Postgres itself (R30); its job events come from the broker."""
 
 from __future__ import annotations
 
@@ -42,7 +41,6 @@ from fastapi import Response
 from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.sse import ServerSentEvent
-from pydantic import BaseModel
 from pydantic import ValidationError
 from starlette.datastructures import Secret
 
@@ -63,7 +61,6 @@ from shibui_runtime.factory.api.k8s import file_refs
 from shibui_runtime.factory.api.k8s import playbook_run
 from shibui_runtime.factory.api.k8s import run_message
 from shibui_runtime.factory.api.limits import BodyLimitMiddleware
-from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.api_models import Created
 from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import DecisionView
@@ -96,28 +93,23 @@ from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.store import DecisionRow
-from shibui_runtime.factory.store import InputNameTakenError
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
-from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Tx
 from shibui_runtime.factory.store import busy
 from shibui_runtime.factory.store import newest_question
-from shibui_runtime.factory.template import JobTemplate
 
 log = logging.getLogger(__name__)
 
-QUEUES = (c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14: from the management API
+QUEUES = (c.DEAD_LETTER_QUEUE,)  # R14: from the management API
 
 
 class ApiBroker(Protocol):
     @property
     def connected(self) -> bool: ...
-
-    async def publish_command(self, row: OutboxRow) -> None: ...
 
     async def bind(self, task_id: UUID) -> None: ...
 
@@ -130,13 +122,11 @@ class Deps:
     broker: ApiBroker
     hub: EventHub
     management: ManagementClient
-    outbox: Outbox
     now: Callable[[], datetime]
     playbooks: Mapping[str, Playbook] = field(default_factory=dict)  # R2 (M3): loaded at start
     default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
     storage: Storage = field(kw_only=True)  # inputs R2, R6; R26: the bucket, with the workers' identity
     cluster: Cluster = field(kw_only=True)  # R32 (M9): the runs and their messages
-    runs: bool = field(default=False, kw_only=True)  # D30 (M9): FACTORY_API_RUNS
 
 
 @contextlib.contextmanager
@@ -278,15 +268,6 @@ def read_run(task_id: UUID, run: Mapping[str, Any]) -> Unrecorded:
     return Unrecorded(task, detail)
 
 
-class TakesRun(Exception):  # noqa: N818 (a path, not an error)
-    """R28: the task of a reply, an approval or a cancel has a run, or Postgres doesn't hold it (R29): `task` is its
-    row, or None."""
-
-    def __init__(self, task: TaskRow | None) -> None:
-        super().__init__(str(task.id) if task is not None else 'not recorded')
-        self.task = task
-
-
 @dataclass
 class Cursor:
     """R30: where a stream stands in its task's status events, and whether Postgres holds the task yet."""
@@ -295,21 +276,9 @@ class Cursor:
     recorded: bool = False
 
 
-def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
+def create_app(deps: Deps, *, token: str) -> FastAPI:
     """The app, asking every client for `token` (R24), which it holds as Starlette's `Secret`, out of any repr."""
-
-    @contextlib.asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(deps.outbox.run()) if start_outbox else None
-        try:
-            yield
-        finally:
-            if task is not None:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-
-    app = FastAPI(title='The software factory', lifespan=lifespan)
+    app = FastAPI(title='The software factory')
     app.add_middleware(BodyLimitMiddleware)  # inputs R3: right after the token's check
     app.add_middleware(TokenMiddleware, token=Secret(token))  # R24: ahead of the routing, and of the body's limit
 
@@ -385,8 +354,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     async def upload(task_id: UUID, message_id: UUID, files: Sequence[NewFile]) -> list[InputRow]:
         """inputs R6: each file put at its key, in the request's order, from a thread and tried three times (worker
         R20); its size and SHA-256 the API's own (inputs D2). A put that still fails: 503, nothing written; the
-        objects put before it stay for the bucket's lifecycle rule. Returns the rows to write with the message, or (M9,
-        inputs D18) those a run or a message names."""
+        objects put before it stay for the bucket's lifecycle rule. Returns the rows whose references the run or the
+        message names (M9, inputs D18)."""
         rows = []
         for file in files:
             key = c.input_key(task_id, message_id, file.name)
@@ -406,88 +375,36 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             )
         return rows
 
-    async def store_command(
+    async def post_input(
         task_id: UUID,
         request_id: UUID | None,
         kind: str,
         check: Callable[[TaskRow, Tx], Any],
-        message: Callable[[UUID], MessageRow],
-        command: Callable[[UUID, UUID], BaseModel],
         spec: Mapping[str, Any],
         files: Sequence[NewFile] = (),
     ) -> UUID:
-        """R9 to R12: the check on the committed state, then the message and its command in one transaction. R25: after
-        R12's 404 and before the check, a `request_id` that names a message of this task and of the route's `kind` is
-        a repeat, answered with that message's ID and nothing written or woken; one that names a message of another
-        task or kind is a 422; (M9) Postgres first, then the cluster's `RunMessage` of that name. inputs R6: with files,
-        the lookup and the check run once before the uploads, which run outside any transaction, and again in the
-        transaction that writes the message, its inputs and the command; a name another request took meanwhile is a
-        422 with nothing written. M9 (R28): a task with a run takes a `RunMessage` of `spec` instead
-        (`run_command`)."""
-
-        def repeat_of(found: MessageRow) -> UUID:
-            if found.task_id != task_id or found.kind != kind:
-                raise HTTPException(
-                    422, f'request_id {request_id} names a {found.kind} of task {found.task_id}, not a {kind}'
-                )
-            return found.id
-
-        async def checked(tx: Tx) -> UUID | None:
-            """The repeat's ID or None, then the check; a task Postgres doesn't hold, or one with a run, takes R28's
-            path (`TakesRun`), with nothing written."""
+        """R9 to R12, R25, R28: R12's 404, or R29's answer from the run, for a task Postgres doesn't hold; then R25's
+        repeat from Postgres, a message of this task and of the route's `kind` answered with its ID and nothing
+        written or created, one of another task or kind a 422; then, for a task Postgres holds without a run, one made
+        before runs, a 409, before R9 to R11's checks, any upload and any cluster call, with nothing written; then
+        R25's lookup of the cluster's `RunMessage` of that name; then R28's `RunMessage` (`run_command`)."""
+        async with deps.store.transaction(read_only=True) as tx:
             task = await tx.get_task(task_id)
-            if task is None or task.run_uid is not None:
-                raise TakesRun(task)
-            if request_id is not None and (found := await tx.get_message(request_id)) is not None:
-                return repeat_of(found)
-            await check(task, tx)
-            return None
-
-        message_id, command_id = request_id or uuid4(), uuid4()  # inputs R6: the message's ID before the uploads
-        if request_id is not None:  # R25 (M9): R12's 404, then Postgres, then the cluster
-            async with deps.store.transaction() as tx:
-                task = await tx.get_task(task_id)
-                held = await tx.get_message(request_id)
-            if task is None:
-                await unrecorded(task_id)  # R12, R29: 404, or the run's answer
-            if held is not None:
-                return repeat_of(held)
-            if await message_repeat(request_id, task_id, kind):
-                return request_id
-        rows: list[InputRow] = []
-        try:
-            if files:
-                async with deps.store.transaction() as tx:
-                    repeated = await checked(tx)
-                if repeated is not None:
-                    return repeated
-                rows = await upload(task_id, message_id, files)
-            async with deps.store.transaction() as tx:
-                repeated = await checked(tx)
-                if repeated is not None:
-                    return repeated
-                await tx.insert_message(message(message_id))
-                for row in rows:
-                    await tx.insert_input(row)
-                body = command(message_id, command_id)
-                await tx.insert_outbox(
-                    OutboxRow(
-                        command_id=command_id,
-                        task_id=task_id,
-                        type=body.type,  # type: ignore[attr-defined]
-                        body=body.model_dump(mode='json'),
-                        created_at=deps.now(),
-                    )
-                )
-        except InputNameTakenError as e:  # inputs R6: two replies at once
-            raise HTTPException(422, str(e)) from None
-        except TakesRun as e:
-            if e.task is not None:
-                return await run_command(e.task, True, message_id, kind, check, spec, files)
+            held = await tx.get_message(request_id) if request_id is not None else None
+        recorded = task is not None
+        if task is None:
             task = (await unrecorded(task_id)).task  # R12, R29: 404, or the run's answer
-            return await run_command(task, False, message_id, kind, check, spec, files)
-        deps.outbox.wake()
-        return message_id
+        if held is not None:  # R25: a write the API took, a run's or one from before runs
+            if held.task_id != task_id or held.kind != kind:
+                raise HTTPException(
+                    422, f'request_id {request_id} names a {held.kind} of task {held.task_id}, not a {kind}'
+                )
+            return held.id
+        if recorded and task.run_uid is None:  # R28
+            raise HTTPException(409, f'task {task_id} was made before runs: it takes no reply, approval or cancel')
+        if request_id is not None and await message_repeat(request_id, task_id, kind):  # R25 (M9): the cluster
+            return request_id
+        return await run_command(task, recorded, request_id or uuid4(), kind, check, spec, files)
 
     async def run_command(
         task: TaskRow,
@@ -534,80 +451,31 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     @app.post('/tasks', status_code=201)
     async def create_task(new: NewTask) -> Created:
-        """R4 to R6 (M3): a task of the named playbook, or of the default one. R25: a `request_id` that names a task
-        is a repeat, answered with its ID before R5's checks, and nothing written or woken; (M9) Postgres first, then
-        the cluster's run of that name. inputs R6: with files, the lookup and R5's checks, then the uploads, outside
-        any transaction, then the transaction, with the lookup again; inputs R5's checks can't refuse a new task, which
-        holds no inputs yet. M9 (R27): with `FACTORY_API_RUNS` on, a `PlaybookRun` instead, its files under the task's
-        own ID (inputs D18), and no row."""
-        now = deps.now()
-        task_id, message_id, command_id = new.request_id or uuid4(), uuid4(), uuid4()
-
-        def checked() -> tuple[Playbook, JobTemplate | None]:
-            with as_422():
-                return check_task(new, deps.playbooks, default=deps.default_playbook, loader='the API')
-
+        """R4, R5, R27 (M3, M9): a `PlaybookRun` of the named playbook, or of the default one, its files under the
+        task's own ID (inputs D18), and no row. R25: a `request_id` that names a task is a repeat, answered with its ID
+        before R5's checks, with nothing created; Postgres first, then the cluster's run of that name. inputs R6: R5's
+        checks, then the uploads, then the run."""
+        task_id = new.request_id or uuid4()
         if new.request_id is not None:
-            async with deps.store.transaction() as tx:
+            async with deps.store.transaction(read_only=True) as tx:
                 task_held = await tx.get_task(new.request_id) is not None
                 message_held = await tx.get_message(new.request_id) is not None
             if task_held or await run_repeat(new.request_id, message_held):
                 return Created(id=new.request_id)
-        if deps.runs:
-            playbook, template = checked()
-            rows = await upload(task_id, task_id, new.files) if new.files else []
-            spec = {
-                'playbook': playbook.name,
-                'repo': new.repo,
-                'ref': new.ref,
-                'prompt': new.prompt,
-                'template': template.model_dump(mode='json') if template is not None else None,
-                'linearIssue': new.linear_issue,
-                'source': new.source,
-                'files': file_refs(rows) or None,
-            }
-            await create(RUNS, playbook_run(task_id, spec), lambda: run_repeat(task_id))
-            return Created(id=task_id)
-        rows = []
-        if new.files:
-            checked()
-            rows = await upload(task_id, message_id, new.files)
-        async with deps.store.transaction() as tx:
-            if new.request_id is not None and await tx.get_task(new.request_id) is not None:
-                return Created(id=new.request_id)
-            playbook, template = checked()
-            command = c.TaskCreated(command_id=command_id, task_id=task_id, sent_at=now, source=new.source)
-            await tx.insert_task(
-                TaskRow(
-                    id=task_id,
-                    repo=new.repo,
-                    ref=template.ref if template is not None else new.ref,
-                    playbook=playbook.name,
-                    template=template.model_dump(mode='json') if template is not None else None,
-                    state='running',
-                    source=new.source,
-                    linear_issue=new.linear_issue,  # linear R40: written once, here (store R21)
-                    created_at=now,
-                    updated_at=now,
-                )
-            )
-            await tx.insert_message(
-                MessageRow(
-                    id=message_id, task_id=task_id, kind='prompt', text=new.prompt, source=new.source, created_at=now
-                )
-            )
-            for row in rows:
-                await tx.insert_input(row)
-            await tx.insert_outbox(
-                OutboxRow(
-                    command_id=command_id,
-                    task_id=task_id,
-                    type=command.type,
-                    body=command.model_dump(mode='json'),
-                    created_at=now,
-                )
-            )
-        deps.outbox.wake()
+        with as_422():
+            playbook, template = check_task(new, deps.playbooks, default=deps.default_playbook, loader='the API')
+        rows = await upload(task_id, task_id, new.files) if new.files else []
+        spec = {
+            'playbook': playbook.name,
+            'repo': new.repo,
+            'ref': new.ref,
+            'prompt': new.prompt,
+            'template': template.model_dump(mode='json') if template is not None else None,
+            'linearIssue': new.linear_issue,
+            'source': new.source,
+            'files': file_refs(rows) or None,
+        }
+        await create(RUNS, playbook_run(task_id, spec), lambda: run_repeat(task_id))
         return Created(id=task_id)
 
     @app.get('/tasks')
@@ -649,19 +517,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                     files = [(file.name, len(file.content)) for file in new.files]
                     check_inputs(await tx.inputs_of_task(task_id), files)
 
-        message_id = await store_command(
-            task_id,
-            new.request_id,
-            'reply',
-            check,
-            lambda mid: MessageRow(
-                id=mid, task_id=task_id, kind='reply', text=new.text, source=new.source, created_at=deps.now()
-            ),
-            lambda mid, cid: c.UserMessage(
-                command_id=cid, task_id=task_id, sent_at=deps.now(), source=new.source, user_message_id=mid
-            ),
-            {'text': new.text, 'source': new.source},
-            new.files,
+        message_id = await post_input(
+            task_id, new.request_id, 'reply', check, {'text': new.text, 'source': new.source}, new.files
         )
         return Created(id=message_id)
 
@@ -682,30 +539,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                     409, f'the question task {task_id} waits on names no job to approve: reply to it instead'
                 )
 
-        message_id = await store_command(
-            task_id,
-            new.request_id,
-            'approval',
-            check,
-            lambda mid: MessageRow(
-                id=mid,
-                task_id=task_id,
-                kind='approval',
-                text=new.text,
-                approved=new.approved,
-                source=new.source,
-                created_at=deps.now(),
-            ),
-            lambda mid, cid: c.Approval(
-                command_id=cid,
-                task_id=task_id,
-                sent_at=deps.now(),
-                source=new.source,
-                user_message_id=mid,
-                approved=new.approved,
-            ),
-            {'text': new.text, 'approved': new.approved, 'source': new.source},
-        )
+        spec = {'text': new.text, 'approved': new.approved, 'source': new.source}
+        message_id = await post_input(task_id, new.request_id, 'approval', check, spec)
         return Created(id=message_id)
 
     @app.post('/tasks/{task_id}/cancel', status_code=202)
@@ -718,18 +553,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             if task.state == 'cancelled':
                 raise HTTPException(409, f'task {task_id} is cancelled already')
 
-        message_id = await store_command(
-            task_id,
-            new.request_id,
-            'cancel',
-            check,
-            lambda mid: MessageRow(
-                id=mid, task_id=task_id, kind='cancel', text=new.reason or '', source=new.source, created_at=deps.now()
-            ),
-            lambda mid, cid: c.Cancel(
-                command_id=cid, task_id=task_id, sent_at=deps.now(), source=new.source, reason=new.reason
-            ),
-            {'text': new.reason, 'source': new.source},
+        message_id = await post_input(
+            task_id, new.request_id, 'cancel', check, {'text': new.reason, 'source': new.source}
         )
         return Created(id=message_id)
 
@@ -747,8 +572,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     @app.get('/queues')
     async def queues() -> Queues:
-        """R14: first the jobs waiting to start, the jobs recorded `queued` in Postgres (D23); then the broker's
-        queues, from the management API."""
+        """R14: first the jobs waiting to start, the jobs recorded `queued` in Postgres (D23); then the dead letters,
+        from the management API."""
         async with deps.store.transaction(read_only=True) as tx:
             queued = await tx.count_queued_jobs()
         views = [  # R14: the name `jobs.default`

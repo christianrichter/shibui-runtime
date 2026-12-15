@@ -82,12 +82,7 @@ rabbitmq:
     limits:
       memory: 1Gi
 
-# runs: the API's FACTORY_API_RUNS (k8s D46; api D30), `false` by default: true, a new task is a PlaybookRun; false, a
-# new task is its rows and a command, as before M9. A reply, an approval or a cancel follows its task either way: a
-# RunMessage for a task with a run. A deployment sets it to true by hand once M9's steps 1 to 4 are deployed (the
-# switch, docs/RUNTIME.md "Runs and messages"), and back to false to go back; it goes at M9's cleanup.
 api:
-  runs: false
   resources:
     requests:
       cpu: 100m
