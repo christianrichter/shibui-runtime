@@ -574,8 +574,8 @@ def test_the_playbook_calls_shapes_round_trip() -> None:
 
 
 def test_a_playbook_answers_version_is_the_contracts() -> None:
-    """contracts A8: R23 as decision 7 has it: the playbook's version is `playbook_version`, and `version` the
-    contract's, 1, as every call shape's."""
+    """contracts A8: R23: the playbook's version is `playbook_version`, and `version` the contract's, 1, as every call
+    shape's."""
     assert set(c.PlaybookAnswer.model_fields) == {'version', 'ready', 'playbook_version', 'message'}
     assert set(schema_of('playbook-answer')['properties']) == {'version', 'ready', 'playbook_version', 'message'}
     assert schema_of('playbook-answer')['properties']['version']['const'] == 1
@@ -585,7 +585,7 @@ def test_a_playbook_answers_version_is_the_contracts() -> None:
 
 
 def test_the_playbook_calls_required_and_optional_fields() -> None:
-    """contracts A8: R23's required and optional fields (decision 6), `files` empty in a call."""
+    """contracts A8: R23's required and optional fields, `files` empty in a call."""
     assert schema_of('playbook-observed')['required'] == ['files', 'deleted']
     assert schema_of('playbook-answer')['required'] == ['ready']
     assert c.PlaybookObserved.model_validate({'files': {}, 'deleted': True}).files == {}

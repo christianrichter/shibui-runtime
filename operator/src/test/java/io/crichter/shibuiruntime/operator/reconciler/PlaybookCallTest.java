@@ -83,8 +83,8 @@ class PlaybookCallTest {
     }
 
     /**
-     * R34, decision 12: anything but a 200 that reads as `PlaybookAnswer` fails the call, named in what is raised,
-     * which never holds the token.
+     * R34: anything but a 200 that reads as `PlaybookAnswer` fails the call, named in what is raised, which never
+     * holds the token.
      */
     @Test
     void anythingButAnAnswerFails() {

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -189,10 +190,10 @@ class PlaybookReconcilerTest {
     }
 
     /**
-     * R35, decision 13: an answer with `ready` false writes `Ready` `False` with `Invalid` and its message, keeps
-     * `version` while the answer has one and removes it when it has none; `lastTransitionTime` changes only with
-     * `Ready`'s status; a change of the message alone, under the same version, and a change of the version alone each
-     * have a Warning event naming the message.
+     * R35: an answer with `ready` false writes `Ready` `False` with `Invalid` and its message, keeps `version` while
+     * the answer has one and removes it when it has none; `lastTransitionTime` changes only with `Ready`'s status; a
+     * change of the message alone, under the same version, and a change of the version alone each have a Warning event
+     * naming the message.
      */
     @Test
     void aNotReadyAnswerWritesInvalidAndKeepsOrRemovesTheVersion() {
@@ -255,8 +256,8 @@ class PlaybookReconcilerTest {
     }
 
     /**
-     * R34, D33, decision 12: a call answered 503, then with a 200 that isn't a `PlaybookAnswer`, leaves the status as
-     * it was, each with its event, and is retried until an answer comes.
+     * R34, D33: a call answered 503, then with a 200 that isn't a `PlaybookAnswer`, leaves the status as it was, each
+     * with its event, and is retried until an answer comes.
      */
     @Test
     void aFailedCallLeavesTheStatusAndIsRetried() {
@@ -331,19 +332,18 @@ class PlaybookReconcilerTest {
     }
 
     /**
-     * R35, decision 13: `observedGeneration` is the generation read before the call, also when the spec changes while
-     * the call waits for its answer; the change's own call, here answered 404, then leaves that status as it was.
+     * R35: `observedGeneration` is the generation read before the call, also when the spec changes while the call
+     * waits for its answer. The change's own call is answered 404, so that no later answer comes.
      */
     @Test
     void theStatusNamesTheGenerationReadBeforeTheCall() {
         try (MockCluster cluster = MockCluster.started(4)) {
             Map<String, String> changed = files("Changed during the call.\n");
-            List<Boolean> first = new CopyOnWriteArrayList<>(List.of(true));
+            AtomicBoolean first = new AtomicBoolean(true);
             cluster.orchestrator.playbooks(request -> {
-                if (first.isEmpty()) {
+                if (!first.compareAndSet(true, false)) {
                     return StubOrchestrator.NOT_FOUND;
                 }
-                first.clear();
                 cluster.changePlaybook(NAME, changed);
                 return ready(V1);
             });
@@ -420,9 +420,8 @@ class PlaybookReconcilerTest {
     }
 
     /**
-     * R36, D34, decision 14: a deleted Playbook is called for with `deleted` true and its files, keeps its finalizer
-     * and its status through a failed call, gets no status write, and goes once a call is answered 200, whatever its
-     * `ready` says.
+     * R36, D34: a deleted Playbook is called for with `deleted` true and its files, keeps its finalizer and its status
+     * through a failed call, gets no status write, and goes once a call is answered 200, whatever its `ready` says.
      */
     @Test
     void aDeletedPlaybookIsCalledWithDeletedUntilAnswered() {

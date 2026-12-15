@@ -111,7 +111,7 @@ class SyncCallTest {
         assertEquals(List.copyOf(given.keySet()), names);
     }
 
-    /** Contracts R23, decision 6: an empty `files` is written as an empty object, not left out. */
+    /** Contracts R23: an empty `files` is written as an empty object, not left out. */
     @Test
     void writesAnEmptyFilesObject() {
         PlaybookObserved observed = new PlaybookObserved();
@@ -122,7 +122,7 @@ class SyncCallTest {
                 SERIALIZATION.unmarshal(SERIALIZATION.asJson(observed), JsonNode.class));
     }
 
-    /** Contracts R23 as decision 7 has it: the playbook's version is `playbook_version`, the contract's `version` 1. */
+    /** Contracts R23: the playbook's version is `playbook_version`, the contract's `version` 1. */
     @Test
     void readsAPlaybookAnswer() {
         PlaybookAnswer answer = SERIALIZATION.unmarshal(
