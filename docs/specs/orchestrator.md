@@ -778,13 +778,14 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   as they are: a request whose `Authorization` header isn't `Bearer <FACTORY_OPERATOR_TOKEN>`, compared in constant
   time, is answered 401 and changes nothing; a body that doesn't validate as the contracts' `PlaybookObserved`
   ([contracts](contracts.md) R23), 422. The name in the path is the `Playbook`'s. A valid one is a unit (R2) under the
-  lock: for a call that doesn't say `deleted`, R58's check, then R59 or R60; for one that does, R61; its writes in one
-  transaction. Once that transaction has committed, and only then, the playbook the orchestrator decides with under the
-  name, unless it is a built-in's, is the record's current version of it, loaded as R62 loads one (none when that
-  fails), or without one, until M10's cleanup a mounted folder of that name (D54), else none; then the answer, 200 with
-  the contracts' `PlaybookAnswer`. So memory follows the record at the end of every unit, also after an earlier unit
-  whose commit a lost connection answered 503. A database failure (D9) is answered 503, changes nothing in memory, and
-  the operator asks again ([operator](operator.md) R34).
+  lock: for a call that doesn't say `deleted`, R58's check, then R59 or R60; for one that does, R61; its reads and
+  writes in one transaction, R60's too, which writes nothing but reads the name's row. Once that transaction has
+  committed, and only then, the playbook the orchestrator decides with under the name, unless it is a built-in's, is the
+  record's current version of it, loaded as R62 loads one, or, without one or when that fails, until M10's cleanup a
+  mounted folder of that name (D54), else none; then the answer, 200 with the contracts' `PlaybookAnswer`. So at the end
+  of every playbook unit, memory follows the record for its name, also after an earlier unit whose commit a lost
+  connection answered 503. A database failure (D9) is answered 503, changes nothing in memory, and the operator asks
+  again ([operator](operator.md) R34).
 - **R58** (D51) The check of a call's files, in this order, the first failure its text: a name that is a built-in
   playbook's ([playbooks](playbooks.md) R1) is refused with the text "a workspace doesn't override a built-in playbook"
   ([playbooks](playbooks.md) R5); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or a NUL)

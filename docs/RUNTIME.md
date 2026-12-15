@@ -575,9 +575,13 @@ false. Deleted, it is refused for new tasks, and a task on it waits at its next 
 
 A new image that brings a built-in playbook of a recorded `Playbook`'s name stops the orchestrator's start, its error
 naming both ([specs/orchestrator.md](specs/orchestrator.md) R62): before deploying such an image, delete or rename that
-`Playbook`. If the orchestrator already stops at it: deploy the image before it again, delete or rename the `Playbook`
-(its delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36), cancel its tasks that
-shouldn't go on with the built-in playbook, then deploy the new image again.
+`Playbook` and cancel its tasks that shouldn't go on with the built-in playbook (a task whose job still runs would
+decide with the built-in once the new image runs). Until M10's cleanup also take its folder out of `workspace.playbooks`
+and the conf directory, in the new image's deploy or before it, as before M10: a mounted folder of a built-in's name
+stops the start of the orchestrator and the API ([specs/playbooks.md](specs/playbooks.md) R5), and a deleted `Playbook`
+gives its folder its place back ([specs/orchestrator.md](specs/orchestrator.md) D54). If the orchestrator already stops
+at it: deploy the image before it again, do the same (the `Playbook`'s delete waits for a running orchestrator,
+[specs/operator.md](specs/operator.md) R36), then deploy the new image again.
 
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
