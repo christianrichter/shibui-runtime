@@ -1,6 +1,7 @@
-"""The factory's contracts: the messages between the API, the orchestrator and the workers (commands and events), the
-job spec, the shapes of the operator's small sync call with the orchestrator (contracts R19, D17) and from M9 of its run
-call (R22, D25), a job's outcome, its worker's termination message (D19), and the names they use.
+"""The factory's contracts: the events (a job's, which its worker publishes, and a task's status events, which the
+orchestrator writes into the record, D27), the job spec, the shapes of the operator's small sync call with the
+orchestrator (contracts R19, D17) and from M9 of its run call (R22, D25), a job's outcome, its worker's termination
+message (D19), and the names they use.
 
 docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -28,37 +29,33 @@ CONTRACT_VERSION = 1
 
 # --- Broker names. The `factory.` prefix (contracts D4) kept the factory apart from the old pipeline's names. ---
 
-COMMANDS_QUEUE = 'factory.commands'
 EVENTS_EXCHANGE = 'factory.events'
 DEAD_LETTER_EXCHANGE = 'factory.dlx'
 DEAD_LETTER_QUEUE = 'factory.dead-letters'
 DEFAULT_POOL = 'default'
 
 # The arguments of every durable queue but the dead-letter queue itself (contracts.md R2): classic queues that
-# dead-letter to factory.dlx, with no TTL and no length limit. The orchestrator and the API declare with exactly these.
+# dead-letter to factory.dlx, with no TTL and no length limit.
 DURABLE_QUEUE_ARGUMENTS: dict[str, str] = {
     'x-queue-type': 'classic',
     'x-dead-letter-exchange': DEAD_LETTER_EXCHANGE,
 }
 
-# The account whose task and job statuses count (contracts R4a): RabbitMQ refuses a `user_id` that isn't the sender's
-# login, so this is the one thing about a status event a job can't forge, whichever route the event took.
-ORCHESTRATOR_USER = 'admin'
-
-# The worker's account on the broker (contracts R5a): the patterns RabbitMQ matches against a resource's name, and on
-# the events exchange against a routing or binding key. `amq.default`, RabbitMQ's name for the default exchange in its
-# checks, matches none of them, since a write there reaches every queue.
-WORKER_CONFIGURE = r'^factory\.worker\.'
-WORKER_WRITE = r'^(factory\.events|factory\.worker\..*)$'
-WORKER_READ = r'^(factory\.events|factory\.worker\..*)$'
+# The worker's account on the broker (contracts R5a, D29): the patterns RabbitMQ matches against a resource's name, and
+# on the events exchange against a routing key. It keeps its write of `factory.events` and its topic write of R4's job
+# event keys; a right withheld is `^$`, which matches no name. `amq.default`, RabbitMQ's name for the default exchange
+# in its checks, matches none of them, since a write there reaches every queue.
+WORKER_CONFIGURE = r'^$'
+WORKER_WRITE = r'^factory\.events$'
+WORKER_READ = r'^$'
 WORKER_TOPIC_WRITE = r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$'
-WORKER_TOPIC_READ = r'^task\.[0-9a-f-]+\.status$'
+WORKER_TOPIC_READ = r'^$'
 
 # --- Shapes and limits the parts share ---
 
 NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # a repo's or a pool's name
 REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never starts with "-" (git would read an option)
-# where a command came from (api R4, linear R40); `kubectl` (D26, M9): a run or a message made without one
+# where a task or a message came from (api R4, linear R40); `kubectl` (D26, M9): a run or a message made without one
 Source = Literal['tui', 'web', 'linear', 'api', 'kubectl']
 Effort = Literal['low', 'medium', 'high', 'xhigh', 'max']  # Claude Code's --effort
 MAX_SPEC_BYTES = 256 * 1024  # a job spec's JSON is at most 256 KiB (api D22, D7; playbooks R8)
@@ -85,11 +82,6 @@ InputName = Annotated[str, Field(pattern=INPUT_NAME_PATTERN.pattern), AfterValid
 def job_event_key(task_id: UUID, job_id: UUID, kind: str) -> str:
     """Routing key of a job's event on the events exchange."""
     return f'task.{task_id}.job.{job_id}.{kind}'
-
-
-def task_status_key(task_id: UUID) -> str:
-    """Routing key of the orchestrator's status events of a task (the task's and its jobs')."""
-    return f'task.{task_id}.status'
 
 
 def events_key(task_id: UUID) -> str:
@@ -319,7 +311,8 @@ def has_state_fields(outcome: JobOutcome) -> bool:
     return outcome.session_id is not None and outcome.num_turns is not None and outcome.duration_s is not None
 
 
-# --- events: the live stream (workers and orchestrator -> exchange factory.events), never stored ---
+# --- events: a job's live stream (workers -> exchange factory.events), never stored, and a task's status events
+# (orchestrator -> the record, D27) ---
 
 
 class _Event(_Message):
@@ -400,45 +393,6 @@ Event = Annotated[
     ThinkingDelta | TextDelta | ToolUse | ToolResult | ResultDelta | JobStatus | TaskStatus,
     Field(discriminator='kind'),
 ]
-
-
-# --- commands: what clients ask for (API -> orchestrator, queue factory.commands) ---
-
-
-class _Command(_Message):
-    command_id: UUID = Field(description='Unique per command; a command seen twice is ignored.')
-    task_id: UUID
-    sent_at: datetime
-    source: Source
-
-
-class TaskCreated(_Command):
-    """The API has stored a new task and its first message; the orchestrator starts its playbook."""
-
-    type: Literal['task_created'] = 'task_created'
-
-
-class UserMessage(_Command):
-    """The API has stored a message from the user (a reply, an answer to a question)."""
-
-    type: Literal['message'] = 'message'
-    user_message_id: UUID = Field(description='The stored message (the messages table), not an AMQP message ID.')
-
-
-class Approval(_Command):
-    """The user approves or rejects what the task waits for (the plan, while plans are approved by hand)."""
-
-    type: Literal['approval'] = 'approval'
-    user_message_id: UUID = Field(description='The stored message that carries the approval and any note.')
-    approved: bool
-
-
-class Cancel(_Command):
-    type: Literal['cancel'] = 'cancel'
-    reason: str | None = None
-
-
-Command = Annotated[TaskCreated | UserMessage | Approval | Cancel, Field(discriminator='type')]
 
 
 # --- the sync call: a FactoryJob's start and end (operator -> orchestrator, POST /jobs/<name>/observed; contracts R19,
@@ -587,8 +541,6 @@ def amqp_properties(message: BaseModel) -> dict[str, str]:
     props = {'content_type': 'application/json'}
     if isinstance(message, ClaudeJob):
         props |= {'type': message.kind, 'message_id': f'{message.job_id}:{message.attempt}'}
-    elif isinstance(message, _Command):
-        props |= {'type': message.type, 'message_id': str(message.command_id)}  # type: ignore[attr-defined]
     elif isinstance(message, _Event):
         props |= {'type': message.kind}  # type: ignore[attr-defined]
     else:
@@ -596,14 +548,13 @@ def amqp_properties(message: BaseModel) -> dict[str, str]:
     return props
 
 
-def amqp_message(message: BaseModel, *, persistent: bool, user_id: str | None = None) -> aio_pika.Message:
-    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`; `user_id` for contracts R4a."""
+def amqp_message(message: BaseModel, *, persistent: bool) -> aio_pika.Message:
+    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`."""
     props = amqp_properties(message)
     return aio_pika.Message(
         body=message.model_dump_json().encode(),
         content_type=props['content_type'],
         type=props.get('type'),
         message_id=props.get('message_id'),
-        user_id=user_id,
         delivery_mode=aio_pika.DeliveryMode.PERSISTENT if persistent else aio_pika.DeliveryMode.NOT_PERSISTENT,
     )

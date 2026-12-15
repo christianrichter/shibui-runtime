@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -14,13 +13,10 @@ from shibui_runtime.factory.store.base import JOB_COLUMNS
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
-from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import InputNameTakenError
 from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
-from shibui_runtime.factory.store.base import OutboxRow
-from shibui_runtime.factory.store.base import ReceivedRow
 from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import StoreUnavailableError
 from shibui_runtime.factory.store.base import TaskRow
@@ -131,11 +127,6 @@ class PgTx:
         )
         return {r['task_id']: JobRow.model_validate(dict(r)) for r in records}
 
-    async def unpublished_jobs(self) -> list[JobRow]:
-        return await self._jobs(
-            "state = 'queued' AND published_at IS NULL AND task_id IN (SELECT id FROM tasks WHERE run_uid IS NULL)"
-        )
-
     async def count_queued_jobs(self) -> int:
         return int(await self.conn.fetchval("SELECT count(*) FROM jobs WHERE state = 'queued'"))
 
@@ -186,34 +177,6 @@ class PgTx:
             'SELECT * FROM status_events WHERE task_id = $1 AND seq >= $2 ORDER BY seq', task_id, from_seq
         )
         return [StatusEventRow.model_validate(dict(r)) for r in records]
-
-    # --- received ---
-
-    async def insert_received(self, row: ReceivedRow) -> bool:
-        sql, args = insert_sql('received', row.model_dump())
-        inserted = await self.conn.fetchval(sql + ' ON CONFLICT (id) DO NOTHING RETURNING true', *args)
-        return bool(inserted)
-
-    async def set_received_effect(self, message_id: UUID, effect: Effect) -> None:
-        await update_by_key(self.conn, 'received', 'id', message_id, {'effect': effect})
-
-    async def get_received(self, message_id: UUID) -> ReceivedRow | None:
-        record = await self.conn.fetchrow('SELECT * FROM received WHERE id = $1', message_id)
-        return ReceivedRow.model_validate(dict(record)) if record else None
-
-    # --- outbox ---
-
-    async def insert_outbox(self, row: OutboxRow) -> None:
-        await self._insert('outbox', row.model_dump())
-
-    async def unpublished_commands(self) -> list[OutboxRow]:
-        records = await self.conn.fetch(
-            'SELECT * FROM outbox WHERE published_at IS NULL ORDER BY created_at, command_id'
-        )
-        return [OutboxRow.model_validate(dict(r)) for r in records]
-
-    async def mark_published(self, command_id: UUID, at: datetime) -> None:
-        await update_by_key(self.conn, 'outbox', 'command_id', command_id, {'published_at': at})
 
 
 class PgStore(PgDatabase[PgTx]):

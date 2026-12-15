@@ -9,7 +9,6 @@ import time
 from typing import Any
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
-from uuid import uuid4
 
 import aio_pika
 import aiormq
@@ -48,18 +47,9 @@ async def test_events_count_seq_from_zero_and_carry_the_attempt() -> None:
     assert broker.events[1][0] == f'task.{job.task_id}.job.{job.job_id}.tool_use'
 
 
-def test_commands_are_persistent_and_events_transient() -> None:
-    """Contracts R6, R7."""
+def test_events_are_transient() -> None:
+    """Contracts R6, R7: an event transient, without a message ID; a job spec's message ID its job and attempt."""
     job = make_job()
-    cancel = c.Cancel(command_id=uuid4(), task_id=job.task_id, sent_at=NOW, source='api')
-    message = amqp_message(cancel, persistent=True)
-    assert message.delivery_mode == aio_pika.DeliveryMode.PERSISTENT
-    assert (message.content_type, message.type, message.message_id) == (
-        'application/json',
-        'cancel',
-        str(cancel.command_id),
-    )
-    assert c.Cancel.model_validate_json(message.body) == cancel
     event = c.TextDelta(task_id=job.task_id, job_id=job.job_id, attempt=1, seq=0, sent_at=NOW, text='x')
     message = amqp_message(event, persistent=False)
     assert message.delivery_mode == aio_pika.DeliveryMode.NOT_PERSISTENT
@@ -115,12 +105,6 @@ async def test_the_broker_check_looks_up_no_queue(monkeypatch: pytest.MonkeyPatc
     channel.get_queue.assert_not_awaited()
     assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.EVENTS_EXCHANGE]
     connection.close.assert_not_awaited()
-
-
-def test_the_orchestrators_stamp_is_a_message_property() -> None:
-    event = c.TaskStatus(task_id=make_job().task_id, seq=0, sent_at=NOW, state='running')
-    assert amqp_message(event, persistent=False, user_id=c.ORCHESTRATOR_USER).user_id == 'admin'
-    assert amqp_message(event, persistent=False).user_id is None
 
 
 async def test_a_lost_event_does_not_raise() -> None:

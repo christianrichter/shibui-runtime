@@ -18,13 +18,10 @@ from shibui_runtime.factory.store.base import JOB_COLUMNS
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
-from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import InputNameTakenError
 from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
-from shibui_runtime.factory.store.base import OutboxRow
-from shibui_runtime.factory.store.base import ReceivedRow
 from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.store.base import check_columns
@@ -39,8 +36,6 @@ class _Tables:
     tasks: dict[UUID, TaskRow] = field(default_factory=dict)
     jobs: dict[UUID, JobRow] = field(default_factory=dict)
     messages: dict[UUID, MessageRow] = field(default_factory=dict)
-    received: dict[UUID, ReceivedRow] = field(default_factory=dict)
-    outbox: dict[UUID, OutboxRow] = field(default_factory=dict)
     decisions: dict[UUID, DecisionRow] = field(default_factory=dict)
     inputs: dict[tuple[UUID, str], InputRow] = field(default_factory=dict)  # by (task, name): 0010's key
     status_events: dict[tuple[UUID, int], StatusEventRow] = field(default_factory=dict)  # by (task, seq): 0013's key
@@ -131,14 +126,6 @@ class MemoryTx:
                 latest[row.task_id] = row
         return {k: v.model_copy(deep=True) for k, v in latest.items()}
 
-    def _jobs(self, keep: Any) -> list[JobRow]:
-        return [r.model_copy(deep=True) for r in sorted(self.t.jobs.values(), key=_order) if keep(r)]
-
-    async def unpublished_jobs(self) -> list[JobRow]:
-        return self._jobs(
-            lambda r: r.state == 'queued' and r.published_at is None and self.t.tasks[r.task_id].run_uid is None
-        )
-
     async def count_queued_jobs(self) -> int:
         return sum(1 for r in self.t.jobs.values() if r.state == 'queued')
 
@@ -219,41 +206,6 @@ class MemoryTx:
             key=lambda r: r.seq,
         )
         return [r.model_copy(deep=True) for r in rows]
-
-    # --- received ---
-
-    async def insert_received(self, row: ReceivedRow) -> bool:
-        clean = stored_row(row)
-        if row.id in self.t.received:
-            return False
-        self.t.received[row.id] = clean
-        return True
-
-    async def set_received_effect(self, message_id: UUID, effect: Effect) -> None:
-        self.t.received[message_id] = updated('received', self.t.received, message_id, {'effect': effect})  # R25
-
-    async def get_received(self, message_id: UUID) -> ReceivedRow | None:
-        row = self.t.received.get(message_id)
-        return row.model_copy(deep=True) if row else None
-
-    # --- outbox ---
-
-    async def insert_outbox(self, row: OutboxRow) -> None:
-        if row.command_id in self.t.outbox:
-            raise ValueError(f'command {row.command_id} exists')
-        if row.task_id not in self.t.tasks:
-            raise ValueError(f'task {row.task_id} does not exist')
-        self.t.outbox[row.command_id] = stored_row(row)
-
-    async def unpublished_commands(self) -> list[OutboxRow]:
-        rows = sorted(
-            (r for r in self.t.outbox.values() if r.published_at is None),
-            key=lambda r: (r.created_at, str(r.command_id)),
-        )
-        return [r.model_copy(deep=True) for r in rows]
-
-    async def mark_published(self, command_id: UUID, at: datetime) -> None:
-        self.t.outbox[command_id] = updated('outbox', self.t.outbox, command_id, {'published_at': at})  # R25
 
 
 class MemoryStore(MemoryDatabase[_Tables, MemoryTx]):

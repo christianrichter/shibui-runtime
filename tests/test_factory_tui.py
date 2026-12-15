@@ -87,7 +87,6 @@ QUEUES = {
             'messages_unacknowledged': 1,
             'consumers': 1,
         },
-        {'name': 'factory.commands', 'exists': True, 'messages_ready': 0, 'messages_unacknowledged': 0, 'consumers': 2},
         {
             'name': 'factory.dead-letters',
             'exists': False,
@@ -326,9 +325,9 @@ def test_one_line_flattens_and_cuts_a_question() -> None:
 
 
 def test_queues_str() -> None:
-    assert queues_str(QUEUES) == (
-        'jobs.default 2 ready, 1 unacked, 1 consumer | commands 0 ready, 0 unacked, 2 consumers | dead-letters missing'
-    )
+    assert queues_str(QUEUES) == 'jobs.default 2 ready, 1 unacked, 1 consumer | dead-letters missing'
+    dead = {'name': 'factory.dead-letters', 'exists': True, 'messages_ready': 4, 'messages_unacknowledged': 0}
+    assert queues_str({'queues': [dead | {'consumers': 2}]}) == 'dead-letters 4 ready, 0 unacked, 2 consumers'
 
 
 class LogStub:

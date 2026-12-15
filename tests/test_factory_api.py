@@ -1963,8 +1963,12 @@ async def test_the_start_makes_the_workers_account_between_the_declarations_and_
     start = Start(monkeypatch)
     await start.run(START_ENV)
     assert start.steps == ['declarations', *WORKER_PUTS, 'listen', 'serve']
-    assert start.management.requests[0][2] == {'password': 'worker-pw', 'tags': ''}
-    assert start.management.requests[1][2]['exchange'] == c.EVENTS_EXCHANGE
+    # contracts R5a, D29: the write of `factory.events` and the topic write of the job event keys, nothing else
+    assert [body for _, _, body in start.management.requests] == [
+        {'password': 'worker-pw', 'tags': ''},
+        {'exchange': 'factory.events', 'write': r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$', 'read': '^$'},
+        {'configure': '^$', 'write': r'^factory\.events$', 'read': '^$'},
+    ]
 
 
 @pytest.mark.parametrize(

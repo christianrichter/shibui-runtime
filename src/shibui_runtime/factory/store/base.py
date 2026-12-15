@@ -23,7 +23,6 @@ from pydantic import model_serializer
 from shibui_runtime.factory.contracts import JobState
 from shibui_runtime.factory.contracts import TaskState
 
-Effect = Literal['applied', 'stale_attempt', 'after_end', 'unknown', 'refused']  # store R9
 MessageKind = Literal['prompt', 'reply', 'approval', 'cancel', 'question']  # store R8
 
 ACTIVE_JOB_STATES: tuple[JobState, ...] = ('queued', 'running')
@@ -47,10 +46,10 @@ TriggerKind = Literal['reply', 'approval', 'rejection', 'result', 'lost']
 
 
 class Trigger(BaseModel):
-    """R18 (orchestrator R8, R9, R15, R16, R19, R30, R44, R50): a decision's trigger: a reply, an approval or a
-    rejection names the received command and its message, or, for a run's message (orchestrator R50), which no command
-    brought, its message alone; a result the received message, its job and the attempt, or, when a `FactoryJob`'s
-    report ended the job, its job and the attempt alone; a loss the job and its attempt."""
+    """R18 (orchestrator R8, R9, R15, R16, R30, R44, R50): a decision's trigger: a reply, an approval or a rejection
+    names its message; a result its job and the attempt; a loss the job and its attempt. A trigger stored before M9's
+    cleanup may also name the received command or message that brought it (`received_id`), which nothing writes any
+    more."""
 
     model_config = ConfigDict(extra='ignore', frozen=True)
 
@@ -151,9 +150,8 @@ class MessageRow(_Row):
 
 
 class DecisionRow(_Row):
-    """store R17: one router call (orchestrator R26). `trigger` names the received message, the reply or approval, or
-    the lost job and its attempt; `input` is the call's input as built (orchestrator R31), so it can be rendered
-    again."""
+    """store R17: one router call (orchestrator R26). `trigger` names the reply or approval, or the job and its attempt
+    (R18); `input` is the call's input as built (orchestrator R31), so it can be rendered again."""
 
     id: UUID
     task_id: UUID
@@ -196,31 +194,6 @@ class StatusEventRow(_Row):
     seq: int
     event: dict[str, Any]
     created_at: datetime
-
-
-class ReceivedRow(_Row):
-    """store R9: a command or result message the orchestrator took, by its ID."""
-
-    id: UUID
-    queue: str
-    type: str
-    task_id: UUID | None = None
-    job_id: UUID | None = None
-    attempt: int | None = None
-    body: dict[str, Any]
-    effect: Effect = 'applied'
-    received_at: datetime
-
-
-class OutboxRow(_Row):
-    """store R10."""
-
-    command_id: UUID
-    task_id: UUID
-    type: str
-    body: dict[str, Any]
-    created_at: datetime
-    published_at: datetime | None = None
 
 
 def busy(jobs: Sequence[JobRow]) -> bool:
@@ -303,12 +276,6 @@ class Tx(Protocol):
         """Each task's newest job, by creation (api R7)."""
         ...
 
-    async def unpublished_jobs(self) -> list[JobRow]:
-        """Queued jobs not yet published, oldest first (orchestrator R21): with the operator, those whose `FactoryJob`
-        isn't created yet (orchestrator D35); a task with a run's left out, since the operator creates them
-        (orchestrator R56)."""
-        ...
-
     async def count_queued_jobs(self) -> int:
         """The jobs recorded `queued` (api R14, D23)."""
         ...
@@ -344,22 +311,6 @@ class Tx(Protocol):
     async def status_events_of_task(self, task_id: UUID, from_seq: int = 0) -> list[StatusEventRow]:
         """By `seq`, those whose `seq` is at least `from_seq` (api R30)."""
         ...
-
-    # received
-    async def insert_received(self, row: ReceivedRow) -> bool:
-        """orchestrator R4: an insert that does nothing on a conflict; False when the ID is there already."""
-        ...
-
-    async def set_received_effect(self, message_id: UUID, effect: Effect) -> None: ...
-    async def get_received(self, message_id: UUID) -> ReceivedRow | None: ...
-
-    # outbox
-    async def insert_outbox(self, row: OutboxRow) -> None: ...
-    async def unpublished_commands(self) -> list[OutboxRow]:
-        """The commands not yet published, oldest first (api R13)."""
-        ...
-
-    async def mark_published(self, command_id: UUID, at: datetime) -> None: ...
 
 
 class Store(Protocol):
