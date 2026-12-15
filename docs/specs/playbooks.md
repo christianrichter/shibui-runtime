@@ -1,7 +1,7 @@
 # Playbooks
 
 - **Milestone:** M3; M4 (a task's Linear issue in implement's and fix's prompts, D34,
-  [linear](linear.md) R41, R43, R44).
+  [linear](linear.md) R41, R43, R44); M10 (a workspace's playbooks as `Playbook` resources, D61).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
@@ -17,8 +17,9 @@ router, and in front matter what the guards enforce (DESIGN.md "Playbooks", prin
 prompt, result schema, session mode, tools, model and limits. This spec says how a playbook is written, checked and
 rendered into job specs, and what M3's three playbooks hold: `question` (a plain prompt), `job` (M2's job template) and
 `software-change` (from spec to MR through the review loop), plus two small test playbooks for the integration runs.
-The orchestrator's code knows none of them. A workspace may add playbooks of its own in this format, in its conf
-directory's `playbooks/` (R1), each with its own spec.
+The orchestrator's code knows none of them. A workspace may add playbooks of its own in this format, each with its own
+spec: until M10's cleanup in its conf directory's `playbooks/`, and from M10 as `Playbook` resources, whose files the
+orchestrator checks and records (R1, D61).
 
 ## Decisions
 
@@ -620,6 +621,14 @@ directory's `playbooks/` (R1), each with its own spec.
   R6's version leaves out every path with a part that starts with one (Christian, Nov 29 2026). A workspace's playbook
   mounted from a ConfigMap holds kubelet's `..data` link and its timestamped directory, which R5 refused, and whose
   timestamp changed the version at every pod start.
+- **D61** (M10) A workspace's playbook is a `Playbook` resource ([operator](operator.md) R32), whose `spec.files` holds
+  its folder's files by name. The orchestrator writes them into a folder named after the playbook and runs this spec's
+  loader on it unchanged: the format (R1 to R4), the checks (R5) and the version (R6) are the same as a folder's
+  ([orchestrator](orchestrator.md) R58, which refuses a text holding a NUL besides, since the record can't hold one),
+  and it records the version with its files ([store](store.md) R37); the API loads a recorded version the same way
+  ([api](api.md) R33). The conf directory's `playbooks/` holds until M10's cleanup ([contracts](contracts.md) D32)
+  (Christian, Dec 15 2026). Why: one loader and one home for the checks, and the same version for the same content, so a
+  playbook moved from a folder to a `Playbook` keeps its version and its tests.
 
 ## Requirements
 
@@ -634,9 +643,14 @@ directory's `playbooks/` (R1), each with its own spec.
   - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29). The orchestrator and the
     API read the conf directory's, `/opt/factory/conf/playbooks/` in a pod, where a deployment mounts its playbooks
     ([k8s](k8s.md) D34, [k8s](k8s.md) D35: the chart mounts each of `workspace.playbooks` from its ConfigMap
-    `factory-playbook-<name>`), and `srt replay` `$FACTORY_CONF_DIR/playbooks` when that variable is
-    set, else none ([clients](clients.md) R12). The directory is optional: without it, the workspace has no playbooks
-    of its own. A workspace doesn't override a built-in playbook (R5).
+    `factory-playbook-<name>`), until M10's cleanup, and `srt replay` `$FACTORY_CONF_DIR/playbooks` when that variable
+    is set, else none ([clients](clients.md) R12). The directory is optional: without it, the workspace has no
+    playbooks of its own. A workspace doesn't override a built-in playbook (R5). (M10, D61) From M10 a workspace's
+    playbooks are `Playbook` resources ([operator](operator.md) R32): the orchestrator checks each one's files and
+    records its versions ([orchestrator](orchestrator.md) R58, R59), loads the recorded ones at its start
+    ([orchestrator](orchestrator.md) R62), and the API reads them from the record ([api](api.md) R33); until M10's
+    cleanup a `Playbook` takes the place of a mounted folder of its name. `srt replay` and `srt conf check` keep reading
+    folders ([clients](clients.md) R2, R12).
 
   The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
   ([api](api.md) R4).
@@ -674,10 +688,13 @@ directory's `playbooks/` (R1), each with its own spec.
 
 ### Loading and checking
 
-- **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the
-  ones it replays, each looked up in both, or in the built-in directory alone when it has no workspace directory (one
-  in neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops
-  the start, with an error naming its file and the check:
+- **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the ones
+  it replays, each looked up in both, or in the built-in directory alone when it has no workspace directory (one in
+  neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops the
+  start, with an error naming its file and the check (M10: a built-in one, and until M10's cleanup a mounted folder; a
+  `Playbook` that fails one is `Ready` false and changes nothing, [orchestrator](orchestrator.md) R58, R60, and a
+  recorded one that fails at the orchestrator's start is skipped, but one whose name a new image gives a built-in stops
+  it, [orchestrator](orchestrator.md) R62):
   - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook;
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
@@ -693,7 +710,9 @@ directory's `playbooks/` (R1), each with its own spec.
     or `<name>.schema.json` (D17).
 - **R6** A playbook's version is the SHA-256 of its files, taken in the order of their paths, each path and its bytes
   (the path relative to the folder, a NUL, the length in bytes, a NUL, the bytes), without a path that has a part
-  starting with a dot (D60); every decision records it ([orchestrator](orchestrator.md) R26).
+  starting with a dot (D60); every decision records it ([orchestrator](orchestrator.md) R26), and from M10 every task
+  and job ([orchestrator](orchestrator.md) R63). (M10) A `Playbook`'s version is its files', taken as a folder's
+  (D61).
 
 ### Rendering a job
 
@@ -907,6 +926,8 @@ matter's (D46).
 - `.factory/` (D11; M6), command jobs (contracts D5; M6), the Linear adapter and asking in Linear (M4).
 - Other playbooks (a backfill, a QA run): each is a new folder later, with no code change (DESIGN.md "Goal").
 - Relaxing the plan approval per repo (DESIGN.md "Guards": once the factory has earned it).
+- (M10) A loader that reads a `Playbook`'s files without a folder (D61); pinning a task to its playbook's version: a
+  task's next decision uses the version current then ([orchestrator](orchestrator.md) R63).
 
 ## Open checks
 
@@ -931,6 +952,8 @@ Offline, in CI:
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
 - **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19, offline.
+- **A10** (M10) `tests/test_factory_playbooks.py`: D61 (a folder written from a `Playbook`'s files gives the folder's
+  playbook and version), offline.
 
 Integration runs, on the image on a deployment, recorded at the time with their evidence. I1 and I2 ran on Compose;
 their records are in their MR's description:

@@ -3,7 +3,7 @@
 - **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job); M7 (the job
   from a file the operator mounts, exit 5); M8 (the outcome as the termination message, the ready and alive files);
   M8b (the result handed to the pod's sidecar, which writes it into the job's `JobResult`); M9 (the stop on SIGTERM,
-  and from its cleanup no cancel through the status events).
+  and from its cleanup no cancel through the status events); M10 (D29's workspace playbooks as `Playbook` resources).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `repos.py`
   (the conf directory, and the target repos, their context repos and their MCP servers from its `repos.toml`, D29 to
@@ -134,21 +134,23 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   docs point to the file. Adding a repo: `docs/RUNTIME.md`, "Adding a target repo". A table's optional `context` key
   lists its context repos (D30), read through `REPO_CONTEXT`, and its optional `mcp_servers` key its MCP servers (D31),
   read through `REPO_MCP_SERVERS`.
-  - The conf directory (Christian, Nov 24 2026): the workspace's files, `repos.toml`, the MCP catalog
-    `mcp-servers.json` (D15) and the workspace's rules `workspace.md` (D35), laid out as the factory reads them, in the
-    format `examples/values.yaml` documents, and its own playbooks, `playbooks/` ([playbooks](playbooks.md) R1;
-    Christian, Nov 25 2026). `repos.py`'s `CONF_DIR` is `/opt/factory/conf/`, or `FACTORY_CONF_DIR` when set, which the
-    tests set, and which `srt replay` also reads on the host for the workspace's playbooks ([clients](clients.md) R12):
-    the image, the chart and the env files don't set it. The package ships no `repos.toml`, `docker/` holds no catalog,
-    and the image holds no workspace (R23): a deployment's workspace is its values' `workspace` and its own playbooks'
-    ConfigMaps ([k8s](k8s.md) D35).
+  - The conf directory (Christian, Nov 24 2026): the workspace's files, `repos.toml`, the MCP catalog `mcp-servers.json`
+    (D15) and the workspace's rules `workspace.md` (D35), laid out as the factory reads them, in the format
+    `examples/values.yaml` documents, and its own playbooks, `playbooks/` ([playbooks](playbooks.md) R1; Christian, Nov
+    25 2026). `repos.py`'s `CONF_DIR` is `/opt/factory/conf/`, or `FACTORY_CONF_DIR` when set, which the tests set, and
+    which `srt replay` also reads on the host for the workspace's playbooks ([clients](clients.md) R12): the image, the
+    chart and the env files don't set it. The package ships no `repos.toml`, `docker/` holds no catalog, and the image
+    holds no workspace (R23): a deployment's workspace is its values' `workspace` and its own playbooks' ConfigMaps
+    ([k8s](k8s.md) D35), until M10's cleanup; from M10 its playbooks are also `Playbook` resources, and from the cleanup
+    those alone ([playbooks](playbooks.md) D61).
   - On k8s the files arrive through the chart ([k8s](k8s.md) D34, [k8s](k8s.md) D35): its ConfigMap `factory-conf`,
     rendered from the values' `workspace`, gives `repos.toml` to the API, the orchestrator and the Linear adapter, and
     `repos.toml`, `mcp-servers.json` and `workspace.md` to every worker, mounted file by file at their paths under
     `/opt/factory/conf/`; each playbook `workspace.playbooks` names comes from the ConfigMap the deployment applies, as
-    a directory below `playbooks/` in the API and the orchestrator. The image holds nothing
-    beneath them, so `/opt/factory/conf/` in a pod holds only what is mounted, and a workspace's playbooks in the API
-    and the orchestrator are exactly those the chart mounts.
+    a directory below `playbooks/` in the API and the orchestrator. The image holds nothing beneath them, so
+    `/opt/factory/conf/` in a pod holds only what is mounted, and a workspace's playbooks in the API and the
+    orchestrator are, until M10's cleanup, exactly those the chart mounts, beside, from M10, those the orchestrator
+    records from `Playbook` resources ([playbooks](playbooks.md) D61).
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
     and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
     import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map

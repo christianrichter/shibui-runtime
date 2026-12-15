@@ -3,7 +3,7 @@
 - **Milestone:** every milestone; first used by M1; M7 (no jobs queue, the sync call's shapes); M8 (a job's
   outcome as its termination message, its start and end through the sync call, no results queue); M8b (a job's
   structured result through the operator's end report, not S3); M9 (the run call's shapes, the status events in the
-  record, and from its cleanup no commands).
+  record, and from its cleanup no commands); M10 (the playbook call's shapes, and M10's steps).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP properties),
   [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
@@ -12,12 +12,12 @@
 ## The task
 
 The job events the workers publish and the status events the orchestrator records, the job spec, the shapes of the
-operator's sync calls with the orchestrator (M7; from M9 the run call's too), the worker's outcome, which the operator
-reads from its pod (M8), the result the operator sends in its end report (M8b), and the names they use on the broker
-and in S3. No command goes through the broker: a task and its inputs come as resources, which the operator brings to
-the orchestrator in the run call (D28, D29). Every component depends on them, so they come first, and their fields live
-in code. This document holds the rules the code
-can't express: how messages move, when they are acknowledged, how they may change.
+operator's sync calls with the orchestrator (M7; from M9 the run call's too, from M10 the playbook call's), the worker's
+outcome, which the operator reads from its pod (M8), the result the operator sends in its end report (M8b), and the
+names they use on the broker and in S3. No command goes through the broker: a task and its inputs come as resources,
+which the operator brings to the orchestrator in the run call (D28, D29). Every component depends on them, so they come
+first, and their fields live in code. This document holds the rules the code can't express: how messages move, when they
+are acknowledged, how they may change.
 
 ## Decisions
 
@@ -271,6 +271,56 @@ can't express: how messages move, when they are acknowledged, how they may chang
   producer nor consumer after it. Why: the inputs come as resources ([api](api.md) D24), the orchestrator holds no
   broker connection ([orchestrator](orchestrator.md) D49), and a cancel reaches a worker as SIGTERM
   ([worker](worker.md) D50).
+- **D30** (M10) The playbook call's shapes, `PlaybookObserved` and `PlaybookAnswer` (R23), are contracts as D17's and
+  D25's are: models in `contracts.py`, their JSON Schemas generated with `make schemas`, and the operator's Java classes
+  generated from them ([operator](operator.md) R22) (Christian, Dec 15 2026). They come into `contracts.py` with M10's
+  first step, the operator's (D31), which sends `PlaybookObserved`; the orchestrator, which serves the call
+  ([orchestrator](orchestrator.md) R57), takes them in the second, and until then the operator's call for a `Playbook`
+  applied by hand fails and is tried again ([operator](operator.md) R34). Why: the shapes keep one home in two
+  languages, as the other two calls' do.
+- **D31** (M10) M10 is deployed in five steps, the fourth by hand and each other a factory task and its own MR
+  (Christian, Dec 15 2026):
+  1. the operator: the definition of `Playbook`, applied by hand before its deploy ([operator](operator.md) D15,
+     [k8s](k8s.md) D48), and the `Playbook` controller with its Role ([operator](operator.md) D32 to D35, R32 to R36;
+     [k8s](k8s.md) D47, R2); `PlaybookObserved` and `PlaybookAnswer` (D30) come into `contracts.py`;
+  2. the orchestrator: the playbook call, which checks a `Playbook`'s files and records them, the playbooks recorded at
+     its start and the versions on tasks and jobs ([orchestrator](orchestrator.md) D51 to D54, R57 to R63), and
+     migration `0014` ([store](store.md) D17, R37 to R40); the workspace's folders the chart mounts still load, until
+     the cleanup;
+  3. the API: a workspace's playbook read from the record ([api](api.md) D31, D32, R33), and `srt playbook render`
+     ([clients](clients.md) D20, R14);
+  4. the switch, on a deployment, by hand: each playbook of its workspace applied as a `Playbook` from `srt playbook
+     render`, `Ready` with its folder's version, and a task of it run, then the integration runs
+     ([operator](operator.md) I24 to I28, [orchestrator](orchestrator.md) I24, I25); the deployment then applies
+     `Playbook`s instead of its playbooks' ConfigMaps. Until the cleanup a new workspace playbook still needs its
+     ConfigMap and its name in `workspace.playbooks` too, since `srt conf check --values` asks every folder to be named
+     there ([clients](clients.md) R2) and the chart mounts every name it holds ([k8s](k8s.md) D35);
+  5. the cleanup (D32), with every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M10's
+     cleanup, and `charts/factory/Chart.yaml`'s `version` raised.
+
+  Steps 1 to 3 deploy while jobs run: no `Playbook` exists before step 4 but one applied by hand, so their new paths
+  carry nothing until then; the operator of step 1 calls the playbook route only for a `Playbook`, whose reconcile it
+  retries until the orchestrator of step 2 serves the route; and until the cleanup the orchestrator and the API load
+  the folders the chart mounts as before, a `Playbook` of a folder's name taking the folder's place
+  ([orchestrator](orchestrator.md) D54, [api](api.md) D31). So the switch needs no quiet moment: a task in flight takes
+  the `Playbook`'s version at its next decision, which is its folder's version when the files are the same
+  ([playbooks](playbooks.md) R6). The cleanup is merged after step 4, and only when every name in the deployment's
+  `workspace.playbooks` has a `Playbook` that is `Ready` and holds its folder's files, so its folder's version
+  (the commands in [RUNTIME.md](../RUNTIME.md)) (Christian, Dec 15 2026). After its deploy the deployment's
+  playbook ConfigMaps, `factory-playbook-<name>`, are deleted by hand, with the commands in RUNTIME.md. Why: after the
+  cleanup the orchestrator and the API take a workspace's playbook only from the record, so a folder without its
+  `Playbook` would go out of use at its deploy; and the ConfigMaps aren't the release's ([k8s](k8s.md) D35), so Helm
+  leaves them. Why this order: each step builds on the one before it (the orchestrator's call on the operator's shapes,
+  the API's read on the orchestrator's tables), as M9's did (D28).
+- **D32** (M10) What goes at M10's cleanup, D31's step 5 (Christian, Dec 15 2026): the chart's values
+  `workspace.playbooks` and `workspace.playbooksChecksum`, the mounts of the playbooks' ConfigMaps and the annotation
+  `checksum/playbooks` of `api` and `orchestrator` ([k8s](k8s.md) D49); the workspace's playbook directory in the
+  orchestrator's and the API's start, which then load the built-in playbooks from the image and a workspace's from the
+  record alone ([playbooks](playbooks.md) R1, D61; [orchestrator](orchestrator.md) D54; [api](api.md) D31);
+  `srt conf check --values`' check of `workspace.playbooks` ([clients](clients.md) R2); and every item these specs,
+  DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M10's cleanup. No contract changes: `PlaybookObserved`
+  and `PlaybookAnswer` stay as they are. Why: from the switch every workspace playbook is a `Playbook` (D31), and a
+  folder mounted beside it would be a second home for it.
 
 ## Requirements
 
@@ -414,6 +464,22 @@ can't express: how messages move, when they are acknowledged, how they may chang
   generated class keeps it whole, as `FactoryJob`'s `spec.job` is kept ([operator](operator.md) D5, R28).
 
   R9's rules for changing a field hold for both, as for R19's.
+- **R23** (M10, D30) The playbook call's request and answer ([orchestrator](orchestrator.md) R57,
+  [operator](operator.md) R34):
+  - `PlaybookObserved`, which the operator sends for a `Playbook`: `files`, its `spec.files` as the resource holds it,
+    an object of file name to text ([operator](operator.md) R32), which may be empty in a call that says `deleted`;
+    and `deleted`, true once the `Playbook` is being deleted ([operator](operator.md) R36);
+  - `PlaybookAnswer`, which the orchestrator gives once the call's unit has committed, so it carries no `recorded`:
+    `ready`, true when the files passed the checks ([orchestrator](orchestrator.md) R58), false otherwise and in the
+    answer to a call that says `deleted`; `version`, the version the orchestrator decides with for the playbook's name
+    after the unit, none when none and none for a built-in's name ([orchestrator](orchestrator.md) R59 to R61); and
+    `message`, the failed check's text, none when `ready` is true.
+
+  `PlaybookObserved`'s fields have plain JSON types, as `RunObserved`'s (R22), and none of the playbooks' rules: no
+  constraint on a file's name, its text or their number, which are the orchestrator's checks
+  ([playbooks](playbooks.md) R5; [orchestrator](orchestrator.md) R58), so a body the operator builds from a `Playbook`
+  the API server took always validates. R9's rules for changing a field hold for both, the operator being
+  `PlaybookObserved`'s producer and the orchestrator its consumer, and the other way for the answer.
 
 ## Not in scope
 
@@ -436,6 +502,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   offline.
 - **A6** (M8b) `tests/test_factory_contracts.py`: R19's `result` and D23, the schemas current, offline.
 - **A7** (M9) `tests/test_factory_contracts.py`: R22, D25 and D26, the schemas current, offline.
+- **A8** (M10) `tests/test_factory_contracts.py`: R23 and D30, the schemas current, offline.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
 - **I2** R5a on a real RabbitMQ 4.4, by hand (and again after M9's cleanup, D29, with the account's narrower rights:
   also refused reading `factory.events`, binding `task.<id>.status` and declaring a `factory.worker.*` queue; and
