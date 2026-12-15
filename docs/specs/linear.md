@@ -239,6 +239,8 @@ Christian's, Nov 22 and 24 2026:
   the prompt stays unhandled, and the next try sends the same write with the same ID (R10), which the API answers as a
   repeat ([api](api.md) R25): 201 or 202 until the task is recorded, and then the link holds; once its run is refused, a
   start's repeat gets 422, an `error` activity as any 4xx is (R21), and a stop's cancel 404, which links nothing (R16).
+  Its log line is at INFO, not a warning as R8's other failures are, since nearly every start meets it once (found in
+  [operator](operator.md) I17, Dec 14 2026; Christian, Dec 15 2026).
   Why: a link to a task that isn't recorded would otherwise count as a bug and set the prompt aside on the third try
   while the task runs unlinked, and no run the orchestrator refuses is ever linked, so none blocks its issue. Accepted
   (Christian, Dec 13 2026): the adapter links milliseconds after the 201, and the task is recorded at the operator's
