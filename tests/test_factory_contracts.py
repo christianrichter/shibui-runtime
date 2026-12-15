@@ -585,8 +585,8 @@ def test_a_playbook_answers_version_is_the_contracts() -> None:
 
 
 def test_the_playbook_calls_required_and_optional_fields() -> None:
-    """contracts A8: R23's fields, the two it gives as none when none (`playbook_version`, `message`) optional and the
-    others required, as the schemas' `required` lists them; `files` empty in a call."""
+    """contracts A8: R23 and D30, the shapes' required and optional fields as contracts.py defines them, `files`
+    empty in a call."""
     assert schema_of('playbook-observed')['required'] == ['files', 'deleted']
     assert schema_of('playbook-answer')['required'] == ['ready']
     assert c.PlaybookObserved.model_validate({'files': {}, 'deleted': True}).files == {}

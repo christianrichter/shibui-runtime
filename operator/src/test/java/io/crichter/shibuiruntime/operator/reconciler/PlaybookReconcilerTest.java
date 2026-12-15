@@ -333,8 +333,8 @@ class PlaybookReconcilerTest {
 
     /**
      * R35: `observedGeneration` is the generation read before the call, also when the spec changes while the call
-     * waits for its answer. Every call after the first, the change's own and its retries, is answered 404, so no later
-     * 200 rewrites the status.
+     * waits for its answer. Every call after the first is answered 404, a failed call (R34), so no later 200 rewrites
+     * the status.
      */
     @Test
     void theStatusNamesTheGenerationReadBeforeTheCall() {

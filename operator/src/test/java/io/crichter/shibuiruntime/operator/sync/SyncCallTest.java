@@ -111,10 +111,7 @@ class SyncCallTest {
         assertEquals(List.copyOf(given.keySet()), names);
     }
 
-    /**
-     * Contracts R23: `files` is an object, which may be empty in a call that says `deleted`, and the schema requires it
-     * (playbook-observed.schema.json): an empty one is written as `{}`, not left out.
-     */
+    /** Contracts R23, D30: an empty `files` is written as `{}`, not left out, as its schema requires. */
     @Test
     void writesAnEmptyFilesObject() {
         PlaybookObserved observed = new PlaybookObserved();
