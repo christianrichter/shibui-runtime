@@ -1,20 +1,17 @@
-"""The worker's side of RabbitMQ: the events, redacted and cut (R16, D34; contracts R6, R7, R16, R18), and its task's
-status events, for a cancel (R30). The job comes from its file (D42), and its end goes out as its outcome (R36), not
-through the broker."""
+"""The worker's side of RabbitMQ: its job's events, redacted and cut (R16, D34; contracts R6, R7, R16, R18), and nothing
+else; it takes no status event (D51), and a cancel reaches it as SIGTERM (R41, D50). The job comes from its file (D42),
+and its end goes out as its outcome (R36), not through the broker."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
 from datetime import UTC
 from datetime import datetime
 from typing import Any
 from typing import ClassVar
 from typing import Protocol
-from uuid import UUID
-from uuid import uuid4
 
 import aio_pika
 from pydantic import BaseModel
@@ -34,12 +31,6 @@ class Broker(Protocol):
         """Transient, to `factory.events`, without a confirm; never raises: an event lost is a gap in `seq`."""
         ...
 
-    async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
-        """R30: an exclusive, auto-delete queue bound to the task's status events (contracts R4) and consumed, the body
-        of each message the orchestrator sent to `on_event` (contracts R4a); a reconnect declares, binds and consumes
-        it again."""
-        ...
-
     async def close(self) -> None: ...
 
 
@@ -55,7 +46,6 @@ class AmqpBroker:
         # kept here, as the orchestrator keeps its channels: a robust connection holds them weakly
         self._event_channel: aio_pika.abc.AbstractChannel | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
-        self._status_queue: aio_pika.abc.AbstractQueue | None = None  # R30
 
     @classmethod
     async def connect(cls, url: str) -> AmqpBroker:
@@ -69,8 +59,8 @@ class AmqpBroker:
         return broker
 
     async def _setup(self) -> None:
-        """R2: `factory.events` looked up, never declared (contracts R3, R5a); a missing one raises. The events go
-        without confirms (contracts R7)."""
+        """R2: `factory.events` looked up (a passive declare), never declared (contracts R3, R5a); a missing one
+        raises. The events go without confirms (contracts R7)."""
         self._event_channel = await self.connection.channel(publisher_confirms=False)
         self._events = await self._event_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=True)
 
@@ -85,23 +75,6 @@ class AmqpBroker:
             )
         except Exception as e:
             log.warning('event %s lost: %r', routing_key, e)
-
-    async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
-        assert self._event_channel is not None
-        # named by the worker, not the broker: the robust channel declares it again by its name after a reconnect, and
-        # the management API shows whose it is (worker D23, as the API's own queue, api D12)
-        name = f'factory.worker.{str(job_id)[:8]}.{uuid4().hex[:8]}'
-        queue = await self._event_channel.declare_queue(name, exclusive=True, auto_delete=True)
-        self._status_queue = queue  # kept, as the event channel is, for the robust channel's restore
-        await queue.bind(c.EVENTS_EXCHANGE, routing_key=c.task_status_key(task_id))
-
-        async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-            if message.user_id == c.ORCHESTRATOR_USER:
-                on_event(message.body)
-            else:
-                log.warning('a status event from %r, not the orchestrator, is dropped', message.user_id)
-
-        await queue.consume(on_message, no_ack=True)
 
     async def close(self) -> None:
         with contextlib.suppress(Exception):

@@ -1,13 +1,10 @@
 """Worker A2 at the broker: the AMQP properties of the events (contracts R6, R7), and the event stream's seq (contracts
-R16); A18's sink (D34); the status queue after a reconnect (R30, D23); A23: the broker check, which looks up the events
-exchange and no queue (R2, D42)."""
+R16); A18's sink (D34); A23: the broker check, which looks up the events exchange and no queue (R2, D42); A26: no
+status queue (D51)."""
 
 from __future__ import annotations
 
 import asyncio
-import gc
-import logging
-import re
 import time
 from typing import Any
 from unittest.mock import AsyncMock
@@ -17,7 +14,6 @@ from uuid import uuid4
 import aio_pika
 import aiormq
 import pytest
-from aio_pika.robust_channel import RobustChannel
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
@@ -73,8 +69,8 @@ def test_commands_are_persistent_and_events_transient() -> None:
 
 
 async def test_setup_looks_the_events_exchange_up_and_declares_nothing() -> None:
-    """Worker R2, contracts R3, R5a: `factory.events` looked up, or a job would run on without its cancel; nothing
-    declared, which would take `configure`."""
+    """Worker R2, contracts R3, R5a: `factory.events` looked up (a passive declare), or a job's events would go nowhere;
+    nothing declared, which would take `configure`."""
     channel = MagicMock()
     channel.declare_queue = AsyncMock()
     channel.declare_exchange = AsyncMock()
@@ -119,31 +115,6 @@ async def test_the_broker_check_looks_up_no_queue(monkeypatch: pytest.MonkeyPatc
     channel.get_queue.assert_not_awaited()
     assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.EVENTS_EXCHANGE]
     connection.close.assert_not_awaited()
-
-
-async def test_the_status_queue_takes_only_the_orchestrators_events(caplog: pytest.LogCaptureFixture) -> None:
-    """Contracts R4a: a job can route a forged status here through an exchange of its own, but not forge `user_id`;
-    each one dropped is logged with its sender (contracts A1)."""
-    caplog.set_level(logging.WARNING, logger='shibui_runtime.factory.worker.broker')
-    queue = MagicMock(bind=AsyncMock(), consume=AsyncMock())
-    channel = MagicMock(declare_queue=AsyncMock(return_value=queue))
-    broker = AmqpBroker(MagicMock())
-    broker._event_channel = channel
-    bodies: list[bytes] = []
-    job = make_job()
-    await broker.watch_task(job.task_id, job.job_id, bodies.append)
-    on_message = queue.consume.call_args.args[0]
-    for sender in (None, 'factory-worker', 'admin2'):
-        await on_message(MagicMock(body=b'forged', user_id=sender))
-    assert bodies == []
-    await on_message(MagicMock(body=b'real', user_id=c.ORCHESTRATOR_USER))
-    assert bodies == [b'real']
-    warned = [r.getMessage() for r in caplog.records if r.name == 'shibui_runtime.factory.worker.broker']
-    assert warned == [
-        'a status event from None, not the orchestrator, is dropped',
-        "a status event from 'factory-worker', not the orchestrator, is dropped",
-        "a status event from 'admin2', not the orchestrator, is dropped",
-    ]
 
 
 def test_the_orchestrators_stamp_is_a_message_property() -> None:
@@ -279,32 +250,3 @@ async def test_a_secret_split_across_two_deltas_is_not_redacted() -> None:
     """Worker D34, its accepted case."""
     first, second = await emitted(('text', {'text': f'x {LONG_TOKEN[:8]}'}), ('text', {'text': f'{LONG_TOKEN[8:]} y'}))
     assert first.text + second.text == f'x {LONG_TOKEN} y'  # type: ignore[attr-defined]
-
-
-async def test_the_status_queue_is_declared_bound_and_consumed_again_after_a_reconnect() -> None:
-    """R30, D23: an exclusive, auto-delete queue of the worker's own name, bound to the task's status key; aio-pika's
-    robust channel declares, binds and consumes it again once the connection is back (after a garbage collection, as
-    a long outage would)."""
-    underlay = MagicMock()
-    underlay.basic_qos = AsyncMock()
-    underlay.queue_declare = AsyncMock(side_effect=lambda queue, **_: aiormq.spec.Queue.DeclareOk(queue=queue))
-    underlay.queue_bind = AsyncMock(return_value=aiormq.spec.Queue.BindOk())
-    underlay.basic_consume = AsyncMock(return_value=aiormq.spec.Basic.ConsumeOk(consumer_tag='ctag'))
-    channel = RobustChannel(MagicMock(spec=[]))
-    channel.ready = AsyncMock()  # type: ignore[method-assign]
-    channel.get_underlay_channel = AsyncMock(return_value=underlay)  # type: ignore[method-assign]
-    broker = AmqpBroker(MagicMock())
-    broker._event_channel = channel
-    task_id, job_id = uuid4(), uuid4()
-    bodies: list[bytes] = []
-    await broker.watch_task(task_id, job_id, bodies.append)
-    gc.collect()
-    await channel._on_open()  # what aio-pika runs on the channel once the connection is back
-    declared = [call.kwargs for call in underlay.queue_declare.await_args_list]
-    assert len(declared) == 2
-    assert declared[0] == declared[1]
-    assert re.fullmatch(rf'factory\.worker\.{str(job_id)[:8]}\.[0-9a-f]{{8}}', declared[0]['queue'])
-    assert (declared[0]['exclusive'], declared[0]['auto_delete'], declared[0]['durable']) == (True, True, False)
-    bound = [call.kwargs for call in underlay.queue_bind.await_args_list]
-    assert [(b['exchange'], b['routing_key']) for b in bound] == [(c.EVENTS_EXCHANGE, c.task_status_key(task_id))] * 2
-    assert [call.kwargs['queue'] for call in underlay.basic_consume.await_args_list] == [declared[0]['queue']] * 2

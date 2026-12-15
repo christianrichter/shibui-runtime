@@ -141,30 +141,14 @@ ENV = {
 
 
 class FakeBroker:
-    """Records the watch of the task's status events in `log`, and the job's events in `events`, in order."""
+    """Records the job's events in `events`, in order."""
 
     def __init__(self) -> None:
-        self.log: list[str] = []
         self.events: list[tuple[str, BaseModel]] = []
         self.closed = False
-        self.watchers: list[tuple[UUID, Callable[[bytes], None]]] = []  # R30: the task's status events
-        self.watch_fails = False
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         self.events.append((routing_key, event))
-
-    async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
-        if self.watch_fails:
-            self.log.append('watch failed')
-            raise ConnectionError('the broker went away')
-        self.log.append('watch')
-        self.watchers.append((task_id, on_event))
-
-    def deliver_status(self, body: bytes | BaseModel) -> None:
-        """A status event on the task's routing key, to every watcher of its task (contracts R4)."""
-        raw = body.model_dump_json().encode() if isinstance(body, BaseModel) else body
-        for _, on_event in self.watchers:
-            on_event(raw)
 
     async def close(self) -> None:
         self.closed = True
@@ -262,7 +246,6 @@ class FakeRunner:
     ) -> None:
         self.refs = dict(refs if refs is not None else {'origin/master': COMMIT})
         self.delay_s = delay_s
-        self.make_delay_s = 0.0  # a `make init` that takes this long (R30's cancel during the setup)
         self.calls: list[tuple[list[str], Path | None]] = []
         self.envs: list[Mapping[str, str] | None] = []  # each call's env, in the order of `calls`
         self.failing: set[str] = set()  # e.g. {'clone', 'make', 'config', 'remote'}
@@ -294,8 +277,6 @@ class FakeRunner:
             self.log.append(' '.join(args[:2]))
         if args[:2] == ['git', 'clone'] and self.delay_s:
             await asyncio.sleep(self.delay_s)
-        if args[:2] == ['make', 'init'] and self.make_delay_s:
-            await asyncio.sleep(self.make_delay_s)
         if args[:2] == ['make', 'init'] and cwd is not None:
             local_state = cwd / 'local_state'
             self.local_state_at_init.append(local_state.is_dir() and not local_state.is_symlink())

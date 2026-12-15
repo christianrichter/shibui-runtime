@@ -1,10 +1,10 @@
-"""One job, from its job file to the exit code (worker R5 to R22, D42), and from M3 its task's
-cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
-line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14); from M8 the ready file
-(R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `finished` whose artifacts weren't
+"""One job, from its job file to the exit code (worker R5 to R22, D42), and from M3 the workspace file (R31), a job
+without credentials (R32), its context repos (R33) and its MCP servers' line (R34); the task's inputs and their
+manifest, the preparation's last step (inputs R13, R14); from M8 the ready file, once the job is read and validated
+(R38, D51), the outcome as the termination message (R36, D45), and `upload` for a `finished` whose artifacts weren't
 written (R20, D48); from M8b the result's handover to the pod's sidecar before the outcome (R39, D48); from M9 the stop
-on SIGTERM, which ends a job stopped before a valid result with its uploads, no handover, an emptied termination file
-and exit 143 (R41, D50, R22, R36)."""
+on SIGTERM, a cancel's only way to the worker (D51), which ends a job stopped before a valid result with its uploads,
+no handover, an emptied termination file and exit 143 (R41, D50, R22, R36)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
@@ -25,7 +24,6 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
@@ -83,8 +81,6 @@ TERMINATION_LOG = Path('/dev/termination-log')  # R36: Kubernetes' default termi
 ALIVE_FILE = Path('/tmp/factory-alive')  # noqa: S108 (R37, k8s R4: the liveness probe's file)
 READY_FILE = Path('/tmp/factory-ready')  # noqa: S108 (R38, k8s R4: the readiness probe's file)
 
-EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
-
 
 @dataclass(frozen=True)
 class Paths:
@@ -99,24 +95,6 @@ class Paths:
     termination_log: Path = TERMINATION_LOG  # R36
     alive_file: Path = ALIVE_FILE  # R37
     ready_file: Path = READY_FILE  # R38
-
-
-def cancel_watcher(job: c.ClaudeJob, cancelled: asyncio.Event) -> Callable[[bytes], None]:
-    """R30: a `TaskStatus` of the job's task in the state `cancelled` sets `cancelled`; an event that doesn't validate
-    is dropped, and any other changes nothing."""
-
-    def on_event(body: bytes) -> None:
-        try:
-            event = EVENTS.validate_json(body)
-        except ValidationError as e:
-            log.warning('a status event that does not validate is dropped: %s', e)
-            return
-        if isinstance(event, c.TaskStatus) and event.task_id == job.task_id and event.state == 'cancelled':
-            if not cancelled.is_set():
-                log.warning('task %s was cancelled: stopping job %s', job.task_id, job.job_id)
-            cancelled.set()
-
-    return on_event
 
 
 class JobError(Exception):
@@ -146,11 +124,9 @@ class JobRun:
         paths: Paths,
         claude_bin: str = 'claude',
         env: Mapping[str, str] | None = None,
-        cancelled: asyncio.Event | None = None,
         sigterm: asyncio.Event | None = None,
     ) -> None:
         self.job = job
-        self.cancelled = cancelled or asyncio.Event()  # R30, set by the task's status events
         self.sigterm = sigterm or asyncio.Event()  # R41, set by the worker's SIGTERM handler
         self.valid_before_sigterm = False  # R41: a `success` with a valid result came before the SIGTERM
         self.credentials = job.tools.credentials  # R32
@@ -263,7 +239,7 @@ class JobRun:
         """inputs R13: `local_state` checked by `lstat`, since `make init` ran the repo's code after R9 made it; then
         each input downloaded to `local_state/inputs/<name>`, its size and SHA-256 checked. inputs R14: then the
         manifest, which replaces a file or a symlink at its path (a symlink removed, not followed). Each failure is the
-        setup's, naming the input; a cancel stops the downloads as it stops the preparation (R30)."""
+        setup's, naming the input; a SIGTERM stops the downloads as it stops the preparation (R41)."""
         try:
             found = local_state.lstat()
         except FileNotFoundError:
@@ -331,7 +307,6 @@ class JobRun:
             grace_s=self.config.stop_grace_s,
             on_line=self.on_line,
             redactor=self.redactor,
-            cancel=self.cancelled,
             sigterm=self.sigterm,
         )
         self.stderr = result.stderr
@@ -347,7 +322,6 @@ class JobRun:
             stderr=result.stderr.decode(errors='replace'),
             session_mismatch=self.session_problem(),
             redactor=self.redactor,
-            stopped_on_cancel=result.stopped_on_cancel,
         )
 
     def session_problem(self) -> str | None:
@@ -410,11 +384,10 @@ class JobRun:
             problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
         return keys, problems
 
-    async def prepare_unless_cancelled(self) -> Path | None:
-        """R30: a cancel during the preparation kills the setup command that runs (the runner kills its process
-        group), and Claude Code doesn't start. R41: so does a SIGTERM, which raises TerminatedError, also one that came
-        before the preparation or after it succeeded, unless the preparation had already ended in a failure, its own or
-        R30's cancel's, when the SIGTERM came."""
+    async def prepare_unless_terminated(self) -> Path | None:
+        """R41: a SIGTERM during the preparation kills the setup command that runs (the runner kills its process group),
+        and Claude Code doesn't start, which raises TerminatedError; so does one that came before the preparation or
+        after it succeeded, unless the preparation had already ended in a failure when the SIGTERM came."""
         if self.sigterm.is_set():
             log.warning('SIGTERM before the preparation: it does not start, and neither does claude')
             raise TerminatedError
@@ -429,16 +402,14 @@ class JobRun:
                 raise
 
         preparing = asyncio.create_task(preparation())
-        cancelled = asyncio.create_task(self.cancelled.wait())
         terminated = asyncio.create_task(self.sigterm.wait())
         try:
-            done, _ = await asyncio.wait({preparing, cancelled, terminated}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({preparing, terminated}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for waiter in (cancelled, terminated):
-                waiter.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await waiter
-        if self.sigterm.is_set() or self.cancelled.is_set():
+            terminated.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await terminated
+        if self.sigterm.is_set():
             preparing.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await preparing
@@ -451,8 +422,6 @@ class JobRun:
             else:
                 log.warning('SIGTERM as the preparation ended: claude does not start')
             raise TerminatedError
-        if self.cancelled.is_set():
-            raise JobError('cancelled', 'the task was cancelled during the preparation; claude did not start')
         return preparing.result()
 
     async def execute(self) -> c.JobOutcome | None:
@@ -464,7 +433,7 @@ class JobRun:
         stage = 'setup'
         outcome: Outcome | None
         try:
-            mcp_config = await self.prepare_unless_cancelled()
+            mcp_config = await self.prepare_unless_terminated()
             stage = 'run'
             outcome = await self.run(mcp_config)
         except TerminatedError:
@@ -605,12 +574,7 @@ class Worker:
         if isinstance(job, int):
             return job
         log.info('job %s (task %s, attempt %d) in %s at %s', job.job_id, job.task_id, job.attempt, job.repo, job.ref)
-        cancelled = asyncio.Event()
-        try:  # R30: before the ready file, so the orchestrator's repeat of a cancel (orchestrator R44) reaches it
-            await self.broker.watch_task(job.task_id, job.job_id, cancel_watcher(job, cancelled))
-        except Exception as e:
-            log.warning("watching the task's status failed; the job runs without its cancel: %r", e)
-        self.write_ready()  # R38: after the watch (R30), before the preparation
+        self.write_ready()  # R38, D51: once the job is read and validated, before the preparation
         run: JobRun | None = None
         try:
             try:
@@ -624,7 +588,6 @@ class Worker:
                     paths=self.paths,
                     claude_bin=self.claude_bin,
                     env=self.env,
-                    cancelled=cancelled,
                     sigterm=self.sigterm,
                 )
                 outcome = await run.execute()

@@ -17,8 +17,7 @@ import pytest
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
-from tests.factory_fakes import NOW
-from tests.factory_fakes import FakeBroker
+from shibui_runtime.factory.worker.job import EXIT_SIGTERM
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import job_spec
@@ -26,6 +25,7 @@ from tests.factory_fakes import outcome_of
 from tests.factory_fakes import paths
 from tests.factory_fakes import recorded
 from tests.factory_fakes import run
+from tests.factory_fakes import sigterm
 from tests.factory_fakes import success
 from tests.factory_fakes import until
 
@@ -47,10 +47,6 @@ def with_inputs(files: dict[str, bytes] = FILES, **sizes: int) -> tuple[dict[str
         entries.append({'name': name, 'key': key, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': size})
     spec['inputs'] = entries
     return spec, s3
-
-
-def status(task_id: str, state: c.TaskState) -> c.TaskStatus:
-    return c.TaskStatus(task_id=UUID(task_id), seq=3, sent_at=NOW, state=state)
 
 
 def local_state(tmp_path: Path) -> Path:
@@ -187,20 +183,20 @@ async def test_a_download_failing_once_is_tried_again(tmp_path: Path) -> None:
     assert (local_state(tmp_path) / 'inputs' / 'shot.png').read_bytes() == FILES['shot.png']
 
 
-async def test_a_cancel_during_the_downloads(tmp_path: Path) -> None:
-    """inputs A4, R13 (worker R30)."""
+async def test_a_sigterm_during_the_downloads(tmp_path: Path) -> None:
+    """inputs A4, R13 (worker R41): a SIGTERM stops the downloads as it stops the preparation; claude never starts, and
+    the worker ends with 143 and no outcome."""
     spec, s3 = with_inputs()
     s3.held_gets = threading.Event()
-    broker = FakeBroker()
-    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, s3=s3, lines=success('x')))
+    worker = asyncio.create_task(run(tmp_path, spec, s3=s3, start=True, lines=success('x')))
     try:
         await until(lambda: any(call[0] == 'get_object' for call in s3.calls))
-        broker.deliver_status(status(spec['task_id'], 'cancelled'))
-        code, broker, s3, _ = await worker
+        sigterm()
+        code, _, s3, _ = await worker
     finally:
         s3.held_gets.set()
-    assert code == EXIT_FAILED
-    assert (outcome_of(tmp_path).reason, 'during the preparation' in outcome_of(tmp_path).detail) == ('cancelled', True)
+    assert code == EXIT_SIGTERM
+    assert paths(tmp_path).termination_log.read_bytes() == b''
     assert not (tmp_path / 'record.json').exists()
 
 
