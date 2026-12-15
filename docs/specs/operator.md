@@ -14,9 +14,9 @@
 
 ## The task
 
-The operator starts the factory's workers. Each job attempt is a custom resource, a `FactoryJob`, which the
-orchestrator creates after it records the job ([orchestrator](orchestrator.md) D35) or, from M9, the operator creates
-for a task's `PlaybookRun`, from the orchestrator's answer (D26). The operator reconciles each one:
+The operator starts the factory's workers. Each job attempt is a custom resource, a `FactoryJob`, which the operator
+creates for a task's `PlaybookRun`, from the orchestrator's answer (M9, D26); from M7 until M9's cleanup the
+orchestrator created it after it recorded the job. The operator reconciles each one:
 it starts a worker's Job for it within a limit per pool, delivers the job to the worker as a file, makes a new pod for
 a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its start and its end to the
 orchestrator, the end with the worker's outcome (M8) and the result its worker's sidecar wrote into the job's
@@ -78,10 +78,22 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   above 1 MiB with 422 `Invalid` (Dec 10 2026).
 - fabric8 8.0.0's generator annotations hold `@ValidationRule`, a CEL rule with its message and `optionalOldSelf`,
   which may sit on a class, a field or a method (Dec 10 2026). Where the generator writes a class's rule, and what the
-  API server takes there, is O5.
+  API server takes there, follow.
 - fabric8 8.0.0's generator writes a `@ValidationRule` on a resource's class (one extending `CustomResource`) into
   `x-kubernetes-validations` at the root of the definition's `openAPIV3Schema`, and one on its spec's class into
   `x-kubernetes-validations` on `spec`, each with its `message` (the files `make operator-crd` wrote, Dec 13 2026).
+- The API server (microk8s 1.36.2) takes both rules: it refuses a run whose name isn't a UUID, and `self == oldSelf`
+  on `spec` refuses a change inside a run's `template` too, though the definition keeps `template` under
+  `x-kubernetes-preserve-unknown-fields` (I16, Dec 14 2026).
+- fabric8 8.0.0's mock server, in CRUD mode, appends to an array on a JSON merge patch, where the API server replaces
+  it (RFC 7386), so a merge patch that empties `finalizers` leaves them there; the operator writes a run's
+  finalizers with a JSON Patch that replaces the list whole instead (R25, Dec 14 2026).
+- jsonschema2pojo 1.3.3's command line drops the fields a schema doesn't name, unlike its Maven plugin, unless it runs
+  with `--enable-additional-properties`, which the build passes so that `RunAnswer` keeps each `job` whole (R22,
+  Dec 14 2026).
+- JOSDK 5.7's `getSecondaryResources` returns other primaries' secondary resources too, without the mappers' index, so
+  the run controller filters a run's messages by `spec.run` and its `FactoryJob`s by their controller owner (R25,
+  Dec 14 2026).
 
 ## Decisions
 
@@ -594,6 +606,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - (M9) Deleting runs and their messages, which stay until deleted by hand (D31); files a `kubectl` user names beyond
   references to objects already in the bucket, which the operator passes on as it finds them; a message whose run
   doesn't exist, which waits without a status (R25); a kind per message type, for Kubernetes' RBAC per type (D27).
+- (M9) A worker's pod deleted alone, by hand or by a node's drain, in its job's last seconds: its Job's `Failed`
+  condition comes only once the pod is gone, and the operator reads the end from a fresh list of pods, so it finds no
+  outcome and the job is `lost`, though it finished, then retried or decided as its template says (R15;
+  [orchestrator](orchestrator.md) R44; found with [worker](worker.md) O10's run, accepted by Christian, Dec 14 2026).
 
 ## Open checks
 
@@ -602,17 +618,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **O3** Answered: see R19.
 - **O4** Answered: see "Kubernetes, JOSDK and fabric8 as found" (the kubelet in a pod with init containers), R5 and
   R12.
-- **O5** (M9) The definitions' rules (R23, R24): whether fabric8's generator writes a `@ValidationRule` set on a
-  resource's class at the root of the definition's schema, and whether the API server takes there a rule that reads
-  `self.metadata.name`, refusing a name that isn't a UUID, beside the spec's `self == oldSelf`. How: the files
-  `make operator-crd` writes, and I16 on a deployment. If the root rule can't be written or isn't taken, the
-  definitions keep the spec's rule alone, and the orchestrator refuses a run or a message whose name isn't a UUID
-  ([orchestrator](orchestrator.md) R48, R50). Also whether `self == oldSelf` sees a change inside a run's `template`,
-  which the definition keeps under `x-kubernetes-preserve-unknown-fields` (CEL may not see such fields, as far as I
-  know Kubernetes' docs, unchecked); if it doesn't, a change there is taken and changes nothing, and "Not in scope"
-  says so. It can change R23 and R24. The generator's part answered (Dec 13 2026, "as found"): it writes the class's
-  rule at the root, so both definitions carry the name rule there and the spec's rule on `spec`; what the API server
-  takes, and `template`, stay open for I16.
+- **O5** Answered: see "Kubernetes, JOSDK and fabric8 as found" (the generator's rules and what the API server
+  takes), R23 and R24.
 
 ## Acceptance
 
@@ -707,7 +714,8 @@ M9's ([contracts](contracts.md) D28), I16 after its second step, the rest after 
 - **I21** A run refused (an unknown playbook): `Refused`, its `message` naming why, an event, no task in `srt tasks`;
   deleted, it goes at once (R31).
 - **I22** A run deleted while its task waits: the task `cancelled` in the record, the run and its messages gone.
-- **I23** A run deleted, then applied again under the same name: `Refused`, naming the earlier run.
+- **I23** A run deleted, then applied again under the same name: `Refused`, its `message` saying that the task belongs
+  to another run ([orchestrator](orchestrator.md) R49).
 
 ## Stops
 

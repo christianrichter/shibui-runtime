@@ -371,7 +371,7 @@ TaskState = Literal['running', 'waiting', 'done', 'failed', 'cancelled']
 
 
 class JobStatus(_Event):
-    """From the orchestrator, in the task's status stream (routing key task.<task>.status): a job's state changed."""
+    """From the orchestrator, in the task's status stream: a job's state changed."""
 
     kind: Literal['job_status'] = 'job_status'
     job_id: UUID

@@ -1,16 +1,17 @@
 # Software factory design
 
 The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres and the clients; the orchestrator
-with the router, the guards and the playbooks; the Linear adapter; the factory on a k8s cluster, whose workers M7's
-operator starts ("Operator"). "Where it heads" says what follows.
-"Milestones" has each milestone's state and what is planned, [specs/README.md](specs/README.md) each spec's status.
+with the router, the guards and the playbooks; the Linear adapter; the factory on a k8s cluster, whose operator
+starts the workers (M7) and, from M9, reconciles each task as a `PlaybookRun` ("Operator", "Runs and messages").
+"Where it heads" says what follows. "Milestones" has each milestone's state and what is planned,
+[specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
 
 ![The factory's components](factory-architecture.svg)
 
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
-(menu, Open), edit it, save it back here and export the SVG next to it. It shows Linear, which reaches the API through
-the `linear` service (M4), and the web UI, the only part of it still planned.
+(menu, Open), edit it, save it back here and export the SVG next to it. It shows the factory as built after M9, and in
+grey, dashed, what is still planned: the web UI and the resources of M10 and M11.
 
 This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
 component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
@@ -578,7 +579,7 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M7 | Step 1: an operator in Java replaces the starter, with a `FactoryJob` per job ([specs/operator.md](specs/operator.md)) | A software-change task runs end to end on a deployment with every job started by the operator, a worker that fails before `started` gets a new pod, and the starter is gone | built, Dec 8 2026 |
 | M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | built, Dec 9 2026 |
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |
-| M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | planned |
+| M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | built, Dec 15 2026 |
 | M10 | `Playbook` and `ClaudeAgent` as resources | A playbook and an agent profile applied with `kubectl` are used by the next task, and a broken playbook shows `Ready` false while the factory keeps running | planned |
 | M11 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
 

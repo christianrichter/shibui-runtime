@@ -739,6 +739,9 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 - An S3 or AWS identity of the orchestrator's: it uses none (D44).
 - (M9) A task from before the API's switch taken over by a run (R49 refuses one named after it); the status events
   replayed to a client ([contracts](contracts.md) D27); a check that a run's or a message's files are in S3 (R48).
+- (M9) The cost of a job its task's cancel stopped while it ran: its `Deleted` report carries no outcome (R55;
+  [worker](worker.md) R41), so the job's cost stays unset and the task's leaves it out (R18), as for any end without
+  an outcome (operator I19, Dec 14 2026; accepted by Christian, Dec 15 2026).
 
 ## Open checks
 

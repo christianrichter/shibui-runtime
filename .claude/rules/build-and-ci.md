@@ -29,7 +29,8 @@ fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
   [docs/RUNTIME.md](../../docs/RUNTIME.md), "CI and releases"). Only on a push to master in
   `christianrichter/shibui-runtime` it then pushes the image (`make upload`,
   `ghcr.io/christianrichter/shibui-runtime:<commit>`), then the operator's (`make operator-upload`,
-  `ghcr.io/christianrichter/shibui-runtime-operator:<commit>`), in one step with one login, and publishes the chart
+  `ghcr.io/christianrichter/shibui-runtime-operator:<commit>`), in one step with one login, each push tried up to
+  three times, with pauses of 10 and 30 seconds and a warning per failed try (k8s D37), and publishes the chart
   (`oci://ghcr.io/christianrichter/charts/shibui-runtime`, once per `Chart.yaml` `version`, with `make commit-hash` as
   its `appVersion`; only the registry's "not found" publishes, any other answer fails the run). It is the only job
   with `packages: write`; its logins take the workflow's own token on stdin.
