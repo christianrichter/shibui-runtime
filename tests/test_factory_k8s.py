@@ -29,7 +29,6 @@ from shibui_runtime.factory import repos
 from shibui_runtime.factory.api.k8s import playbook_run
 from shibui_runtime.factory.api.k8s import run_message
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
-from shibui_runtime.factory.orchestrator.k8s import factory_job
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
 from shibui_runtime.factory.sidecar import main as sidecar_main
 from shibui_runtime.factory.testing import TEMPLATE
@@ -37,7 +36,6 @@ from shibui_runtime.factory.worker import job as worker_job
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
-from tests.factory_fakes import make_job
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace, which the test values hold
@@ -1826,23 +1824,6 @@ def undeclared(value: Any, schema: dict[str, Any], path: str) -> list[str]:
     if isinstance(value, list):
         return [field for item in value for field in undeclared(item, schema.get('items', {}), f'{path}[]')]
     return []
-
-
-def test_the_orchestrators_factoryjob_validates_against_the_definition() -> None:
-    """orchestrator A19, R20, operator R4, R22, D5: the orchestrator's `FactoryJob` validates against the committed
-    definition, and holds no field the definition neither declares nor keeps under
-    `x-kubernetes-preserve-unknown-fields` (`spec.job`'s), its `apiVersion`, `kind` and `metadata` aside."""
-    [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
-    [version] = crd['spec']['versions']
-    schema = version['schema']['openAPIV3Schema']
-    job = make_job(attempt=2)
-    obj = factory_job(job)
-    assert obj['apiVersion'] == f'{crd["spec"]["group"]}/{version["name"]}'
-    assert obj['kind'] == crd['spec']['names']['kind']
-    jsonschema.validate(obj, schema)
-    body = {k: v for k, v in obj.items() if k not in ('apiVersion', 'kind', 'metadata')}
-    assert undeclared(body, schema, '') == []
-    assert undeclared({**body, 'spec': {**body['spec'], 'extra': 1}}, schema, '') == ['.spec.extra']
 
 
 def test_the_apis_run_and_message_validate_against_their_definitions() -> None:

@@ -36,8 +36,6 @@ from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
-from shibui_runtime.factory.orchestrator.core import JobRefusedError
-from shibui_runtime.factory.orchestrator.k8s import factory_job
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
@@ -640,43 +638,11 @@ class GlobalGit(Runner):
         return await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)
 
 
-# --- the orchestrator's Kubernetes client and RabbitMQ's management API (orchestrator A16 to A18) ---
-
-
-class FakeFactoryJobs:
-    """The orchestrator's Kubernetes client (orchestrator D39): each `FactoryJob` as `factory_job` builds it, by name;
-    a name created again counts as created, as the API server's 409 does (D35). `jobs` holds the job of each create
-    that answered, in order. `refuse` makes the cluster refuse a job's `FactoryJob` with a message (a 400 or 422,
-    R20), `refusal` every job's; `down` fails every create otherwise, `fail` the creates of the jobs it holds."""
-
-    def __init__(self, log: list[str] | None = None) -> None:
-        self.log = log if log is not None else []
-        self.objects: dict[str, dict[str, Any]] = {}
-        self.creates: list[str] = []  # the names, one per create that answered
-        self.jobs: list[c.ClaudeJob] = []  # the jobs, one per create that answered
-        self.refuse: dict[UUID, str] = {}
-        self.refusal: str | None = None
-        self.down = False
-        self.fail: set[UUID] = set()
-
-    async def create(self, job: c.ClaudeJob) -> None:
-        if self.down or job.job_id in self.fail:
-            self.log.append('factoryjob not created')
-            raise httpx.ConnectTimeout('no answer')
-        refusal = self.refuse.get(job.job_id, self.refusal)
-        if refusal is not None:
-            self.log.append(f'factoryjob refused {str(job.job_id)[:8]}')
-            raise JobRefusedError(refusal)
-        obj = factory_job(job)
-        name = obj['metadata']['name']
-        self.creates.append(name)
-        self.jobs.append(job)
-        self.objects.setdefault(name, obj)
-        self.log.append(f'factoryjob {str(job.job_id)[:8]}')
+# --- RabbitMQ's management API (api A12) ---
 
 
 class FakeManagement:
-    """RabbitMQ's management API for the orchestrator's start (orchestrator R45): it records each request, and logs
+    """RabbitMQ's management API for the API's start (api R31): it records each request, and logs
     `<method> <path>` into `log`; `status` answers them, `down` refuses the connection. `client` stands in for
     `ManagementClient`'s constructor."""
 

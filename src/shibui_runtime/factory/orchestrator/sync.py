@@ -5,8 +5,8 @@ records and answers with the run's state and the `FactoryJob`s to create. FastAP
 event loop, on all interfaces, on port 8020, with no other route (no docs pages, no health check). The `Authorization`
 header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before the body is read; no log line holds
 the token or the header, uvicorn's access log off. A valid call is a unit under the lock (R2, R44, R47), R46's check of
-a `finished` outcome's result in a report's: its transaction, its events, then the answer; the decisions due it marked
-follow the answer (R30, R38)."""
+a `finished` outcome's result in a report's: its transaction, its status events written in it (R54), then the answer;
+the decisions due it marked follow the answer (R30, R38)."""
 
 from __future__ import annotations
 
