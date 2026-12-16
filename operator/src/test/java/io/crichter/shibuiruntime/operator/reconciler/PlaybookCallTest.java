@@ -83,8 +83,8 @@ class PlaybookCallTest {
     }
 
     /**
-     * R34: anything but a 200 that reads as `PlaybookAnswer` fails the call, named in what is raised. That what is
-     * raised never holds the token is SyncCall.Failed's own rule, which no spec line states.
+     * R34, R20: anything but a 200 that reads as `PlaybookAnswer` fails the call, named in what is raised, which never
+     * holds the token.
      */
     @Test
     void anythingButAnAnswerFails() {
@@ -141,7 +141,7 @@ class PlaybookCallTest {
         }
     }
 
-    /** R34: no orchestrator listening. */
+    /** R34, R20: no orchestrator listening. */
     @Test
     void aRefusedConnectionFails() throws IOException {
         int port;

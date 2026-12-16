@@ -120,8 +120,8 @@ class RunCallTest {
     }
 
     /**
-     * R27: anything but a 200 that reads as `RunAnswer`, with a task state of the five, fails the call, named in what is
-     * raised, which never holds the token.
+     * R27, R20: anything but a 200 that reads as `RunAnswer`, with a task state of the five, fails the call, named in
+     * what is raised, which never holds the token.
      */
     @Test
     void anythingButAnAnswerFails() {
@@ -180,7 +180,7 @@ class RunCallTest {
         }
     }
 
-    /** R27: no orchestrator listening. */
+    /** R27, R20: no orchestrator listening. */
     @Test
     void aRefusedConnectionFails() throws IOException {
         int port;

@@ -516,6 +516,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R20** The operator's environment holds none of `AMQP_URL`, `DATABASE_URL`, `FACTORY_S3_BUCKET` or an AWS
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the orchestrator's
   calls, the sync call, from M9 the run call and from M10 the playbook call, with the one token (D3, D28, D33).
+  No error, log line or event of the operator holds that token (the user's decision, Dec 16 2026).
   The start of its leader election (R19) creates a `SelfSubjectRulesReview`, JOSDK's check of its rights on the Lease,
   which reads no object and which Kubernetes' default ClusterRole `system:basic-user` allows every authenticated
   identity, outside that Role (the user's decision, Dec 7 2026); from M8b, R2a's `SelfSubjectAccessReview` is allowed
