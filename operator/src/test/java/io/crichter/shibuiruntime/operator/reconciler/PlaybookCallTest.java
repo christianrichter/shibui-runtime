@@ -127,7 +127,7 @@ class PlaybookCallTest {
         }
     }
 
-    /** R34: no answer within the call's timeout, 300 seconds (SyncCall.TIMEOUT), here 1 second. */
+    /** R34, R20: no answer within the call's timeout, 300 seconds (SyncCall.TIMEOUT), here 1 second. */
     @Test
     void noAnswerWithinTheTimeout() {
         assertEquals(Duration.ofMinutes(5), SyncCall.TIMEOUT);

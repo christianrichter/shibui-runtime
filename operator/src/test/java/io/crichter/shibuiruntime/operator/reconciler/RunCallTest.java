@@ -167,7 +167,7 @@ class RunCallTest {
         }
     }
 
-    /** R27: no answer within the call's timeout, 300 seconds (D28), here 1 second. */
+    /** R27, R20: no answer within the call's timeout, 300 seconds (D28), here 1 second. */
     @Test
     void noAnswerWithinTheTimeout() {
         try (StubOrchestrator orchestrator = new StubOrchestrator()) {

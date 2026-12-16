@@ -178,7 +178,7 @@ class SyncCallReportTest {
         }
     }
 
-    /** Operator R17: no answer within the call's timeout, 300 seconds (D14), here 1 second. */
+    /** Operator R17, R20: no answer within the call's timeout, 300 seconds (D14), here 1 second. */
     @Test
     void noAnswerWithinTheTimeout() {
         assertEquals(300, SyncCall.TIMEOUT.toSeconds());
