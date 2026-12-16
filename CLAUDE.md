@@ -35,8 +35,11 @@ delegated to the factory into a task.
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
   commits ("worker R9"), and a change that deviates from a spec changes it in the same MR. A test's docstring cites
   the spec's number (for example "playbooks D22") instead of restating the rule, so that a later change to the spec
-  can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
-  regenerates `docs/specs/schemas/`, and a test fails when they are stale.
+  can't leave the test describing the old rule. A spec line that only gives a number to a rule the code already
+  follows, or the task's spec already states, so that a test can cite it, changes no rule. A factory job adds such a
+  line and names it in the MR's description: it isn't a change the task's spec doesn't describe, even where that spec
+  says the specs change only as it lists. The contracts are code (`factory/contracts.py`); `make schemas` regenerates
+  `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   in a built image: CI's build of a merged commit, which a deployment installs with the chart; the workspace's files
   aren't in it: a deployment's come through the chart from its values and its playbooks' ConfigMaps (worker D29, k8s

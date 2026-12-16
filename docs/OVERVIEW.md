@@ -194,8 +194,15 @@ A task's text is a Linear issue's title and description, or the text you give `s
 - **What, not how.** Decisions and The changes say what must be true afterwards. How it is built belongs to the plan,
   unless you decided it; shape lists the open questions about how under "Left to the plan"
   ([specs/playbooks.md](specs/playbooks.md) D58).
+- **Settle the defaults first.** A decision the text leaves as a default for shape to confirm comes back as one of
+  shape's questions
+  ([shape's prompt](https://github.com/christianrichter/shibui-runtime/blob/master/playbooks/software-change/shape.md),
+  steps 2 to 4), and the task waits for your answer. Decide each one before the task starts and write it as your
+  decision. Leave a default to shape only where settling it needs the code shape reads.
 - **The Agent notes reach shape only.** The spec has no section for them, and the later jobs see only the spec: a fact
-  the plan needs goes into The changes ([specs/playbooks.md](specs/playbooks.md) D58).
+  the plan needs goes into The changes ([specs/playbooks.md](specs/playbooks.md) D58). They name files, functions and
+  other symbols, not line numbers: line numbers move with every merged change, and a job finds a name by searching
+  the code.
 - **Stops**, each as "condition: stop and say what", cover a precondition that may not hold, an assumption the text
   couldn't verify, scope beyond what's listed, data or access the job lacks, and a decision only you make. The last
   is always "A change the spec doesn't describe: stop and ask. A line this change makes untrue, because it restates
