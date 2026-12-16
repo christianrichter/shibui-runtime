@@ -3779,7 +3779,7 @@ def refusing(monkeypatch: pytest.MonkeyPatch, code: int, key: str = 'note.md') -
 
 
 async def test_a_new_tasks_and_its_first_jobs_playbook_version(world: World) -> None:
-    """A23: R63, R48, R7: the version of the playbook the orchestrator decides with, on the task and its first job."""
+    """A23: R63, R48, R7."""
     for playbook in ('question', 'job'):
         task_id, job = await world.submit(playbook)
         version = BOOKS[playbook].version
@@ -3787,7 +3787,7 @@ async def test_a_new_tasks_and_its_first_jobs_playbook_version(world: World) -> 
 
 
 async def test_a_start_jobs_playbook_version(world: World) -> None:
-    """A23: R63, R34: the job a decision starts records the version its spec was rendered from, the decision's."""
+    """A23: R63, R34."""
     task_id, uid, _ = await done_run(world)
     await world.run_call(task_id, uid=uid, messages=[run_message('reply')])
     version = BOOKS['question'].version
@@ -3796,8 +3796,7 @@ async def test_a_start_jobs_playbook_version(world: World) -> None:
 
 
 async def test_a_changed_playbook_is_used_by_the_next_decision_and_start_job(world: World) -> None:
-    """A23: R59, R63, D51: a version made current while a job runs is the next decision's and the next job's; nothing
-    is pinned, and the task keeps the version it was recorded with."""
+    """A23: R59, R63, D51: a version made current while a job runs."""
     await world.playbook()
     task_id, first = await world.submit('sample')
     assert first.playbook_version == V1
@@ -3812,7 +3811,7 @@ async def test_a_changed_playbook_is_used_by_the_next_decision_and_start_job(wor
 
 
 async def test_a_retry_keeps_attempt_1s_playbook_version(world: World) -> None:
-    """A23: R63, R29: attempt 2 copies attempt 1's spec, so it keeps its version, also after a change."""
+    """A23: R63, R29: a retry after a change."""
     await world.playbook()
     _task_id, job = await world.submit('sample')
     await world.playbook(files=CHANGED)
@@ -3822,7 +3821,7 @@ async def test_a_retry_keeps_attempt_1s_playbook_version(world: World) -> None:
 
 
 async def test_a_task_and_a_job_from_before_0014_have_no_version(world: World) -> None:
-    """A23: R63 (store R39): a task and a job recorded before 0014 have none, and a later change gives them none."""
+    """A23: R63, store R39."""
     task_id = await world.new_task()
     async with world.store.transaction() as tx:
         await tx.insert_job(job_row(task_id, world.clock()))
@@ -3891,9 +3890,7 @@ async def test_a_task_and_a_job_from_before_0014_have_no_version(world: World) -
 def test_r58s_checks_in_order(
     monkeypatch: pytest.MonkeyPatch, temporary: Path, name: str, files: dict[str, str], text: str, written: bool
 ) -> None:
-    """A23: R58 (decision 7 of Dec 16 2026): each failure in its order, each case holding a later one too; its text
-    names the key, or the playbook for a name, and never the temporary folder. A failure before the write writes
-    nothing anywhere; the folder is removed afterwards."""
+    """A23: R58: each case holds a later failure too."""
     made: list[str] = []
     real = tempfile.TemporaryDirectory
 
@@ -3909,14 +3906,25 @@ def test_r58s_checks_in_order(
 
 
 def test_a_name_that_isnt_r1s_pattern_fails_with_the_loaders_own_text(tmp_path: Path) -> None:
-    """A23: R58 (decision 7): the text R58 gives a name is the loader's own for that check (playbooks R1)."""
+    """A23: R58, playbooks R1."""
     with pytest.raises(PlaybookError) as raised:
         load_playbook(tmp_path / 'Sample')
     assert raised.value.check == NAME_CHECK
 
 
+def test_a_failure_of_the_folder_itself_names_the_playbook(monkeypatch: pytest.MonkeyPatch, temporary: Path) -> None:
+    """A23: R58: a loader's failure on the folder itself."""
+
+    def failing(folder: Path) -> Playbook:
+        raise PlaybookError(folder, 'a check of the folder')
+
+    monkeypatch.setattr(core_module, 'load_playbook', failing)
+    assert check_playbook_files('sample', FILES, ()) == 'sample: a check of the folder'
+    assert list(temporary.iterdir()) == []
+
+
 async def test_a_dot_key_is_left_out(world: World) -> None:
-    """A23: R58, playbooks D60, store R37: neither written nor recorded, and the version is taken without it."""
+    """A23: R58, playbooks D60, store R37."""
     files = FILES | {'.hidden': 'x', '..data': 'y'}
     assert kept_files(files) == FILES
     assert version_of_files(files) == V1
@@ -3928,9 +3936,7 @@ async def test_a_dot_key_is_left_out(world: World) -> None:
 def test_only_a_refused_name_fails_the_check_while_writing(
     monkeypatch: pytest.MonkeyPatch, temporary: Path, code: int
 ) -> None:
-    """A23: R58 (decision 10 of Dec 16 2026): an error that says the file system won't take the name fails the check,
-    naming the key; any other `OSError` raises a `RuntimeError`, which isn't an `OSError` (a database failure, D9).
-    The folder is removed in every case."""
+    """A23: R58, D9 (decision 10 of Dec 16 2026)."""
     refusing(monkeypatch, code)
     if code in (errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ):
         text = check_playbook_files('sample', FILES, ())
@@ -3953,8 +3959,7 @@ def playbook_body(files: dict[str, str] | None = None, deleted: bool = False) ->
 
 
 async def test_a_playbook_call_is_answered_200_with_its_answer(world: World) -> None:
-    """A23: R57, R59, R60, contracts R23: a valid call and an invalid one, each answered 200 with its
-    `PlaybookAnswer`."""
+    """A23: R57, R59, R60, contracts R23."""
     async with sync_client(world) as client:
         valid = await client.post('/playbooks/sample/sync', json=playbook_body(), headers=BEARER)
         invalid = await client.post('/playbooks/sample/sync', json=playbook_body(BROKEN), headers=BEARER)
@@ -3974,8 +3979,7 @@ async def test_a_playbook_call_is_answered_200_with_its_answer(world: World) -> 
     ids=['none', 'wrong', 'longer'],
 )
 async def test_the_playbook_call_asks_for_its_token(world: World, headers: dict[str, str]) -> None:
-    """A23: R57: a request without `Bearer <FACTORY_OPERATOR_TOKEN>` gets 401, before its body is read, and changes
-    nothing."""
+    """A23: R57."""
     before = await tables(world)
     async with sync_client(world) as client:
         for content in (json.dumps(playbook_body()), 'not json'):
@@ -3997,7 +4001,7 @@ async def test_the_playbook_call_asks_for_its_token(world: World, headers: dict[
     ids=['not json', 'empty', 'files a list', 'a text a number', 'no deleted'],
 )
 async def test_a_body_that_isnt_playbook_observed_gets_422(world: World, body: str) -> None:
-    """A23: R57, contracts R23: a body that doesn't validate as a `PlaybookObserved` gets 422, and changes nothing."""
+    """A23: R57, contracts R23."""
     before = await tables(world)
     async with sync_client(world) as client:
         response = await client.post('/playbooks/sample/sync', content=body, headers=BEARER)
@@ -4006,7 +4010,7 @@ async def test_a_body_that_isnt_playbook_observed_gets_422(world: World, body: s
 
 
 async def test_a_playbook_calls_database_failure_is_answered_503(world: World) -> None:
-    """A23: R57, D9: a database failure is answered 503 and changes nothing, in the record or in memory."""
+    """A23: R57, D9."""
     await world.playbook()
     held = world.orch.playbooks['sample']
     before = await tables(world)
@@ -4026,9 +4030,7 @@ async def test_a_playbook_calls_database_failure_is_answered_503(world: World) -
 async def test_after_a_commit_answered_503_the_next_call_follows_the_record(
     world: World, monkeypatch: pytest.MonkeyPatch, first: str, second: str
 ) -> None:
-    """A23: R57 (decision 3 of Dec 15 2026): a unit whose commit a lost connection answered 503 changes nothing in
-    memory; the next call's unit for that name leaves memory on the record's version, an invalid call (R60) and a
-    `deleted` one (R61) too."""
+    """A23: R57 (decision 3 of Dec 15 2026): a commit answered 503, then the next call for the name."""
     calls: dict[str, dict[str, Any]] = {
         'changed': {'files': CHANGED},
         'broken': {'files': BROKEN},
@@ -4058,9 +4060,7 @@ async def test_after_a_commit_answered_503_the_next_call_follows_the_record(
 async def test_another_os_error_while_writing_is_answered_500(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, temporary: Path
 ) -> None:
-    """A23: R57, R58 (decision 10): a full disk while writing a file fails the call, 500 and logged with its traceback,
-    even with D9's own classifier, which counts an `OSError` as a database failure; the folder is removed, and
-    nothing is recorded."""
+    """A23: R57, R58 (decision 10 of Dec 16 2026): a full disk, with D9's own classifier."""
     world.orch = world.orchestrator(is_db_failure=None)
     refusing(monkeypatch, errno.ENOSPC)
     with caplog.at_level(logging.ERROR):
@@ -4078,8 +4078,7 @@ async def test_another_os_error_while_writing_is_answered_500(
 
 
 async def test_a_valid_version_is_recorded_once_and_used(world: World) -> None:
-    """A23: R59, store R37, R38: recorded with its files and made current in the call's one unit; the next run's task
-    and first job and its next decision use it."""
+    """A23: R59, R48, R7, R30, store R37, R38."""
     assert await world.playbook() == c.PlaybookAnswer(ready=True, playbook_version=V1)
     assert world.log == ['commit']
     assert list(world.store.tables.playbook_versions) == [('sample', V1)]
@@ -4094,7 +4093,7 @@ async def test_a_valid_version_is_recorded_once_and_used(world: World) -> None:
 
 
 async def test_the_same_version_again_writes_nothing(world: World) -> None:
-    """A23: R59: a version that is the name's current one already writes nothing."""
+    """A23: R59."""
     await world.playbook()
     before = await tables(world)
     world.clock.advance(60)
@@ -4103,8 +4102,7 @@ async def test_the_same_version_again_writes_nothing(world: World) -> None:
 
 
 async def test_an_invalid_version_leaves_the_previous_one(world: World, caplog: pytest.LogCaptureFixture) -> None:
-    """A23: R60, D52: nothing is written, the version before it stays in use, and the answer gives it; a name without
-    one answers none."""
+    """A23: R60, D52."""
     await world.playbook()
     held = world.orch.playbooks['sample']
     before = await tables(world)
@@ -4121,8 +4119,7 @@ async def test_an_invalid_version_leaves_the_previous_one(world: World, caplog: 
 
 
 async def test_a_built_ins_name_is_refused_and_has_no_version(world: World) -> None:
-    """A23: R58, R60, R61: a built-in's name is refused with its text, a delete of it writes nothing, each answers no
-    version, and the built-in stays."""
+    """A23: R58, R60, R61: a call and a delete of a built-in's name."""
     before = await tables(world)
     answer = await world.playbook('question', folder_files(PLAYBOOKS / 'question'))
     assert answer == c.PlaybookAnswer(ready=False, message=BUILTIN_NAME)
@@ -4132,9 +4129,7 @@ async def test_a_built_ins_name_is_refused_and_has_no_version(world: World) -> N
 
 
 async def test_a_delete_clears_the_current_version(world: World) -> None:
-    """A23: R61, R48, R30: the row loses its current version, the row and its versions staying; a new run naming it is
-    refused, a task of it waits at its next decision with R30's question; a delete of a name without a current version
-    writes nothing."""
+    """A23: R61, R48, R30."""
     await world.playbook()
     task_id, job = await world.submit('sample')
     await world.started(job)
@@ -4169,9 +4164,7 @@ def mounted_world(tmp_path: Path) -> tuple[World, Path]:
 
 
 async def test_a_playbook_of_a_mounted_folders_name_takes_its_place(tmp_path: Path) -> None:
-    """A23: D54, R59, R61: a `Playbook` of a mounted folder's name takes its place, with the folder's version when it
-    holds the folder's files; a delete gives the folder its place back, the copy loaded at the start, which the
-    folder is no longer read for."""
+    """A23: D54, R59, R61 (decision 6 of Dec 16 2026): the folder's own files, then a delete."""
     world, folder = mounted_world(tmp_path)
     mounted = world.orch.playbooks['sample']
     assert mounted is world.orch.mounted['sample']
@@ -4189,8 +4182,7 @@ async def test_a_playbook_of_a_mounted_folders_name_takes_its_place(tmp_path: Pa
 async def test_a_recorded_version_that_fails_to_load_gives_the_folder_its_place_back(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R57, D54: a call whose unit finds a current version memory doesn't hold, which fails to load, logs it as a
-    WARNING and leaves the mounted folder's copy from the start in its place."""
+    """A23: R57, D54: a current version memory doesn't hold, which fails to load."""
     world, folder = mounted_world(tmp_path)
     mounted = world.orch.playbooks['sample']
     bad = 'b' * 64  # a version an earlier image took, whose files this one's checks refuse
@@ -4235,8 +4227,7 @@ def sources(**others: str) -> str:
 
 
 async def test_the_start_records_the_loaded_playbooks_once(start: Start, caplog: pytest.LogCaptureFixture) -> None:
-    """A23: R62, store R37, R38: the built-ins' and the mounted folders' versions with their files, recorded once over
-    two starts; none is a row of `playbooks`; the log line names each one's source."""
+    """A23: R62, store R37, R38: two starts."""
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
     first = copy.deepcopy(start.store.tables.playbook_versions)
@@ -4253,17 +4244,18 @@ async def test_the_start_records_the_loaded_playbooks_once(start: Start, caplog:
 async def test_a_mounted_folders_recorded_files_give_its_version(
     start: Start, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A23: R62, store R37 (decision 9 of Dec 16 2026): a folder whose files end their lines with `\\r\\n` is recorded
-    with them, and its recorded files give its version again."""
+    """A23: R62, store R37 (decision 9 of Dec 16 2026): a folder with `\\r\\n` line endings and a dot file."""
     workspace = tmp_path / 'conf' / 'playbooks'
     shutil.copytree(SAMPLE, workspace / 'sample')
     for path in (workspace / 'sample').iterdir():
         path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+    (workspace / 'sample' / '.keep').write_text('a dot file')
     monkeypatch.setattr(orchestrator_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace)
     await start.run(OPERATOR_ENV)
     version = version_of(workspace / 'sample')
     assert version != V1
     row = start.store.tables.playbook_versions['sample', version]
+    assert set(row.files) == set(FILES)
     assert row.files['playbook.md'].endswith('\r\n')
     assert version_of_files(row.files) == version
 
@@ -4271,8 +4263,7 @@ async def test_a_mounted_folders_recorded_files_give_its_version(
 async def test_the_records_current_versions_are_loaded_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R62, D54: each recorded current version is loaded, one of a mounted folder's name in the folder's place,
-    and the log line names the record as their source."""
+    """A23: R62, D54: one of a mounted folder's name."""
     await preload(start, ('other', V1, FILES), ('sample', V2, CHANGED))
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
@@ -4285,8 +4276,7 @@ async def test_the_records_current_versions_are_loaded_at_the_start(
 async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R62, D52: each is skipped with a WARNING naming it, its version and the check; the start goes on, and a
-    mounted folder of its name keeps its place."""
+    """A23: R62, D52: one of a mounted folder's name."""
     bad = 'b' * 64
     await preload(start, ('other', bad, BROKEN), ('sample', bad, BROKEN))
     caplog.set_level(logging.INFO, logger=CORE_LOG)
@@ -4304,8 +4294,7 @@ async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
 
 
 async def test_a_recorded_version_of_a_built_ins_name_stops_the_start(start: Start) -> None:
-    """A23: R62, D52, R1, R42: the start exits with the error naming the playbook, its recorded version and the
-    built-in's folder, before the sync calls' server, and writes no ready file."""
+    """A23: R62, D52, R1, R42."""
     version = BOOKS['question'].version
     await preload(start, ('question', version, folder_files(PLAYBOOKS / 'question')))
     with pytest.raises(SystemExit) as raised:

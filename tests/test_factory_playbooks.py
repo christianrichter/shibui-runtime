@@ -2113,9 +2113,8 @@ def test_a_playbook_mounted_from_a_configmap_loads_with_its_plain_version(tmp_pa
 def test_a_folder_written_from_a_playbooks_files_gives_its_playbook_and_version(
     tmp_path: Path, books: dict[str, Playbook]
 ) -> None:
-    """A10: D61, R5, R6 (orchestrator R58, R62): a folder's files as the orchestrator records them, written into a
-    folder of their own and loaded by the loader unchanged, give that folder's playbook and version: every built-in
-    one, the fixture workspace's, one whose lines end with `\\r\\n`, and one mounted from a ConfigMap."""
+    """A10: D61, R5, R6 (orchestrator R58, R62): every built-in folder, the fixture workspace's, one with `\\r\\n`
+    line endings, and one mounted from a ConfigMap."""
     sample = WORKSPACE_PLAYBOOKS_DIR / 'sample'
     crlf = tmp_path / 'crlf' / 'sample'
     shutil.copytree(sample, crlf)

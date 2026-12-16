@@ -676,7 +676,7 @@ class Orchestrator:
         self, tx: Tx, name: str, observed: c.PlaybookObserved, checked: Playbook | str | None
     ) -> tuple[str | None, dict[str, str] | None]:
         """R59 to R61's transaction, which reads the name's row first. Returns the name's current version after it,
-        and that version's recorded files when memory doesn't hold it yet (R57)."""
+        and for R60's that version's recorded files, which `_follow_record` loads when memory doesn't hold it (R57)."""
         row = await tx.get_playbook(name)
         current = row.version if row is not None else None
         now = self.now()
@@ -699,9 +699,8 @@ class Orchestrator:
                 log.info('the playbook %s: version %s recorded and made current', name, checked.version)
             return checked.version, None
         log.warning('the playbook %s fails its checks, nothing written: %s', name, checked)  # R60
-        held = self.playbooks.get(name)
-        if current is None or (held is not None and held.version == current):
-            return current, None
+        if current is None:
+            return None, None
         recorded = await tx.get_playbook_version(name, current)
         return current, recorded.files if recorded is not None else None
 

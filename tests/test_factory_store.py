@@ -483,9 +483,7 @@ async def test_migration_0013_on_the_tasks_before_it() -> None:
 
 
 def test_migration_0014_creates_the_playbooks_tables_and_the_versions_columns() -> None:
-    """store A17, R37 to R39, D17: `playbook_versions` keyed by the name and the version; `playbooks` keyed by the
-    name, its nullable version a foreign key to `playbook_versions`; the two nullable text columns, without a foreign
-    key; and no row changed."""
+    """store A17, R37 to R39, D17: 0014's text."""
     migration = package_migrations()[13]
     assert migration.filename == '0014_playbooks.sql'
     sql = migration.sql
@@ -508,8 +506,7 @@ def test_migration_0014_creates_the_playbooks_tables_and_the_versions_columns() 
 
 
 async def test_migration_0014_on_the_rows_before_it() -> None:
-    """store A17, R39, I2: 0001 to 0013 in a schema of their own, inside the test's transaction, with a task and a
-    job; then 0014: both read an empty `playbook_version`, and the two tables hold nothing."""
+    """store A17, R39, I2: 0001 to 0013 with a task and a job, then 0014."""
     from shibui_runtime.factory.store.postgres import PgStore
 
     migrations = package_migrations()
@@ -687,8 +684,7 @@ async def test_a_tasks_run_uid_is_written_with_it_and_no_update_takes_it(store: 
 
 
 async def test_a_tasks_and_a_jobs_playbook_version_is_written_with_it_and_no_update_takes_it(store: Store) -> None:
-    """store A17, R39: written with the task and the job, read back by every read, never taken by an update; a row
-    without one reads empty."""
+    """store A17, R39."""
     task = await add_task(store, playbook_version='v1')
     plain = await add_task(store, later(1))
     job = job_row(task, playbook_version='v1')
@@ -723,9 +719,7 @@ def playbook_version(
 
 
 async def test_a_playbook_version_is_recorded_once_and_read_back(store: Store) -> None:
-    """store A17, R37, R12a: a version with its files, read back as written (a `\\r\\n` kept, a NUL as U+FFFD); the
-    same name and version again, with other files, leaves the first as it is; another version of the name is a row of
-    its own."""
+    """store A17, R37, R12a: a version with a `\\r\\n` and a NUL, then the same pair with other files."""
     first = playbook_version(**{'playbook.md': 'a\r\nb\n', 'note.md': 'n\x00'})
     async with store.transaction() as tx:
         assert await tx.get_playbook_version('sample', first.version) is None
@@ -745,8 +739,7 @@ async def test_a_playbook_version_is_recorded_once_and_read_back(store: Store) -
 
 
 async def test_a_playbooks_current_version_is_set_cleared_and_read(store: Store) -> None:
-    """store A17, R38: the row inserted with its version, then its version set and cleared, the row staying;
-    `current_playbooks` gives the rows with a version, by name."""
+    """store A17, R38."""
     async with store.transaction() as tx:
         for name in ('zeta', 'alpha', 'mid'):
             await tx.insert_playbook_version(playbook_version(name))
@@ -767,8 +760,7 @@ async def test_a_playbooks_current_version_is_set_cleared_and_read(store: Store)
 
 
 async def test_a_playbooks_version_must_be_recorded(store: Store) -> None:
-    """store A17, R38 (R26): the foreign key to `playbook_versions`, on insert and on update, in both stores, nothing
-    written; a NULL version passes on both (it isn't checked)."""
+    """store A17, R38, R26 (decision 8 of Dec 16 2026)."""
     import asyncpg
 
     refused = (ValueError, asyncpg.ForeignKeyViolationError)
