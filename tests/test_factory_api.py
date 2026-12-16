@@ -2583,7 +2583,7 @@ async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(
     api: Api, loads: Loads, reads: list[str]
 ) -> None:
     """A13: R33: a recorded version that fails the playbook checks gets 422 saying so, with the loader's first failure;
-    it isn't kept, so the next task naming it loads it again; an unknown name's 422 then names it (R5)."""
+    it isn't kept, so the next task naming it loads it again; an unknown name's 422 then names it (R33)."""
     await record_playbook(api.store, 'broken', BROKEN_FILES, BROKEN_VERSION)
     detail = f"playbook 'broken': its recorded version {BROKEN_VERSION} fails its checks: {BROKEN_TEXT}"
     for _ in range(2):
