@@ -1,5 +1,6 @@
-"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A6, A9), and one suite of queries
-(A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2)."""
+"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A6, A9, A11 to A17), and one suite
+of queries (A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL`
+(I2)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ import pytest
 from shibui_runtime.factory.store import InputNameTakenError
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import MemoryStore
+from shibui_runtime.factory.store import PlaybookRow
+from shibui_runtime.factory.store import PlaybookVersionRow
 from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import Trigger
@@ -254,7 +257,7 @@ def test_migration_0002_adds_the_decisions_and_a_tasks_playbook() -> None:
 def test_the_rows_hold_the_migrations_columns() -> None:
     """R26: the rows (store/base.py) hold the columns every migration creates or adds, less those they drop, so both
     stores read and write them, and the memory store's rows hold no dropped column (A15: 0012's three; A16: 0013's
-    `status_events` and `tasks.run_uid`)."""
+    `status_events` and `tasks.run_uid`; A17: 0014's two tables and the versions on tasks and jobs)."""
     from shibui_runtime.factory.store.base import DECISION_COLUMNS
     from shibui_runtime.factory.store.base import JOB_COLUMNS
     from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
@@ -277,7 +280,10 @@ def test_the_rows_hold_the_migrations_columns() -> None:
         assert columns - {column for t, column in dropped if t == table} == set(rows), table
     assert set(tables['decisions']) == set(DECISION_COLUMNS)
     assert set(tables['status_events']) - {'PRIMARY'} == set(StatusEventRow.model_fields)
+    assert set(tables['playbook_versions']) - {'PRIMARY'} == set(PlaybookVersionRow.model_fields)
+    assert set(tables['playbooks']) - {'FOREIGN'} == set(PlaybookRow.model_fields)
     assert 'run_uid' in TASK_COLUMNS
+    assert 'playbook_version' in TASK_COLUMNS & JOB_COLUMNS
 
 
 # --- A6: migration 0004's text (R21, linear R39) ---
@@ -458,7 +464,7 @@ async def test_migration_0013_on_the_tasks_before_it() -> None:
         for migration in migrations[:12]:
             await conn.execute(migration.sql)
         task = task_row(status_seq=3)
-        sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid'}))
+        sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid', 'playbook_version'}))
         await conn.execute(sql, *args)
         await conn.execute(migrations[12].sql)
         columns = await conn.fetch(
@@ -471,6 +477,61 @@ async def test_migration_0013_on_the_tasks_before_it() -> None:
             assert row is not None
             assert (row.run_uid, row.status_seq) == (None, 3)
             assert await tx.status_events_of_task(task.id) == []
+
+
+# --- A17 (M10): migration 0014's text (R37 to R39, D17), and on Postgres ---
+
+
+def test_migration_0014_creates_the_playbooks_tables_and_the_versions_columns() -> None:
+    """store A17, R37 to R39, D17: `playbook_versions` keyed by the name and the version; `playbooks` keyed by the
+    name, its nullable version a foreign key to `playbook_versions`; the two nullable text columns, without a foreign
+    key; and no row changed."""
+    migration = package_migrations()[13]
+    assert migration.filename == '0014_playbooks.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md D17, R37 to R39' in header
+    tables = table_columns(sql)
+    assert list(tables) == ['playbook_versions', 'playbooks']
+    assert set(tables['playbook_versions']) - {'PRIMARY'} == set(PlaybookVersionRow.model_fields)
+    assert set(tables['playbooks']) - {'FOREIGN'} == set(PlaybookRow.model_fields)
+    assert re.search(r'files\s+jsonb NOT NULL', sql)
+    assert 'PRIMARY KEY (name, version)' in sql
+    assert re.search(r'name\s+text PRIMARY KEY', sql)
+    assert re.search(r'\n    version\s+text,\n', sql)  # R38: empty once deleted
+    assert 'FOREIGN KEY (name, version) REFERENCES playbook_versions (name, version)' in sql
+    assert re.findall(r'ALTER TABLE (\w+) ADD COLUMN (.+);', sql) == [
+        ('tasks', 'playbook_version text'),
+        ('jobs', 'playbook_version text'),
+    ]
+    assert not re.search(r'UPDATE |INSERT |DELETE |DROP |DEFAULT|BEGIN;|COMMIT', sql)
+
+
+async def test_migration_0014_on_the_rows_before_it() -> None:
+    """store A17, R39, I2: 0001 to 0013 in a schema of their own, inside the test's transaction, with a task and a
+    job; then 0014: both read an empty `playbook_version`, and the two tables hold nothing."""
+    from shibui_runtime.factory.store.postgres import PgStore
+
+    migrations = package_migrations()
+    async with postgres_connection() as conn:
+        await conn.execute('CREATE SCHEMA migration_0014')
+        await conn.execute('SET LOCAL search_path TO migration_0014')
+        for migration in migrations[:13]:
+            await conn.execute(migration.sql)
+        task = task_row()
+        job = job_row(task.id)
+        for table, row in (('tasks', task), ('jobs', job)):
+            sql, args = insert_sql(table, row.model_dump(exclude={'playbook_version'}))
+            await conn.execute(sql, *args)
+        await conn.execute(migrations[13].sql)
+        async with PgStore(connection=conn).transaction() as tx:
+            stored_task = await tx.get_task(task.id)
+            stored_job = await tx.get_job(job.id)
+            assert stored_task is not None
+            assert stored_job is not None
+            assert (stored_task.playbook_version, stored_job.playbook_version) == (None, None)
+            assert await tx.current_playbooks() == []
+            assert await tx.get_playbook('sample') is None
 
 
 async def test_migration_0008_on_the_rows_0007_left() -> None:
@@ -499,8 +560,8 @@ async def test_migration_0008_on_the_rows_0007_left() -> None:
             {'kind': 'approval', 'received_id': received, 'message_id': str(yes.id)},
             {'kind': 'result', 'received_id': received, 'job_id': str(job.id), 'attempt': 1},
         ]
-        for task in tasks:  # without 0013's `run_uid` (R35), which this schema doesn't have
-            sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid'}))
+        for task in tasks:  # without 0013's `run_uid` (R35) and 0014's `playbook_version` (R39), which it lacks
+            sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid', 'playbook_version'}))
             await conn.execute(sql, *args)
         async with store.transaction() as tx:
             for message in (reply, no, yes):
@@ -623,6 +684,112 @@ async def test_a_tasks_run_uid_is_written_with_it_and_no_update_takes_it(store: 
         assert row is not None
         assert (row.run_uid, row.state) == (uid, 'done')
         assert (await tx.get_task(plain)).run_uid is None  # type: ignore[union-attr]
+
+
+async def test_a_tasks_and_a_jobs_playbook_version_is_written_with_it_and_no_update_takes_it(store: Store) -> None:
+    """store A17, R39: written with the task and the job, read back by every read, never taken by an update; a row
+    without one reads empty."""
+    task = await add_task(store, playbook_version='v1')
+    plain = await add_task(store, later(1))
+    job = job_row(task, playbook_version='v1')
+    old = job_row(plain, later(1))
+    async with store.transaction() as tx:
+        await tx.insert_job(job)
+        await tx.insert_job(old)
+    async with store.transaction() as tx:
+        assert [(t.id, t.playbook_version) for t in await tx.list_tasks()] == [(plain, None), (task, 'v1')]
+        assert [j.playbook_version for j in await tx.jobs_of_task(task)] == ['v1']
+        assert (await tx.get_job(old.id)).playbook_version is None  # type: ignore[union-attr]
+        assert (await tx.latest_jobs([task]))[task].playbook_version == 'v1'
+    writes: list[Write] = [
+        lambda tx: tx.update_task(task, playbook_version='v2'),
+        lambda tx: tx.update_job(job.id, playbook_version='v2'),
+    ]
+    for write in writes:
+        with pytest.raises(ValueError, match='playbook_version'):
+            async with store.transaction() as tx:
+                await write(tx)
+    async with store.transaction() as tx:
+        await tx.update_task(task, state='done')
+        await tx.update_job(job.id, state='finished')
+        assert (await tx.get_task(task)).playbook_version == 'v1'  # type: ignore[union-attr]
+        assert (await tx.get_job(job.id)).playbook_version == 'v1'  # type: ignore[union-attr]
+
+
+def playbook_version(
+    name: str = 'sample', version: str = 'a' * 64, at: datetime = T0, **files: str
+) -> PlaybookVersionRow:
+    return PlaybookVersionRow(name=name, version=version, files=files or {'playbook.md': 'x'}, recorded_at=at)
+
+
+async def test_a_playbook_version_is_recorded_once_and_read_back(store: Store) -> None:
+    """store A17, R37, R12a: a version with its files, read back as written (a `\\r\\n` kept, a NUL as U+FFFD); the
+    same name and version again, with other files, leaves the first as it is; another version of the name is a row of
+    its own."""
+    first = playbook_version(**{'playbook.md': 'a\r\nb\n', 'note.md': 'n\x00'})
+    async with store.transaction() as tx:
+        assert await tx.get_playbook_version('sample', first.version) is None
+        await tx.insert_playbook_version(first)
+    async with store.transaction() as tx:
+        await tx.insert_playbook_version(playbook_version(at=later(1), **{'playbook.md': 'other'}))
+        await tx.insert_playbook_version(playbook_version(version='b' * 64, at=later(2)))
+    async with store.transaction(read_only=True) as tx:
+        found = await tx.get_playbook_version('sample', first.version)
+        other = await tx.get_playbook_version('sample', 'b' * 64)
+        assert await tx.get_playbook_version('other', first.version) is None
+    assert found is not None
+    assert found.files == {'playbook.md': 'a\r\nb\n', 'note.md': 'n\ufffd'}
+    assert found.recorded_at == T0
+    assert other is not None
+    assert other.files == {'playbook.md': 'x'}
+
+
+async def test_a_playbooks_current_version_is_set_cleared_and_read(store: Store) -> None:
+    """store A17, R38: the row inserted with its version, then its version set and cleared, the row staying;
+    `current_playbooks` gives the rows with a version, by name."""
+    async with store.transaction() as tx:
+        for name in ('zeta', 'alpha', 'mid'):
+            await tx.insert_playbook_version(playbook_version(name))
+            await tx.insert_playbook_version(playbook_version(name, 'b' * 64))
+            await tx.set_playbook(PlaybookRow(name=name, version='a' * 64, changed_at=T0))
+        assert await tx.get_playbook('none') is None
+    async with store.transaction() as tx:
+        await tx.set_playbook(PlaybookRow(name='alpha', version='b' * 64, changed_at=later(1)))
+        await tx.set_playbook(PlaybookRow(name='mid', version=None, changed_at=later(2)))
+    async with store.transaction(read_only=True) as tx:
+        current = await tx.current_playbooks()
+        cleared = await tx.get_playbook('mid')
+    assert [(r.name, r.version, r.changed_at) for r in current] == [
+        ('alpha', 'b' * 64, later(1)),
+        ('zeta', 'a' * 64, T0),
+    ]
+    assert cleared == PlaybookRow(name='mid', version=None, changed_at=later(2))
+
+
+async def test_a_playbooks_version_must_be_recorded(store: Store) -> None:
+    """store A17, R38 (R26): the foreign key to `playbook_versions`, on insert and on update, in both stores, nothing
+    written; a NULL version passes on both (it isn't checked)."""
+    import asyncpg
+
+    refused = (ValueError, asyncpg.ForeignKeyViolationError)
+    async with store.transaction() as tx:
+        await tx.insert_playbook_version(playbook_version())
+        await tx.set_playbook(PlaybookRow(name='sample', version='a' * 64, changed_at=T0))
+    for row in (
+        PlaybookRow(name='other', version='a' * 64, changed_at=later(1)),  # an insert: a version of another name
+        PlaybookRow(name='sample', version='c' * 64, changed_at=later(1)),  # an update
+    ):
+        with pytest.raises(refused):
+            async with store.transaction() as tx:
+                await tx.set_playbook(row)
+    async with store.transaction() as tx:
+        assert await tx.get_playbook('other') is None
+        assert (await tx.get_playbook('sample')).version == 'a' * 64  # type: ignore[union-attr]
+        await tx.set_playbook(PlaybookRow(name='new', version=None, changed_at=later(2)))  # an insert with none
+        await tx.set_playbook(PlaybookRow(name='sample', version=None, changed_at=later(2)))  # an update to none
+    async with store.transaction() as tx:
+        assert (await tx.get_playbook('new')).version is None  # type: ignore[union-attr]
+        assert await tx.current_playbooks() == []
 
 
 def status_event(task: UUID, seq: int, at: datetime = T0, **fields: Any) -> StatusEventRow:

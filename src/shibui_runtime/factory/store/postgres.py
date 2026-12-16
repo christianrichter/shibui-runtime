@@ -9,7 +9,7 @@ from uuid import UUID
 
 import asyncpg
 
-from shibui_runtime.factory.store.base import JOB_COLUMNS
+from shibui_runtime.factory.store.base import JOB_UPDATABLE
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
@@ -17,6 +17,8 @@ from shibui_runtime.factory.store.base import InputNameTakenError
 from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
+from shibui_runtime.factory.store.base import PlaybookRow
+from shibui_runtime.factory.store.base import PlaybookVersionRow
 from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import StoreUnavailableError
 from shibui_runtime.factory.store.base import TaskRow
@@ -107,7 +109,7 @@ class PgTx:
         return JobRow.model_validate(dict(record)) if record else None
 
     async def update_job(self, job_id: UUID, **fields: Any) -> None:
-        await self._update('jobs', JOB_COLUMNS, 'id', job_id, fields)
+        await self._update('jobs', JOB_UPDATABLE, 'id', job_id, fields)
 
     async def _jobs(self, where: str, *args: Any) -> list[JobRow]:
         records = await self.conn.fetch(f'SELECT * FROM jobs WHERE {where} ORDER BY created_at, id', *args)  # noqa: S608
@@ -177,6 +179,33 @@ class PgTx:
             'SELECT * FROM status_events WHERE task_id = $1 AND seq >= $2 ORDER BY seq', task_id, from_seq
         )
         return [StatusEventRow.model_validate(dict(r)) for r in records]
+
+    # --- playbooks ---
+
+    async def insert_playbook_version(self, row: PlaybookVersionRow) -> None:
+        sql, args = insert_sql('playbook_versions', row.model_dump())
+        await self.conn.execute(f'{sql} ON CONFLICT (name, version) DO NOTHING', *args)  # R37: left as it is
+
+    async def get_playbook_version(self, name: str, version: str) -> PlaybookVersionRow | None:
+        record = await self.conn.fetchrow(
+            'SELECT * FROM playbook_versions WHERE name = $1 AND version = $2', name, version
+        )
+        return PlaybookVersionRow.model_validate(dict(record)) if record else None
+
+    async def get_playbook(self, name: str) -> PlaybookRow | None:
+        record = await self.conn.fetchrow('SELECT * FROM playbooks WHERE name = $1', name)
+        return PlaybookRow.model_validate(dict(record)) if record else None
+
+    async def current_playbooks(self) -> list[PlaybookRow]:
+        records = await self.conn.fetch('SELECT * FROM playbooks WHERE version IS NOT NULL ORDER BY name')
+        return [PlaybookRow.model_validate(dict(r)) for r in records]
+
+    async def set_playbook(self, row: PlaybookRow) -> None:
+        sql, args = insert_sql('playbooks', row.model_dump())
+        await self.conn.execute(
+            f'{sql} ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, changed_at = EXCLUDED.changed_at',
+            *args,
+        )
 
 
 class PgStore(PgDatabase[PgTx]):
