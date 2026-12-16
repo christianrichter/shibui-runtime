@@ -21,7 +21,6 @@ from jsonschema import Draft202012Validator
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
-from shibui_runtime.factory.orchestrator.core import check_playbook_files
 from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.playbooks import NOTES_HEADING
 from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
@@ -32,6 +31,7 @@ from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
+from shibui_runtime.factory.playbooks.files import check_playbook_files
 from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import ForgeError
