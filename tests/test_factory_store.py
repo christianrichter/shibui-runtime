@@ -760,7 +760,7 @@ async def test_a_playbooks_current_version_is_set_cleared_and_read(store: Store)
 
 
 async def test_a_playbooks_version_must_be_recorded(store: Store) -> None:
-    """store A17, R38, R26 (decision 8 of Dec 16 2026)."""
+    """store A17, R38, R26."""
     import asyncpg
 
     refused = (ValueError, asyncpg.ForeignKeyViolationError)

@@ -116,7 +116,7 @@ SOURCES = frozenset(get_args(c.Source))
 # R58: the built-in's name refused (playbooks R5), and R1's check of a name, the loader's own text (playbooks R1)
 BUILTIN_NAME = "a workspace doesn't override a built-in playbook"
 NAME_CHECK = 'a playbook name is lower case letters, digits and `-` (R1)'
-# R58: the errors that say the file system won't take a key as a file's name, which fail the check (Dec 16 2026)
+# R58: the errors that say the file system won't take a key as a file's name, which fail the check
 REFUSED_NAME = frozenset({errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ})
 
 
@@ -180,8 +180,8 @@ def kept_files(files: Mapping[str, str]) -> dict[str, str]:
 
 def folder_files(folder: Path) -> dict[str, str]:
     """R62, store R37: a loaded playbook's files as its folder holds them, each file's bytes decoded as UTF-8 with no
-    newline translation (Dec 16 2026), the entries R58 leaves out left out, so that its recorded files give its version
-    again (playbooks R6). The loader takes no other entry (playbooks R1, R5)."""
+    newline translation, the entries R58 leaves out left out, so that its recorded files give its version again
+    (playbooks R6). The loader takes no other entry (playbooks R1, R5)."""
     return {
         path.name: path.read_bytes().decode()
         for path in sorted(folder.iterdir())
@@ -192,7 +192,7 @@ def folder_files(folder: Path) -> dict[str, str]:
 def _named(path: Path, folder: Path, name: str) -> str:
     """R58: the loader's failure named by its key in `files`, a failure of the folder itself by the playbook's name;
     never by the temporary folder's path."""
-    if path == folder or not path.is_relative_to(folder):
+    if path == folder:
         return name
     return path.relative_to(folder).as_posix()
 
@@ -203,8 +203,8 @@ def check_playbook_files(name: str, files: Mapping[str, str], builtins: Collecti
     written; a key that can't be a name in a folder; the dot keys left out; a text with a NUL; then each key written,
     its text in UTF-8, into a temporary folder named after the playbook, where a name the file system refuses fails;
     then the playbooks' loader, unchanged. The folder is removed afterwards. Any other `OSError` raises a
-    `RuntimeError`, which fails the call (500), never a database failure's 503 (D9; Dec 16 2026). Returns the loaded
-    playbook otherwise."""
+    `RuntimeError`, which fails the call (500), never a database failure's 503 (D9). Returns the loaded playbook
+    otherwise."""
     if name in builtins:
         return BUILTIN_NAME
     if not c.NAME_PATTERN.fullmatch(name):
@@ -222,7 +222,7 @@ def check_playbook_files(name: str, files: Mapping[str, str], builtins: Collecti
             folder.mkdir()
             for key in sorted(kept):
                 try:
-                    (folder / key).write_bytes(kept[key].encode())  # no newline translation (Dec 16 2026)
+                    (folder / key).write_bytes(kept[key].encode())  # no newline translation (playbooks R6)
                 except OSError as e:
                     if e.errno in REFUSED_NAME:
                         return f'{key}: the file system refuses this file name ({e.strerror})'
@@ -707,10 +707,10 @@ class Orchestrator:
     def _follow_record(
         self, name: str, current: str | None, files: Mapping[str, str] | None, checked: Playbook | str | None
     ) -> None:
-        """R57 (Dec 15 2026): once the unit has committed, the playbook it decides with under `name`, unless the name
-        is a built-in's, is the record's current version: the one the call checked (R59), the one memory holds
-        already, or one loaded from its recorded files as R62 loads one; without one, or when that load fails, until
-        M10's cleanup the mounted folder of that name as the start loaded it (D54, Dec 16 2026); else none."""
+        """R57: once the unit has committed, the playbook it decides with under `name`, unless the name is a
+        built-in's, is the record's current version: the one the call checked (R59), the one memory holds already, or
+        one loaded from its recorded files as R62 loads one; without one, or when that load fails, until M10's cleanup
+        the mounted folder of that name as the start loaded it (D54); else none."""
         if name in self.builtins:
             return
         held = self.playbooks.get(name)

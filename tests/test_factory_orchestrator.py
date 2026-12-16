@@ -3936,7 +3936,7 @@ async def test_a_dot_key_is_left_out(world: World) -> None:
 def test_only_a_refused_name_fails_the_check_while_writing(
     monkeypatch: pytest.MonkeyPatch, temporary: Path, code: int
 ) -> None:
-    """A23: R58, D9 (decision 10 of Dec 16 2026)."""
+    """A23: R58, D9."""
     refusing(monkeypatch, code)
     if code in (errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ):
         text = check_playbook_files('sample', FILES, ())
@@ -4030,7 +4030,7 @@ async def test_a_playbook_calls_database_failure_is_answered_503(world: World) -
 async def test_after_a_commit_answered_503_the_next_call_follows_the_record(
     world: World, monkeypatch: pytest.MonkeyPatch, first: str, second: str
 ) -> None:
-    """A23: R57 (decision 3 of Dec 15 2026): a commit answered 503, then the next call for the name."""
+    """A23: R57: a commit answered 503, then the next call for the name."""
     calls: dict[str, dict[str, Any]] = {
         'changed': {'files': CHANGED},
         'broken': {'files': BROKEN},
@@ -4060,7 +4060,7 @@ async def test_after_a_commit_answered_503_the_next_call_follows_the_record(
 async def test_another_os_error_while_writing_is_answered_500(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, temporary: Path
 ) -> None:
-    """A23: R57, R58 (decision 10 of Dec 16 2026): a full disk, with D9's own classifier."""
+    """A23: R57, R58, D9: a full disk, with D9's own classifier."""
     world.orch = world.orchestrator(is_db_failure=None)
     refusing(monkeypatch, errno.ENOSPC)
     with caplog.at_level(logging.ERROR):
@@ -4153,7 +4153,7 @@ async def test_a_delete_clears_the_current_version(world: World) -> None:
     assert await tables(world) == before
 
 
-# until M10's cleanup: the mounted folders (D54, decision 6 of Dec 16 2026)
+# until M10's cleanup: the mounted folders (D54)
 
 
 def mounted_world(tmp_path: Path) -> tuple[World, Path]:
@@ -4164,7 +4164,7 @@ def mounted_world(tmp_path: Path) -> tuple[World, Path]:
 
 
 async def test_a_playbook_of_a_mounted_folders_name_takes_its_place(tmp_path: Path) -> None:
-    """A23: D54, R59, R61 (decision 6 of Dec 16 2026): the folder's own files, then a delete."""
+    """A23: D54, R59, R61: the folder's own files, then a delete."""
     world, folder = mounted_world(tmp_path)
     mounted = world.orch.playbooks['sample']
     assert mounted is world.orch.mounted['sample']
@@ -4244,7 +4244,7 @@ async def test_the_start_records_the_loaded_playbooks_once(start: Start, caplog:
 async def test_a_mounted_folders_recorded_files_give_its_version(
     start: Start, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A23: R62, store R37 (decision 9 of Dec 16 2026): a folder with `\\r\\n` line endings and a dot file."""
+    """A23: R62, store R37, playbooks R6: a folder with `\\r\\n` line endings and a dot file."""
     workspace = tmp_path / 'conf' / 'playbooks'
     shutil.copytree(SAMPLE, workspace / 'sample')
     for path in (workspace / 'sample').iterdir():
