@@ -13,9 +13,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The events the operator writes (R16 on a FactoryJob, R27 and R29 on a PlaybookRun or a RunMessage): each in the core
- * group, created under a name of its own, and logged. An event that can't be written is logged and doesn't fail the
- * reconcile, whose status write has happened.
+ * The events the operator writes (R16 on a FactoryJob, R27 and R29 on a PlaybookRun or a RunMessage, R34 and R35 on a
+ * Playbook): each in the core group, created under a name of its own, and logged. An event that can't be written is
+ * logged and doesn't fail the reconcile, whose status write has happened.
  */
 final class Events {
     static final String COMPONENT = "factory-operator";

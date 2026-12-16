@@ -146,8 +146,8 @@ class SyncCallReportTest {
     }
 
     /**
-     * Operator R17: only a 200 whose answer says `recorded` records the end; anything else is named in what comes back,
-     * which never holds the token.
+     * Operator R17, R20: only a 200 whose answer says `recorded` records the end; anything else is named in what comes
+     * back, which never holds the token.
      */
     @Test
     void anythingButRecordedIsNamed() {
@@ -178,7 +178,7 @@ class SyncCallReportTest {
         }
     }
 
-    /** Operator R17: no answer within the call's timeout, 300 seconds (D14), here 1 second. */
+    /** Operator R17, R20: no answer within the call's timeout, 300 seconds (D14), here 1 second. */
     @Test
     void noAnswerWithinTheTimeout() {
         assertEquals(300, SyncCall.TIMEOUT.toSeconds());
@@ -189,7 +189,7 @@ class SyncCallReportTest {
         }
     }
 
-    /** Operator R17: no orchestrator listening. */
+    /** Operator R17, R20: no orchestrator listening. */
     @Test
     void aRefusedConnectionIsNamed() throws IOException {
         int port;

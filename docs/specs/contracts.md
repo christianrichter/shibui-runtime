@@ -471,9 +471,10 @@ are acknowledged, how they may change.
     and `deleted`, true once the `Playbook` is being deleted ([operator](operator.md) R36);
   - `PlaybookAnswer`, which the orchestrator gives once the call's unit has committed, so it carries no `recorded`:
     `ready`, true when the files passed the checks ([orchestrator](orchestrator.md) R58), false otherwise and in the
-    answer to a call that says `deleted`; `version`, the version the orchestrator decides with for the playbook's name
-    after the unit, none when none and none for a built-in's name ([orchestrator](orchestrator.md) R59 to R61); and
-    `message`, the failed check's text, none when `ready` is true.
+    answer to a call that says `deleted`; `playbook_version`, the version of the playbook ([playbooks](playbooks.md)
+    R6) the orchestrator decides with for its name after the unit, none when none and none for a built-in's name
+    ([orchestrator](orchestrator.md) R59 to R61); and `message`, the failed check's text, none when `ready` is true.
+    As every call shape, it carries the contract's `version`, 1.
 
   `PlaybookObserved`'s fields have plain JSON types, as `RunObserved`'s (R22), and none of the playbooks' rules: no
   constraint on a file's name, its text or their number, which are the orchestrator's checks

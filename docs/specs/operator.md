@@ -516,6 +516,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R20** The operator's environment holds none of `AMQP_URL`, `DATABASE_URL`, `FACTORY_S3_BUCKET` or an AWS
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the orchestrator's
   calls, the sync call, from M9 the run call and from M10 the playbook call, with the one token (D3, D28, D33).
+  No error, log line or event of the operator holds that token (the user's decision, Dec 16 2026).
   The start of its leader election (R19) creates a `SelfSubjectRulesReview`, JOSDK's check of its rights on the Lease,
   which reads no object and which Kubernetes' default ClusterRole `system:basic-user` allows every authenticated
   identity, outside that Role (the user's decision, Dec 7 2026); from M8b, R2a's `SelfSubjectAccessReview` is allowed
@@ -655,11 +656,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   orchestrator that doesn't serve the route yet, a 503) is logged with an event on the `Playbook` and fails the
   reconcile (R33); the `Playbook`'s status stays as it was.
 - **R35** (D33) From each 200 to a call that isn't R36's, the operator writes the `Playbook`'s status: `version` the
-  answer's `version`, removed when the answer has none; `observedGeneration` the `generation` it read before the call;
-  `Ready` `True` with the reason `Checked` and an empty message when the answer says `ready`, else `False` with the
-  reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime` changes only when its status does.
-  Every answer that changes `version`, or `Ready`'s status or message, has an event on the `Playbook`: a Warning naming
-  the answer's `message` while `Ready` is `False`, else a Normal one naming the version.
+  answer's `playbook_version`, removed when the answer has none; `observedGeneration` the `generation` it read before
+  the call; `Ready` `True` with the reason `Checked` and an empty message when the answer says `ready`, else `False`
+  with the reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime` changes only when its status
+  does. Every answer that changes the status's `version`, or `Ready`'s status or message, has an event on the
+  `Playbook`: a Warning naming the answer's `message` while `Ready` is `False`, else a Normal one naming the version.
 - **R36** (D34) A `Playbook` being deleted (its `deletionTimestamp` set): the operator calls as R34 says, with
   `deleted` true, until a call is answered 200; then it removes the finalizer `shibui-runtime.crichter.io/record`, as
   R33 adds it, and Kubernetes deletes the `Playbook`. It writes no status then. A `Playbook` deleted without the

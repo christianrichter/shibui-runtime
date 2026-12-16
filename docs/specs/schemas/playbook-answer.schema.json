@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The orchestrator's answer to a `PlaybookObserved` (orchestrator R57), once the call's unit has committed.",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The failed check's text; none when `ready` is true.",
+      "title": "Message"
+    },
+    "playbook_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The version of the playbook (playbooks R6) the orchestrator decides with for its name after the unit; none when none and for a built-in's name.",
+      "title": "Playbook Version"
+    },
+    "ready": {
+      "description": "True when the files passed the checks; false otherwise and for a call that says `deleted`.",
+      "title": "Ready",
+      "type": "boolean"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "ready"
+  ],
+  "title": "PlaybookAnswer",
+  "type": "object"
+}

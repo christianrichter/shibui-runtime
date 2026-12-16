@@ -1,7 +1,7 @@
 """The factory's contracts: the events (a job's, which its worker publishes, and a task's status events, which the
 orchestrator writes into the record, D27), the job spec, the shapes of the operator's small sync call with the
-orchestrator (contracts R19, D17) and from M9 of its run call (R22, D25), a job's outcome, its worker's termination
-message (D19), and the names they use.
+orchestrator (contracts R19, D17), from M9 of its run call (R22, D25) and from M10 of its playbook call (R23, D30), a
+job's outcome, its worker's termination message (D19), and the names they use.
 
 docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -531,6 +531,33 @@ class RunAnswer(_Message):
     deciding: bool = Field(default=False, description='True while the task has a decision due.')
     messages: tuple[MessageVerdict, ...] = ()
     factory_jobs: tuple[FactoryJobToCreate, ...] = ()
+
+
+# --- the playbook call (M10): a Playbook's files (operator -> orchestrator, POST /playbooks/<name>/sync; contracts R23,
+# D30). `PlaybookObserved` has plain JSON types and none of the playbooks' rules, so a body the operator builds from a
+# resource the API server took always validates; the checks are the orchestrator's. The operator's Java classes are
+# generated from these shapes' JSON Schemas (operator R22). ---
+
+
+class PlaybookObserved(_Message):
+    """What the operator sends for a `Playbook` (operator R34)."""
+
+    files: dict[str, str] = Field(description='Its `spec.files`, each file name with its text; may be empty.')
+    deleted: bool = Field(description='True once the `Playbook` is being deleted (operator R36).')
+
+
+class PlaybookAnswer(_Message):
+    """The orchestrator's answer to a `PlaybookObserved` (orchestrator R57), once the call's unit has committed."""
+
+    ready: bool = Field(
+        description='True when the files passed the checks; false otherwise and for a call that says `deleted`.'
+    )
+    playbook_version: str | None = Field(
+        default=None,
+        description='The version of the playbook (playbooks R6) the orchestrator decides with for its name after the '
+        "unit; none when none and for a built-in's name.",
+    )
+    message: str | None = Field(default=None, description="The failed check's text; none when `ready` is true.")
 
 
 # --- AMQP properties (contracts.md R6) ---

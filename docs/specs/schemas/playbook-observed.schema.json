@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the operator sends for a `Playbook` (operator R34).",
+  "properties": {
+    "deleted": {
+      "description": "True once the `Playbook` is being deleted (operator R36).",
+      "title": "Deleted",
+      "type": "boolean"
+    },
+    "files": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Its `spec.files`, each file name with its text; may be empty.",
+      "title": "Files",
+      "type": "object"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "files",
+    "deleted"
+  ],
+  "title": "PlaybookObserved",
+  "type": "object"
+}

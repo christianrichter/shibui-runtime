@@ -547,6 +547,75 @@ def test_a_run_answers_job_is_an_object_without_fields() -> None:
     assert json.loads(answer.model_dump_json())['factory_jobs'][0]['job'] == ANSWERED_JOB
 
 
+# --- the playbook call (M10): contracts A8, R23, D30 ---
+
+PLAYBOOK_FILES = {
+    'playbook.md': '---\nphases: [run]\n---\nThe prose.\n',
+    'job.md': 'Do it.\n',
+    'job.schema.json': '{"type": "object"}\n',
+}
+VERSION = 'a' * 64
+
+
+def test_the_playbook_calls_shapes_round_trip() -> None:
+    """contracts A8: R23, D30; `version` 1, written by default."""
+    observed_playbook = c.PlaybookObserved.model_validate({'files': PLAYBOOK_FILES, 'deleted': False})
+    answer = c.PlaybookAnswer.model_validate({'ready': False, 'playbook_version': VERSION, 'message': 'job.md: broken'})
+    assert c.PlaybookObserved.model_validate_json(observed_playbook.model_dump_json()) == observed_playbook
+    assert c.PlaybookAnswer.model_validate_json(answer.model_dump_json()) == answer
+    assert (observed_playbook.version, answer.version) == (1, 1)
+    assert json.loads(observed_playbook.model_dump_json()) == {'version': 1, 'files': PLAYBOOK_FILES, 'deleted': False}
+    assert json.loads(answer.model_dump_json()) == {
+        'version': 1,
+        'ready': False,
+        'playbook_version': VERSION,
+        'message': 'job.md: broken',
+    }
+
+
+def test_a_playbook_answers_version_is_the_contracts() -> None:
+    """contracts A8: R23: the playbook's version is `playbook_version`, and `version` the contract's, 1, as every call
+    shape's."""
+    assert set(c.PlaybookAnswer.model_fields) == {'version', 'ready', 'playbook_version', 'message'}
+    assert set(schema_of('playbook-answer')['properties']) == {'version', 'ready', 'playbook_version', 'message'}
+    assert schema_of('playbook-answer')['properties']['version']['const'] == 1
+    assert schema_of('playbook-observed')['properties']['version']['const'] == 1
+    with pytest.raises(ValidationError):
+        c.PlaybookAnswer.model_validate({'ready': True, 'version': VERSION})
+
+
+def test_the_playbook_calls_required_and_optional_fields() -> None:
+    """contracts A8: R23's required and optional fields, the expected lists taken from R23 and checked against
+    contracts.py: optional the fields R23 may give as none, required the others but the contract's `version`; `files`
+    empty in a call."""
+    assert schema_of('playbook-observed')['required'] == ['files', 'deleted']
+    assert schema_of('playbook-answer')['required'] == ['ready']
+    assert c.PlaybookObserved.model_validate({'files': {}, 'deleted': True}).files == {}
+    for missing in ({'files': {}}, {'deleted': False}):
+        with pytest.raises(ValidationError):
+            c.PlaybookObserved.model_validate(missing)
+    bare = c.PlaybookAnswer.model_validate({'ready': True})
+    assert (bare.playbook_version, bare.message) == (None, None)
+    nulls = c.PlaybookAnswer.model_validate({'ready': False, 'playbook_version': None, 'message': None})
+    assert (nulls.playbook_version, nulls.message) == (None, None)
+    for body in ({}, {'ready': None}, {'playbook_version': VERSION}):
+        with pytest.raises(ValidationError):
+            c.PlaybookAnswer.model_validate(body)
+    assert c.PlaybookAnswer.model_validate({'ready': True, 'added_later': 'x'}).ready is True
+
+
+def test_a_playbook_observed_takes_any_file() -> None:
+    """contracts A8: R23, no constraint on a file's name, its text or their number."""
+    odd = {'': 'empty name', '.': 'dot', '..': 'dots', 'a/b': 'slash', '.hidden': '', 'n' * 300: 'long', 'nul\x00': 'x'}
+    many = {f'file-{number}.md': 'x' * (1024 * 1024 if number == 0 else 1) for number in range(1000)}
+    for files in (odd, many):
+        assert c.PlaybookObserved.model_validate({'files': files, 'deleted': False}).files == files
+    text = json.dumps(schema_of('playbook-observed'))
+    constraints = ('"enum"', '"pattern"', '"maxLength"', '"minLength"', '"maxProperties"', '"propertyNames"')
+    for constraint in (*constraints, '"patternProperties"', '"format"'):
+        assert constraint not in text, constraint
+
+
 def test_source_takes_kubectl() -> None:
     """contracts A7: D26; api R4's `source`."""
     assert 'kubectl' in get_args(c.Source)

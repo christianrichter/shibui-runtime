@@ -118,7 +118,10 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                         .withReconciliationMaxInterval(MAX_INTERVAL));
     }
 
-    /** R17's retry (the comment on RETRY_FIRST), from M9 the run controller's too (R27). */
+    /**
+     * R17's retry (the comment on RETRY_FIRST), from M9 the run controller's too (R27) and from M10 the playbook
+     * controller's (R33).
+     */
     static GenericRetry retry() {
         return GenericRetry.builder()
                 .withInitialInterval(RETRY_FIRST)
