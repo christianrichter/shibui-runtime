@@ -2560,6 +2560,39 @@ async def test_a_name_outside_r1s_pattern_reads_no_row(api: Api, monkeypatch: py
     assert read == ['other']
 
 
+async def test_the_recorded_names_are_read_only_for_a_refused_name(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A13: R33, R5: the names with a current version are read (`current_playbooks`) only for R5's 422 that names
+    them; not for a mounted folder without a row, nor once its row has no current version, nor for a recorded
+    version, nor for a failing one that gives a mounted folder its place."""
+    from shibui_runtime.factory.store.memory import MemoryTx
+
+    reads: list[str] = []
+    real = MemoryTx.current_playbooks
+
+    async def current_playbooks(self: MemoryTx) -> list[PlaybookRow]:
+        reads.append('current_playbooks')
+        return await real(self)
+
+    monkeypatch.setattr(MemoryTx, 'current_playbooks', current_playbooks)
+
+    async def accepted(name: str) -> None:
+        assert (await api.client.post('/tasks', json=NOTE | {'playbook': name})).status_code == 201, name
+
+    await accepted('sample')  # the mounted folder, no row
+    await record_playbook(api.store, 'other', SAMPLE_FILES)
+    await accepted('other')  # a recorded current version, loaded
+    await accepted('other')  # and kept
+    await record_playbook(api.store, 'sample', SAMPLE_FILES)
+    await delete_playbook(api.store, 'sample')
+    await accepted('sample')  # the mounted folder, its row without a current version
+    await record_playbook(api.store, 'sample', BROKEN_FILES, BROKEN_VERSION)
+    await accepted('sample')  # the mounted folder, in a failing version's place
+    assert reads == []
+    refused = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
+    assert (refused.status_code, refused.json()['detail']) == (422, unknown('gone', 'other, sample'))
+    assert reads == ['current_playbooks']
+
+
 async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(api: Api, loads: Loads) -> None:
     """A13: R33: a recorded version that fails the playbook checks gets 422 saying so, with the loader's first failure;
     it isn't kept, so the next task naming it loads it again."""
