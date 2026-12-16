@@ -1,8 +1,9 @@
-"""The API (docs/specs/api.md A1 to A12): requests through httpx's ASGI transport, the event streams through uvicorn on
-127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API, a fake cluster (`FakeCluster`, A12)
-and the checkout's playbooks; a few scenarios also over a `PgStore` on the suites' Postgres connection (store I2), R30's
-read of `status_events` among them. The status events a test writes go into Postgres, as the orchestrator writes them
-(`Api.status`), and the broker carries the job events alone (R30)."""
+"""The API (docs/specs/api.md A1 to A13): requests through httpx's ASGI transport, the event streams through uvicorn on
+127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API, a fake cluster (`FakeCluster`, A12),
+the checkout's playbooks and the fixture workspace's `sample` as a mounted folder; a few scenarios also over a `PgStore`
+on the suites' Postgres connection (store I2), R30's read of `status_events` and R33's of the record's playbooks among
+them. The status events and the playbooks' rows a test writes go into Postgres, as the orchestrator writes them
+(`Api.status`, `record_playbook`), and the broker carries the job events alone (R30)."""
 
 from __future__ import annotations
 
@@ -46,13 +47,21 @@ from shibui_runtime.factory.api.k8s import K8sCluster
 from shibui_runtime.factory.api.k8s import playbook_run
 from shibui_runtime.factory.api.main import SHUTDOWN_S
 from shibui_runtime.factory.management import ManagementClient
+from shibui_runtime.factory.orchestrator.core import folder_files
+from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.playbooks.files import check_playbook_files
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.store import MemoryStore
+from shibui_runtime.factory.store import PlaybookRow
+from shibui_runtime.factory.store import PlaybookVersionRow
 from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.template import JobTemplate
+from shibui_runtime.factory.testing import T0
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import Clock
 from shibui_runtime.factory.testing import job_row
@@ -69,6 +78,7 @@ from tests.factory_rows import decision_row
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOKS = load_playbooks(ROOT / 'playbooks')
+MOUNTED = {'sample': load_playbook(WORKSPACE_PLAYBOOKS_DIR / 'sample')}  # the fixture workspace's (R2, R33)
 JOB = TEMPLATE | {'playbook': 'job'}  # M2's template, through the playbook that runs a task's template (api R4)
 M1_I1_JOB: dict[str, Any] = {  # M1's I1 job spec (api's stops)
     'repo': 'alpha',
@@ -187,9 +197,15 @@ class Management:
 
 
 class Api:
-    def __init__(self, default_playbook: str = 'question', store: Store | None = None) -> None:
+    def __init__(
+        self,
+        default_playbook: str = 'question',
+        store: Store | None = None,
+        mounted: dict[str, Playbook] = MOUNTED,
+    ) -> None:
         """The app over `store`, by default a `MemoryStore`, whose commits `log` records with the broker's actions;
-        `cluster` is the fake cluster, which holds nothing at first."""
+        `cluster` is the fake cluster, which holds nothing at first; the checkout's built-in playbooks, and the fixture
+        workspace's `sample` as a mounted folder (R2, R33)."""
         self.log: list[str] = []
         self.store: Any = MemoryStore() if store is None else store
         if isinstance(self.store, MemoryStore):
@@ -214,6 +230,7 @@ class Api:
                 default_playbook,
                 storage=Storage(self.s3, 'factory-test', retry_pause_s=0),
                 cluster=self.cluster,
+                mounted=mounted,
             ),
             token=API_TOKEN,
         )
@@ -1070,7 +1087,8 @@ async def test_the_default_playbook_is_a_setting() -> None:
     [
         (
             {'playbook': 'deploy'},
-            "no playbook 'deploy': the API loaded job, question, software-change, test-flow, test-guards",
+            "no playbook 'deploy': built-in: job, question, software-change, test-flow, test-guards; mounted folders: "
+            'sample; recorded: none',
         ),
         ({'model': 'claude-opus-5-5'}, "playbook question declares its templates: model is a job template's field"),
         ({'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}, 'result_schema, limits is a job'),
@@ -1080,10 +1098,11 @@ async def test_the_default_playbook_is_a_setting() -> None:
     ],
 )
 async def test_the_playbook_checks_give_422(api: Api, body: dict[str, Any], reason: str) -> None:
+    """R5 (R33: the unknown name's reason names the built-ins, the mounted folders and the recorded names)."""
     response = await api.client.post('/tasks', json={'repo': 'alpha', 'prompt': 'Why?'} | body)
     assert response.status_code == 422
     assert reason in response.json()['detail']
-    assert api.log == []
+    assert await written(api) == (0, 0, 0)
     assert api.cluster.calls == []
 
 
@@ -1378,8 +1397,8 @@ async def test_the_api_on_postgres() -> None:
 
 
 def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """R2 (M3; playbooks R1, R5): with the fixture workspace, a bad playbook, a bad default, a missing workspace
-    directory and a built-in name copied into a workspace."""
+    """R2 (M3; playbooks R1, R5; M10, D31: the built-ins and the mounted folders apart): with the fixture workspace, a
+    bad playbook, a bad default, a missing workspace directory and a built-in name copied into a workspace."""
     from shibui_runtime.factory.api import main as api_main
     from shibui_runtime.factory.api.main import Config
     from shibui_runtime.factory.api.main import playbooks_of
@@ -1387,7 +1406,8 @@ def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path, monkey
     env = START_ENV
     config = Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
     assert config.default_playbook == 'question'
-    assert sorted(playbooks_of(config)) == sorted([*BOOKS, 'sample'])
+    builtins, mounted = playbooks_of(config)
+    assert (sorted(builtins), sorted(mounted)) == (sorted(BOOKS), ['sample'])
     with pytest.raises(SystemExit, match="FACTORY_DEFAULT_PLAYBOOK names 'deploy'"):
         playbooks_of(
             Config.from_env(
@@ -1399,7 +1419,8 @@ def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path, monkey
         playbooks_of(Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(tmp_path)}))
     workspace = tmp_path / 'conf' / 'playbooks'
     monkeypatch.setattr(api_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace)
-    assert sorted(playbooks_of(config)) == sorted(BOOKS)
+    builtins, mounted = playbooks_of(config)
+    assert (sorted(builtins), mounted) == (sorted(BOOKS), {})
     shutil.copytree(ROOT / 'playbooks' / 'question', workspace / 'question')
     with pytest.raises(SystemExit, match='a playbook fails its checks') as raised:
         playbooks_of(config)
@@ -1910,19 +1931,20 @@ async def test_a_missing_file_or_variable_fails_the_call_and_calls_nothing(tmp_p
 
 
 class Start:
-    """`run()` up to its server: the in-memory store, the fake broker (its `connect` the declarations) and the fake
-    management API; `steps` records the start's order."""
+    """`run()` up to its server: the in-memory store, `store` when given, the fake broker (its `connect` the
+    declarations) and the fake management API; `steps` records the start's order."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, store: MemoryStore | None = None) -> None:
         from shibui_runtime.factory.api import main as api_main
         from shibui_runtime.factory.store.postgres import PgStore
 
         self.steps: list[str] = []
         self.management = FakeManagement(self.steps)
         steps = self.steps
+        connected = MemoryStore() if store is None else store
 
         async def connect_store(cls: type, url: str, **fields: Any) -> MemoryStore:
-            return MemoryStore()
+            return connected
 
         async def connect_broker(cls: type, url: str) -> FakeApiBroker:
             steps.append('declarations')
@@ -2419,3 +2441,241 @@ async def test_the_status_rows_on_postgres(monkeypatch: pytest.MonkeyPatch) -> N
                 event, data = await events.next()
                 assert (event, json.loads(data)['status_seq']) == ('state', 1)
                 assert await seqs(events, 2) == [('task_status', 1), ('task_status', 2)]
+
+
+# --- A13 (M10): a workspace's playbooks from the record (R2, R5, R33, D31, D32) ---
+
+SAMPLE_FILES = folder_files(WORKSPACE_PLAYBOOKS_DIR / 'sample')  # the fixture workspace's, as a `Playbook` holds them
+CHANGED_FILES = SAMPLE_FILES | {'playbook.md': SAMPLE_FILES['playbook.md'] + '\nA second version.\n'}
+BROKEN_FILES = SAMPLE_FILES | {'playbook.md': 'no front matter\n'}
+BROKEN_VERSION = 'f' * 64  # one the orchestrator took under an earlier image (R33)
+BROKEN_TEXT = 'playbook.md: no front matter: the file must start with a line `---`'
+JOB_FILES = folder_files(ROOT / 'playbooks' / 'job')  # a `task_template` playbook's files
+BUILT_IN = ', '.join(sorted(BOOKS))
+NOTE = {'repo': 'alpha', 'prompt': 'Note it.'}
+Loads = list[tuple[str, Playbook | str]]
+
+
+def unknown(name: str, recorded: str = 'none') -> str:
+    """R5's reason for a name the API doesn't have (R33), with `Api`'s built-ins and mounted folder."""
+    return f'no playbook {name!r}: built-in: {BUILT_IN}; mounted folders: sample; recorded: {recorded}'
+
+
+def version_of_files(files: dict[str, str], name: str = 'recorded') -> str:
+    """The version orchestrator R58's check gives the files."""
+    loaded = check_playbook_files(name, files, ())
+    assert isinstance(loaded, Playbook), loaded
+    return loaded.version
+
+
+async def record_playbook(store: Store, name: str, files: dict[str, str], version: str | None = None) -> str:
+    """A `Playbook`'s files recorded and made current, as orchestrator R59 records them (store R37, R38); `version`,
+    by default the one orchestrator R58's check gives the files, for files that fail it. Returns the version."""
+    version = version_of_files(files, name) if version is None else version
+    async with store.transaction() as tx:
+        await tx.insert_playbook_version(PlaybookVersionRow(name=name, version=version, files=files, recorded_at=T0))
+        await tx.set_playbook(PlaybookRow(name=name, version=version, changed_at=T0))
+    return version
+
+
+async def delete_playbook(store: Store, name: str) -> None:
+    """orchestrator R61: the name's current version cleared, its row and its versions staying."""
+    async with store.transaction() as tx:
+        await tx.set_playbook(PlaybookRow(name=name, version=None, changed_at=T0))
+
+
+@pytest.fixture
+def loads(monkeypatch: pytest.MonkeyPatch) -> Loads:
+    """Each load of a recorded version's files by the API (R33): the name and what the check gave."""
+    from shibui_runtime.factory.api import app as app_module
+
+    real = app_module.check_playbook_files
+    found: Loads = []
+
+    def recording(name: str, files: Any, builtins: Any) -> Playbook | str:
+        loaded = real(name, files, builtins)
+        found.append((name, loaded))
+        return loaded
+
+    monkeypatch.setattr(app_module, 'check_playbook_files', recording)
+    return found
+
+
+def versions(loads: Loads) -> list[tuple[str, str]]:
+    """Each load's name and version, or its failure's text."""
+    return [(name, loaded.version if isinstance(loaded, Playbook) else loaded) for name, loaded in loads]
+
+
+async def test_a_recorded_playbook_is_accepted_and_loaded_once_per_version(api: Api, loads: Loads) -> None:
+    """A13: R33, D31: a recorded current version is accepted, its run naming it, and loaded once; a new current
+    version is loaded at the next task that names it. Each load gives the version recorded (orchestrator R58), the
+    folder's (playbooks R6)."""
+    v1 = await record_playbook(api.store, 'recorded', SAMPLE_FILES)
+    assert v1 == MOUNTED['sample'].version
+    for _ in range(2):
+        response = await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})
+        assert response.status_code == 201
+        assert api.cluster.spec(RUNS, UUID(response.json()['id']))['playbook'] == 'recorded'
+    assert versions(loads) == [('recorded', v1)]
+    v2 = await record_playbook(api.store, 'recorded', CHANGED_FILES)
+    assert v2 != v1
+    for _ in range(2):
+        assert (await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})).status_code == 201
+    assert versions(loads) == [('recorded', v1), ('recorded', v2)]
+
+
+@pytest.mark.parametrize('case', ['deleted', 'never recorded'])
+async def test_a_name_without_a_current_version_gets_r5s_422(api: Api, loads: Loads, case: str) -> None:
+    """A13: R33, R5: a deleted playbook (its row without a current version, orchestrator R61) and a name never
+    recorded; the reason names the built-ins, the mounted folders and the names with a current version."""
+    await record_playbook(api.store, 'other', SAMPLE_FILES)
+    if case == 'deleted':
+        await record_playbook(api.store, 'gone', SAMPLE_FILES)
+        await delete_playbook(api.store, 'gone')
+    response = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
+    assert (response.status_code, response.json()['detail']) == (422, unknown('gone', 'other'))
+    assert loads == []
+    assert api.cluster.calls == []
+
+
+@pytest.mark.parametrize('name', ['a\x00b', 'Deploy'], ids=['a NUL', 'upper case'])
+async def test_a_name_outside_r1s_pattern_reads_no_row(api: Api, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """A13: R33 (a name that isn't playbooks R1's pattern has no row): R5's 422 with the usual list, no 500, and the
+    name's row not read; a name of the pattern is read."""
+    from shibui_runtime.factory.store.memory import MemoryTx
+
+    read: list[str] = []
+    real = MemoryTx.get_playbook
+
+    async def get_playbook(self: MemoryTx, playbook: str) -> PlaybookRow | None:
+        read.append(playbook)
+        return await real(self, playbook)
+
+    monkeypatch.setattr(MemoryTx, 'get_playbook', get_playbook)
+    await record_playbook(api.store, 'other', SAMPLE_FILES)
+    response = await api.client.post('/tasks', json=NOTE | {'playbook': name})
+    assert (response.status_code, response.json()['detail']) == (422, unknown(name, 'other'))
+    assert read == []
+    assert (await api.client.post('/tasks', json=NOTE | {'playbook': 'other'})).status_code == 201
+    assert read == ['other']
+
+
+async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(api: Api, loads: Loads) -> None:
+    """A13: R33: a recorded version that fails the playbook checks gets 422 saying so, with the loader's first failure;
+    it isn't kept, so the next task naming it loads it again."""
+    await record_playbook(api.store, 'broken', BROKEN_FILES, BROKEN_VERSION)
+    detail = f"playbook 'broken': its recorded version {BROKEN_VERSION} fails its checks: {BROKEN_TEXT}"
+    for _ in range(2):
+        response = await api.client.post('/tasks', json=NOTE | {'playbook': 'broken'})
+        assert (response.status_code, response.json()['detail']) == (422, detail)
+    assert versions(loads) == [('broken', BROKEN_TEXT), ('broken', BROKEN_TEXT)]
+    assert api.cluster.calls == []
+
+
+async def test_a_recorded_version_takes_a_mounted_folders_place_until_the_cleanup(api: Api, loads: Loads) -> None:
+    """A13: R33, D31: `sample` recorded with the `job` playbook's files (a task's template, playbooks R4) takes the
+    mounted folder's place; deleted, it gives the folder its place back, and so does a recorded version that fails."""
+
+    async def answers() -> tuple[int, str, int, str]:
+        """The answers to a task with a template and to one without, each its status and its detail."""
+        found: list[Any] = []
+        for body in (JOB | {'playbook': 'sample'}, NOTE | {'playbook': 'sample'}):
+            response = await api.client.post('/tasks', json=body)
+            found += [response.status_code, response.json().get('detail', '')]
+        return found[0], found[1], found[2], found[3]
+
+    await record_playbook(api.store, 'sample', JOB_FILES)
+    template, _, note, detail = await answers()
+    assert (template, note) == (201, 422)
+    assert detail.startswith('the job template does not validate')
+    for change in ('deleted', 'a version that fails'):
+        if change == 'deleted':
+            await delete_playbook(api.store, 'sample')
+        else:
+            await record_playbook(api.store, 'sample', BROKEN_FILES, BROKEN_VERSION)
+        template, detail, note, _ = await answers()  # the folder's: it declares its templates
+        assert (template, note) == (422, 201), change
+        assert detail.startswith('playbook sample declares its templates: '), change
+    # the job playbook's files once; the broken ones at each task that named them
+    assert versions(loads) == [
+        ('sample', version_of_files(JOB_FILES)),
+        ('sample', BROKEN_TEXT),
+        ('sample', BROKEN_TEXT),
+    ]
+
+
+async def test_a_builtin_playbook_reads_nothing_of_the_record(api: Api, loads: Loads) -> None:
+    """A13: R33, D31: a built-in's name, named or the default, reads no transaction, even with rows of its name in the
+    record (which orchestrator R58 never writes)."""
+    for name in ('question', 'job'):
+        await record_playbook(api.store, name, SAMPLE_FILES)
+    api.log.clear()
+    for body in (NOTE, NOTE | {'playbook': 'question'}, JOB):
+        assert (await api.client.post('/tasks', json=body)).status_code == 201
+    assert api.log == []
+    assert loads == []
+
+
+async def test_the_start_reads_no_playbook_of_the_record(monkeypatch: pytest.MonkeyPatch, loads: Loads) -> None:
+    """A13: R2, D31: a recorded version that fails its checks, and one under a built-in's name, don't stop the start,
+    which opens no transaction and loads none of them."""
+    store = MemoryStore()
+    await record_playbook(store, 'broken', BROKEN_FILES, BROKEN_VERSION)
+    await record_playbook(store, 'question', SAMPLE_FILES)
+    store.log = []
+    start = Start(monkeypatch, store)
+    await start.run(START_ENV)
+    assert start.steps == ['declarations', *WORKER_PUTS, 'listen', 'serve']
+    assert store.log == []
+    assert loads == []
+
+
+async def test_a_default_only_the_record_holds_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A13: R2, D32: FACTORY_DEFAULT_PLAYBOOK naming a playbook only the record holds stops the start, before the
+    broker."""
+    store = MemoryStore()
+    await record_playbook(store, 'recorded', SAMPLE_FILES)
+    start = Start(monkeypatch, store)
+    with pytest.raises(SystemExit, match="FACTORY_DEFAULT_PLAYBOOK names 'recorded'"):
+        await start.run(START_ENV | {'FACTORY_DEFAULT_PLAYBOOK': 'recorded'})
+    assert start.steps == []
+
+
+@pytest.mark.parametrize('failure', ['database', 'file system'])
+async def test_a_failure_of_r33s_read_or_load_answers_500(
+    api: Api, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """A13: R33 (decision 10: a database failure is answered as R25's read, unhandled; decision 6: so is the loader's
+    `RuntimeError`, orchestrator R58): 500, and nothing created."""
+    from shibui_runtime.factory.api import app as app_module
+
+    await record_playbook(api.store, 'recorded', SAMPLE_FILES)
+    if failure == 'database':
+        api.store.unavailable = StoreUnavailableError('down')
+    else:
+
+        def failing(name: str, files: Any, builtins: Any) -> Playbook | str:
+            raise RuntimeError(f'the files of the playbook {name} could not be written and read: No space left')
+
+        monkeypatch.setattr(app_module, 'check_playbook_files', failing)
+    transport = httpx.ASGITransport(app=api.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url='http://api', headers=AUTH) as client:
+        response = await client.post('/tasks', json=NOTE | {'playbook': 'recorded'})
+    assert response.status_code == 500
+    assert api.cluster.calls == []
+
+
+async def test_r33s_reads_on_postgres() -> None:
+    """A13: R33's reads of `playbooks` and `playbook_versions` over a `PgStore` (store I2): a recorded current version
+    accepted, a deleted one refused with R5's 422, and a name holding a NUL refused with it too, not a 500."""
+    async with postgres_store() as pg:
+        api = Api(store=pg)
+        await record_playbook(pg, 'recorded', SAMPLE_FILES)
+        await record_playbook(pg, 'gone', SAMPLE_FILES)
+        await delete_playbook(pg, 'gone')
+        accepted = await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})
+        assert accepted.status_code == 201
+        assert api.cluster.spec(RUNS, UUID(accepted.json()['id']))['playbook'] == 'recorded'
+        for name in ('gone', 'a\x00b'):
+            refused = await api.client.post('/tasks', json=NOTE | {'playbook': name})
+            assert (refused.status_code, refused.json()['detail']) == (422, unknown(name, 'recorded'))
