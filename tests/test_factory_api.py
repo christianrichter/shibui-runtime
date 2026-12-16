@@ -2506,10 +2506,34 @@ def versions(loads: Loads) -> list[tuple[str, str]]:
     return [(name, loaded.version if isinstance(loaded, Playbook) else loaded) for name, loaded in loads]
 
 
-async def test_a_recorded_playbook_is_accepted_and_loaded_once_per_version(api: Api, loads: Loads) -> None:
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each read of the record's playbooks through the memory store (R33): `get_playbook <name>`,
+    `get_playbook_version <name>` or `current_playbooks`."""
+    from shibui_runtime.factory.store.memory import MemoryTx
+
+    found: list[str] = []
+
+    def spy(method: str) -> None:
+        real = getattr(MemoryTx, method)
+
+        async def recording(self: MemoryTx, *args: str) -> Any:
+            found.append(' '.join((method, *args[:1])))
+            return await real(self, *args)
+
+        monkeypatch.setattr(MemoryTx, method, recording)
+
+    for method in ('get_playbook', 'get_playbook_version', 'current_playbooks'):
+        spy(method)
+    return found
+
+
+async def test_a_recorded_playbook_is_accepted_and_loaded_once_per_version(
+    api: Api, loads: Loads, reads: list[str]
+) -> None:
     """A13: R33, D31: a recorded current version is accepted, its run naming it, and loaded once; a new current
     version is loaded at the next task that names it. Each load gives the version recorded (orchestrator R58), the
-    folder's (playbooks R6)."""
+    folder's (playbooks R6). The names with a current version aren't read (R33)."""
     v1 = await record_playbook(api.store, 'recorded', SAMPLE_FILES)
     assert v1 == MOUNTED['sample'].version
     for _ in range(2):
@@ -2522,92 +2546,61 @@ async def test_a_recorded_playbook_is_accepted_and_loaded_once_per_version(api: 
     for _ in range(2):
         assert (await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})).status_code == 201
     assert versions(loads) == [('recorded', v1), ('recorded', v2)]
+    loaded = ['get_playbook recorded', 'get_playbook_version recorded']  # a version's files, read once
+    assert reads == [*loaded, 'get_playbook recorded', *loaded, 'get_playbook recorded']
 
 
 @pytest.mark.parametrize('case', ['deleted', 'never recorded'])
-async def test_a_name_without_a_current_version_gets_r5s_422(api: Api, loads: Loads, case: str) -> None:
+async def test_a_name_without_a_current_version_gets_r5s_422(
+    api: Api, loads: Loads, reads: list[str], case: str
+) -> None:
     """A13: R33, R5: a deleted playbook (its row without a current version, orchestrator R61) and a name never
-    recorded; the reason names the built-ins, the mounted folders and the names with a current version."""
+    recorded; the reason names the built-ins, the mounted folders and the names with a current version, read for it
+    (R33)."""
     await record_playbook(api.store, 'other', SAMPLE_FILES)
     if case == 'deleted':
         await record_playbook(api.store, 'gone', SAMPLE_FILES)
         await delete_playbook(api.store, 'gone')
     response = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
     assert (response.status_code, response.json()['detail']) == (422, unknown('gone', 'other'))
+    assert reads == ['get_playbook gone', 'current_playbooks']
     assert loads == []
     assert api.cluster.calls == []
 
 
 @pytest.mark.parametrize('name', ['a\x00b', 'Deploy'], ids=['a NUL', 'upper case'])
-async def test_a_name_outside_r1s_pattern_reads_no_row(api: Api, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+async def test_a_name_outside_r1s_pattern_reads_no_row(api: Api, reads: list[str], name: str) -> None:
     """A13: R33 (a name that isn't playbooks R1's pattern has no row): R5's 422 with the usual list, no 500, and the
     name's row not read; a name of the pattern is read."""
-    from shibui_runtime.factory.store.memory import MemoryTx
-
-    read: list[str] = []
-    real = MemoryTx.get_playbook
-
-    async def get_playbook(self: MemoryTx, playbook: str) -> PlaybookRow | None:
-        read.append(playbook)
-        return await real(self, playbook)
-
-    monkeypatch.setattr(MemoryTx, 'get_playbook', get_playbook)
     await record_playbook(api.store, 'other', SAMPLE_FILES)
     response = await api.client.post('/tasks', json=NOTE | {'playbook': name})
     assert (response.status_code, response.json()['detail']) == (422, unknown(name, 'other'))
-    assert read == []
-    assert (await api.client.post('/tasks', json=NOTE | {'playbook': 'other'})).status_code == 201
-    assert read == ['other']
-
-
-async def test_the_recorded_names_are_read_only_for_a_refused_name(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A13: R33, R5: the names with a current version are read (`current_playbooks`) only for R5's 422 that names
-    them; not for a mounted folder without a row, nor once its row has no current version, nor for a recorded
-    version, nor for a failing one that gives a mounted folder its place."""
-    from shibui_runtime.factory.store.memory import MemoryTx
-
-    reads: list[str] = []
-    real = MemoryTx.current_playbooks
-
-    async def current_playbooks(self: MemoryTx) -> list[PlaybookRow]:
-        reads.append('current_playbooks')
-        return await real(self)
-
-    monkeypatch.setattr(MemoryTx, 'current_playbooks', current_playbooks)
-
-    async def accepted(name: str) -> None:
-        assert (await api.client.post('/tasks', json=NOTE | {'playbook': name})).status_code == 201, name
-
-    await accepted('sample')  # the mounted folder, no row
-    await record_playbook(api.store, 'other', SAMPLE_FILES)
-    await accepted('other')  # a recorded current version, loaded
-    await accepted('other')  # and kept
-    await record_playbook(api.store, 'sample', SAMPLE_FILES)
-    await delete_playbook(api.store, 'sample')
-    await accepted('sample')  # the mounted folder, its row without a current version
-    await record_playbook(api.store, 'sample', BROKEN_FILES, BROKEN_VERSION)
-    await accepted('sample')  # the mounted folder, in a failing version's place
-    assert reads == []
-    refused = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
-    assert (refused.status_code, refused.json()['detail']) == (422, unknown('gone', 'other, sample'))
     assert reads == ['current_playbooks']
+    assert (await api.client.post('/tasks', json=NOTE | {'playbook': 'other'})).status_code == 201
+    assert reads == ['current_playbooks', 'get_playbook other', 'get_playbook_version other']
 
 
-async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(api: Api, loads: Loads) -> None:
+async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(
+    api: Api, loads: Loads, reads: list[str]
+) -> None:
     """A13: R33: a recorded version that fails the playbook checks gets 422 saying so, with the loader's first failure;
-    it isn't kept, so the next task naming it loads it again."""
+    it isn't kept, so the next task naming it loads it again. The names with a current version aren't read (R33)."""
     await record_playbook(api.store, 'broken', BROKEN_FILES, BROKEN_VERSION)
     detail = f"playbook 'broken': its recorded version {BROKEN_VERSION} fails its checks: {BROKEN_TEXT}"
     for _ in range(2):
         response = await api.client.post('/tasks', json=NOTE | {'playbook': 'broken'})
         assert (response.status_code, response.json()['detail']) == (422, detail)
     assert versions(loads) == [('broken', BROKEN_TEXT), ('broken', BROKEN_TEXT)]
+    assert reads == ['get_playbook broken', 'get_playbook_version broken'] * 2
     assert api.cluster.calls == []
 
 
-async def test_a_recorded_version_takes_a_mounted_folders_place_until_the_cleanup(api: Api, loads: Loads) -> None:
+async def test_a_recorded_version_takes_a_mounted_folders_place_until_the_cleanup(
+    api: Api, loads: Loads, reads: list[str]
+) -> None:
     """A13: R33, D31: `sample` recorded with the `job` playbook's files (a task's template, playbooks R4) takes the
-    mounted folder's place; deleted, it gives the folder its place back, and so does a recorded version that fails."""
+    mounted folder's place; deleted, it gives the folder its place back, and so does a recorded version that fails. The
+    names with a current version aren't read (R33)."""
 
     async def answers() -> tuple[int, str, int, str]:
         """The answers to a task with a template and to one without, each its status and its detail."""
@@ -2635,6 +2628,7 @@ async def test_a_recorded_version_takes_a_mounted_folders_place_until_the_cleanu
         ('sample', BROKEN_TEXT),
         ('sample', BROKEN_TEXT),
     ]
+    assert 'current_playbooks' not in reads
 
 
 async def test_a_builtin_playbook_reads_nothing_of_the_record(api: Api, loads: Loads) -> None:
