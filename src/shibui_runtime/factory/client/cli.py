@@ -11,6 +11,7 @@
     srt tui
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
     srt conf check <dir> [--values <file>] [--playbooks <dir>]
+    srt playbook render <dir>...
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
 500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
@@ -20,9 +21,9 @@ Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error;
 M5 (R13, D14): every command that calls the API, `tui`, `replay` and `session pull` included, sends the API's token,
 found once per run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without
 either it stops with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries
-it. `conf check` doesn't call the API and doesn't look for the token. `session pull` downloads through the API (D19)
-and finds its setting FACTORY_WORK_ROOT, the directory that holds the host's checkouts, the same way (R2); without it,
-it stops with exit 2 before any request.
+it. `conf check` and (M10, R14) `playbook render` don't call the API and don't look for the token. `session pull`
+downloads through the API (D19) and finds its setting FACTORY_WORK_ROOT, the directory that holds the host's
+checkouts, the same way (R2); without it, it stops with exit 2 before any request.
 """
 
 from __future__ import annotations
@@ -60,6 +61,8 @@ from shibui_runtime.factory.client.follow import RECONNECT_S
 from shibui_runtime.factory.client.follow import STATES
 from shibui_runtime.factory.client.follow import Printer
 from shibui_runtime.factory.client.follow import follow
+from shibui_runtime.factory.client.playbook import FolderError
+from shibui_runtime.factory.client.playbook import render_playbooks
 from shibui_runtime.factory.client.replay import Call
 from shibui_runtime.factory.client.replay import ReplayError
 from shibui_runtime.factory.client.replay import replay
@@ -108,7 +111,7 @@ class Cli:
         env: Mapping[str, str] | None = None,
         checkout: Path | None = None,
     ) -> None:
-        self._api = api  # none for `conf check`, which doesn't call the API (R13)
+        self._api = api  # none for `conf check` and `playbook render`, which don't call the API (R13)
         self.out = out
         self.stdin = stdin
         self.sleep = sleep
@@ -120,7 +123,7 @@ class Cli:
 
     @property
     def api(self) -> ApiClient:
-        """The API's client, which every command but `conf check` has (R13)."""
+        """The API's client, which every command but `conf check` and `playbook render` has (R13)."""
         assert self._api is not None, 'a command that calls the API runs without a client'
         return self._api
 
@@ -349,6 +352,17 @@ class Cli:
         self.say(f'{conf}: every check passed')
         return EXIT_OK
 
+    async def playbook_render(self, args: argparse.Namespace) -> int:
+        """R14 (M10, D20): each folder printed as a `Playbook` manifest (`playbook.py`); it calls no API (R13) and
+        checks nothing else. A usage error prints one `srt:` line and nothing on stdout (R4: 2)."""
+        try:
+            text = render_playbooks(args.dirs)
+        except FolderError as e:
+            raise UsageError(str(e)) from e
+        self.out.write(text)
+        self.out.flush()
+        return EXIT_OK
+
 
 def pulled(session_id: UUID, path: str) -> bool:
     """clients D19: a path of the API's listing that `session pull` writes: the transcript, or a file under its
@@ -461,6 +475,15 @@ def parser() -> argparse.ArgumentParser:
         default=str(CHECKOUT / 'playbooks'),
         help="the built-in playbooks; default: the checkout's playbooks/",
     )
+
+    playbook = sub.add_parser('playbook', help="a workspace playbook's folder as a Playbook resource")
+    playbook_sub = playbook.add_subparsers(dest='playbook_command', required=True)
+    render = playbook_sub.add_parser(
+        'render',
+        help='print each folder as a Playbook manifest for `kubectl apply --server-side -f -`; it calls no API and '
+        'needs no token',
+    )
+    render.add_argument('dirs', nargs='*', metavar='dir', help="a playbook's folder, named like the playbook")
     return p
 
 
@@ -488,7 +511,7 @@ async def run(
     except SystemExit as e:
         return EXIT_OK if e.code == 0 else EXIT_USAGE
     client = api
-    if client is None and args.command != 'conf':  # R13: `conf check` alone doesn't call the API
+    if client is None and args.command not in ('conf', 'playbook'):  # R13: these two don't call the API
         try:
             token = api_token(env, checkout)
         except NoTokenError as e:
@@ -511,6 +534,7 @@ async def run(
         'tui': cli.tui,
         'replay': cli.replay,
         'conf': cli.conf_check,
+        'playbook': cli.playbook_render,
     }
     try:
         return await commands[args.command](args)
