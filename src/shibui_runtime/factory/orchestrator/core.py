@@ -12,23 +12,34 @@ makes it lost at once, retried or decided as its template says (R29, R30). Each 
 `status_events` in its unit's transaction (R54, D47); nothing is published, and the orchestrator reaches neither the
 broker nor Kubernetes (D49).
 
+From M10 the operator's playbook call (R57 to R61, D51 to D54) brings each `Playbook`'s files, which R58's check
+(`check_playbook_files`) writes into a temporary folder and loads with the playbooks' loader, unchanged; a valid version
+is recorded with its files and made current, and the playbooks it decides with follow the record from the next unit
+on; until M10's cleanup a mounted folder, as the start loaded it, takes a name's place without one. At the start it
+records every loaded playbook's version and loads the record's current ones (R62, `load_record`). Each task and each
+job records the version of its playbook (R63).
+
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
-(orchestrator A1 to A22). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
+(orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
 needs comes from the playbooks' front matter.
 """
 
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import logging
 import re
+import tempfile
 from collections.abc import Callable
+from collections.abc import Collection
 from collections.abc import Mapping
 from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from typing import cast
 from typing import get_args
@@ -47,9 +58,11 @@ from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
 from shibui_runtime.factory.orchestrator.questions import refused_question
 from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import Template
+from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.playbooks.render import short
@@ -76,6 +89,8 @@ from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
+from shibui_runtime.factory.store import PlaybookRow
+from shibui_runtime.factory.store import PlaybookVersionRow
 from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
@@ -98,6 +113,11 @@ _UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 _JOB_NAME = re.compile(rf'({_UUID})-a([1-9][0-9]*)')
 _NAME = re.compile(_UUID)
 SOURCES = frozenset(get_args(c.Source))
+# R58: the built-in's name refused (playbooks R5), and R1's check of a name, the loader's own text (playbooks R1)
+BUILTIN_NAME = "a workspace doesn't override a built-in playbook"
+NAME_CHECK = 'a playbook name is lower case letters, digits and `-` (R1)'
+# R58: the errors that say the file system won't take a key as a file's name, which fail the check (Dec 16 2026)
+REFUSED_NAME = frozenset({errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ})
 
 
 def utcnow() -> datetime:
@@ -149,12 +169,79 @@ def check_result(outcome: c.JobOutcome, text: str | None) -> dict[str, Any] | st
     return result
 
 
+# --- M10: a playbook's files (R58, R62; playbooks D61) ---
+
+
+def kept_files(files: Mapping[str, str]) -> dict[str, str]:
+    """R58, playbooks D60: the files but those whose key starts with a dot, which are neither written nor
+    recorded."""
+    return {key: text for key, text in files.items() if not key.startswith('.')}
+
+
+def folder_files(folder: Path) -> dict[str, str]:
+    """R62, store R37: a loaded playbook's files as its folder holds them, each file's bytes decoded as UTF-8 with no
+    newline translation (Dec 16 2026), the entries R58 leaves out left out, so that its recorded files give its version
+    again (playbooks R6). The loader takes no other entry (playbooks R1, R5)."""
+    return {
+        path.name: path.read_bytes().decode()
+        for path in sorted(folder.iterdir())
+        if path.is_file() and not path.name.startswith('.')
+    }
+
+
+def _named(path: Path, folder: Path, name: str) -> str:
+    """R58: the loader's failure named by its key in `files`, a failure of the folder itself by the playbook's name;
+    never by the temporary folder's path."""
+    if path == folder or not path.is_relative_to(folder):
+        return name
+    return path.relative_to(folder).as_posix()
+
+
+def check_playbook_files(name: str, files: Mapping[str, str], builtins: Collection[str]) -> Playbook | str:
+    """R58 (D51, playbooks D61), shared by the playbook call and R62's start: the playbook `name`'s files checked, in
+    this order, the first failure's text returned: a built-in's name; a name that isn't R1's pattern, with nothing
+    written; a key that can't be a name in a folder; the dot keys left out; a text with a NUL; then each key written,
+    its text in UTF-8, into a temporary folder named after the playbook, where a name the file system refuses fails;
+    then the playbooks' loader, unchanged. The folder is removed afterwards. Any other `OSError` raises a
+    `RuntimeError`, which fails the call (500), never a database failure's 503 (D9; Dec 16 2026). Returns the loaded
+    playbook otherwise."""
+    if name in builtins:
+        return BUILTIN_NAME
+    if not c.NAME_PATTERN.fullmatch(name):
+        return f'{name}: {NAME_CHECK}'
+    for key in sorted(files):
+        if key in ('', '.', '..') or '/' in key or '\0' in key:
+            return f'the key {key!r} is no file name'
+    kept = kept_files(files)
+    for key in sorted(kept):
+        if '\0' in kept[key]:
+            return f'{key}: its text holds a NUL character, which the record cannot hold (store R12a)'
+    try:
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / name
+            folder.mkdir()
+            for key in sorted(kept):
+                try:
+                    (folder / key).write_bytes(kept[key].encode())  # no newline translation (Dec 16 2026)
+                except OSError as e:
+                    if e.errno in REFUSED_NAME:
+                        return f'{key}: the file system refuses this file name ({e.strerror})'
+                    raise
+            try:
+                return load_playbook(folder)
+            except PlaybookError as e:
+                return f'{_named(e.path, folder, name)}: {e.check}'
+    except OSError as e:
+        raise RuntimeError(f'the files of the playbook {name} could not be written and read: {e.strerror}') from e
+
+
 class Orchestrator:
     def __init__(
         self,
         store: Store,
         *,
-        playbooks: Mapping[str, Playbook],
+        builtins: Mapping[str, Playbook],
+        mounted: Mapping[str, Playbook] | None = None,
         call: Call,
         claude_version: str = 'unknown',
         linear_keys: Sequence[str] = (),
@@ -162,7 +249,12 @@ class Orchestrator:
         is_db_failure: Callable[[BaseException], bool] | None = None,
     ) -> None:
         self.store = store
-        self.playbooks = dict(playbooks)
+        self.builtins = dict(builtins)  # the image's (playbooks R1)
+        # D54: until M10's cleanup the workspace's mounted folders, as loaded at the start, which only the start reads
+        self.mounted = dict(mounted or {})
+        # what it decides with: the built-in ones, and each workspace playbook's, the record's current version or a
+        # mounted folder (R57, R62)
+        self.playbooks = self.builtins | self.mounted
         self.call = call
         self.claude_version = claude_version
         self.frame_version = frame_version()
@@ -411,6 +503,7 @@ class Orchestrator:
             source=new.source,
             linear_issue=new.linear_issue,
             run_uid=uid,
+            playbook_version=playbook.version,  # R63: the version it decides with now
             created_at=now,
             updated_at=now,
         )
@@ -556,6 +649,144 @@ class Orchestrator:
             factory_jobs=tuple(create),
         )
 
+    # --- M10: the playbook call (R57 to R61; D51 to D54) and the record's playbooks at the start (R62) ---
+
+    async def playbook_sync(self, name: str, observed: c.PlaybookObserved) -> c.PlaybookAnswer:
+        """R57 (D51): the call of the `Playbook` `name`, as one unit (R2) under the lock: for a call that doesn't say
+        `deleted`, R58's check, then R59 or R60; for one that does, R61; its reads and writes in one transaction. Once
+        that has committed, the playbook it decides with under the name follows the record (`_follow_record`), then the
+        answer. A database failure changes nothing in memory, and is logged and raised (D9)."""
+        async with self.lock:
+            checked = None if observed.deleted else check_playbook_files(name, observed.files, self.builtins)
+            try:
+                async with self.store.transaction() as tx:
+                    current, files = await self._playbook_unit(tx, name, observed, checked)
+            except Exception as e:
+                if self.is_db_failure(e):
+                    log.error('the playbook call of %s hit a database failure: %r', name, e)
+                raise
+            self._follow_record(name, current, files, checked)
+            held = self.playbooks.get(name) if name not in self.builtins else None
+            version = held.version if held is not None else None
+        if isinstance(checked, Playbook):  # R59
+            return c.PlaybookAnswer(ready=True, playbook_version=checked.version)
+        return c.PlaybookAnswer(ready=False, message=checked, playbook_version=version)  # R60, R61
+
+    async def _playbook_unit(
+        self, tx: Tx, name: str, observed: c.PlaybookObserved, checked: Playbook | str | None
+    ) -> tuple[str | None, dict[str, str] | None]:
+        """R59 to R61's transaction, which reads the name's row first. Returns the name's current version after it,
+        and that version's recorded files when memory doesn't hold it yet (R57)."""
+        row = await tx.get_playbook(name)
+        current = row.version if row is not None else None
+        now = self.now()
+        if observed.deleted:  # R61: the row and the name's versions stay
+            if current is None:
+                log.info('the playbook %s is deleted and has no current version: nothing written', name)
+            else:
+                await tx.set_playbook(PlaybookRow(name=name, version=None, changed_at=now))
+                log.info('the playbook %s is deleted: its current version %s cleared', name, current)
+            return None, None
+        if isinstance(checked, Playbook):  # R59
+            if current == checked.version:
+                log.info('the playbook %s: version %s is current already, nothing written', name, current)
+            else:
+                version = PlaybookVersionRow(
+                    name=name, version=checked.version, files=kept_files(observed.files), recorded_at=now
+                )
+                await tx.insert_playbook_version(version)  # store R37: one already there is left as it is
+                await tx.set_playbook(PlaybookRow(name=name, version=checked.version, changed_at=now))
+                log.info('the playbook %s: version %s recorded and made current', name, checked.version)
+            return checked.version, None
+        log.warning('the playbook %s fails its checks, nothing written: %s', name, checked)  # R60
+        held = self.playbooks.get(name)
+        if current is None or (held is not None and held.version == current):
+            return current, None
+        recorded = await tx.get_playbook_version(name, current)
+        return current, recorded.files if recorded is not None else None
+
+    def _follow_record(
+        self, name: str, current: str | None, files: Mapping[str, str] | None, checked: Playbook | str | None
+    ) -> None:
+        """R57 (Dec 15 2026): once the unit has committed, the playbook it decides with under `name`, unless the name
+        is a built-in's, is the record's current version: the one the call checked (R59), the one memory holds
+        already, or one loaded from its recorded files as R62 loads one; without one, or when that load fails, until
+        M10's cleanup the mounted folder of that name as the start loaded it (D54, Dec 16 2026); else none."""
+        if name in self.builtins:
+            return
+        held = self.playbooks.get(name)
+        playbook: Playbook | None = None
+        if isinstance(checked, Playbook) and checked.version == current:
+            playbook = checked
+        elif current is not None and held is not None and held.version == current:
+            playbook = held
+        elif current is not None and files is not None:
+            playbook = self._recorded(name, current, files)
+        if playbook is None:
+            playbook = self.mounted.get(name)
+        if playbook is None:
+            self.playbooks.pop(name, None)
+        else:
+            self.playbooks[name] = playbook
+
+    def _recorded(self, name: str, version: str, files: Mapping[str, str]) -> Playbook | None:
+        """R62, R57: a recorded version checked and loaded as R58 checks a call's files; one that fails is skipped,
+        logged as a WARNING naming the playbook, its version and the check."""
+        loaded = check_playbook_files(name, files, self.builtins)
+        if isinstance(loaded, str):
+            log.warning(
+                "the playbook %s: the record's current version %s fails its checks and is skipped: %s",
+                name,
+                version,
+                loaded,
+            )
+            return None
+        return loaded
+
+    async def load_record(self) -> None:
+        """R62 (D52, D54): in one transaction, each playbook loaded from the image and the mounted folders recorded
+        under its name and version when that pair isn't there yet, its files as its folder holds them but the entries
+        R58 leaves out (store R37); then each row of `playbooks` with a current version and its files. A recorded one
+        whose name is a built-in's raises `PlaybookError` naming its recorded version and the built-in's folder, which
+        stops the start (D52); each other is checked and loaded as R58 checks a call's (`_recorded`), skipped when it
+        fails, and takes its name's place, until M10's cleanup a mounted folder's. Then a log line names each playbook it
+        decides with and where it came from."""
+        now = self.now()
+        async with self.store.transaction() as tx:
+            for loaded in (*self.builtins.values(), *self.mounted.values()):
+                row = PlaybookVersionRow(
+                    name=loaded.name, version=loaded.version, files=folder_files(loaded.path), recorded_at=now
+                )
+                await tx.insert_playbook_version(row)
+            recorded = []
+            for current in await tx.current_playbooks():
+                assert current.version is not None
+                version = await tx.get_playbook_version(current.name, current.version)
+                assert version is not None  # 0014's foreign key
+                recorded.append(version)
+        for version in recorded:
+            builtin = self.builtins.get(version.name)
+            if builtin is not None:
+                raise PlaybookError(
+                    builtin.path,
+                    f"the record's current version {version.version} of the playbook {version.name} has a built-in's "
+                    f'name: {BUILTIN_NAME}',
+                )
+        for version in recorded:
+            playbook = self._recorded(version.name, version.version, version.files)
+            if playbook is not None:
+                self.playbooks[version.name] = playbook
+        sources = ', '.join(f'{name} ({self._source(name)})' for name in sorted(self.playbooks))
+        log.info('deciding with the playbooks %s', sources)
+
+    def _source(self, name: str) -> str:
+        """R62's log line: where the playbook it decides with under `name` came from."""
+        if name in self.builtins:
+            return 'the image'
+        if self.playbooks[name] is self.mounted.get(name):
+            return 'a mounted folder'
+        return 'the record'
+
     # --- events (R22, R54) ---
 
     async def _status(self, tx: Tx, event: c.JobStatus | c.TaskStatus) -> None:
@@ -648,7 +879,8 @@ class Orchestrator:
         playbook = self.playbooks.get(task.playbook)
         return playbook.templates.get(job.template or '') if playbook is not None else None
 
-    async def _insert_rendered(self, tx: Tx, task: TaskRow, rendered: RenderedJob) -> JobRow:
+    async def _insert_rendered(self, tx: Tx, task: TaskRow, rendered: RenderedJob, version: str) -> JobRow:
+        """R7, R34: the rendered job's row, with the version of the playbook it was rendered from (R63)."""
         spec = rendered.spec
         row = JobRow(
             id=spec.job_id,
@@ -661,17 +893,19 @@ class Orchestrator:
             session_id=rendered.session_id,
             resumes_job_id=rendered.resumes_job_id,
             params=rendered.params,
+            playbook_version=version,
             created_at=self.now(),
         )
         await tx.insert_job(row)
         return row
 
     async def _start_rendered(
-        self, tx: Tx, task: TaskRow, rendered: RenderedJob, **task_fields: Any
+        self, tx: Tx, task: TaskRow, rendered: RenderedJob, version: str, **task_fields: Any
     ) -> tuple[TaskRow, JobRow]:
-        """R7, R34: the job `queued`, the task `running` with the template's phase (playbooks R10) and no question;
-        the job's `FactoryJob` is the operator's, which R53's answer names to it (R56)."""
-        job = await self._insert_rendered(tx, task, rendered)
+        """R7, R34: the job `queued`, with `version`, its playbook's that it was rendered from (R63), the task
+        `running` with the template's phase (playbooks R10) and no question; the job's `FactoryJob` is the operator's,
+        which R53's answer names to it (R56)."""
+        job = await self._insert_rendered(tx, task, rendered, version)
         task = await self._set_task(
             tx, task, state='running', phase=rendered.phase, question=None, ended_at=None, **task_fields
         )
@@ -700,7 +934,7 @@ class Orchestrator:
         except RenderError as e:
             await self._ask(tx, task, first_job_question(task.playbook, str(e)))
             return None
-        _, job = await self._start_rendered(tx, task, rendered)
+        _, job = await self._start_rendered(tx, task, rendered, playbook.version)
         return job
 
     async def _take_reply(self, tx: Tx, task: TaskRow, message: MessageRow) -> str | None:
@@ -827,8 +1061,8 @@ class Orchestrator:
 
     async def _retry(self, tx: Tx, task: TaskRow, job: JobRow, mode: str) -> None:
         """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to;
-        attempt 1's publication, start, end, worker, second worker and failure detail cleared; its `FactoryJob` is the
-        operator's, from R53's answer (R56)."""
+        attempt 1's publication, start, end, worker, second worker and failure detail cleared, its playbook's version
+        kept (R63); its `FactoryJob` is the operator's, from R53's answer (R56)."""
         now = self.now()
         if mode == 'fresh':
             session = c.SessionSpec(mode='new', session_id=uuid4())
@@ -1042,7 +1276,7 @@ class Orchestrator:
             cleared = {'decision_due_at': None, 'decision_trigger': None}
             if decision.action == 'start_job':
                 assert attempt.rendered is not None
-                task, job = await self._start_rendered(tx, task, attempt.rendered, **cleared)
+                task, job = await self._start_rendered(tx, task, attempt.rendered, playbook.version, **cleared)
                 job_id = job.id
                 if trigger.message_id is not None:  # R34: a reply, an approval or a rejection records the job
                     await tx.update_message(trigger.message_id, job_id=job.id)  # store R8

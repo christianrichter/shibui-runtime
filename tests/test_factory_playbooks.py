@@ -1,6 +1,7 @@
-"""The playbooks (docs/specs/playbooks.md A1 to A8): every playbook in `playbooks/` loads, each check of R5 refuses a
+"""The playbooks (docs/specs/playbooks.md A1 to A10): every playbook in `playbooks/` loads, each check of R5 refuses a
 playbook built in a temporary directory, rendering (R7 to R9) gives the job specs software-change's loop needs, with
-the repo's MCP servers (D43), and the version (R6) follows the files. A prompt's wording is its playbook file's: the
+the repo's MCP servers (D43), the version (R6) follows the files, and a folder written from a playbook's files gives
+its playbook and version (D61). A prompt's wording is its playbook file's: the
 tests check the properties a playbook keeps by facts, a field, a value, a command or the order of named items, never
 by a whole sentence (D46)."""
 
@@ -20,6 +21,8 @@ from jsonschema import Draft202012Validator
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
+from shibui_runtime.factory.orchestrator.core import check_playbook_files
+from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.playbooks import NOTES_HEADING
 from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
@@ -2102,6 +2105,40 @@ def test_a_playbook_mounted_from_a_configmap_loads_with_its_plain_version(tmp_pa
     assert load_playbook(mounted).version == version_of(plain)
     again = configmap_volume(plain, tmp_path / 'two', '2026_11_29_11_30_00.000000002')
     assert version_of(again) == version_of(plain)
+
+
+# --- A10 (M10): a folder written from a playbook's files (D61) ---
+
+
+def test_a_folder_written_from_a_playbooks_files_gives_its_playbook_and_version(
+    tmp_path: Path, books: dict[str, Playbook]
+) -> None:
+    """A10: D61, R5, R6 (orchestrator R58, R62): a folder's files as the orchestrator records them, written into a
+    folder of their own and loaded by the loader unchanged, give that folder's playbook and version: every built-in
+    one, the fixture workspace's, one whose lines end with `\\r\\n`, and one mounted from a ConfigMap."""
+    sample = WORKSPACE_PLAYBOOKS_DIR / 'sample'
+    crlf = tmp_path / 'crlf' / 'sample'
+    shutil.copytree(sample, crlf)
+    for path in crlf.iterdir():
+        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+    mounted = configmap_volume(
+        write_playbook(tmp_path / 'plain'), tmp_path / 'mounted', '2026_12_16_10_00_00.000000001'
+    )
+    folders = [*(PLAYBOOKS / name for name in sorted(books)), sample, crlf, mounted]
+    for folder in folders:
+        files = folder_files(folder)
+        written = check_playbook_files(folder.name, files, ())
+        assert isinstance(written, Playbook), written
+        loaded = load_playbook(folder)
+        assert written.version == version_of(folder) == loaded.version, folder
+        assert (written.name, written.front, written.prose) == (loaded.name, loaded.front, loaded.prose), folder
+
+        def parts(playbook: Playbook) -> dict[str, Any]:
+            return {n: (t.front, t.schema, t.params, t.tools, t.limits) for n, t in playbook.templates.items()}
+
+        assert parts(written) == parts(loaded), folder
+    assert folder_files(crlf)['playbook.md'].endswith('\r\n')
+    assert '..data' not in folder_files(mounted)
 
 
 # --- principle 7: the code names no playbook and no template ---

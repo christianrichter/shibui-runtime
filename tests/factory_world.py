@@ -1,7 +1,8 @@
-"""The orchestrator's tests' world (orchestrator A1 to A22): the in-memory store, the operator's run call (R47) that
+"""The orchestrator's tests' world (orchestrator A1 to A23): the in-memory store, the operator's run call (R47) that
 brings each task as a run and each reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's
-result in them (R46), the stub `claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests
-move. The status events are read from `status_events` (R54)."""
+result in them (R46), from M10 its playbook call (R57), the stub `claude` behind the real router call (R32), the
+checkout's playbooks as the built-in ones, and a clock the tests move. The status events are read from `status_events`
+(R54)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from uuid import uuid4
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import CallResult
@@ -36,6 +38,8 @@ from tests.factory_samples import sample
 ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 BOOKS = load_playbooks(PLAYBOOKS)
+# the fixture workspace's own playbook (playbooks R1), a `Playbook`'s files or a mounted folder (orchestrator D54)
+SAMPLE = Path(__file__).resolve().parent / 'fixtures' / 'factory' / 'conf' / 'playbooks' / 'sample'
 
 
 def db_failure(error: BaseException) -> bool:
@@ -94,7 +98,8 @@ def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: A
 
 
 class World:
-    """The in-memory store, the stub `claude` behind the real call (orchestrator R32), the checkout's playbooks.
+    """The in-memory store, the stub `claude` behind the real call (orchestrator R32), the checkout's playbooks as the
+    built-in ones (a test may give `mounted` ones too).
     `call_takes` moves the test's clock during each call (the lock's hold, D13). A task comes as a run, and each input
     as a `RunMessage`, through the operator's run call (R47 to R53); a test that wants the status events since a point
     calls `clear_events` there, as a follower would start following then."""
@@ -127,7 +132,7 @@ class World:
 
     def orchestrator(self, **fields: Any) -> Orchestrator:
         values: dict[str, Any] = {
-            'playbooks': BOOKS,
+            'builtins': BOOKS,
             'call': self.call,
             'claude_version': '2.1.316',
             'now': self.clock,
@@ -315,6 +320,17 @@ class World:
         answer = await self.run_call(task_id, run_spec(playbook, **fields), uid=uid)
         assert answer.recorded, answer.refused
         return task_id, uid, answer
+
+    # --- the operator's playbook call (R57) ---
+
+    async def playbook(
+        self, name: str = 'sample', files: Mapping[str, str] | None = None, *, deleted: bool = False
+    ) -> c.PlaybookAnswer:
+        """The operator's call of the `Playbook` `name` (contracts R23), its files the fixture's `sample` by default;
+        `log` holds the commit of its unit."""
+        observed = c.PlaybookObserved(files=dict(folder_files(SAMPLE) if files is None else files), deleted=deleted)
+        self.log.clear()
+        return await self.orch.playbook_sync(name, observed)
 
     # --- the operator's reports (R43, R44) ---
 

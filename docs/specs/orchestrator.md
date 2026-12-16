@@ -788,8 +788,11 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   asks again ([operator](operator.md) R34).
 - **R58** (D51) The check of a call's files, in this order, the first failure its text: a name that is a built-in
   playbook's ([playbooks](playbooks.md) R1) is refused with the text "a workspace doesn't override a built-in playbook"
-  ([playbooks](playbooks.md) R5); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or a NUL)
-  fails, its text naming the key as no file name; then a key that starts with a dot is left out, neither written nor
+  ([playbooks](playbooks.md) R5); a name that isn't R1's pattern (lower case letters, digits and `-`) fails with the
+  loader's own text for that check, naming the playbook, and nothing is written, so that a name such as `.` or `..`
+  never puts the files into the temporary folder's parent, which removing the folder would then remove (Christian,
+  Dec 16 2026); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or a NUL) fails, its text
+  naming the key as no file name; then a key that starts with a dot is left out, neither written nor
   recorded, as the loader leaves such an entry out ([playbooks](playbooks.md) D60); a file of the rest whose text holds
   a NUL fails, its text naming the key, since the record's text can't hold one ([store](store.md) R12a) and the
   recorded files would then give another version. Then each key is written as a file of that name, its text in UTF-8,
@@ -797,8 +800,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   fails, its text naming the key, rather than failing the call, which the operator would retry for good
   ([operator](operator.md) R34). Then the playbooks' loader runs on that folder unchanged, `load_playbook` with its
   checks and `version_of` ([playbooks](playbooks.md) R5, R6), its first failure the text, its file named by its key in
-  `files` (a failure of the folder itself, such as R1's name pattern, by the playbook's name), never by the temporary
-  folder's path; then the folder is removed.
+  `files` (a failure of the folder itself by the playbook's name), never by the temporary folder's path; then the
+  folder is removed.
 - **R59** (D51) A version that passes R58: in the call's transaction its files are recorded under its name and version
   in `playbook_versions` when that pair isn't there yet ([store](store.md) R37), and when it isn't the name's current
   version, the name's row of `playbooks` gets it as current, `changed_at` now ([store](store.md) R38); once that has
