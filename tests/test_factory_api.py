@@ -2533,7 +2533,7 @@ async def test_a_recorded_playbook_is_accepted_and_loaded_once_per_version(
 ) -> None:
     """A13: R33, D31: a recorded current version is accepted, its run naming it, and loaded once; a new current
     version is loaded at the next task that names it. Each load gives the version recorded (orchestrator R58), the
-    folder's (playbooks R6). The names with a current version aren't read (R33)."""
+    folder's (playbooks R6)."""
     v1 = await record_playbook(api.store, 'recorded', SAMPLE_FILES)
     assert v1 == MOUNTED['sample'].version
     for _ in range(2):
@@ -2555,8 +2555,7 @@ async def test_a_name_without_a_current_version_gets_r5s_422(
     api: Api, loads: Loads, reads: list[str], case: str
 ) -> None:
     """A13: R33, R5: a deleted playbook (its row without a current version, orchestrator R61) and a name never
-    recorded; the reason names the built-ins, the mounted folders and the names with a current version, read for it
-    (R33)."""
+    recorded; the reason names the built-ins, the mounted folders and the names with a current version."""
     await record_playbook(api.store, 'other', SAMPLE_FILES)
     if case == 'deleted':
         await record_playbook(api.store, 'gone', SAMPLE_FILES)
@@ -2584,23 +2583,29 @@ async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(
     api: Api, loads: Loads, reads: list[str]
 ) -> None:
     """A13: R33: a recorded version that fails the playbook checks gets 422 saying so, with the loader's first failure;
-    it isn't kept, so the next task naming it loads it again. The names with a current version aren't read (R33)."""
+    it isn't kept, so the next task naming it loads it again; an unknown name's 422 then names it (R5)."""
     await record_playbook(api.store, 'broken', BROKEN_FILES, BROKEN_VERSION)
     detail = f"playbook 'broken': its recorded version {BROKEN_VERSION} fails its checks: {BROKEN_TEXT}"
     for _ in range(2):
         response = await api.client.post('/tasks', json=NOTE | {'playbook': 'broken'})
         assert (response.status_code, response.json()['detail']) == (422, detail)
     assert versions(loads) == [('broken', BROKEN_TEXT), ('broken', BROKEN_TEXT)]
-    assert reads == ['get_playbook broken', 'get_playbook_version broken'] * 2
+    refused = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
+    assert (refused.status_code, refused.json()['detail']) == (422, unknown('gone', 'broken'))
+    assert reads == [
+        *['get_playbook broken', 'get_playbook_version broken'] * 2,
+        'get_playbook gone',
+        'current_playbooks',
+    ]
     assert api.cluster.calls == []
 
 
 async def test_a_recorded_version_takes_a_mounted_folders_place_until_the_cleanup(
     api: Api, loads: Loads, reads: list[str]
 ) -> None:
-    """A13: R33, D31: `sample` recorded with the `job` playbook's files (a task's template, playbooks R4) takes the
-    mounted folder's place; deleted, it gives the folder its place back, and so does a recorded version that fails. The
-    names with a current version aren't read (R33)."""
+    """A13: R33, D31: the mounted folder `sample`, never recorded, is used; recorded with the `job` playbook's files (a
+    task's template, playbooks R4), `sample` takes the folder's place; deleted, it gives the folder its place back, and
+    so does a recorded version that fails."""
 
     async def answers() -> tuple[int, str, int, str]:
         """The answers to a task with a template and to one without, each its status and its detail."""
@@ -2610,18 +2615,17 @@ async def test_a_recorded_version_takes_a_mounted_folders_place_until_the_cleanu
             found += [response.status_code, response.json().get('detail', '')]
         return found[0], found[1], found[2], found[3]
 
+    folder = await answers()  # never recorded: the folder's, which declares its templates
+    assert (folder[0], folder[2]) == (422, 201)
+    assert folder[1].startswith('playbook sample declares its templates: ')
     await record_playbook(api.store, 'sample', JOB_FILES)
     template, _, note, detail = await answers()
     assert (template, note) == (201, 422)
     assert detail.startswith('the job template does not validate')
-    for change in ('deleted', 'a version that fails'):
-        if change == 'deleted':
-            await delete_playbook(api.store, 'sample')
-        else:
-            await record_playbook(api.store, 'sample', BROKEN_FILES, BROKEN_VERSION)
-        template, detail, note, _ = await answers()  # the folder's: it declares its templates
-        assert (template, note) == (422, 201), change
-        assert detail.startswith('playbook sample declares its templates: '), change
+    await delete_playbook(api.store, 'sample')
+    assert await answers() == folder
+    await record_playbook(api.store, 'sample', BROKEN_FILES, BROKEN_VERSION)
+    assert await answers() == folder
     # the job playbook's files once; the broken ones at each task that named them
     assert versions(loads) == [
         ('sample', version_of_files(JOB_FILES)),
