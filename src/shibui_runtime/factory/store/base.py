@@ -69,7 +69,8 @@ class Trigger(BaseModel):
 class TaskRow(_Row):
     """store R6; from M3 (R18) its playbook, its spec and the decision due; from 0004 (R21) its
     Linear issue, which the API writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
-    and cost base (orchestrator R41); from 0013 (R35) its run's uid, written with the task and never changed."""
+    and cost base (orchestrator R41); from 0013 (R35) its run's uid, and from 0014 (R39) its playbook's version, each
+    written with the task and never changed."""
 
     id: UUID
     repo: str
@@ -89,6 +90,7 @@ class TaskRow(_Row):
     stint_started_at: datetime | None = None  # R24: empty in the first stint
     stint_base_cost_usd: float = 0.0  # R24: the task's cost when its stint started
     run_uid: UUID | None = None  # R35: its `PlaybookRun`'s uid; none for a task without a run
+    playbook_version: str | None = None  # R39: its playbook's version when recorded; none before 0014
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None = None
@@ -102,7 +104,8 @@ class TaskRow(_Row):
 class JobRow(_Row):
     """store R7. `session_id` is the session the spec writes to; `reported_session_id` the one the job reported.
     `cost_usd` is the job's own cost; `session_cost_usd` the running total its final message reported (store D8,
-    orchestrator R18)."""
+    orchestrator R18). From 0014 (R39) `playbook_version`, the version of the playbook its spec was rendered from,
+    written with the job and never changed."""
 
     id: UUID
     task_id: UUID
@@ -131,6 +134,7 @@ class JobRow(_Row):
     warnings: list[str] = []
     second_worker: str | None = None  # R33: the worker of a second `started` of the attempt, before M8's cleanup
     params: dict[str, Any] = {}  # R19: the decision's parameters
+    playbook_version: str | None = None  # R39: none before 0014
 
 
 class MessageRow(_Row):
@@ -196,6 +200,24 @@ class StatusEventRow(_Row):
     created_at: datetime
 
 
+class PlaybookVersionRow(_Row):
+    """R37 (orchestrator R59, R62): a playbook's version with its files, each name with its text, the dot entries left
+    out; inserted once, never changed."""
+
+    name: str
+    version: str
+    files: dict[str, str]
+    recorded_at: datetime
+
+
+class PlaybookRow(_Row):
+    """R38 (orchestrator R59, R61): a workspace playbook's current version, none once its `Playbook` was deleted."""
+
+    name: str
+    version: str | None = None
+    changed_at: datetime
+
+
 def busy(jobs: Sequence[JobRow]) -> bool:
     """A job of the task is `queued` or `running` (orchestrator R8, R9, R38; api R9, R10)."""
     return any(j.state in ACTIVE_JOB_STATES for j in jobs)
@@ -207,8 +229,10 @@ def newest_question(messages: Sequence[MessageRow]) -> MessageRow | None:
 
 
 TASK_COLUMNS = frozenset(TaskRow.model_fields)
-TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue', 'run_uid'}  # R21, R35: written with the task, never changed
+# R21, R35, R39: written with the task, never changed
+TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue', 'run_uid', 'playbook_version'}
 JOB_COLUMNS = frozenset(JobRow.model_fields)
+JOB_UPDATABLE = JOB_COLUMNS - {'playbook_version'}  # R39: written with the job, never changed
 MESSAGE_COLUMNS = frozenset(MessageRow.model_fields)
 DECISION_COLUMNS = frozenset(DecisionRow.model_fields)
 
@@ -233,8 +257,8 @@ def check_prefix(prefix: str) -> str:
 
 
 def check_columns(columns: frozenset[str], fields: dict[str, Any]) -> None:
-    """An update sets only the columns its table's update takes (R21, R35: never a task's `linear_issue` or
-    `run_uid`)."""
+    """An update sets only the columns its table's update takes (R21, R35, R39: never a task's `linear_issue`,
+    `run_uid` or `playbook_version`, nor a job's `playbook_version`)."""
     unknown = set(fields) - columns
     if unknown:
         raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
@@ -310,6 +334,22 @@ class Tx(Protocol):
 
     async def status_events_of_task(self, task_id: UUID, from_seq: int = 0) -> list[StatusEventRow]:
         """By `seq`, those whose `seq` is at least `from_seq` (api R30)."""
+        ...
+
+    # playbooks (R37, R38): written by the orchestrator, no row deleted
+    async def insert_playbook_version(self, row: PlaybookVersionRow) -> None:
+        """R37: the version, unless its name and version are there already, which are left as they are."""
+        ...
+
+    async def get_playbook_version(self, name: str, version: str) -> PlaybookVersionRow | None: ...
+    async def get_playbook(self, name: str) -> PlaybookRow | None: ...
+    async def current_playbooks(self) -> list[PlaybookRow]:
+        """R38: the rows with a current version, by name."""
+        ...
+
+    async def set_playbook(self, row: PlaybookRow) -> None:
+        """R38: the name's row inserted, or its `version` and `changed_at` set; a version that isn't in
+        `playbook_versions` is refused, a none passes."""
         ...
 
 

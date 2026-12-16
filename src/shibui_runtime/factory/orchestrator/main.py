@@ -1,8 +1,9 @@
-"""The orchestrator's start (R1): the playbooks first, the router's credential from `FACTORY_ENV_FILE` (R40) and the
-router's call (R32), then the store's migrations, then the sync calls' server (R43, R47). Once it listens, it writes
-`READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29), then takes the decisions due, and every
-`FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres, its playbooks and the router's call: no broker,
-no Kubernetes API and no S3 (D44, D49)."""
+"""The orchestrator's start (R1, R62): the playbooks first, the built-in ones and until M10's cleanup the workspace's
+mounted folders, the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32), then the store's
+migrations, then the playbooks' versions and the record's playbooks (R62), then the sync calls' server (R43, R47, R57).
+Once it listens, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29), then takes the decisions
+due, and every `FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres, its playbooks and the router's
+call: no broker, no Kubernetes API and no S3 (D44, D49)."""
 
 from __future__ import annotations
 
@@ -91,6 +92,9 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         playbooks = load_playbooks(config.playbooks_dir, workspace=WORKSPACE_PLAYBOOKS_DIR)
     except PlaybookError as e:
         raise SystemExit(f'a playbook fails its checks: {e}') from None
+    # R62: the image's are the built-in directory's; the others, until M10's cleanup, the workspace's mounted folders
+    builtins = {name: p for name, p in playbooks.items() if p.path.parent == config.playbooks_dir}
+    mounted = {name: p for name, p in playbooks.items() if name not in builtins}
     credential = credentials(config)
     path = environ.get('PATH', '/usr/bin:/bin')
     call = RouterCall(
@@ -111,8 +115,17 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     async with contextlib.AsyncExitStack() as stack:  # closed in reverse: the sync calls' server, then the store
         stack.push_async_callback(store.close)
         orchestrator = Orchestrator(
-            store, playbooks=playbooks, call=call, claude_version=version, linear_keys=config.linear_keys
+            store,
+            builtins=builtins,
+            mounted=mounted,
+            call=call,
+            claude_version=version,
+            linear_keys=config.linear_keys,
         )
+        try:
+            await orchestrator.load_record()  # R62: the playbooks' versions, then the record's playbooks
+        except PlaybookError as e:  # D52: a recorded current version whose name is a built-in's
+            raise SystemExit(f'a playbook fails its checks: {e}') from None
         await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
         log.info('a sweep every %.0f s', config.sweep_s)

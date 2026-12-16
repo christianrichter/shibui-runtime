@@ -788,17 +788,23 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   asks again ([operator](operator.md) R34).
 - **R58** (D51) The check of a call's files, in this order, the first failure its text: a name that is a built-in
   playbook's ([playbooks](playbooks.md) R1) is refused with the text "a workspace doesn't override a built-in playbook"
-  ([playbooks](playbooks.md) R5); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or a NUL)
-  fails, its text naming the key as no file name; then a key that starts with a dot is left out, neither written nor
+  ([playbooks](playbooks.md) R5); a name that isn't R1's pattern (lower case letters, digits and `-`) fails with the
+  loader's own text for that check, naming the playbook, and nothing is written, so that a name such as `.` or `..`
+  never puts the files into the temporary folder's parent, which removing the folder would then remove (Christian,
+  Dec 16 2026); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or a NUL) fails, its text
+  naming the key as no file name; then a key that starts with a dot is left out, neither written nor
   recorded, as the loader leaves such an entry out ([playbooks](playbooks.md) D60); a file of the rest whose text holds
   a NUL fails, its text naming the key, since the record's text can't hold one ([store](store.md) R12a) and the
-  recorded files would then give another version. Then each key is written as a file of that name, its text in UTF-8,
-  into a temporary folder named after the playbook; a key the file system refuses as a name (one longer than 255 bytes)
-  fails, its text naming the key, rather than failing the call, which the operator would retry for good
-  ([operator](operator.md) R34). Then the playbooks' loader runs on that folder unchanged, `load_playbook` with its
-  checks and `version_of` ([playbooks](playbooks.md) R5, R6), its first failure the text, its file named by its key in
-  `files` (a failure of the folder itself, such as R1's name pattern, by the playbook's name), never by the temporary
-  folder's path; then the folder is removed.
+  recorded files would then give another version. Then each key is written as a file of that name, its text in UTF-8
+  with no newline translation, into a temporary folder named after the playbook; a key the file system refuses as a
+  name (`ENAMETOOLONG`, as for one longer than 255 bytes, `EINVAL` or `EILSEQ`) fails, its text naming the key, rather
+  than failing the call, which the operator would retry for good ([operator](operator.md) R34); any other error of the
+  write, such as a full disk or a refused permission, fails the call, answered 500 and logged, not 503, since the
+  database didn't fail (D9) (Christian, Dec 16 2026), and so does any error of the file system while the folder is
+  made, read by the loader or removed. Then the playbooks' loader runs on that folder unchanged,
+  `load_playbook` with its checks and `version_of` ([playbooks](playbooks.md) R5, R6), its first failure the text, its
+  file named by its key in `files` (a failure of the folder itself by the playbook's name), never by the temporary
+  folder's path; then the folder is removed, also after a failure.
 - **R59** (D51) A version that passes R58: in the call's transaction its files are recorded under its name and version
   in `playbook_versions` when that pair isn't there yet ([store](store.md) R37), and when it isn't the name's current
   version, the name's row of `playbooks` gets it as current, `changed_at` now ([store](store.md) R38); once that has
@@ -825,8 +831,10 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   cleanup, the mounted folders, loaded and checked as before, one that fails stopping the start
   ([playbooks](playbooks.md) R5); the credential (R40); the migrations ([store](store.md) R4); in one transaction, each
   playbook loaded so far recorded under its name and version in `playbook_versions` when that pair isn't there yet
-  ([store](store.md) R37), its files as the folder holds them but the entries R58 leaves out, so that from M10 every
-  version a task, a job or a decision names has its files in the record; then each row of `playbooks` with a current
+  ([store](store.md) R37), its files as the folder holds them, each file's bytes decoded as UTF-8 with no newline
+  translation, so that, written as R58 writes them, they give its version again ([playbooks](playbooks.md) R6)
+  (Christian, Dec 16 2026), but the entries R58 leaves out, so that from M10 every version a task, a job or a decision
+  names has its files in the record; then each row of `playbooks` with a current
   version, its files read from `playbook_versions` and checked and loaded as R58 checks a call's, taking its name's
   place (until M10's cleanup a mounted folder's, D54). One that fails a check is skipped, logged as a WARNING naming the
   playbook, its version and the check, and the start goes on without it; one whose name is a built-in's stops the start,

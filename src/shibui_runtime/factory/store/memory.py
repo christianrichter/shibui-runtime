@@ -1,9 +1,10 @@
 """The in-memory store (store A3, D11): the API's and the orchestrator's tests use it, and the store suite runs against
 it and against Postgres. On the memory base (`database.py`), it behaves like Postgres wherever a caller can tell: a
 missing row raises `LookupError` (R25); every JSON column goes through `json`, and the foreign keys to `tasks` and
-`jobs` are checked (R26), and an input's to its task and its message, with its key, one name per task (inputs R8), and
-a status event's to its task, with its key, one `seq` per task (R34); a write in a read-only transaction is refused
-(R27)."""
+`jobs` are checked (R26), and an input's to its task and its message, with its key, one name per task (inputs R8), a
+status event's to its task, with its key, one `seq` per task (R34), and a playbook's current version to
+`playbook_versions`, on insert and on update, a none passing (R38); a version already in `playbook_versions` is left
+as it is (R37); a write in a read-only transaction is refused (R27)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from shibui_runtime.factory.store.base import JOB_COLUMNS
+from shibui_runtime.factory.store.base import JOB_UPDATABLE
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
@@ -22,6 +23,8 @@ from shibui_runtime.factory.store.base import InputNameTakenError
 from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
+from shibui_runtime.factory.store.base import PlaybookRow
+from shibui_runtime.factory.store.base import PlaybookVersionRow
 from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.store.base import check_columns
@@ -39,6 +42,9 @@ class _Tables:
     decisions: dict[UUID, DecisionRow] = field(default_factory=dict)
     inputs: dict[tuple[UUID, str], InputRow] = field(default_factory=dict)  # by (task, name): 0010's key
     status_events: dict[tuple[UUID, int], StatusEventRow] = field(default_factory=dict)  # by (task, seq): 0013's key
+    # by (name, version) and by name: 0014's keys
+    playbook_versions: dict[tuple[str, str], PlaybookVersionRow] = field(default_factory=dict)
+    playbooks: dict[str, PlaybookRow] = field(default_factory=dict)
 
 
 def _order(row: Any) -> tuple[datetime, str]:
@@ -110,7 +116,7 @@ class MemoryTx:
 
     async def update_job(self, job_id: UUID, **fields: Any) -> None:
         if fields:  # R25: without fields, nothing
-            check_columns(JOB_COLUMNS, fields)
+            check_columns(JOB_UPDATABLE, fields)
             row = updated('jobs', self.t.jobs, job_id, fields)
             self._job_exists(row.resumes_job_id)
             self.t.jobs[job_id] = row
@@ -206,6 +212,29 @@ class MemoryTx:
             key=lambda r: r.seq,
         )
         return [r.model_copy(deep=True) for r in rows]
+
+    # --- playbooks ---
+
+    async def insert_playbook_version(self, row: PlaybookVersionRow) -> None:
+        if (row.name, row.version) not in self.t.playbook_versions:  # R37: one already there is left as it is
+            self.t.playbook_versions[row.name, row.version] = stored_row(row)
+
+    async def get_playbook_version(self, name: str, version: str) -> PlaybookVersionRow | None:
+        row = self.t.playbook_versions.get((name, version))
+        return row.model_copy(deep=True) if row else None
+
+    async def get_playbook(self, name: str) -> PlaybookRow | None:
+        row = self.t.playbooks.get(name)
+        return row.model_copy(deep=True) if row else None
+
+    async def current_playbooks(self) -> list[PlaybookRow]:
+        rows = sorted((r for r in self.t.playbooks.values() if r.version is not None), key=lambda r: r.name)
+        return [r.model_copy(deep=True) for r in rows]
+
+    async def set_playbook(self, row: PlaybookRow) -> None:
+        if row.version is not None and (row.name, row.version) not in self.t.playbook_versions:
+            raise ValueError(f'playbook {row.name} has no version {row.version}')  # 0014's foreign key (R38)
+        self.t.playbooks[row.name] = stored_row(row)
 
 
 class MemoryStore(MemoryDatabase[_Tables, MemoryTx]):
