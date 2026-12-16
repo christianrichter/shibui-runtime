@@ -800,7 +800,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   name (`ENAMETOOLONG`, as for one longer than 255 bytes, `EINVAL` or `EILSEQ`) fails, its text naming the key, rather
   than failing the call, which the operator would retry for good ([operator](operator.md) R34); any other error of the
   write, such as a full disk or a refused permission, fails the call, answered 500 and logged, not 503, since the
-  database didn't fail (D9) (Christian, Dec 16 2026). Then the playbooks' loader runs on that folder unchanged,
+  database didn't fail (D9) (Christian, Dec 16 2026), and so does any error of the file system while the folder is
+  made, read by the loader or removed. Then the playbooks' loader runs on that folder unchanged,
   `load_playbook` with its checks and `version_of` ([playbooks](playbooks.md) R5, R6), its first failure the text, its
   file named by its key in `files` (a failure of the folder itself by the playbook's name), never by the temporary
   folder's path; then the folder is removed, also after a failure.

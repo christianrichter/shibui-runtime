@@ -202,9 +202,10 @@ def check_playbook_files(name: str, files: Mapping[str, str], builtins: Collecti
     this order, the first failure's text returned: a built-in's name; a name that isn't R1's pattern, with nothing
     written; a key that can't be a name in a folder; the dot keys left out; a text with a NUL; then each key written,
     its text in UTF-8, into a temporary folder named after the playbook, where a name the file system refuses fails;
-    then the playbooks' loader, unchanged. The folder is removed afterwards. Any other `OSError` of the write fails the
-    call with a 500 (R58): it raises a `RuntimeError`, since `is_db_failure` would take an `OSError` for a database
-    failure's 503 (D9). Returns the loaded playbook otherwise."""
+    then the playbooks' loader, unchanged. The folder is removed afterwards. Any other `OSError` while the folder is
+    made, written, read or removed raises a `RuntimeError`, never a check's text: the playbook call answers it 500
+    (R58), where `is_db_failure` would take an `OSError` for a database failure's 503 (D9); R62's start, which catches
+    only a `PlaybookError`, stops on it. Returns the loaded playbook otherwise."""
     if name in builtins:
         return BUILTIN_NAME
     if not c.NAME_PATTERN.fullmatch(name):
