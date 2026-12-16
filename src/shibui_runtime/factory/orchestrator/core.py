@@ -116,7 +116,7 @@ SOURCES = frozenset(get_args(c.Source))
 # R58: the built-in's name refused (playbooks R5), and R1's check of a name, the loader's own text (playbooks R1)
 BUILTIN_NAME = "a workspace doesn't override a built-in playbook"
 NAME_CHECK = 'a playbook name is lower case letters, digits and `-` (R1)'
-# R58: the errors that say the file system won't take a key as a file's name, which fail the check
+# R58: the errors by which the file system refuses a key as a file's name; they fail the check, any other the call
 REFUSED_NAME = frozenset({errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ})
 
 
@@ -202,9 +202,9 @@ def check_playbook_files(name: str, files: Mapping[str, str], builtins: Collecti
     this order, the first failure's text returned: a built-in's name; a name that isn't R1's pattern, with nothing
     written; a key that can't be a name in a folder; the dot keys left out; a text with a NUL; then each key written,
     its text in UTF-8, into a temporary folder named after the playbook, where a name the file system refuses fails;
-    then the playbooks' loader, unchanged. The folder is removed afterwards. Any other `OSError` raises a
-    `RuntimeError`, which fails the call (500), never a database failure's 503 (D9). Returns the loaded playbook
-    otherwise."""
+    then the playbooks' loader, unchanged. The folder is removed afterwards. Any other `OSError` of the write fails the
+    call with a 500 (R58): it raises a `RuntimeError`, since `is_db_failure` would take an `OSError` for a database
+    failure's 503 (D9). Returns the loaded playbook otherwise."""
     if name in builtins:
         return BUILTIN_NAME
     if not c.NAME_PATTERN.fullmatch(name):
@@ -222,7 +222,7 @@ def check_playbook_files(name: str, files: Mapping[str, str], builtins: Collecti
             folder.mkdir()
             for key in sorted(kept):
                 try:
-                    (folder / key).write_bytes(kept[key].encode())  # no newline translation (playbooks R6)
+                    (folder / key).write_bytes(kept[key].encode())  # no newline translation (R58)
                 except OSError as e:
                     if e.errno in REFUSED_NAME:
                         return f'{key}: the file system refuses this file name ({e.strerror})'

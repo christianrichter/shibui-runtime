@@ -3936,7 +3936,7 @@ async def test_a_dot_key_is_left_out(world: World) -> None:
 def test_only_a_refused_name_fails_the_check_while_writing(
     monkeypatch: pytest.MonkeyPatch, temporary: Path, code: int
 ) -> None:
-    """A23: R58, D9."""
+    """A23: R58."""
     refusing(monkeypatch, code)
     if code in (errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ):
         text = check_playbook_files('sample', FILES, ())
@@ -4060,7 +4060,7 @@ async def test_after_a_commit_answered_503_the_next_call_follows_the_record(
 async def test_another_os_error_while_writing_is_answered_500(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, temporary: Path
 ) -> None:
-    """A23: R57, R58, D9: a full disk, with D9's own classifier."""
+    """A23: R57, R58: a full disk, with the store's own classifier of database failures."""
     world.orch = world.orchestrator(is_db_failure=None)
     refusing(monkeypatch, errno.ENOSPC)
     with caplog.at_level(logging.ERROR):
