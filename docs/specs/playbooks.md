@@ -635,7 +635,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 
 - **R1** A playbook is a folder `<name>/` (`<name>` as contracts' pool names: lower case, digits, `-`) with a
   `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`, and nothing else but entries whose
-  name starts with a dot (D60), in one of two directories:
+  name starts with a dot (D60), in one of two directories, where a folder whose name starts with a dot or an underscore
+  is no playbook and is skipped:
   - the built-in playbooks, runtime's `playbooks/`. The image holds them at `/opt/factory/playbooks/`
     ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
     path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);

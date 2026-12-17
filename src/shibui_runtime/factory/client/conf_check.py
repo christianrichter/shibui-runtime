@@ -52,8 +52,8 @@ def check_values(values: Path, conf: Path, builtin: Path) -> list[Failure]:
     """Every failure of the values file `values`'s `workspace` (k8s D35), and of the playbooks in `conf`'s `playbooks/`,
     loaded beside the built-in ones in `builtin`: `workspace.repos` checked as `repos.toml`'s `repos` table,
     `workspace.mcpServers` as the catalog's `mcpServers` (`{}` when absent), `workspace.rules`, when given, as
-    `workspace.md`'s text, and the folders of `playbooks/` as `_playbooks` checks them; `workspace.playbooks`, which the
-    chart doesn't read (k8s D49), isn't read (clients R2)."""
+    `workspace.md`'s text, and each folder of `playbooks/` but those playbooks R1 skips with the loader's checks;
+    `workspace.playbooks`, which the chart doesn't read (k8s D49), isn't read (clients R2)."""
     shown = str(values)
     try:
         data = yaml.safe_load(values.read_text())

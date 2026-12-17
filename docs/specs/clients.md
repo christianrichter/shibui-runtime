@@ -201,7 +201,7 @@ both are HTTP and SSE clients of the API and run on the host.
     file, when it is there, is JSON with an object `mcpServers`, and may be absent only when no repo names a server.
     `workspace.md` is there and is a bullet list without a heading ([worker](worker.md) R31, D35): not empty, its first
     non-blank line starts with `- `, every other non-blank line with `- ` or white space, and no line with `#`. When
-    `<dir>/playbooks/` is there, each folder in it, but one whose name starts with a dot or an underscore, passes
+    `<dir>/playbooks/` is there, each folder in it, but those [playbooks](playbooks.md) R1 skips, passes
     [playbooks](playbooks.md) R5's checks and has no built-in playbook's name, both through the playbooks loader,
     against `--playbooks` (default the checkout's `playbooks/`, as `srt replay` finds them). Other files of `<dir>` are
     ignored. Every check runs, and one whose input failed to load is skipped (the forges when `repos.toml` doesn't
