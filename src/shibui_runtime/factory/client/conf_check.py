@@ -222,8 +222,8 @@ def _rules_text(text: str, file: str, failures: list[Failure]) -> None:
 
 def _playbooks(conf: Path, builtin: Path, failures: list[Failure]) -> None:
     """The workspace's own playbooks (playbooks R1, R5), the folders of `conf`'s `playbooks/` when it is there, but
-    those whose name starts with a dot or an underscore: each loaded beside the built-in ones, so it passes R5's checks
-    and has no built-in playbook's name. One failure per folder, the loader's first."""
+    those playbooks R1 skips: each loaded beside the built-in ones, so it passes R5's checks and has no built-in
+    playbook's name. One failure per folder, the loader's first."""
     root = conf / PLAYBOOKS
     if not root.is_dir():
         return

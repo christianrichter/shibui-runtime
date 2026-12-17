@@ -635,8 +635,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 
 - **R1** A playbook is a folder `<name>/` (`<name>` as contracts' pool names: lower case, digits, `-`) with a
   `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`, and nothing else but entries whose
-  name starts with a dot (D60), in one of two directories, where a folder whose name starts with a dot or an underscore
-  is no playbook and is skipped:
+  name starts with a dot (D60), in one of two directories:
   - the built-in playbooks, runtime's `playbooks/`. The image holds them at `/opt/factory/playbooks/`
     ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
     path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
@@ -648,6 +647,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     the orchestrator checks each one's files and records its versions ([orchestrator](orchestrator.md) R58, R59), loads
     the recorded ones at its start ([orchestrator](orchestrator.md) R62), and the API reads them from the record
     ([api](api.md) R33); neither reads a folder of them.
+
+  Where a directory's folders are listed rather than named, one whose name starts with a dot or an underscore is
+  skipped; named, it is refused, its name not `<name>`'s pattern.
 
   The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
   ([api](api.md) R4).

@@ -348,7 +348,7 @@ def unplayable(folder: Path) -> None:
 
 
 async def test_a_folder_named_with_a_dot_or_an_underscore_is_not_checked(tmp_path: Path) -> None:
-    """playbooks R1, R2: a folder of `<dir>/playbooks/` whose name starts with a dot or an underscore, with and without
+    """R2, playbooks R1: a folder of `<dir>/playbooks/` whose name starts with a dot or an underscore, with and without
     `--values`."""
     await both_pass(tmp_path, unplayable)
 
