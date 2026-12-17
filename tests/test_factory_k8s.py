@@ -4,7 +4,8 @@ renders of the chart charts/factory/ with the test values (D35), and with other 
 Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator
 D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
-M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2). Nothing reaches a cluster."""
+M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
+ConfigMap (D49). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -88,7 +89,6 @@ GIT_IDENTITY = ('FACTORY_GIT_NAME', 'FACTORY_GIT_EMAIL')  # only the workers' (w
 # D34, D35: where the code reads the workspace's files with FACTORY_CONF_DIR unset, and factory-conf's keys
 CONF = repos.DEFAULT_CONF_DIR.as_posix()
 CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')
-PLAYBOOK = 'sample'  # the test values' playbook, the fixture workspace's
 
 # The objects the chart renders with the test values, as (kind, name): a deployment's running objects (D35's
 # takeover); and each one's name label, as R1 gives it
@@ -335,11 +335,31 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 
 
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
-    """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; D37: the chart's version."""
+    """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; A14: D49: no `workspace.playbooks`
+    or `workspace.playbooksChecksum`, and D37: the chart's version."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
     assert 'runs' not in values['api']
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.6.0'
+    assert values['workspace'] == {}
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.7.0'
+
+
+def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> None:
+    """k8s A14, D49: a deployment's values that still set `workspace.playbooks` and `workspace.playbooksChecksum`
+    render as without them: the chart has no values schema, and reads neither; `api` and `orchestrator` have no
+    playbook volume, mount or `checksum/playbooks`."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    leftover = values | {'workspace': values['workspace'] | {'playbooks': ['sample'], 'playbooksChecksum': 'leftover'}}
+    without = helm_template(write_values(tmp_path, values))
+    with_playbooks = helm_template(write_values(tmp_path, leftover))
+    assert with_playbooks == without
+    for name in ('api', 'orchestrator'):
+        template = workloads(with_playbooks)[name]['spec']['template']
+        volumes = template['spec']['volumes']
+        assert not [v for v in volumes if v.get('configMap', {}).get('name', '').startswith('factory-playbook-')], name
+        mounts = only_container(template)['volumeMounts']
+        assert not [m for m in mounts if m['mountPath'].startswith(f'{CONF}/playbooks')], name
+        assert 'checksum/playbooks' not in template['metadata']['annotations'], name
 
 
 def test_values_that_still_set_api_runs_render_the_same(tmp_path: Path) -> None:
@@ -422,8 +442,8 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
         assert probe['exec']['command']
 
     # the claims, on the test values' node (D13), the orchestrator's .env.docker, the operator's template (R4); the
-    # mounts under the conf directory are D34's files and the playbooks of `workspace.playbooks` (D35), which
-    # test_the_workspaces_files_are_mounted_at_their_paths checks; every volume mounted
+    # mounts under the conf directory are D34's files, which test_the_workspaces_files_are_mounted_at_their_paths
+    # checks; every volume mounted
     every = container.get('volumeMounts', [])
     mounts = {mount['mountPath']: mount for mount in every if not under_conf(mount['mountPath'])}
     volumes = {volume['name']: volume for volume in spec.get('volumes', [])}
@@ -701,18 +721,17 @@ def test_the_workers_probes(rendered: list[dict[str, Any]]) -> None:
 
 
 def test_the_workspaces_files_are_mounted_at_their_paths(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2, A3: R3, R4, D34; A9: D35: factory-conf's repos.toml in api, orchestrator and linear, the ConfigMap of
-    the playbook `workspace.playbooks` names as its folder in api and orchestrator, factory-conf's three files in the
-    workers; each read-only, from a ConfigMap volume that isn't optional, and none at the directory or at playbooks/."""
+    """k8s A2, A3: R3, R4, D34; A9: D35; A14: D49: factory-conf's repos.toml in api, orchestrator and linear, and no
+    playbook's folder, factory-conf's three files in the workers; each read-only, from a ConfigMap volume that isn't
+    optional, and none at the directory or at playbooks/."""
     assert 'factory-conf' in by_kind(rendered, 'ConfigMap')
 
     def files(keys: tuple[str, ...]) -> dict[str, tuple[str, str | None]]:
         return {f'{CONF}/{key}': ('factory-conf', key) for key in keys}
 
-    playbooks = {f'{CONF}/playbooks/{PLAYBOOK}': (f'factory-playbook-{PLAYBOOK}', None)}
     expected = {
-        'api': files(('repos.toml',)) | playbooks,
-        'orchestrator': files(('repos.toml',)) | playbooks,
+        'api': files(('repos.toml',)),
+        'orchestrator': files(('repos.toml',)),
         'linear': files(('repos.toml',)),
         WORKER: files(CONF_KEYS),
     }
@@ -1323,7 +1342,7 @@ def test_the_test_values_hold_the_fixture_workspace() -> None:
     assert WORKSPACE_VALUES['repos'] == tomllib.loads((FIXTURE_CONF / 'repos.toml').read_text())['repos']
     assert {'mcpServers': WORKSPACE_VALUES['mcpServers']} == json.loads((FIXTURE_CONF / 'mcp-servers.json').read_text())
     assert WORKSPACE_VALUES['rules'] == (FIXTURE_CONF / 'workspace.md').read_text()
-    assert WORKSPACE_VALUES['playbooks'] == sorted(path.name for path in (FIXTURE_CONF / 'playbooks').iterdir())
+    assert set(WORKSPACE_VALUES) == {'repos', 'mcpServers', 'rules'}
 
 
 def test_the_rendered_workspace_reads_back_as_the_values(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
@@ -1346,15 +1365,11 @@ def test_the_rendered_workspace_reads_back_as_the_values(rendered: list[dict[str
 
 
 def test_without_servers_or_rules_the_catalog_and_the_rules_are_empty(tmp_path: Path) -> None:
-    """k8s A9: D35: without `mcpServers` the catalog is `{"mcpServers": {}}`, without `rules` workspace.md is empty,
-    and without `playbooks` no playbook is mounted."""
+    """k8s A9: D35: without `mcpServers` the catalog is `{"mcpServers": {}}`, without `rules` workspace.md is empty."""
     rendered = helm_template(write_values(tmp_path, MINIMAL))
     data = by_kind(rendered, 'ConfigMap')['factory-conf']['data']
     assert json.loads(data['mcp-servers.json']) == {'mcpServers': {}}
     assert data['workspace.md'] == ''
-    for name in ('api', 'orchestrator'):
-        spec = workloads(rendered)[name]['spec']['template']['spec']
-        assert not [volume for volume in spec['volumes'] if 'playbook' in volume['name']], name
 
 
 def claims(name: str) -> list[dict[str, Any]]:
@@ -1448,19 +1463,17 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
 
 
 def test_the_checksum_annotations(rendered: list[dict[str, Any]]) -> None:
-    """k8s A9: D35: api, orchestrator and linear carry the checksum of the rendered repos.toml, api and orchestrator
-    the playbooks' checksum, the operator the checksum of the rendered workers' template; no other pod an
-    annotation."""
+    """k8s A9: D35: api, orchestrator and linear carry the checksum of the rendered repos.toml, the operator the
+    checksum of the rendered workers' template; no other pod an annotation; A14: D49: no `checksum/playbooks`."""
     configmaps = by_kind(rendered, 'ConfigMap')
 
     def sha256(text: str) -> str:
         return hashlib.sha256(text.encode()).hexdigest()
 
     workspace = {'checksum/repos.toml': sha256(configmaps['factory-conf']['data']['repos.toml'])}
-    playbooks = {'checksum/playbooks': WORKSPACE_VALUES['playbooksChecksum']}
     expected = {
-        'api': workspace | playbooks,
-        'orchestrator': workspace | playbooks,
+        'api': workspace,
+        'orchestrator': workspace,
         'linear': workspace,
         'operator': {'checksum/worker-job.yaml': sha256(template_text(rendered))},
     }

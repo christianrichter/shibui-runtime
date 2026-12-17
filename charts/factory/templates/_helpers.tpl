@@ -31,21 +31,3 @@ the chart's appVersion, the same commit, and is required as that one is (k8s R5,
 {{- define "factory.catalog" -}}
 {{- dict "mcpServers" (.Values.workspace.mcpServers | default dict) | toPrettyJson -}}
 {{- end }}
-
-{{/* The playbooks' ConfigMaps (k8s D35; playbooks R1), given workspace.playbooks: each mounted read-only as its
-folder in api and orchestrator, not optional */}}
-{{- define "factory.playbookMounts" -}}
-{{- range . }}
-- name: playbook-{{ . }}
-  mountPath: /opt/factory/conf/playbooks/{{ . }}
-  readOnly: true
-{{- end }}
-{{- end }}
-
-{{- define "factory.playbookVolumes" -}}
-{{- range . }}
-- name: playbook-{{ . }}
-  configMap:
-    name: factory-playbook-{{ . }}
-{{- end }}
-{{- end }}

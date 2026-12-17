@@ -15,9 +15,8 @@ image:
 
 # The workspace (worker D29), its keys as examples/values.yaml shows them: `repos` (required), rendered into
 # repos.toml; `mcpServers`, rendered into mcp-servers.json (empty when absent); `rules`, rendered into workspace.md
-# (empty when absent); `playbooks`, the names of the deployment's playbook ConfigMaps, factory-playbook-<name>, each
-# mounted into api and orchestrator; `playbooksChecksum`, a checksum of the playbooks' files, which restarts api and
-# orchestrator when it changes. `srt conf check --values` checks it (clients R2).
+# (empty when absent). `srt conf check --values` checks it (clients R2). A workspace's own playbooks aren't values: the
+# deployment applies each as a `Playbook` resource (k8s D49).
 workspace: {}
 
 # AWS_REGION of api and of the workers (inputs R2, worker R24).

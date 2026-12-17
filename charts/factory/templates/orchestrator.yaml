@@ -7,8 +7,8 @@
 # the sync calls listen on 8020, behind the Service orchestrator (R3; orchestrator R43, R47). FACTORY_LINEAR_KEYS only
 # when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
 # which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's
-# repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook of
-# `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
+# repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum restarts it
+# when it changes.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -29,7 +29,6 @@ spec:
         {{- include "factory.labels" "orchestrator" | nindent 8 }}
       annotations:
         checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
-        checksum/playbooks: {{ .Values.workspace.playbooksChecksum | default "" | quote }}
     spec:
       serviceAccountName: factory-orchestrator
       automountServiceAccountToken: false
@@ -78,9 +77,6 @@ spec:
               mountPath: /opt/factory/conf/repos.toml
               subPath: repos.toml
               readOnly: true
-            {{- with .Values.workspace.playbooks }}
-            {{- include "factory.playbookMounts" . | trim | nindent 12 }}
-            {{- end }}
       volumes:
         - name: env-docker
           secret:
@@ -88,9 +84,6 @@ spec:
         - name: conf
           configMap:
             name: factory-conf
-        {{- with .Values.workspace.playbooks }}
-        {{- include "factory.playbookVolumes" . | trim | nindent 8 }}
-        {{- end }}
 ---
 apiVersion: v1
 kind: Service
