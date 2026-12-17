@@ -17,7 +17,7 @@ storage.py                 S3 (worker R2, R11, R12, R20; inputs R6, R13; api R26
 api_models.py              The API's request and response models; the Linear adapter reads its answers with them
 checks.py                  The checks of the API's requests, shared with the orchestrator's run call (orchestrator
                            D46): POST /tasks's, a reply's, an approval's, a cancel's, the files'; a CheckError
-api_client.py              The API's HTTP and SSE client: srt, the TUI, the Linear adapter
+api_client.py              The API's HTTP and SSE client: srt, the Linear adapter
 worker/                    worker.md: one job per container, the image's entrypoint
 sidecar/                   worker.md D49: the result sidecar of each worker's pod, which patches the job's JobResult;
                            the standard library and httpx, and nothing of the factory but contracts.py
@@ -25,7 +25,7 @@ store/                     store.md: migrations/NNNN_<name>.sql (the tables' one
 api/                       api.md
 orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
 playbooks/                 playbooks.md: loading, checking, rendering; template.py: a task's job template
-client/                    clients.md: srt and the TUI
+client/                    clients.md: srt
 linear/                    linear.md: the Linear adapter, with its own record (record/)
 management.py, envfile.py  RabbitMQ's management API (api); Claude Code's credential, the token
                            or the API key, exactly one, from .env.docker or the worker's environment (orchestrator R40,

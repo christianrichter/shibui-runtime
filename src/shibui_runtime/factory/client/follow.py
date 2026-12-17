@@ -1,5 +1,5 @@
-"""A task's stream (clients R2's `follow`, R6): one loop, `stream`, which both clients read and only render. It parses
-the stream, names a gap in its `seq`, a `state` that is broken, an invalid event, `overflow` and a drop, and opens the
+"""A task's stream (clients R2's `follow`): one loop, `stream`, which `srt follow` reads and only renders. It parses the
+stream, names a gap in its `seq`, a `state` that is broken, an invalid event, `overflow` and a drop, and opens the
 stream again after 2 seconds. `srt follow` prints its items (`Printer`: the `state` as a summary, then the deltas
 inline and every other event on its own line, `event_line`) and ends when the task leaves `running`."""
 
@@ -39,7 +39,7 @@ NoticeKind = Literal['gap', 'overflow', 'invalid', 'ended', 'disconnected', 'err
 
 @dataclass(frozen=True)
 class Notice:
-    """A line about the stream itself (clients R2, R6), with its kind, by which the TUI colours it."""
+    """A line about the stream itself (clients R2), with its kind."""
 
     kind: NoticeKind
     text: str
@@ -102,7 +102,7 @@ def state_lines(state: dict[str, Any]) -> list[str]:
 
 
 def event_line(event: Any) -> str:
-    """The line of an event that isn't a delta, in both clients (R2, R6): a tool's use, a tool's result (D16's
+    """The line of an event that isn't a delta, in `srt` (R2): a tool's use, a tool's result (D16's
     `tool_result_line`), a job's or the task's status, and any other event's kind and `seq`."""
     if isinstance(event, c.ToolUse):
         return f'[tool_use #{event.seq}] {event.name} {event.input_preview[:300]}'
@@ -150,9 +150,9 @@ class Printer:
 
 
 def checked_state(data: str) -> dict[str, Any]:
-    """A `state` both clients can show (R2, R6), or the exception that says why not: its data is JSON, an object with
-    the fields its summary shows (`state_lines`), `status_seq` among them, and a `state` that is a task state. Not
-    checked against the API's TaskDetail, so that a client newer than the API it reads still shows its states."""
+    """A `state` `srt` can show (R2), or the exception that says why not: its data is JSON, an object with the fields
+    its summary shows (`state_lines`), `status_seq` among them, and a `state` that is a task state. Not checked against
+    the API's TaskDetail, so that a client newer than the API it reads still shows its states."""
     state: dict[str, Any] = json.loads(data)
     state_lines(state)
     if state['state'] not in STATES:
@@ -164,18 +164,16 @@ async def stream(
     api: ApiClient,
     task_id: UUID,
     *,
-    retry_unopened: bool,
     reconnect_s: float = RECONNECT_S,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> AsyncGenerator[Item]:
-    """The task's stream, item by item, opened again after `reconnect_s` until it raises (clients R2, R6): each
-    `state` that `checked_state` takes, each new event (a status event the last `state` holds is passed over, api
-    R15), and a Notice for a gap, an invalid event, `overflow` (after which the API closes the stream, api R17), a
-    stream that ended, a drop (D15: a silent stream too) and a broken `state`, which ends that read. A stream that never
-    opened raises ApiUnavailableError unless `retry_unopened` (`srt follow` exits 3, R4; the TUI opens it again, R6);
-    the API's refusals, 401 (ApiTokenError, R13) and 404 (ApiError), are raised, opened or not, and so is any other
-    exception. A consumer that leaves early closes it (`contextlib.aclosing`). Each read's connection is closed as R2
-    says."""
+    """The task's stream, item by item, opened again after `reconnect_s` until it raises (clients R2): each `state`
+    that `checked_state` takes, each new event (a status event the last `state` holds is passed over, api R15), and a
+    Notice for a gap, an invalid event, `overflow` (after which the API closes the stream, api R17), a stream that
+    ended, a drop (D15: a silent stream too) and a broken `state`, which ends that read. A stream that never opened
+    raises ApiUnavailableError (`srt follow` exits 3, R4); the API's refusals, 401 (ApiTokenError, R13) and 404
+    (ApiError), are raised, opened or not, and so is any other exception. A consumer that leaves early closes it
+    (`contextlib.aclosing`). Each read's connection is closed as R2 says."""
     tracker = Tracker()
     opened = False
     again = f'again in {reconnect_s:.0f} s'
@@ -192,7 +190,7 @@ async def stream(
                         try:
                             state = checked_state(data)
                             tracker.state(state)
-                        except Exception as e:  # R2, R6: the read ends, named, and the stream is opened again
+                        except Exception as e:  # R2: the read ends, named, and the stream is opened again
                             end = Notice('error', f'[error] {e!r}; {again}')
                             break
                         yield state
@@ -214,7 +212,7 @@ async def stream(
         except ApiTokenError:  # R13: a 401 is never retried, opened or not
             raise
         except ApiUnavailableError as e:
-            if not opened and not retry_unopened:
+            if not opened:
                 raise
             yield Notice('disconnected', f'[disconnected] {e}; {again}')
         await sleep(reconnect_s)
@@ -232,7 +230,7 @@ async def follow(
     """`srt follow` (R2): the stream's items printed until the task leaves `running` (a `TaskStatus`, or a `state`
     that shows it ended), with the exit code of its state (D7); never with `forever`. A stream that never opened, the
     API's 401 and its 404 are raised (`stream`)."""
-    items = stream(api, task_id, retry_unopened=False, reconnect_s=reconnect_s, sleep=sleep)
+    items = stream(api, task_id, reconnect_s=reconnect_s, sleep=sleep)
     async with contextlib.aclosing(items):
         while True:
             item = await anext(items)

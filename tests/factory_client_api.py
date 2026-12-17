@@ -1,5 +1,5 @@
-"""The API as `srt` and the TUI see it (docs/specs/clients.md, Acceptance): one fake on httpx's mock transport, which
-both suites use, and the event streams to a served socket for D15's tests (A8).
+"""The API as `srt` sees it (docs/specs/clients.md, Acceptance): one fake on httpx's mock transport, which `srt`'s suite
+uses, and the event streams to a served socket for D15's tests (A8).
 
 `FakeApi` answers the endpoints the clients call. Like the API, it answers 401 to a request without
 `Authorization: Bearer <token>` (api R24), after recording it, so every test shows that the clients send it (clients

@@ -1,5 +1,5 @@
-"""`srt show`'s timeline (clients R2), which the TUI's detail pane writes in parts (R5, D13), and the helpers both
-clients share: a short ID (store D2), a clock time, a task's age."""
+"""`srt show`'s timeline (clients R2), in parts (`show_entries`) and as lines (`show_lines`), and the helpers `srt`
+shares between its commands: a short ID (store D2), a clock time, a task's age."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ def clock(value: str | None) -> str:
 
 
 def age_str(created_at: str | datetime | None) -> str:
-    """A task's age (`srt tasks` and the TUI's table, clients R2, R5): `just now`, then whole minutes, hours, days,
-    each floored. A timestamp without a zone is taken as UTC; a missing or malformed one is `unknown`."""
+    """A task's age (`srt tasks`, clients R2): `just now`, then whole minutes, hours, days, each floored. A timestamp
+    without a zone is taken as UTC; a missing or malformed one is `unknown`."""
     if not created_at:
         return 'unknown'
     try:
@@ -50,8 +50,8 @@ EntryKind = Literal['header', 'spec', 'job', 'message', 'decision']
 
 @dataclass(frozen=True)
 class ShowEntry:
-    """A part of `srt show`'s timeline (clients R2, R5): its kind and its lines as `srt show` prints them; a message
-    also carries its header line and its raw text, which the TUI's detail pane renders as Markdown."""
+    """A part of `srt show`'s timeline (clients R2): its kind and its lines as `srt show` prints them; a message also
+    carries its header line and its raw text."""
 
     kind: EntryKind
     lines: tuple[str, ...]
@@ -60,10 +60,10 @@ class ShowEntry:
 
 
 def show_entries(task: dict[str, Any]) -> list[ShowEntry]:
-    """The timeline in parts (clients R2, R5): the task's header lines (M3: the playbook and the phase; M4: the task's
+    """The timeline in parts (clients R2): the task's header lines (M3: the playbook and the phase; M4: the task's
     Linear issue, when it has one), the spec when the task has one, then the jobs (each with its two sessions
     labelled; M3: its template), the messages (M3: the job one approves) and the decisions in order among them (M3).
-    `srt show` prints every entry's lines (show_lines); the TUI's detail pane writes them one entry at a time."""
+    `srt show` prints every entry's lines (show_lines)."""
     header = [
         f'task {task["id"]}',
         f'  {task["state"]}, {task["repo"]}@{task["ref"]}, ${task["cost_usd"]:.4f}, from {task["source"]}, '
@@ -101,8 +101,7 @@ def show_entries(task: dict[str, Any]) -> list[ShowEntry]:
 
 
 def show_lines(task: dict[str, Any]) -> list[str]:
-    """`srt show` (clients R2): every entry's lines of show_entries, joined in order, so its output is the same
-    whether or not the TUI (R5) renders the entries one by one."""
+    """`srt show` (clients R2): every entry's lines of show_entries, joined in order."""
     return [line for entry in show_entries(task) for line in entry.lines]
 
 

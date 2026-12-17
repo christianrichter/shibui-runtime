@@ -16,7 +16,7 @@ from uuid import UUID
 import httpx
 
 DEFAULT_URL = 'http://127.0.0.1:8000'
-DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (the Linear adapter's is 5 seconds, linear R7)
+DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's (the Linear adapter's is 5 seconds, linear R7)
 FILES_TIMEOUT = httpx.Timeout(600)  # inputs R16: a write with files, which the API answers after its uploads
 EVENTS_READ_TIMEOUT_S = 45.0  # clients D15: a stream silent this long is dropped (three of api R18's comments missed)
 RESOLVE_LIMIT = 20  # clients R3: the matches a prefix's lookup asks for; as many back may mean more
@@ -46,8 +46,7 @@ class ApiTokenError(ApiUnavailableError):
     """The API answered 401: it refused the token (api R24), before it read or did anything else, so the request took
     no effect. A subclass of ApiUnavailableError, and not an ApiError, so the Linear adapter takes it as a call that
     fails for now and tries again (linear R48: never a refusal that ends a prompt, and a stop's cancel sent again);
-    `srt` and the TUI catch it first and say so (clients R13). Its message is R13's, and names the variable, never the
-    token."""
+    `srt` catches it first and says so (clients R13). Its message is R13's, and names the variable, never the token."""
 
     def __init__(self) -> None:
         super().__init__(TOKEN_REFUSED)
@@ -98,7 +97,7 @@ class ApiClient:
     ) -> None:
         """`token` is the API's (clients R13, D14; linear R48), sent on every request as httpx's default header, which
         httpx's reprs mask, and kept nowhere else. `timeout` is httpx's, every request's but the event stream's (linear
-        R7: the Linear adapter's 5 seconds); srt and the TUI keep the default."""
+        R7: the Linear adapter's 5 seconds); srt keeps the default."""
         self.url = url or os.environ.get('FACTORY_API_URL') or DEFAULT_URL
         self.source = source
         self.http = httpx.AsyncClient(
@@ -206,7 +205,7 @@ class ApiClient:
     async def events(self, task_id: UUID) -> AsyncIterator[tuple[str, str]]:
         """The task's stream (api R15): (event, data), until the API closes it. Raises ApiUnavailableError when the
         connection fails or drops (clients D15: nothing for EVENTS_READ_TIMEOUT_S, not even a comment, counts as
-        dropped), or the API answers 500 or above (a follower asks again, clients R2, R6), ApiTokenError when the API
+        dropped), or the API answers 500 or above (a follower asks again, clients R2), ApiTokenError when the API
         refuses the token (401, clients R13: a follower doesn't ask again), ApiError when the API refuses otherwise
         (404: no such task)."""
         timeout = httpx.Timeout(30, read=EVENTS_READ_TIMEOUT_S)  # clients D15, taken when the stream opens

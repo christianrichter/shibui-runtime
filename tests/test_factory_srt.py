@@ -1,6 +1,6 @@
 """`srt` (docs/specs/clients.md A1, A2, A5): each command's requests, output and exit code, against the shared fake
 API (tests/factory_client_api.py); `srt replay` with a stub `claude` (tests/factory_router.py); `srt show`'s lines
-(R2, R5, D13)."""
+(R2)."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from shibui_runtime.factory.client import cli
 from shibui_runtime.factory.client.follow import EXIT_BY_STATE
 from shibui_runtime.factory.client.follow import Notice
 from shibui_runtime.factory.client.follow import stream
+from shibui_runtime.factory.client.show import age_str
 from shibui_runtime.factory.client.show import clock
 from shibui_runtime.factory.client.show import show_entries
 from shibui_runtime.factory.client.show import show_lines
@@ -256,8 +257,8 @@ async def test_tasks(fake: FakeApi) -> None:
 
 
 async def test_tasks_shows_the_age_floored(fake: FakeApi) -> None:
-    """R2, R5: `srt tasks` shows the TUI's age (show.age_str): `just now` under a minute, then whole minutes,
-    floored, in the same 8 columns."""
+    """R2: `srt tasks` shows the task's age (show.age_str): `just now` under a minute, then whole minutes, floored, in
+    the same 8 columns."""
     now = datetime.now(UTC)
     fake.tasks = [
         task(created_at=(now - timedelta(seconds=30)).isoformat()),
@@ -266,6 +267,36 @@ async def test_tasks_shows_the_age_floored(fake: FakeApi) -> None:
     code, out, _ = await srt(fake, 'tasks')
     assert code == 0
     assert [line[31:43] for line in out.splitlines()] == ['  just now  ', '    1m ago  ']
+
+
+def test_age_str_just_now() -> None:
+    assert age_str(datetime.now(UTC).isoformat()) == 'just now'
+
+
+def test_age_str_minutes() -> None:
+    assert age_str((datetime.now(UTC) - timedelta(minutes=7, seconds=5)).isoformat()) == '7m ago'
+
+
+def test_age_str_hours() -> None:
+    assert age_str((datetime.now(UTC) - timedelta(hours=3)).isoformat()) == '3h ago'
+
+
+def test_age_str_days() -> None:
+    assert age_str((datetime.now(UTC) - timedelta(days=5)).isoformat()) == '5d ago'
+
+
+def test_age_str_takes_the_apis_form_a_datetime_and_a_naive_time() -> None:
+    created = datetime.now(UTC) - timedelta(hours=2)
+    assert age_str(created.isoformat().replace('+00:00', 'Z')) == '2h ago'
+    assert age_str(created) == '2h ago'
+    assert age_str(created.replace(tzinfo=None).isoformat()) == '2h ago'
+    assert age_str((datetime.now(UTC) + timedelta(seconds=30)).isoformat()) == 'just now'  # a clock ahead
+
+
+def test_age_str_none_or_malformed() -> None:
+    assert age_str(None) == 'unknown'
+    assert age_str('') == 'unknown'
+    assert age_str('not-a-date') == 'unknown'
 
 
 def test_exit_by_state_names_every_final_state() -> None:
@@ -407,7 +438,7 @@ async def test_approve_reject_cancel(fake: FakeApi) -> None:
 
 
 def test_ctrl_c_exits_130(monkeypatch: pytest.MonkeyPatch) -> None:
-    """clients A1, R4: a command other than `srt tui` stopped with Ctrl-C exits 130."""
+    """clients A1, R4: a command stopped with Ctrl-C exits 130."""
 
     async def interrupted(argv: list[str], **kwargs: Any) -> int:
         raise KeyboardInterrupt
@@ -520,7 +551,7 @@ def raising(error: type[httpx.TransportError]) -> Callable[[httpx.Request], http
 
 
 async def test_the_api_clients_timeout_is_an_option() -> None:
-    """linear R7, R10: srt and the TUI keep 30 s and a 60 s read; the Linear adapter passes 5 seconds."""
+    """linear R7, R10: srt keeps 30 s and a 60 s read; the Linear adapter passes 5 seconds."""
     seen: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -573,7 +604,7 @@ async def test_every_transport_error_is_api_unavailable(error: type[httpx.Transp
 
 async def test_the_writes_send_a_request_id_only_when_given(fake: FakeApi) -> None:
     """api R25 (linear R10): each of the four writes sends `request_id` when given, as text, and nothing when not, as
-    `srt` and the TUI call them."""
+    `srt` calls them."""
     api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake))
     request_id = uuid4()
     try:
@@ -880,7 +911,7 @@ async def test_follow_prints_a_tool_result_on_one_line(fake: FakeApi) -> None:
 
 
 def every_item(task_id: UUID = TASK) -> list[Script]:
-    """Successive connections of a task's stream that bring every kind of item (clients R2, R6): a `state` with a
+    """Successive connections of a task's stream that bring every kind of item (clients R2): a `state` with a
     running job; thinking and text deltas, a `tool_use`, a `tool_result`, a result delta; a status event the `state`
     holds; a status gap and a job gap; an invalid event; `overflow`, after which the stream ends. Then a connection
     that drops mid-stream, the two broken `state`s (not JSON, no `state`), and last a `state` and the task's
@@ -1016,10 +1047,10 @@ async def test_follow_opens_a_stream_again_after_a_malformed_state(fake: FakeApi
     assert len([path for _, path, _ in fake.requests if path.endswith('/events')]) == 3
 
 
-# --- The one stream loop both clients read (follow.stream, R2, R6) ---
+# --- The stream loop `srt follow` reads (follow.stream, R2) ---
 
 
-async def stream_items(fake: FakeApi, count: int, *, retry_unopened: bool = False) -> list[Any]:
+async def stream_items(fake: FakeApi, count: int) -> list[Any]:
     """The first `count` items of the task's stream on the fake API, without a pause between its connections: a
     notice as (kind, text), a `state` as ('state', its status_seq), an event as (its kind, its seq)."""
 
@@ -1029,7 +1060,7 @@ async def stream_items(fake: FakeApi, count: int, *, retry_unopened: bool = Fals
     api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake))
     seen: list[Any] = []
     try:
-        items = stream(api, TASK, retry_unopened=retry_unopened, reconnect_s=0, sleep=no_sleep)
+        items = stream(api, TASK, reconnect_s=0, sleep=no_sleep)
         async with contextlib.aclosing(items):
             async for item in items:
                 if isinstance(item, Notice):
@@ -1097,8 +1128,8 @@ def job_status_event(seq: int) -> tuple[str, Any]:
     ],
 )
 async def test_the_stream_names(fake: FakeApi, scripts: list[Script], expected: list[Any]) -> None:
-    """R2, R6: a gap, a status event the state holds passed over, an invalid event, `overflow` (the stream opened
-    again), a stream that ended, and a drop mid-stream or an answer of 500 or above once it had opened."""
+    """R2: a gap, a status event the state holds passed over, an invalid event, `overflow` (the stream opened again), a
+    stream that ended, and a drop mid-stream or an answer of 500 or above once it had opened."""
     fake.events[TASK] = scripts
     assert await stream_items(fake, len(expected)) == expected
 
@@ -1126,14 +1157,14 @@ def with_a_job_without_its_attempt() -> str:
     ids=['not-json', 'not-an-object', 'no-state', 'no-status-seq', 'not-a-task-state', 'no-summary'],
 )
 async def test_a_broken_state_ends_the_read_and_the_stream_opens_again(fake: FakeApi, data: str, error: str) -> None:
-    """R2, R6: the same rule in both clients; nothing of the broken `state` is yielded."""
+    """R2: `srt follow`'s rule; nothing of the broken `state` is yielded."""
     fake.events[TASK] = [sse(('state', data), delta('not read', 0)), sse(('state', task(status_seq=5)))]
     assert await stream_items(fake, 2) == [('error', f'[error] {error}; again in 0 s'), ('state', 5)]
 
 
-async def test_a_stream_that_never_opened_is_raised_or_opened_again(fake: FakeApi) -> None:
-    """R2, R4, R6: `srt follow` (retry_unopened False) raises it, an API that doesn't answer or answers 500 or above;
-    the TUI (True) names it and opens the stream again."""
+async def test_a_stream_that_never_opened_is_raised(fake: FakeApi) -> None:
+    """R2, R4: an API that doesn't answer, or answers 500 or above, before the stream opened is raised (`srt follow`
+    exits 3)."""
     fake.down = True
     with pytest.raises(ApiUnavailableError, match='does not answer'):
         await stream_items(fake, 1)
@@ -1141,29 +1172,24 @@ async def test_a_stream_that_never_opened_is_raised_or_opened_again(fake: FakeAp
     fake.events[TASK] = [503, sse(('state', task()))]
     with pytest.raises(ApiUnavailableError, match='the API answered 503'):
         await stream_items(fake, 1)
-    fake.events[TASK] = [503, sse(('state', task()))]
-    assert await stream_items(fake, 2, retry_unopened=True) == [
-        ('disconnected', '[disconnected] the API answered 503: the database does not answer; again in 0 s'),
-        ('state', 2),
-    ]
 
 
 @pytest.mark.parametrize(('status_code', 'error'), [(401, ApiTokenError), (404, ApiError)])
 async def test_the_apis_refusal_is_raised_after_the_stream_opened(
     fake: FakeApi, status_code: int, error: type[Exception]
 ) -> None:
-    """R2, R6, R13: a 401 or a 404 is never opened again, in either client."""
+    """R2, R13: in `srt`, a 401 or a 404 is never opened again."""
     fake.events[TASK] = [sse(('state', task())), status_code]
     with pytest.raises(error):
-        await stream_items(fake, 3, retry_unopened=True)
+        await stream_items(fake, 3)
     assert len(fake.sent('GET', f'/tasks/{TASK}/events')) == 2
 
 
 async def test_another_exception_goes_up_unchanged(fake: FakeApi) -> None:
-    """R6: the loop names only what it knows; the TUI ends that stream on anything else."""
+    """R2: the loop names only what it knows, and raises anything else unchanged."""
     fake.events[TASK] = [(sse(('state', task())), RuntimeError('boom'))]
     with pytest.raises(RuntimeError, match='boom'):
-        await stream_items(fake, 3, retry_unopened=True)
+        await stream_items(fake, 3)
 
 
 class ClosedConnections:
@@ -1190,7 +1216,7 @@ class ClosedConnections:
 async def test_each_connection_is_closed_when_its_read_ends(first: tuple[str, str]) -> None:
     """R2, A2."""
     api = ClosedConnections(first, ('text', 'not read'))
-    items = stream(api, TASK, retry_unopened=True, reconnect_s=0)  # type: ignore[arg-type]
+    items = stream(api, TASK, reconnect_s=0)  # type: ignore[arg-type]
     async with contextlib.aclosing(items):
         item = await anext(items)
         if first[0] == 'overflow':
@@ -1952,10 +1978,15 @@ API_COMMANDS = [  # every command that calls the API (R13), `replay` included
 
 
 async def srt_looking_up(
-    fake: FakeApi, *argv: str, env: dict[str, str], checkout: Any, call: Any = None
+    fake: FakeApi,
+    *argv: str,
+    env: dict[str, str],
+    checkout: Any,
+    call: Any = None,
+    handler: Callable[[httpx.Request], httpx.Response] | None = None,
 ) -> tuple[int, str, str]:
     """`srt` as it runs, finding the token itself (D14) in `env` or `checkout`'s docker/.env, its requests on the fake
-    API's transport."""
+    API's transport, or on `handler`, which wraps it."""
     out, err = io.StringIO(), io.StringIO()
 
     async def no_sleep(seconds: float) -> None:
@@ -1971,7 +2002,7 @@ async def srt_looking_up(
         call=call,
         env=env,
         checkout=checkout,
-        transport=httpx.MockTransport(fake),
+        transport=httpx.MockTransport(handler or fake),
     )
     code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
     return code, out.getvalue(), err.getvalue()
@@ -1986,24 +2017,43 @@ async def no_host_version() -> str:
     return '2.1.317'
 
 
-async def test_every_request_carries_the_token(
+async def test_every_request_goes_to_the_api_url_with_the_token_and_every_write_with_source_api(
     fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     """A7, R13: every request of every command, the event streams' and `srt replay`'s included, carries
-    `Authorization: Bearer <token>`, found in the checkout's docker/.env."""
+    `Authorization: Bearer <token>`, found in the checkout's docker/.env; A1, R1: it goes to `--api-url`, and every
+    write sends `source` `api`."""
     from shibui_runtime.factory.client import replay
+
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(f'{request.url.scheme}://{request.url.netloc.decode()}')
+        return fake(request)
 
     monkeypatch.setattr(replay, 'claude_version', no_host_version)
     docker_env(tmp_path, f'FACTORY_RABBITMQ_PASSWORD=abc\nFACTORY_API_TOKEN={API_TOKEN}\n')
     fake.events[TASK] = [sse(('state', task('done')))] * 3
     fake.details[TASK] = [task('done')]
     for argv in [*API_COMMANDS, ('submit', 'runtime', 'hi', '--follow')]:
-        code, _, err = await srt_looking_up(fake, *argv, env={}, checkout=tmp_path, call=stub_call(router))
+        code, _, err = await srt_looking_up(
+            fake,
+            '--api-url',
+            'http://api.test:9000',
+            *argv,
+            env={},
+            checkout=tmp_path,
+            call=stub_call(router),
+            handler=handler,
+        )
         assert code == 0, (argv, err)
     paths = {path.split('?')[0] for _, path, _ in fake.requests}
     assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions', '/queues'} <= paths
     assert fake.authorizations
     assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
+    assert set(urls) == {'http://api.test:9000'}
+    # the writes of submit, reply, approve, reject, cancel and submit --follow
+    assert [body['source'] for _, body in fake.posted()] == ['api'] * 6
 
 
 async def test_the_token_comes_from_the_environment_or_the_checkouts_docker_env(fake: FakeApi, tmp_path: Any) -> None:
@@ -2053,60 +2103,23 @@ async def test_session_pull_needs_the_token(fake: FakeApi, monkeypatch: pytest.M
     assert fake.authorizations == [f'Bearer {OTHER_TOKEN}', f'Bearer {API_TOKEN}', f'Bearer {API_TOKEN}']
 
 
-async def test_srt_tui_looks_for_the_token_before_textual_starts(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+async def test_srt_tui_is_a_usage_error_and_help_does_not_list_it(
+    fake: FakeApi, tmp_path: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A7, R13, R5: `srt tui` is one of `run`'s commands. Without a token it exits 2 with R13's message and starts
-    nothing; with one, the TUI runs on a client with the token, `--api-url` and `source` `tui` (R7), its history in
-    ~/.srt_history, and exits 0."""
-    from shibui_runtime.factory.client.tui.app import FactoryTui
-
-    started: list[Any] = []
-
-    async def run_async(self: FactoryTui, **kwargs: Any) -> None:
-        started.append(self)
-
-    monkeypatch.setattr(FactoryTui, 'run_async', run_async)
-    monkeypatch.setenv('HOME', str(tmp_path))
-    out, err = io.StringIO(), io.StringIO()
-    code = await cli.run(['tui'], out=out, err=err, env={}, checkout=tmp_path)
-    assert (code, err.getvalue(), started) == (2, 'srt: FACTORY_API_TOKEN is neither set nor in docker/.env\n', [])
-    docker_env(tmp_path, f'FACTORY_API_TOKEN={API_TOKEN}\n')
-    argv = ['--api-url', 'http://api.test', 'tui']
-    code = await cli.run(argv, out=out, err=err, env={}, checkout=tmp_path, transport=httpx.MockTransport(fake))
+    """A2, D21, R4: `srt tui` is argparse's usage error (2), with a token set, so the exit is argparse's and not the
+    token lookup's, and nothing reaches the API; `srt --help` doesn't list it."""
+    env = {'FACTORY_API_TOKEN': API_TOKEN}
+    assert await srt_looking_up(fake, 'tui', env=env, checkout=tmp_path) == (2, '', '')
+    err = capsys.readouterr().err
+    assert err.startswith('usage: srt')
+    assert "invalid choice: 'tui'" in err
+    assert fake.requests == []
+    code, _, _ = await srt_looking_up(fake, '--help', env=env, checkout=tmp_path)
     assert code == 0
-    [app] = started
-    assert (app.api.url, app.api.source) == ('http://api.test', 'tui')
-    assert app.api.http.headers['authorization'] == f'Bearer {API_TOKEN}'
-    assert app.history_file == tmp_path / '.srt_history'
-    assert API_TOKEN not in out.getvalue() + err.getvalue()
-
-
-async def test_srt_tui_quits_with_ctrl_q_and_exits_0(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """R4, R5: `srt tui` through Textual's own `run_async` (headless here) and its Ctrl+Q binding exits 0."""
-    from textual.pilot import Pilot
-
-    from shibui_runtime.factory.client.tui.app import FactoryTui
-
-    run_async = FactoryTui.run_async
-
-    async def headless(self: FactoryTui, **kwargs: Any) -> None:
-        async def quit_with_ctrl_q(pilot: Pilot[None]) -> None:
-            while not fake.sent('GET', '/queues'):  # the first poll done
-                await pilot.pause(0.01)
-            await pilot.press('ctrl+q')
-
-        await run_async(self, headless=True, size=(200, 60), auto_pilot=quit_with_ctrl_q)
-
-    monkeypatch.setattr(FactoryTui, 'run_async', headless)
-    monkeypatch.setenv('HOME', str(tmp_path))
-    command = cli.run(
-        ['tui'], env={'FACTORY_API_TOKEN': API_TOKEN}, checkout=tmp_path, transport=httpx.MockTransport(fake)
-    )
-    assert await asyncio.wait_for(command, COMMAND_TIMEOUT_S) == 0
-    assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
+    out = capsys.readouterr().out
+    assert out.startswith('usage: srt')
+    assert 'tui' not in out
+    assert fake.requests == []
 
 
 @pytest.mark.parametrize('argv', API_COMMANDS, ids=[argv[0] for argv in API_COMMANDS])
@@ -2234,7 +2247,7 @@ async def test_only_the_event_stream_has_d15s_read_timeout() -> None:
     }
 
 
-# --- `srt show` for a task with every part, in parts (clients R2, R5, D13): the TUI's detail pane writes the parts ---
+# --- `srt show` for a task with every part, and its parts (show_entries, clients R2) ---
 
 T0 = datetime(2026, 11, 8, 9, 0, tzinfo=UTC)
 SHOWN = UUID('aaaaaaaa-0000-4000-8000-000000000001')  # full_detail's task
@@ -2409,8 +2422,9 @@ def full_detail() -> dict[str, Any]:
     ).model_dump(mode='json')
 
 
-# `srt show`'s output for full_detail(), as master printed it before the TUI's entries (clients R2): generated once
-# from master's show_lines and read through by hand; the times through clock(), so the zone doesn't matter.
+# `srt show`'s output for full_detail(), as master printed it before `show_entries` split it into entries (clients R2):
+# generated once from master's show_lines and read through by hand; the times through clock(), so the zone doesn't
+# matter.
 EXPECTED_SHOW_LINES = [
     'task aaaaaaaa-0000-4000-8000-000000000001',
     '  waiting, runtime@master, $0.5089, from tui, created 2026-11-08T09:00:00Z',
@@ -2479,9 +2493,9 @@ def show_line(start: str) -> str:
 
 
 def test_show_entries_are_srt_shows_lines_in_parts() -> None:
-    """clients R2, R5: `srt show` prints exactly what it printed before the TUI split its timeline into entries; the
-    entries are the header, the spec, then the timeline in its order, and a message entry carries its header line and
-    its raw text."""
+    """clients R2: `srt show` prints exactly what it printed before `show_entries` split it into entries; the entries
+    are the header, the spec, then the timeline in its order, and a message entry carries its header line and its raw
+    text."""
     task = full_detail()
     assert show_lines(task) == EXPECTED_SHOW_LINES
     entries = show_entries(task)

@@ -124,7 +124,7 @@ with where a deployment's Secrets are made: `charts/CLAUDE.md`.
 ## Running the factory
 
 A deployment installs the chart `charts/factory/` with its values, `helm upgrade --install -n <namespace>` (k8s D35;
-`examples/values.yaml` is an example). `srt` and the TUI: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type"). The
+`examples/values.yaml` is an example). `srt`: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type"). The
 record is Postgres's database `factory`, user `factory`, the password `docker/.env`'s `FACTORY_POSTGRES_PASSWORD`
 (store R23). A job's record in S3: its artifacts (`prompt.md`, `context.json`, `result.json`, `stderr.log`,
 `stream.jsonl`) under `artifacts/<task id>/<job id>/`, its transcript under `sessions/` (`artifact_key`, `session_key`

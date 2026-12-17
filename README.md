@@ -6,7 +6,7 @@ Run Claude Code agents on your own Kubernetes: playbooks, review loops and appro
 
 shibui-runtime runs headless Claude Code jobs, each in a container of its own. Between jobs a router (Claude Haiku)
 picks each task's next step from a playbook's rules, and guards in code check every pick. Tasks start from Linear's
-agent sessions, from the CLI `srt` or from its TUI, and a change ends in a merge request for a person to review.
+agent sessions or from the CLI `srt`, and a change ends in a merge request for a person to review.
 
 ## Why
 
@@ -97,14 +97,13 @@ on port 8000: reach it, for example, with `kubectl -n factory port-forward svc/a
 `ingress.api`. `srt` takes the API's token from `FACTORY_API_TOKEN` when that is set, and otherwise from the checkout's
 `docker/.env`, where the token was made; the install is editable so that `srt` finds that file.
 
-A first task, a question about one of your workspace's repos, and then the TUI:
+A first task, a question about one of your workspace's repos:
 
 ```bash
 srt submit <repo> '<question>' --follow
-srt tui
 ```
 
-Every command, and what the TUI takes: [docs/OVERVIEW.md](docs/OVERVIEW.md), "What you type".
+Every `srt` command: [docs/OVERVIEW.md](docs/OVERVIEW.md), "What you type".
 
 ### 5. Optional: Linear
 
@@ -119,7 +118,7 @@ team's keys: [docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup" an
   one, a job's pod reaches the internet and every pod and Service of the cluster
   ([docs/specs/k8s.md](docs/specs/k8s.md), D1 and R17).
 - Run by one deployment so far.
-- No web UI: a CLI, `srt`, and its TUI.
+- No web UI: a CLI, `srt`.
 
 ## Support, security and license
 

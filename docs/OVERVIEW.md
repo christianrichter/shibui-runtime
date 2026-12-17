@@ -20,7 +20,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
                                      │
                       ┌──────────────┘
                       ▼
- you ── srt / TUI ──► API (:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
+ you ── srt ────────► API (:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
                                           │              │
                                           │              └── Postgres: tasks, jobs, messages, decisions, inputs
                                           ▼
@@ -30,7 +30,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
                                           └─► S3: the session's transcript and the job's artifacts
 ```
 
-- **API:** what `srt`, the TUI and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
+- **API:** what `srt` and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
   asks the router, applies the decision, and names a `FactoryJob` for each job. **Operator:** starts one worker
   container per `FactoryJob`, and reports its end with its outcome and, from M8b, its result, which the worker's
   sidecar wrote into the job's `JobResult`. **Worker:** runs one job and exits.
@@ -55,7 +55,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   Linear adapter StatefulSets of one. Each worker is a Job, which the operator creates per `FactoryJob`, at most 4
   `FactoryJob`s starting or running at once by default ([specs/operator.md](specs/operator.md) D10). The Tailscale
   operator publishes `/hooks/linear` through Funnel and puts the API on the tailnet, under one of the tailnet's names,
-  where `srt` and the TUI reach it with the API's token (`FACTORY_API_URL`). Everything runs one image, CI's build of
+  where `srt` reaches it with the API's token (`FACTORY_API_URL`). Everything runs one image, CI's build of
   a master commit, but the factory's operator, which runs its own image of the same commit, and S3 is AWS's
   (docs/RUNTIME.md).
 
@@ -88,7 +88,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 ## A software-change task
 
 ```
- #runtime/software-change <the task>
+ srt submit runtime '<the task>' --playbook software-change, or a Linear issue
    │
    ▼
  shape ─── questions? ──► you reply ──► shape again (same session) ─┐
@@ -154,30 +154,23 @@ Who runs what:
 
 ## What you type
 
-In the TUI (`srt tui`; `/help` lists it all):
+`srt submit <repo> <text>` starts a task (without `--playbook`, of the default playbook, `question`), and `srt reply
+<id> <text>` replies to one: the router decides what a reply leads to. Both take `--attach <file>`, repeatable. Also:
+`srt show <id>` (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt
+session pull <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's
+decisions made again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads
+them), and from M10 `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
 
-| Input | Effect |
-|---|---|
-| `#<repo>/<playbook> <text>` | start a task (`#runtime <question>`: the default playbook, `question`) |
-| plain text | reply to the selected task; the router decides what it leads to |
-| `/approve [text]` | approve the job the question names; the text goes to the next job as notes |
-| `/reject [text]` | reject it: the same phase runs again with your reason |
-| `/cancel [reason]` | end the task; a running job is stopped |
-
-Approvals work only while the task is `waiting`; a reply also reaches a task that is `done` or `failed`. `/approve`
-works only on a question that names a job (it says "/approve approves `<template>` job <8 hex>"). A reply can do more
-than answer: "start the review", "go to the report", "end the task" (once an MR exists).
-
-The same from the shell: `srt submit`, `srt reply` (both take `--attach <file>`, repeatable), `srt approve`, `srt
-reject`, `srt cancel`. Also: `srt show <id>`
-(the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt session pull
-<session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
-again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads them), and
-from M10 `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
+`srt approve <id> [text]` approves the job the question names, and the text goes to the next job as notes; `srt reject
+<id> [text]` rejects it, and the same phase runs again with your reason; `srt cancel <id> [reason]` ends the task, and
+a running job is stopped. Approvals work only while the task is `waiting`; a reply also reaches a task that is `done`
+or `failed`. `srt approve` works only on a question that names a job (it says "/approve approves `<template>` job
+`<8 hex>`"). A reply can do more than answer: "start the review", "go to the report", "end the task" (once an MR
+exists).
 
 ## Writing a task
 
-A task's text is a Linear issue's title and description, or the text you give `srt submit` or the TUI.
+A task's text is a Linear issue's title and description, or the text you give `srt submit`.
 
 - **The text is the whole task.** A job reads the task's text, the files attached to the task, its repo and its
   context repos (the workspace's `repos.toml`); it reads no memory, no database and no Linear. Every fact, decision
@@ -208,8 +201,8 @@ A task's text is a Linear issue's title and description, or the text you give `s
   is always "A change the spec doesn't describe: stop and ask. A line this change makes untrue, because it restates
   or cites what changes, isn't such a change: update it and name it in the MR's description."
 - **No other issue's ID.** The text names no Linear issue but the task's own: the MR guard refuses to complete a task
-  whose MR names another ([specs/orchestrator.md](specs/orchestrator.md) D16, R36). A task started with `srt` or the
-  TUI has no issue of its own, so for it any Linear issue ID is refused.
+  whose MR names another ([specs/orchestrator.md](specs/orchestrator.md) D16, R36). A task started with `srt submit`
+  has no issue of its own, so for it any Linear issue ID is refused.
 
 ## From Linear
 

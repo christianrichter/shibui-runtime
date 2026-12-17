@@ -86,17 +86,8 @@
 <h2 class="rt-h2">Work with it from the terminal or from Linear</h2>
 <div class="rt-ifaces">
 <div class="rt-iface">
-<h3 class="rt-h3 rt-h3--sm">The TUI</h3>
-<p>Start a task by naming the repo and the workflow, follow its jobs, and reply in plain text. The router decides what your reply leads to.</p>
-<pre class="rt-pre"><span class="rt-ps">$ </span>srt tui
-#myapp/software-change Add a --json flag
-<span class="rt-sig">/approve</span>
-<span class="rt-sig">/reject</span> the plan skips the migration
-/cancel</pre>
-</div>
-<div class="rt-iface">
 <h3 class="rt-h3 rt-h3--sm">The <code>srt</code> CLI</h3>
-<p>The same from the shell, plus attachments and a job’s transcript to resume in Claude Code.</p>
+<p>Start a task, follow it, reply, approve or reject, attach files, and pull a job’s transcript to resume in Claude Code.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp \
     "Add a --json flag" \
     --playbook software-change \
