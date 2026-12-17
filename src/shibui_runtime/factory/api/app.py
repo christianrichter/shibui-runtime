@@ -304,8 +304,8 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         version. A current version is the one memory holds, or else loaded from its files as orchestrator R58 loads a
         `Playbook`'s and kept; one that fails isn't kept. Else a `CheckError`: for a version that fails, naming the
         loader's first failure; for a name without a current version, naming the built-ins and the recorded names
-        (`current_playbooks`, read only then). Nothing is written; a database failure, or the loader's `RuntimeError`, is
-        not caught (500, as R25's read)."""
+        (`current_playbooks`, read only then). Nothing is written; a database failure, or the loader's `RuntimeError`,
+        is not caught (500, as R25's read)."""
         builtin = deps.builtins.get(name)
         if builtin is not None:
             return builtin

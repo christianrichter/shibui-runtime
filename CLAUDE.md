@@ -48,9 +48,9 @@ delegated to the factory into a task.
   the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
   `mcp-servers.json`, the workspace's rules `workspace.md`) is its own, in the format `examples/values.yaml` documents,
   mounted at `/opt/factory/conf/` (k8s D34, D35) from the deployment's values; its own playbooks are `Playbook`
-  resources it applies (playbooks D61). The tests run against the fixture workspace `tests/fixtures/factory/conf/` (worker D29).
-  Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a `make init`
-  target, which the worker runs in every job's clone.
+  resources it applies (playbooks D61). The tests run against the fixture workspace `tests/fixtures/factory/conf/`
+  (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a
+  `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 

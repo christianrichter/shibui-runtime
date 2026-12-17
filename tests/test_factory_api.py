@@ -2,8 +2,8 @@
 127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API, a fake cluster (`FakeCluster`, A12),
 the checkout's playbooks, and the fixture workspace's `sample` as a recorded playbook's files; a few scenarios also over
 a `PgStore` on the suites' Postgres connection (store I2), R30's read of `status_events` and R33's of the record's
-playbooks among them. The status events and the playbooks' rows a test writes go into Postgres, as the orchestrator writes them
-(`Api.status`, `record_playbook`), and the broker carries the job events alone (R30)."""
+playbooks among them. The status events and the playbooks' rows a test writes go into Postgres, as the orchestrator
+writes them (`Api.status`, `record_playbook`), and the broker carries the job events alone (R30)."""
 
 from __future__ import annotations
 
@@ -2583,9 +2583,9 @@ async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(
 
 
 async def test_sample_is_the_records_alone(api: Api, loads: Loads, reads: list[str]) -> None:
-    """A13: R33, R5, D31: `sample`, whose folder the fixture conf directory holds, is no playbook until recorded; recorded
-    with the `job` playbook's files (a task's template, playbooks R4), it is those; deleted, no playbook again; recorded
-    with files that fail, refused naming the loader's first failure."""
+    """A13: R33, R5, D31: `sample`, whose folder the fixture conf directory holds, is no playbook until recorded;
+    recorded with the `job` playbook's files (a task's template, playbooks R4), it is those; deleted, no playbook again;
+    recorded with files that fail, refused naming the loader's first failure."""
 
     async def answers() -> tuple[int, str, int, str]:
         """The answers to a task with a template and to one without, each its status and its detail."""

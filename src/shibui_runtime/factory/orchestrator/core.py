@@ -13,11 +13,11 @@ makes it lost at once, retried or decided as its template says (R29, R30). Each 
 broker nor Kubernetes (D49).
 
 From M10 the operator's playbook call (R57 to R61, D51 to D53) brings each `Playbook`'s files, which R58's check
-(`check_playbook_files`, in `playbooks/files.py`, which the API shares, api R33) writes into a temporary folder and loads
-with the playbooks' loader, unchanged; a valid version is recorded with its files and made current, and the playbooks
-it decides with follow the record from the next unit on: the built-in ones and the record's current versions alone. At
-the start it records every built-in playbook's version and loads the record's current ones (R62, `load_record`). Each
-task and each job records the version of its playbook (R63).
+(`check_playbook_files`, in `playbooks/files.py`, which the API shares, api R33) writes into a temporary folder and
+loads with the playbooks' loader, unchanged; a valid version is recorded with its files and made current, and the
+playbooks it decides with follow the record from the next unit on: the built-in ones and the record's current versions
+alone. At the start it records every built-in playbook's version and loads the record's current ones (R62,
+`load_record`). Each task and each job records the version of its playbook (R63).
 
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
 (orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
@@ -681,9 +681,9 @@ class Orchestrator:
         """R62 (D52): in one transaction, each built-in playbook, the image's, recorded under its name and version when
         that pair isn't there yet, its files as its folder holds them but the entries R58 leaves out (store R37); then
         each row of `playbooks` with a current version and its files. A recorded one whose name is a built-in's raises
-        `PlaybookError` naming its recorded version and the built-in's folder, which stops the start (D52); each other is
-        checked and loaded as R58 checks a call's (`_recorded`), skipped when it fails, and else held under its name.
-        Then a log line names each playbook it decides with and where it came from."""
+        `PlaybookError` naming its recorded version and the built-in's folder, which stops the start (D52); each other
+        is checked and loaded as R58 checks a call's (`_recorded`), skipped when it fails, and else held under its
+        name. Then a log line names each playbook it decides with and where it came from."""
         now = self.now()
         async with self.store.transaction() as tx:
             for loaded in self.builtins.values():
