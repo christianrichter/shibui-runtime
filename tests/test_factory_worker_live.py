@@ -179,13 +179,13 @@ async def test_control_characters_are_escaped(live_lines: Lines) -> None:
     """Worker A27: R42."""
     kept = 'é \\ \N{NO-BREAK SPACE} \N{ZERO WIDTH SPACE} "quoted"'
     await fed(
-        assistant({'type': 'text', 'text': f'a\tb\nc\rd\x1b[31me\x85f{LS}g{PS}h\x9bi\x00j\x7fk{kept}'}),
+        assistant({'type': 'text', 'text': f'a\tb\nc\rd\x1b[31me\x85f{LS}g{PS}h\x9bi\x00j\x7fk\x9fl{kept}'}),
         assistant(tool_use('toolu_1', 'odd\nname', {'s': f'{LS}\x85'})),
         user(tool_result('toolu_1', 'out\x1b[0m\n')),
     )
     lines = live_lines()
     assert lines == [
-        r'[text] a\tb\nc\rd\x1b[31me\x85f' + LS_ESCAPED + 'g' + PS_ESCAPED + r'h\x9bi\x00j\x7fk' + kept,
+        r'[text] a\tb\nc\rd\x1b[31me\x85f' + LS_ESCAPED + 'g' + PS_ESCAPED + r'h\x9bi\x00j\x7fk\x9fl' + kept,
         r'[tool_use] odd\nname {"s": "' + LS_ESCAPED + r'\x85"}',
         r'[tool_result] odd\nname: out\x1b[0m\n',
     ]
