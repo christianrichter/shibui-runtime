@@ -23,7 +23,7 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
 exception: a workspace's playbook may leave the merge to its repo's CI, on a label its report sets (Christian, Nov 22
 2026).
 
-- A task is described in Linear or the TUI, with a few rounds of back and forth until it has settled. Then a planning
+- A task is described in Linear or with `srt`, with a few rounds of back and forth until it has settled. Then a planning
   session, then the implementation, then a review loop that runs until the review finds nothing left to fix.
 - The process it automates is the one of a data project: a task prompt that answers the decisions upfront (its
   `TASK_PROMPT.md`), a session that implements alone and stops at defined points, and a review loop with a fresh
@@ -303,8 +303,8 @@ decision service the operator calls (Christian, Dec 6 and 10 2026; [specs/operat
 
 The job's own path, its start, end and result, stays the per-job report of "A job's start, liveness and end". The API
 answers a task the orchestrator hasn't recorded yet from its run, so a read right after a write finds it. The status
-stream comes from Postgres, where the orchestrator writes each status event with its change; `srt`, the TUI and the
-Linear adapter call the API as before, and the adapter's link to a new task waits until the task is recorded
+stream comes from Postgres, where the orchestrator writes each status event with its change; `srt` and the Linear
+adapter call the API as before, and the adapter's link to a new task waits until the task is recorded
 ([specs/linear.md](specs/linear.md) D30). Runs stay until deleted by hand; a task from before M9 has none, and takes
 no input.
 
@@ -314,7 +314,7 @@ no input.
 - `GET /tasks/{id}`: the task's timeline: its jobs (status, result, cost), the
   router's decisions with their reasons, and the messages.
 - `GET /tasks/{id}/events`: the live stream.
-- `srt tasks`, `srt show <id>` and the TUI read these endpoints.
+- `srt tasks` and `srt show <id>` read these endpoints.
 - The jobs waiting to start: the jobs recorded `queued`, through the API (`GET /queues`), and `kubectl get fj` on the
   cluster.
 - From M9 the tasks on the cluster: `kubectl get pbr` (each run's state, phase and cost) and `kubectl get rmsg`.
@@ -485,8 +485,9 @@ The `software-change` playbook's templates:
 
 ## The software-change playbook
 
-1. **Shape.** Christian describes the task in the TUI, or in a Linear issue from M4; each message resumes the shape
-   session. The phase ends when he approves the spec (`/approve` in the TUI; the Approve button in Linear from M4).
+1. **Shape.** Christian describes the task with `srt submit`, or in a Linear issue from M4; each message resumes the
+   shape session. The phase ends when he approves the spec (`srt approve` from the shell; the Approve button in Linear
+   from M4).
 2. **Plan.** A new session reads the spec and the repo. Open questions put the task into waiting; after a reply to
    them it resumes its session, after a rejection it starts a new one.
 3. **Approval** of the plan by Christian, while the factory is new.
@@ -512,11 +513,10 @@ The `software-change` playbook's templates:
 
 ## Clients
 
-- **`srt` and its TUI** (`srt tui`): a CLI and a Textual client over HTTP and SSE
-  ([specs/clients.md](specs/clients.md)).
+- **`srt`**: a CLI over HTTP and SSE ([specs/clients.md](specs/clients.md)).
 - **Web UI:** later, on the same API.
 - **Linear** (M4, [specs/linear.md](specs/linear.md)): the workload `linear`, a client of the API over HTTP as
-  the TUI is, and the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app
+  `srt` is, and the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app
   starts a `software-change` task, with the issue's title and description as its text, and the repo from a `repo:<name>`
   label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
   factory's questions, Christian's answers, Approve and Reject, "Stop session". Each job's result is a read-only comment

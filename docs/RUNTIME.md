@@ -60,7 +60,7 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 |---|---|---|
 | `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq` and `api` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
-| `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
+| `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` on the host reads it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 | `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
 
 To make the file, when there is none: the command makes the four values first and writes nothing when one fails
@@ -383,8 +383,8 @@ kubectl -n factory create secret generic factory-env --from-env-file=docker/.env
 kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator deployment/operator
 ```
 
-A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `srt` and the TUI read the API's token
-from `docker/.env`.
+A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `srt` reads the API's token from
+`docker/.env`.
 
 Before the deploy that brings the operator, which a deployment from before M7 hasn't run yet, `FACTORY_OPERATOR_TOKEN`
 is in `docker/.env` ("Environment variables", above, adds it) and `factory-env` is made again with its line above. No
