@@ -290,22 +290,6 @@ BROKEN_VALUES: list[tuple[str, Change, str]] = [
         'space first)',
     ),
     ('rules-a-list', workspace(lambda w: w.update(rules=['- a rule'])), 'workspace.rules: not a text'),
-    (
-        'playbooks-a-name',
-        workspace(lambda w: w.update(playbooks='summarize')),
-        'workspace.playbooks: not a list of names',
-    ),
-    ('playbooks-a-number', workspace(lambda w: w.update(playbooks=[1])), 'workspace.playbooks: not a list of names'),
-    (
-        'playbook-without-folder',
-        workspace(lambda w: w['playbooks'].append('other')),
-        "workspace.playbooks: 'other' has no folder in playbooks/",
-    ),
-    (
-        'folder-not-named',
-        workspace(lambda w: w.update(playbooks=[])),
-        'playbooks/summarize: a playbook that workspace.playbooks does not name',
-    ),
 ]
 
 
@@ -318,8 +302,8 @@ async def test_each_broken_value_is_named_with_its_check(tmp_path: Path, change:
 
 
 async def test_a_broken_playbook_and_a_values_file_that_is_no_yaml(tmp_path: Path) -> None:
-    """R2, R4, playbooks R5: a playbook of <dir>/playbooks/ checked as in a workspace's directory; a values file that
-    doesn't parse, under its path."""
+    """R2, R4, playbooks R5: a playbook of <dir>/playbooks/ checked as in a workspace's directory, though the values
+    name none; a values file that doesn't parse, under its path."""
     values, conf = example_copy(tmp_path)
     edit(conf / 'playbooks' / 'summarize' / 'summary.md', 'phase: summary\n', 'phase: summary\ncolour: blue\n')
     line = 'playbooks/summarize/summary.md: front matter: colour: not a field it takes'
@@ -328,6 +312,17 @@ async def test_a_broken_playbook_and_a_values_file_that_is_no_yaml(tmp_path: Pat
     code, out, err = await conf_check(tmp_path, '--values', str(values), str(conf))
     assert (code, err, len(out.splitlines())) == (11, '', 1)
     assert out.startswith(f'{values}: not valid YAML: ')
+
+
+@pytest.mark.parametrize(
+    'playbooks', [['other'], [], 'summarize'], ids=['names-no-folder', 'misses-the-folder', 'not-a-list']
+)
+async def test_workspace_playbooks_is_not_read(tmp_path: Path, playbooks: Any) -> None:
+    """A9: R2, k8s D49: a values file's `workspace.playbooks`, which the chart doesn't read, isn't read: one that names
+    no folder of <dir>/playbooks/, one that misses its folder, and one that isn't a list all pass."""
+    values, conf = example_copy(tmp_path)
+    changed(values, workspace(lambda w: w.update(playbooks=playbooks)))
+    assert await conf_check(tmp_path, '--values', str(values), str(conf)) == (0, f'{conf}: every check passed\n', '')
 
 
 async def test_absent_rules_pass(tmp_path: Path) -> None:

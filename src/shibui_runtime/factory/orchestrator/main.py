@@ -1,6 +1,6 @@
-"""The orchestrator's start (R1, R62): the playbooks first, the built-in ones and until M10's cleanup the workspace's
-mounted folders, the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32), then the store's
-migrations, then the playbooks' versions and the record's playbooks (R62), then the sync calls' server (R43, R47, R57).
+"""The orchestrator's start (R1, R62): the built-in playbooks first, the router's credential from `FACTORY_ENV_FILE`
+(R40) and the router's call (R32), then the store's migrations, then the playbooks' versions and the record's playbooks
+(R62), then the sync calls' server (R43, R47, R57).
 Once it listens, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29), then takes the decisions
 due, and every `FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres, its playbooks and the router's
 call: no broker, no Kubernetes API and no S3 (D44, D49)."""
@@ -25,7 +25,6 @@ from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
 from shibui_runtime.factory.orchestrator.sync import create_sync_app
 from shibui_runtime.factory.orchestrator.sync import serving
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
-from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import TIMEOUT_S
@@ -88,13 +87,10 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     environ = os.environ if env is None else env
     config = Config.from_env(environ)
     try:
-        # R1: the built-in playbooks and the workspace's (playbooks R1, R5), loaded and checked before anything else
-        playbooks = load_playbooks(config.playbooks_dir, workspace=WORKSPACE_PLAYBOOKS_DIR)
+        # R1, R62: the built-in playbooks, the image's (playbooks R1, R5), loaded and checked before anything else
+        builtins = load_playbooks(config.playbooks_dir)
     except PlaybookError as e:
         raise SystemExit(f'a playbook fails its checks: {e}') from None
-    # R62: the image's are the built-in directory's; the others, until M10's cleanup, the workspace's mounted folders
-    builtins = {name: p for name, p in playbooks.items() if p.path.parent == config.playbooks_dir}
-    mounted = {name: p for name, p in playbooks.items() if name not in builtins}
     credential = credentials(config)
     path = environ.get('PATH', '/usr/bin:/bin')
     call = RouterCall(
@@ -105,11 +101,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     )
     version = await claude_version(path=path)  # R26
     log.info(
-        'playbooks %s, looked up in %s and %s; Claude Code %s',
-        ', '.join(sorted(playbooks)),
-        config.playbooks_dir,
-        WORKSPACE_PLAYBOOKS_DIR,
-        version,
+        'built-in playbooks %s, from %s; Claude Code %s', ', '.join(sorted(builtins)), config.playbooks_dir, version
     )
     store = await PgStore.connect(config.database_url)  # store R4: the migrations first
     async with contextlib.AsyncExitStack() as stack:  # closed in reverse: the sync calls' server, then the store
@@ -117,7 +109,6 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         orchestrator = Orchestrator(
             store,
             builtins=builtins,
-            mounted=mounted,
             call=call,
             claude_version=version,
             linear_keys=config.linear_keys,

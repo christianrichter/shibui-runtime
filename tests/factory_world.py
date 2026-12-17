@@ -38,7 +38,7 @@ from tests.factory_samples import sample
 ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 BOOKS = load_playbooks(PLAYBOOKS)
-# the fixture workspace's own playbook (playbooks R1), a `Playbook`'s files or a mounted folder (orchestrator D54)
+# the fixture workspace's own playbook (playbooks R1), as a `Playbook`'s files (orchestrator D51)
 SAMPLE = Path(__file__).resolve().parent / 'fixtures' / 'factory' / 'conf' / 'playbooks' / 'sample'
 
 
@@ -99,7 +99,7 @@ def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: A
 
 class World:
     """The in-memory store, the stub `claude` behind the real call (orchestrator R32), the checkout's playbooks as the
-    built-in ones (a test may give `mounted` ones too).
+    built-in ones.
     `call_takes` moves the test's clock during each call (the lock's hold, D13). A task comes as a run, and each input
     as a `RunMessage`, through the operator's run call (R47 to R53); a test that wants the status events since a point
     calls `clear_events` there, as a follower would start following then."""

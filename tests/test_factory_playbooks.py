@@ -20,10 +20,8 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.playbooks import NOTES_HEADING
-from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
@@ -67,6 +65,8 @@ from tests.factory_samples import review_result
 from tests.factory_samples import sample
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
+# the fixture workspace's own playbooks (R1), its conf directory's `playbooks/`
+WORKSPACE = Path(__file__).resolve().parent / 'fixtures' / 'factory' / 'conf' / 'playbooks'
 # D47: what a deployment's workspace's rules say (its `workspace.rules`) and runtime's own examples, which no prompt
 # restates either, besides the factory's file's phrases (`RESTATED`)
 RUNTIME_RESTATED = ('submit skill', 'for runtime', '-vv', 'uv run', 'pipefail', 'PIPESTATUS', 'pgrep', 'pkill')
@@ -328,19 +328,18 @@ def test_load_playbooks_from_the_built_in_and_the_workspace_directory(
 ) -> None:
     """R1, R5: with the fixture workspace, a missing workspace directory and a built-in name copied into a workspace;
     all and named."""
-    assert WORKSPACE_PLAYBOOKS_DIR == repos.CONF_DIR / 'playbooks'
-    both = load_playbooks(PLAYBOOKS, workspace=WORKSPACE_PLAYBOOKS_DIR)
+    both = load_playbooks(PLAYBOOKS, workspace=WORKSPACE)
     assert sorted(both) == sorted([*books, 'sample'])
-    assert both['sample'].path == WORKSPACE_PLAYBOOKS_DIR / 'sample'
+    assert both['sample'].path == WORKSPACE / 'sample'
     assert sorted(load_playbooks(PLAYBOOKS, workspace=tmp_path / 'nowhere')) == sorted(books)
-    assert list(load_playbooks(PLAYBOOKS, ['sample', 'question'], workspace=WORKSPACE_PLAYBOOKS_DIR)) == [
+    assert list(load_playbooks(PLAYBOOKS, ['sample', 'question'], workspace=WORKSPACE)) == [
         'sample',
         'question',
     ]
     with pytest.raises(PlaybookError, match='no such playbook') as raised:
-        load_playbooks(PLAYBOOKS, ['gone'], workspace=WORKSPACE_PLAYBOOKS_DIR)
+        load_playbooks(PLAYBOOKS, ['gone'], workspace=WORKSPACE)
     assert str(PLAYBOOKS / 'gone') in str(raised.value)
-    assert str(WORKSPACE_PLAYBOOKS_DIR / 'gone') in str(raised.value)
+    assert str(WORKSPACE / 'gone') in str(raised.value)
     workspace = tmp_path / 'playbooks'
     shutil.copytree(PLAYBOOKS / 'question', workspace / 'question')
     for names in (None, ['question']):
@@ -2115,7 +2114,7 @@ def test_a_folder_written_from_a_playbooks_files_gives_its_playbook_and_version(
 ) -> None:
     """A10: D61, R5, R6 (orchestrator R58, R62): every built-in folder, the fixture workspace's, one with `\\r\\n`
     line endings, and one mounted from a ConfigMap."""
-    sample = WORKSPACE_PLAYBOOKS_DIR / 'sample'
+    sample = WORKSPACE / 'sample'
     crlf = tmp_path / 'crlf' / 'sample'
     shutil.copytree(sample, crlf)
     for path in crlf.iterdir():

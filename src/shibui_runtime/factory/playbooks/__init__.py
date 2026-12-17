@@ -7,7 +7,6 @@ that it names none."""
 
 from shibui_runtime.factory.playbooks.load import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks.load import PLAYBOOKS_DIR
-from shibui_runtime.factory.playbooks.load import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import PlaybookError
 from shibui_runtime.factory.playbooks.load import Resume

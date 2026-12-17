@@ -13,8 +13,8 @@ input (R28's 409). R25's lookup reads Postgres, then the cluster. A task Postgre
 (R29). A stream reads its task's status events from Postgres itself (R30); its job events come from the broker.
 
 M10 (D31, R33): a task's playbook is a built-in one, loaded at start, or else the record's current version of its name,
-read from Postgres and loaded with the playbooks' loader once per version (`playbooks/files.py`, orchestrator R58);
-until M10's cleanup a mounted folder, loaded at start, is a name's playbook without one."""
+read from Postgres and loaded with the playbooks' loader once per version (`playbooks/files.py`, orchestrator R58); a
+name without one is no playbook."""
 
 from __future__ import annotations
 
@@ -133,8 +133,6 @@ class Deps:
     default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
     storage: Storage = field(kw_only=True)  # inputs R2, R6; R26: the bucket, with the workers' identity
     cluster: Cluster = field(kw_only=True)  # R32 (M9): the runs and their messages
-    # R2, R33 (M10, D31): until M10's cleanup the workspace's mounted folders, loaded at start
-    mounted: Mapping[str, Playbook] = field(default_factory=dict, kw_only=True)
 
 
 @contextlib.contextmanager
@@ -159,10 +157,10 @@ def as_422() -> Iterator[None]:
         raise HTTPException(422, str(e)) from e
 
 
-def unknown_playbook(name: str, builtins: Collection[str], mounted: Collection[str], recorded: Collection[str]) -> str:
-    """R5, R33 (M10): the reason for a playbook the API doesn't have, naming the built-ins, until M10's cleanup the
-    mounted folders, and the names the record holds with a current version."""
-    groups = {'built-in': builtins, 'mounted folders': mounted, 'recorded': recorded}
+def unknown_playbook(name: str, builtins: Collection[str], recorded: Collection[str]) -> str:
+    """R5, R33 (M10): the reason for a playbook the API doesn't have, naming the built-ins and the names the record
+    holds with a current version."""
+    groups = {'built-in': builtins, 'recorded': recorded}
     listed = '; '.join(f'{group}: {", ".join(sorted(names)) or "none"}' for group, names in groups.items())
     return f'no playbook {name!r}: {listed}'
 
@@ -304,11 +302,10 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         reads, in one read-only transaction, its row of `playbooks`, unless the name isn't R1's pattern, which has none
         (orchestrator R58 records no such name), and the current version's files when memory doesn't hold that
         version. A current version is the one memory holds, or else loaded from its files as orchestrator R58 loads a
-        `Playbook`'s and kept; one that fails isn't kept. A name without a current version, or one whose version fails,
-        is until M10's cleanup the mounted folder of that name. Else a `CheckError`: a version that fails names the
-        loader's first failure; a name with neither, the built-ins, the mounted folders and the recorded names
-        (`current_playbooks`, read only then). Nothing is written; a database failure, or the loader's `RuntimeError`,
-        is not caught (500, as R25's read)."""
+        `Playbook`'s and kept; one that fails isn't kept. Else a `CheckError`: for a version that fails, naming the
+        loader's first failure; for a name without a current version, naming the built-ins and the recorded names
+        (`current_playbooks`, read only then). Nothing is written; a database failure, or the loader's `RuntimeError`, is
+        not caught (500, as R25's read)."""
         builtin = deps.builtins.get(name)
         if builtin is not None:
             return builtin
@@ -324,7 +321,7 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
                     stored = await tx.get_playbook_version(name, version)
                     assert stored is not None  # 0014's foreign key (store R38)
                     files = stored.files
-            elif name not in deps.mounted:
+            else:
                 names = [current.name for current in await tx.current_playbooks()]
         if held is not None:
             return held
@@ -333,12 +330,8 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             if isinstance(loaded, Playbook):
                 recorded[name, version] = loaded
                 return loaded
-            if name not in deps.mounted:
-                raise CheckError(f'playbook {name!r}: its recorded version {version} fails its checks: {loaded}')
-        mounted = deps.mounted.get(name)
-        if mounted is None:
-            raise CheckError(unknown_playbook(name, deps.builtins, deps.mounted, names))
-        return mounted
+            raise CheckError(f'playbook {name!r}: its recorded version {version} fails its checks: {loaded}')
+        raise CheckError(unknown_playbook(name, deps.builtins, names))
 
     async def get_object(plural: str, name: UUID) -> dict[str, Any] | None:
         """R25, R28, R29: a run or a message by its name; a call that fails is a 503 naming it."""

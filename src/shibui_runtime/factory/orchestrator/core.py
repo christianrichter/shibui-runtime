@@ -12,12 +12,12 @@ makes it lost at once, retried or decided as its template says (R29, R30). Each 
 `status_events` in its unit's transaction (R54, D47); nothing is published, and the orchestrator reaches neither the
 broker nor Kubernetes (D49).
 
-From M10 the operator's playbook call (R57 to R61, D51 to D54) brings each `Playbook`'s files, which R58's check
+From M10 the operator's playbook call (R57 to R61, D51 to D53) brings each `Playbook`'s files, which R58's check
 (`check_playbook_files`, in `playbooks/files.py`, which the API shares, api R33) writes into a temporary folder and loads
 with the playbooks' loader, unchanged; a valid version is recorded with its files and made current, and the playbooks
-it decides with follow the record from the next unit on; until M10's cleanup a mounted folder, as the start loaded it,
-takes a name's place without one. At the start it records every loaded playbook's version and loads the record's
-current ones (R62, `load_record`). Each task and each job records the version of its playbook (R63).
+it decides with follow the record from the next unit on: the built-in ones and the record's current versions alone. At
+the start it records every built-in playbook's version and loads the record's current ones (R62, `load_record`). Each
+task and each job records the version of its playbook (R63).
 
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
 (orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
@@ -183,7 +183,6 @@ class Orchestrator:
         store: Store,
         *,
         builtins: Mapping[str, Playbook],
-        mounted: Mapping[str, Playbook] | None = None,
         call: Call,
         claude_version: str = 'unknown',
         linear_keys: Sequence[str] = (),
@@ -192,11 +191,8 @@ class Orchestrator:
     ) -> None:
         self.store = store
         self.builtins = dict(builtins)  # the image's (playbooks R1)
-        # D54: until M10's cleanup the workspace's mounted folders, as loaded at the start, which only the start reads
-        self.mounted = dict(mounted or {})
-        # what it decides with: the built-in ones, and each workspace playbook's, the record's current version or a
-        # mounted folder (R57, R62)
-        self.playbooks = self.builtins | self.mounted
+        # what it decides with: the built-in ones, and each workspace playbook's current version (R57, R62)
+        self.playbooks = dict(self.builtins)
         self.call = call
         self.claude_version = claude_version
         self.frame_version = frame_version()
@@ -591,7 +587,7 @@ class Orchestrator:
             factory_jobs=tuple(create),
         )
 
-    # --- M10: the playbook call (R57 to R61; D51 to D54) and the record's playbooks at the start (R62) ---
+    # --- M10: the playbook call (R57 to R61; D51 to D53) and the record's playbooks at the start (R62) ---
 
     async def playbook_sync(self, name: str, observed: c.PlaybookObserved) -> c.PlaybookAnswer:
         """R57 (D51): the call of the `Playbook` `name`, as one unit (R2) under the lock: for a call that doesn't say
@@ -651,8 +647,7 @@ class Orchestrator:
     ) -> None:
         """R57: once the unit has committed, the playbook it decides with under `name`, unless the name is a
         built-in's, is the record's current version: the one the call checked (R59), the one memory holds already, or
-        one loaded from its recorded files as R62 loads one; without one, or when that load fails, until M10's cleanup
-        the mounted folder of that name as the start loaded it (D54); else none."""
+        one loaded from its recorded files as R62 loads one; without one, or when that load fails, none."""
         if name in self.builtins:
             return
         held = self.playbooks.get(name)
@@ -663,8 +658,6 @@ class Orchestrator:
             playbook = held
         elif current is not None and files is not None:
             playbook = self._recorded(name, current, files)
-        if playbook is None:
-            playbook = self.mounted.get(name)
         if playbook is None:
             self.playbooks.pop(name, None)
         else:
@@ -685,16 +678,15 @@ class Orchestrator:
         return loaded
 
     async def load_record(self) -> None:
-        """R62 (D52, D54): in one transaction, each playbook loaded from the image and the mounted folders recorded
-        under its name and version when that pair isn't there yet, its files as its folder holds them but the entries
-        R58 leaves out (store R37); then each row of `playbooks` with a current version and its files. A recorded one
-        whose name is a built-in's raises `PlaybookError` naming its recorded version and the built-in's folder, which
-        stops the start (D52); each other is checked and loaded as R58 checks a call's (`_recorded`), skipped when it
-        fails, and takes its name's place, until M10's cleanup a mounted folder's. Then a log line names each playbook it
-        decides with and where it came from."""
+        """R62 (D52): in one transaction, each built-in playbook, the image's, recorded under its name and version when
+        that pair isn't there yet, its files as its folder holds them but the entries R58 leaves out (store R37); then
+        each row of `playbooks` with a current version and its files. A recorded one whose name is a built-in's raises
+        `PlaybookError` naming its recorded version and the built-in's folder, which stops the start (D52); each other is
+        checked and loaded as R58 checks a call's (`_recorded`), skipped when it fails, and else held under its name.
+        Then a log line names each playbook it decides with and where it came from."""
         now = self.now()
         async with self.store.transaction() as tx:
-            for loaded in (*self.builtins.values(), *self.mounted.values()):
+            for loaded in self.builtins.values():
                 row = PlaybookVersionRow(
                     name=loaded.name, version=loaded.version, files=folder_files(loaded.path), recorded_at=now
                 )
@@ -722,11 +714,7 @@ class Orchestrator:
 
     def _source(self, name: str) -> str:
         """R62's log line: where the playbook it decides with under `name` came from."""
-        if name in self.builtins:
-            return 'the image'
-        if self.playbooks[name] is self.mounted.get(name):
-            return 'a mounted folder'
-        return 'the record'
+        return 'the image' if name in self.builtins else 'the record'
 
     # --- events (R22, R54) ---
 

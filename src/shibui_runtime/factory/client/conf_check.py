@@ -25,11 +25,10 @@ REPOS = 'repos.toml'
 CATALOG = 'mcp-servers.json'
 RULES = 'workspace.md'
 PLAYBOOKS = 'playbooks'
-# the values the chart renders the three files from, and the playbooks' ConfigMaps' names (k8s D35)
+# the values the chart renders the three files from (k8s D35)
 VALUES_REPOS = 'workspace.repos'
 VALUES_CATALOG = 'workspace.mcpServers'
 VALUES_RULES = 'workspace.rules'
-VALUES_PLAYBOOKS = 'workspace.playbooks'
 
 Servers = dict[Any, tuple[Any, ...]]  # each repo's `mcp_servers`
 
@@ -53,7 +52,8 @@ def check_values(values: Path, conf: Path, builtin: Path) -> list[Failure]:
     """Every failure of the values file `values`'s `workspace` (k8s D35), and of the playbooks in `conf`'s `playbooks/`,
     loaded beside the built-in ones in `builtin`: `workspace.repos` checked as `repos.toml`'s `repos` table,
     `workspace.mcpServers` as the catalog's `mcpServers` (`{}` when absent), `workspace.rules`, when given, as
-    `workspace.md`'s text, and `workspace.playbooks` naming exactly the folders of `playbooks/` (clients R2)."""
+    `workspace.md`'s text, and every folder of `playbooks/` with the loader's checks; `workspace.playbooks`, which the
+    chart doesn't read (k8s D49), isn't read (clients R2)."""
     shown = str(values)
     try:
         data = yaml.safe_load(values.read_text())
@@ -83,24 +83,7 @@ def check_values(values: Path, conf: Path, builtin: Path) -> list[Failure]:
         failures.append(Failure(VALUES_RULES, 'not a text'))
     elif rules is not None:
         _rules_text(rules, VALUES_RULES, failures)
-    folders = _folders(conf)
-    named = workspace.get('playbooks')
-    if named is None:
-        named = []
-    if not isinstance(named, list) or not all(isinstance(name, str) for name in named):
-        failures.append(Failure(VALUES_PLAYBOOKS, 'not a list of names'))
-    else:
-        failures += [
-            Failure(VALUES_PLAYBOOKS, f'{name!r} has no folder in {PLAYBOOKS}/')
-            for name in named
-            if name not in folders
-        ]
-        failures += [
-            Failure(f'{PLAYBOOKS}/{folder}', f'a playbook that {VALUES_PLAYBOOKS} does not name')
-            for folder in folders
-            if folder not in named
-        ]
-    _playbooks(conf, builtin, folders, failures)
+    _playbooks(conf, builtin, _folders(conf), failures)
     return failures
 
 
@@ -248,8 +231,8 @@ def _folders(conf: Path) -> list[str]:
 
 def _playbooks(conf: Path, builtin: Path, folders: list[str], failures: list[Failure]) -> None:
     """The workspace's own playbooks (playbooks R1, R5), the `folders` of `conf`'s `playbooks/`: each loaded beside
-    the built-in ones, as the start loads them, so it passes R5's checks and has no built-in playbook's name. One
-    failure per folder, the loader's first."""
+    the built-in ones, so it passes R5's checks and has no built-in playbook's name. One failure per folder, the
+    loader's first."""
     root = conf / PLAYBOOKS
     for folder in folders:
         try:
