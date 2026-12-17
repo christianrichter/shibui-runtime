@@ -1,6 +1,6 @@
 """The API's part of the inputs (docs/specs/inputs.md A1: R1 to R7, A7: D18), with the API's harness
-(`tests/test_factory_api.py`): the in-memory store, a fake broker, the fake cluster and a stubbed S3 client
-(`FakeS3`). The API writes no `inputs` row: it names the files in the run or the message it creates (D18)."""
+(`tests/test_factory_api.py`): the in-memory store, the fake cluster and a stubbed S3 client (`FakeS3`). The API
+writes no `inputs` row: it names the files in the run or the message it creates (D18)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from shibui_runtime.factory.testing import TEMPLATE
 from tests.test_factory_api import ROOT
 from tests.test_factory_api import START_ENV
 from tests.test_factory_api import Api
-from tests.test_factory_api import FakeApiBroker
 
 MiB = 1024 * 1024
 QUESTION = {'playbook': 'question', 'repo': 'alpha', 'prompt': 'What does the PNG show?'}
@@ -382,11 +381,9 @@ async def test_the_timeline_gives_each_messages_inputs(api: Api) -> None:
 async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pytest.MonkeyPatch) -> None:
     """inputs A1, R2; worker D41."""
     from shibui_runtime.factory.api import main as api_main
-    from shibui_runtime.factory.api.broker import AmqpApiBroker
     from shibui_runtime.factory.api.main import Config
     from shibui_runtime.factory.store import MemoryStore
     from shibui_runtime.factory.store.postgres import PgStore
-    from tests.factory_fakes import FakeManagement
     from tests.factory_fakes import FakeS3
 
     assert not [name for name in START_ENV if name.startswith('AWS_')]
@@ -409,9 +406,6 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     async def connect_store(cls: type, url: str, **fields: Any) -> MemoryStore:
         return MemoryStore()
 
-    async def connect_broker(cls: type, url: str) -> FakeApiBroker:
-        return FakeApiBroker([])
-
     class Server:
         def __init__(self, app: Any) -> None:
             self.app = app
@@ -421,9 +415,7 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
 
     monkeypatch.setattr(api_main, 's3_client', client)
     monkeypatch.setattr(PgStore, 'connect', classmethod(connect_store))
-    monkeypatch.setattr(AmqpApiBroker, 'connect', classmethod(connect_broker))
     monkeypatch.setattr(api_main, 'server', lambda app, port: Server(app))
-    monkeypatch.setattr(api_main, 'ManagementClient', FakeManagement().client)  # api R31's PUTs
     await api_main.run(START_ENV | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
     assert (made, len(served), s3.calls) == (['eu-central-1'], 1, [])
 

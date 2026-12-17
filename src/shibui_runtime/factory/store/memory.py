@@ -132,9 +132,6 @@ class MemoryTx:
                 latest[row.task_id] = row
         return {k: v.model_copy(deep=True) for k, v in latest.items()}
 
-    async def count_queued_jobs(self) -> int:
-        return sum(1 for r in self.t.jobs.values() if r.state == 'queued')
-
     # --- messages ---
 
     async def insert_message(self, row: MessageRow) -> None:

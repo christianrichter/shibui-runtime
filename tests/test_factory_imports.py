@@ -24,8 +24,6 @@ ALLOWED: dict[str, frozenset[str]] = {
     'proc': frozenset(),
     'redact': frozenset(),
     'envfile': frozenset(),
-    'management': frozenset(),
-    'topology': frozenset(),
     'storage': frozenset({'redact'}),
     'api_client': frozenset({'api_models'}),
     'api_models': frozenset(),
@@ -36,9 +34,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     # orchestrator D46: the checks the API and the orchestrator share
     'checks': frozenset({'api_models', 'template', 'playbooks', 'repos', 'store'}),
     'orchestrator': frozenset({'router', 'playbooks', 'store', 'envfile', 'repos', 'checks'}),
-    'api': frozenset(
-        {'api_models', 'store', 'playbooks', 'template', 'topology', 'management', 'repos', 'storage', 'checks'}
-    ),
+    'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'repos', 'storage', 'checks'}),
     'worker': frozenset({'repos', 'proc', 'redact', 'storage', 'envfile'}),
     'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos'}),
     'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),

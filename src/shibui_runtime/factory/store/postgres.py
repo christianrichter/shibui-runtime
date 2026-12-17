@@ -129,9 +129,6 @@ class PgTx:
         )
         return {r['task_id']: JobRow.model_validate(dict(r)) for r in records}
 
-    async def count_queued_jobs(self) -> int:
-        return int(await self.conn.fetchval("SELECT count(*) FROM jobs WHERE state = 'queued'"))
-
     # --- messages ---
 
     async def insert_message(self, row: MessageRow) -> None:

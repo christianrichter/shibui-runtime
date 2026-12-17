@@ -6,8 +6,6 @@ module's docstring cites the requirements it builds.
 ```
 contracts.py               The messages, broker names, S3 keys (contracts.md), the shapes and limits the parts share;
                            schemas.py: `make schemas`
-topology.py                The exchanges and the dead letters (contracts R1 to R3), declared by the API; from M11 no
-                           worker uses them (worker D52)
 repos.py, repos.toml       The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
                            read through repos.py's REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS; a repo's forge and
                            clone path, git's credential helper
@@ -27,9 +25,8 @@ orchestrator/, router/     orchestrator.md; router/: the router's call, its fram
 playbooks/                 playbooks.md: loading, checking, rendering; template.py: a task's job template
 client/                    clients.md: srt
 linear/                    linear.md: the Linear adapter, with its own record (record/)
-management.py, envfile.py  RabbitMQ's management API (api); Claude Code's credential, the token
-                           or the API key, exactly one, from .env.docker or the worker's environment (orchestrator R40,
-                           worker R2, clients R12)
+envfile.py                 Claude Code's credential, the token or the API key, exactly one, from .env.docker or the
+                           worker's environment (orchestrator R40, worker R2, clients R12)
 testing.py                 playbooks.md R19: what a workspace playbook's tests need (Story, the rows and the clock, the
                            checks, RESTATED); it imports only contracts, playbooks and store, and no pytest
 ```

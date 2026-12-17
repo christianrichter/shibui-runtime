@@ -1,7 +1,7 @@
 """Stand-ins for S3, git and `claude` in the factory worker's tests (worker A1 to A27): no network. Also the
 helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which installs the
 SIGTERM's handler), a real SIGTERM to it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's
-repos.toml read apart from the loader. And RabbitMQ's management API, for the API's start (api A12)."""
+repos.toml read apart from the loader."""
 
 from __future__ import annotations
 
@@ -28,12 +28,10 @@ from typing import Any
 from uuid import UUID
 from uuid import uuid4
 
-import httpx
 import pytest
 from botocore.exceptions import ClientError
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
@@ -606,32 +604,3 @@ class GlobalGit(Runner):
     async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
         env = {**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(self.config)}
         return await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)
-
-
-# --- RabbitMQ's management API (api A12) ---
-
-
-class FakeManagement:
-    """RabbitMQ's management API for the API's start (api R31): it records each request, and logs
-    `<method> <path>` into `log`; `status` answers them, `down` refuses the connection. `client` stands in for
-    `ManagementClient`'s constructor."""
-
-    def __init__(self, log: list[str] | None = None) -> None:
-        self.log = log if log is not None else []
-        self.requests: list[tuple[str, str, Any]] = []
-        self.status = 204
-        self.down = False
-        self.clients: list[ManagementClient] = []
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if self.down:
-            raise httpx.ConnectError('connection refused', request=request)
-        path = request.url.raw_path.decode()
-        self.requests.append((request.method, path, json.loads(request.content) if request.content else None))
-        self.log.append(f'{request.method} {path}')
-        return httpx.Response(self.status)
-
-    def client(self, url: str) -> ManagementClient:
-        client = ManagementClient(url, transport=httpx.MockTransport(self.handler))
-        self.clients.append(client)
-        return client
