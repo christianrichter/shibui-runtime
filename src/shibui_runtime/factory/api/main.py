@@ -4,7 +4,8 @@
 and the sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or the role
 FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9:
 FACTORY_WORKER_AMQP_URL (R31) is read with the rest; the Kubernetes client (R32) is made without a call, and a missing
-token file fails its calls, not the start."""
+token file fails its calls, not the start. M10 (R2, D31, D32): the playbooks are the image's and, until M10's cleanup,
+the mounted folders; the start reads none of the record's, which `POST /tasks` reads (R33)."""
 
 from __future__ import annotations
 
@@ -101,9 +102,11 @@ class Config:
         )
 
 
-def playbooks_of(config: Config) -> dict[str, Playbook]:
+def playbooks_of(config: Config) -> tuple[dict[str, Playbook], dict[str, Playbook]]:
     """R2 (M3): the built-in playbooks and the workspace's (playbooks R1), each checked (playbooks R5); one that fails,
-    a name in both directories, or a default that names none of them, stops the start."""
+    a name in both directories, or a default that names none of them, stops the start. (M10, D31, D32) Returns the
+    built-in directory's and, until M10's cleanup, the mounted folders apart; it reads nothing of the record, so a
+    default that names a playbook only the record holds stops the start too."""
     try:
         playbooks = load_playbooks(config.playbooks_dir, workspace=WORKSPACE_PLAYBOOKS_DIR)
     except PlaybookError as e:
@@ -112,7 +115,9 @@ def playbooks_of(config: Config) -> dict[str, Playbook]:
         raise SystemExit(
             f'FACTORY_DEFAULT_PLAYBOOK names {config.default_playbook!r}, not one of {", ".join(sorted(playbooks))}'
         )
-    return playbooks
+    builtins = {name: p for name, p in playbooks.items() if p.path.parent == config.playbooks_dir}
+    mounted = {name: p for name, p in playbooks.items() if name not in builtins}
+    return builtins, mounted
 
 
 async def workers_account(config: Config, management: ManagementClient) -> None:
@@ -137,7 +142,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     store = await PgStore.connect(config.database_url)  # store R4
     management = ManagementClient(config.management_url)
     try:
-        playbooks = playbooks_of(config)  # R2: before the broker
+        builtins, mounted = playbooks_of(config)  # R2: before the broker
         broker = await AmqpApiBroker.connect(config.amqp_url)  # R2: the declarations
         await workers_account(config, management)  # R31: after the declarations
         hub = EventHub(broker.bind, broker.unbind)
@@ -150,10 +155,11 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             hub,
             management,
             now,
-            playbooks,
+            builtins,
             config.default_playbook,
             storage=storage,
             cluster=K8sCluster(),  # R32: no call before the first request's
+            mounted=mounted,
         )
         await server(create_app(deps, token=config.token), config.port).serve()
     finally:

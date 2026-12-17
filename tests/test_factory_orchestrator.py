@@ -33,14 +33,10 @@ from asyncpg.exceptions._base import DataError as ClientDataError
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator import core as core_module
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
-from shibui_runtime.factory.orchestrator.core import BUILTIN_NAME
-from shibui_runtime.factory.orchestrator.core import NAME_CHECK
 from shibui_runtime.factory.orchestrator.core import Orchestrator
-from shibui_runtime.factory.orchestrator.core import check_playbook_files
 from shibui_runtime.factory.orchestrator.core import default_db_failure
 from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.orchestrator.core import job_name
-from shibui_runtime.factory.orchestrator.core import kept_files
 from shibui_runtime.factory.orchestrator.core import parse_job_name
 from shibui_runtime.factory.orchestrator.main import Config
 from shibui_runtime.factory.orchestrator.main import credentials
@@ -53,7 +49,12 @@ from shibui_runtime.factory.orchestrator.sync import serving
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderError
+from shibui_runtime.factory.playbooks import files as files_module
 from shibui_runtime.factory.playbooks import load_playbook
+from shibui_runtime.factory.playbooks.files import BUILTIN_NAME
+from shibui_runtime.factory.playbooks.files import NAME_CHECK
+from shibui_runtime.factory.playbooks.files import check_playbook_files
+from shibui_runtime.factory.playbooks.files import kept_files
 from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
@@ -3918,7 +3919,7 @@ def test_a_failure_of_the_folder_itself_names_the_playbook(monkeypatch: pytest.M
     def failing(folder: Path) -> Playbook:
         raise PlaybookError(folder, 'a check of the folder')
 
-    monkeypatch.setattr(core_module, 'load_playbook', failing)
+    monkeypatch.setattr(files_module, 'load_playbook', failing)
     assert check_playbook_files('sample', FILES, ()) == 'sample: a check of the folder'
     assert list(temporary.iterdir()) == []
 

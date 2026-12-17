@@ -432,9 +432,12 @@ checks and records; the API reads them from the record when a task names one (D3
   playbooks' loader run on it unchanged, [playbooks](playbooks.md) R5, D61) the first time the API meets that version,
   and kept in memory by name and version for every later task that names it, since a version never changes. Until M10's
   cleanup a name with a current version takes the place of a mounted folder of that name, and one without (never
-  recorded, or deleted, [orchestrator](orchestrator.md) R61) is the folder's when there is one. A name with neither is
-  not loaded: R5's 422, whose reason names the built-ins, until the cleanup the folders, and the names `playbooks` holds
-  with a current version. A recorded version that fails to load (one the orchestrator took under an earlier image) is
+  recorded, or deleted, [orchestrator](orchestrator.md) R61) is the folder's when there is one. A name that doesn't
+  match [playbooks](playbooks.md) R1's pattern (`contracts.NAME_PATTERN`, as [orchestrator](orchestrator.md) R58 checks
+  it) has no row, since R58 records none, so its row isn't read: it is a name without a current version (Christian,
+  Dec 16 2026). A name with neither is not loaded: R5's 422, whose reason names the built-ins, until the cleanup the
+  folders, and the names `playbooks` holds with a current version, which the same transaction reads for this 422 alone
+  (Christian, Dec 16 2026). A recorded version that fails to load (one the orchestrator took under an earlier image) is
   refused with 422 too, its reason saying that the playbook fails its checks, with the loader's first failure; it isn't
   kept, so a later task loads it again. Until M10's cleanup such a version gives a mounted folder of its name its place
   back, when there is one, as [orchestrator](orchestrator.md) R62 skips it for the folder. The read writes nothing; the
