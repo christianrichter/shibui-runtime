@@ -68,11 +68,11 @@ files: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables" and "The Secr
 
 ### 3. The values and the install
 
-Write a values file like [examples/values.yaml](examples/values.yaml): the workspace (the repos jobs may target, the
-MCP servers they may use, your rules and your playbooks), and the image if you built your own, each key explained in
-the file's comments. That file's header gives the commands: the first checks the workspace as the factory reads it,
-the second installs the published chart at one of its versions. Put your values file, and the folder that holds your
-`playbooks/`, in place of the example's:
+Write a values file like [examples/values.yaml](examples/values.yaml): the workspace (the repos jobs may target, the MCP
+servers they may use and your rules), and the image if you built your own, each key explained in the file's comments;
+they also say how your playbooks are applied as `Playbook` resources. That file's header gives the commands: the first
+checks the workspace as the factory reads it, the second installs the published chart at one of its versions. Put your
+values file, and the folder that holds your `playbooks/`, in place of the example's:
 
 ```bash
 uv run srt conf check --values examples/values.yaml examples/

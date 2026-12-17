@@ -18,8 +18,7 @@ prompt, result schema, session mode, tools, model and limits. This spec says how
 rendered into job specs, and what M3's three playbooks hold: `question` (a plain prompt), `job` (M2's job template) and
 `software-change` (from spec to MR through the review loop), plus two small test playbooks for the integration runs.
 The orchestrator's code knows none of them. A workspace may add playbooks of its own in this format, each with its own
-spec: until M10's cleanup in its conf directory's `playbooks/`, and from M10 as `Playbook` resources, whose files the
-orchestrator checks and records (R1, D61).
+spec, as `Playbook` resources, whose files the orchestrator checks and records (R1, D61).
 
 ## Decisions
 
@@ -626,9 +625,9 @@ orchestrator checks and records (R1, D61).
   loader on it unchanged: the format (R1 to R4), the checks (R5) and the version (R6) are the same as a folder's
   ([orchestrator](orchestrator.md) R58, which refuses a text holding a NUL besides, since the record can't hold one),
   and it records the version with its files ([store](store.md) R37); the API loads a recorded version the same way
-  ([api](api.md) R33). The conf directory's `playbooks/` holds until M10's cleanup ([contracts](contracts.md) D32)
-  (Christian, Dec 15 2026). Why: one loader and one home for the checks, and the same version for the same content, so a
-  playbook moved from a folder to a `Playbook` keeps its version and its tests.
+  ([api](api.md) R33). The orchestrator and the API read no conf directory's `playbooks/` ([contracts](contracts.md)
+  D32) (Christian, Dec 15 2026). Why: one loader and one home for the checks, and the same version for the same content,
+  so a playbook moved from a folder to a `Playbook` keeps its version and its tests.
 
 ## Requirements
 
@@ -640,17 +639,18 @@ orchestrator checks and records (R1, D61).
   - the built-in playbooks, runtime's `playbooks/`. The image holds them at `/opt/factory/playbooks/`
     ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
     path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
-  - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29). The orchestrator and the
-    API read the conf directory's, `/opt/factory/conf/playbooks/` in a pod, where a deployment mounts its playbooks
-    ([k8s](k8s.md) D34, [k8s](k8s.md) D35: the chart mounts each of `workspace.playbooks` from its ConfigMap
-    `factory-playbook-<name>`), until M10's cleanup, and `srt replay` `$FACTORY_CONF_DIR/playbooks` when that variable
-    is set, else none ([clients](clients.md) R12). The directory is optional: without it, the workspace has no
-    playbooks of its own. A workspace doesn't override a built-in playbook (R5). (M10, D61) From M10 a workspace's
-    playbooks are `Playbook` resources ([operator](operator.md) R32): the orchestrator checks each one's files and
-    records its versions ([orchestrator](orchestrator.md) R58, R59), loads the recorded ones at its start
-    ([orchestrator](orchestrator.md) R62), and the API reads them from the record ([api](api.md) R33); until M10's
-    cleanup a `Playbook` takes the place of a mounted folder of its name. `srt replay` and `srt conf check` keep reading
-    folders ([clients](clients.md) R2, R12).
+  - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29), which `srt replay` reads
+    as `$FACTORY_CONF_DIR/playbooks` when that variable is set, else none ([clients](clients.md) R12), and
+    `srt conf check` as `<dir>/playbooks/` ([clients](clients.md) R2). The directory is optional: without it, the
+    workspace has no playbooks of its own. A workspace doesn't override a built-in playbook (R5). (M10, D61) A
+    deployment's workspace playbooks are `Playbook` resources ([operator](operator.md) R32), each made from its folder:
+    the orchestrator checks each one's files and records its versions ([orchestrator](orchestrator.md) R58, R59), loads
+    the recorded ones at its start ([orchestrator](orchestrator.md) R62), and the API reads them from the record
+    ([api](api.md) R33); neither reads a folder of them.
+
+  The orchestrator and the API at their start, which list the built-in directory, and `srt conf check`, which lists a
+  workspace's, skip a folder whose name starts with a dot or an underscore, which no playbook's name does; `srt replay`
+  looks up the playbooks it replays by name (R5).
 
   The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
   ([api](api.md) R4).
@@ -688,14 +688,15 @@ orchestrator checks and records (R1, D61).
 
 ### Loading and checking
 
-- **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the ones
-  it replays, each looked up in both, or in the built-in directory alone when it has no workspace directory (one in
-  neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops the
-  start, with an error naming its file and the check (M10: a built-in one, and until M10's cleanup a mounted folder; a
-  `Playbook` that fails one is `Ready` false and changes nothing, [orchestrator](orchestrator.md) R58, R60, and a
-  recorded one that fails at the orchestrator's start is skipped, but one whose name a new image gives a built-in stops
-  it, [orchestrator](orchestrator.md) R62):
-  - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook;
+- **R5** The orchestrator and the API load every built-in playbook at start (R1), and `srt replay` the ones it replays,
+  each looked up in both directories of R1, or in the built-in directory alone when it has no workspace directory (one
+  in neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops the
+  start, with an error naming its file and the check (M10: a built-in one; a `Playbook` that fails one is `Ready` false
+  and changes nothing, [orchestrator](orchestrator.md) R58, R60, and a recorded one that fails at the orchestrator's
+  start is skipped, but one whose name a new image gives a built-in stops it, [orchestrator](orchestrator.md) R62):
+  - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook (only
+    the readers R1 names look in a workspace's directory; a `Playbook` of a built-in's name is refused,
+    [orchestrator](orchestrator.md) R58);
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
     not among `templates`;

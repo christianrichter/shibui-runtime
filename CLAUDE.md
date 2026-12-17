@@ -42,15 +42,15 @@ delegated to the factory into a task.
   `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   in a built image: CI's build of a merged commit, which a deployment installs with the chart; the workspace's files
-  aren't in it: a deployment's come through the chart from its values and its playbooks' ConfigMaps (worker D29, k8s
-  D34, D35). Each job clones its own repo afresh, at its ref (worker R9).
+  aren't in it: a deployment's come through the chart from its values (worker D29, k8s D34, D35), and its playbooks are
+  `Playbook` resources it applies (playbooks D61). Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the worker,
   the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
-  `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks `playbooks/`) is its own, in the format
-  `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35), from the deployment's values and
-  its playbooks' ConfigMaps. The tests run against the fixture workspace `tests/fixtures/factory/conf/` (worker D29).
-  Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a `make init`
-  target, which the worker runs in every job's clone.
+  `mcp-servers.json`, the workspace's rules `workspace.md`) is its own, in the format `examples/values.yaml` documents,
+  mounted at `/opt/factory/conf/` (k8s D34, D35) from the deployment's values; its own playbooks are `Playbook`
+  resources it applies (playbooks D61). The tests run against the fixture workspace `tests/fixtures/factory/conf/`
+  (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a
+  `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 
@@ -58,9 +58,9 @@ delegated to the factory into a task.
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
 playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards (playbooks.md)
-examples/                    values.yaml, an example values file for the chart with a workspace, and the playbook its
-                             workspace names, playbooks/summarize/ (worker D29, k8s D35); nothing reads them, and the
-                             image doesn't copy them
+examples/                    values.yaml, an example values file for the chart with a workspace, and its example
+                             playbook, playbooks/summarize/ (worker D29, k8s D35); nothing reads them, and the image
+                             doesn't copy them
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 operator/                    The operator (Java 25, Gradle, JOSDK on fabric8; docs/specs/operator.md): the FactoryJob,

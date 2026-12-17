@@ -6,8 +6,8 @@
 # else of it (inputs R2, D3; worker D41). It runs as its own ServiceAccount, factory-api (api-rbac.yaml), and mounts its
 # token, for the Kubernetes API (R2, D43; api R32). M9 (api R21, R31): the workers' broker login as theirs, for the
 # account it makes at its start.
-# The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook
-# of `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
+# The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum
+# restarts it when it changes.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,7 +31,6 @@ spec:
         {{- include "factory.labels" "api" | nindent 8 }}
       annotations:
         checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
-        checksum/playbooks: {{ .Values.workspace.playbooksChecksum | default "" | quote }}
     spec:
       serviceAccountName: factory-api
       automountServiceAccountToken: true
@@ -107,16 +106,10 @@ spec:
               mountPath: /opt/factory/conf/repos.toml
               subPath: repos.toml
               readOnly: true
-            {{- with .Values.workspace.playbooks }}
-            {{- include "factory.playbookMounts" . | trim | nindent 12 }}
-            {{- end }}
       volumes:
         - name: conf
           configMap:
             name: factory-conf
-        {{- with .Values.workspace.playbooks }}
-        {{- include "factory.playbookVolumes" . | trim | nindent 8 }}
-        {{- end }}
 ---
 apiVersion: v1
 kind: Service

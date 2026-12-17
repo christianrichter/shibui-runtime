@@ -5,13 +5,13 @@
 #     -n factory -f values.yaml
 #
 # or the chart of a clone, `charts/factory` in place of the chart's address and without `--version`, into a namespace
-# that holds the factory's three Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the server, the
-# rules and the playbook here are made up. Only `image`, `operator.image` and `workspace` are set here: every other
-# value (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the operator's limit, the
-# Linear adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without
-# Linear; to turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md,
-# "The Linear adapter's setup", k8s D36). The workspace is checked as the factory reads it, with the playbooks'
-# folders under examples/playbooks/ (docs/specs/clients.md R2):
+# that holds the factory's three Secrets (k8s R9). The repos, the server and the rules here, and the playbook under
+# examples/playbooks/, are made up. Only `image`, `operator.image` and `workspace` are set here: every other value (the
+# Secrets' names, the Ingresses, node placement, resources, the workers' region, the operator's limit, the Linear
+# adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without Linear;
+# to turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md, "The
+# Linear adapter's setup", k8s D36). The workspace is checked as the factory reads it, with the playbooks' folders under
+# examples/playbooks/ (docs/specs/clients.md R2):
 #
 #   uv run srt conf check --values examples/values.yaml examples/
 
@@ -60,17 +60,8 @@ workspace:
       fails.
     - **Name a source for every claim.** A fact in a result, a commit message or an MR names the file, the issue or the
       page it comes from.
-  # The names of the workspace's own playbooks, optional: the factory loads them beside its built-in ones, and a
-  # workspace doesn't override a built-in playbook (playbooks R1, R5). The chart mounts each one's ConfigMap,
-  # factory-playbook-<name>, read-only as the folder /opt/factory/conf/playbooks/<name>/ in api and orchestrator; one
-  # that is missing keeps both from starting. A deployment makes it from the playbook's folder, one key per file, here
-  # examples/playbooks/summarize/ (one template, `summary`):
+  # The workspace's own playbooks aren't values: the factory takes them beside its built-in ones, and a workspace
+  # doesn't override a built-in playbook (playbooks R1, R5, D61). A deployment applies each as a `Playbook` resource in
+  # the release's namespace, printed from its folder, here examples/playbooks/summarize/ (one template, `summary`):
   #
-  #   kubectl -n factory create configmap factory-playbook-summarize --from-file=examples/playbooks/summarize/ \
-  #     --dry-run=client -o yaml | kubectl apply -f -
-  playbooks: [summarize]
-  # Optional: a checksum of the playbooks' files, which the chart puts into api's and orchestrator's pods, so that a
-  # changed playbook restarts them (Helm doesn't see the playbooks' ConfigMaps). For example:
-  #
-  #   --set workspace.playbooksChecksum=$(sha256sum examples/playbooks/*/* | sha256sum | cut -c1-64)
-  playbooksChecksum: ''
+  #   srt playbook render examples/playbooks/summarize | kubectl -n factory apply --server-side -f -

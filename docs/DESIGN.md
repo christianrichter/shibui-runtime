@@ -103,7 +103,7 @@ holds no Kubernetes token and no broker connection ([specs/orchestrator.md](spec
 From M10 the operator also calls it for each `Playbook`, a workspace's playbook as a resource: it checks the files with
 the playbooks' loader, records a valid version in Postgres and decides with it from the next decision on, without a
 restart; a broken one leaves the version before it in use. Each task records its playbook's version, and each job the
-version it was rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51 to D54).
+version it was rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51 to D53).
 
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a lost job is
   retried once, if its template allows it ("A job's start, liveness and end"); a cancel ends the task. When something
@@ -419,10 +419,9 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
 
 Five are built in: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
 `software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A
-workspace may add its own, each with its own spec: until M10's cleanup in its conf directory's `playbooks/`, mounted
-from a ConfigMap per playbook, and from M10 as a `Playbook` resource, which `srt playbook render <dir>` prints from the
-folder and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of work is a
-new playbook folder; the orchestrator's code doesn't change.
+workspace may add its own, each with its own spec, as a `Playbook` resource, which `srt playbook render <dir>` prints
+from the folder and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of
+work is a new playbook folder; the orchestrator's code doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).

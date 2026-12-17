@@ -571,43 +571,36 @@ kubectl -n factory get pb
 The operator sends it to the orchestrator, which checks it, records its version and uses it from the next decision, with
 no pod restarted. `Ready` true with its `version` once checked; `Ready` false with the check's text in its message when
 it fails, and the version before it, if any, stays in use. A `Playbook` named like a built-in playbook is `Ready` false.
-Deleted, it is refused for new tasks, and a task on it waits at its next decision; until M10's cleanup, a mounted folder
-of its name takes its place back instead.
+Deleted, it is refused for new tasks, and a task on it waits at its next decision.
 
 A new image that brings a built-in playbook of a recorded `Playbook`'s name stops the orchestrator's start, its error
 naming both ([specs/orchestrator.md](specs/orchestrator.md) R62). Before deploying such an image, take the name out of
-use, in this order. Until M10's cleanup, first take its folder out of `workspace.playbooks` and the conf directory, in
-a deploy of the image in use, as before M10: a mounted folder of a built-in's name stops the start of the orchestrator
-and the API ([specs/playbooks.md](specs/playbooks.md) R5), and a deleted `Playbook` would give its folder its place
-back ([specs/orchestrator.md](specs/orchestrator.md) D54). Then delete or rename the `Playbook`, so that the name is
-refused for new tasks ([specs/orchestrator.md](specs/orchestrator.md) R48). Then cancel its tasks that shouldn't go on
-with the built-in playbook: one with a job queued or running, and one that waits or has ended, which a reply makes run
-again ([specs/orchestrator.md](specs/orchestrator.md) R8), would decide with the built-in once the new image runs. If
-the orchestrator already stops at it: deploy the image before it again, do the same (the `Playbook`'s delete waits for
-a running orchestrator, [specs/operator.md](specs/operator.md) R36), then deploy the new image again.
+use, in this order. First delete or rename the `Playbook`, so that the name is refused for new tasks
+([specs/orchestrator.md](specs/orchestrator.md) R48). Then cancel its tasks that shouldn't go on with the built-in
+playbook: one with a job queued or running, and one that waits or has ended, which a reply makes run again
+([specs/orchestrator.md](specs/orchestrator.md) R8), would decide with the built-in once the new image runs. If the
+orchestrator already stops at it: deploy the image before it again, do the same (the `Playbook`'s delete waits for a
+running orchestrator, [specs/operator.md](specs/operator.md) R36), then deploy the new image again.
 
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
 D47). The chart grants it only to the operator.
 
-Until M10's cleanup a deployment's playbooks may still be ConfigMaps mounted through `workspace.playbooks`
-([specs/k8s.md](specs/k8s.md) D35), and a `Playbook` of a folder's name takes that folder's place. Until then a new
-workspace playbook also needs its ConfigMap and its name in `workspace.playbooks`: `srt conf check --values` asks every
-folder to be named there, and the chart mounts every name ([specs/clients.md](specs/clients.md) R2,
-[specs/k8s.md](specs/k8s.md) D35). The switch: apply each of `workspace.playbooks` as a `Playbook` from the folder its
-ConfigMap was made from, and check that it is `Ready` with its folder's version
-([specs/playbooks.md](specs/playbooks.md) R6): the two lines below print the same version, the first the `Playbook`'s,
-the second the folder's, from the playbooks' loader.
+A deployment that moves to this release from one before it may still mount its playbooks as ConfigMaps,
+`factory-playbook-<name>`, through `workspace.playbooks`, which this release's chart no longer reads
+([specs/k8s.md](specs/k8s.md) D49): the orchestrator and the API take a workspace's playbook from the record alone, so a
+folder without its `Playbook` goes out of use at the deploy ([specs/contracts.md](specs/contracts.md) D31, D32). Before
+deploying this release, apply each of `workspace.playbooks` as a `Playbook` from the folder its ConfigMap was made
+from, and check that it is `Ready` with its folder's version ([specs/playbooks.md](specs/playbooks.md) R6): the two
+lines below print the same version, the first the `Playbook`'s, the second the folder's, from the playbooks' loader.
 
 ```bash
 kubectl -n factory get pb summarize -o jsonpath='{.status.version}{"\n"}'
 uv run python -c 'import sys, pathlib; from shibui_runtime.factory.playbooks.load import version_of; print(version_of(pathlib.Path(sys.argv[1])))' conf/playbooks/summarize
 ```
 
-Before M10's cleanup is merged, every name in the deployment's `workspace.playbooks` has a `Playbook` `Ready` with its
-folder's version, checked so ([specs/contracts.md](specs/contracts.md) D31). Once, after the deploy of the cleanup:
-remove `workspace.playbooks` and `workspace.playbooksChecksum` from the deployment's values (the chart no longer reads
-them) and delete the playbooks' ConfigMaps:
+Once, after this release is deployed: remove `workspace.playbooks` and `workspace.playbooksChecksum` from the
+deployment's values (the chart no longer reads them) and delete the playbooks' ConfigMaps:
 
 ```bash
 kubectl -n factory delete configmap factory-playbook-<name>
@@ -622,8 +615,8 @@ make build                  # docker build -t shibui-runtime ...
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the built-in playbooks (`playbooks/`) and the factory's workspace file `docker/workspace.md` to
-`/opt/factory/`, and no workspace's files: a deployment mounts its own through the chart `charts/factory/`
-([specs/k8s.md](specs/k8s.md) D35; worker R23, D29), and from M10 applies its playbooks as `Playbook`s ("A
+`/opt/factory/`, and no workspace's files: a deployment mounts its workspace's files through the chart
+`charts/factory/` ([specs/k8s.md](specs/k8s.md) D35; worker R23, D29), and applies its playbooks as `Playbook`s ("A
 workspace's playbooks", above). The
 `shibui-runtime` package is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s
 versions, the ones CI tested: the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with

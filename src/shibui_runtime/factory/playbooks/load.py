@@ -32,14 +32,10 @@ from pydantic import ValidationError
 from pydantic import field_validator
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.repos import CONF_DIR
 
 # R1: the image's copy of the built-in playbooks; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this
 # path (`srt replay` takes --playbooks)
 PLAYBOOKS_DIR = Path('/opt/factory/playbooks')
-# R1: a workspace's own playbooks, its conf directory's `playbooks/`, which the orchestrator and the API read beside
-# the built-in ones; optional (`srt replay` finds its own, clients R12)
-WORKSPACE_PLAYBOOKS_DIR = CONF_DIR / 'playbooks'
 DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # R1: as the contracts' pool names
@@ -354,9 +350,9 @@ def load_playbook(folder: Path) -> Playbook:
 def load_playbooks(
     directory: Path, names: list[str] | None = None, *, workspace: Path | None = None
 ) -> dict[str, Playbook]:
-    """R1, R5: every playbook in `directory`, the built-in ones, and in `workspace`, a workspace's (the orchestrator,
-    the API), or the ones named, each looked up in both (`srt replay`). A missing workspace directory holds none; a name
-    in both directories, or a named one in neither, raises PlaybookError naming both."""
+    """R1, R5: every playbook in `directory`, the built-in ones, and in `workspace`, a workspace's, or the ones named,
+    each looked up in both. A missing workspace directory holds none; a name in both directories, or a named one in
+    neither, raises PlaybookError naming both."""
     if not directory.is_dir():
         raise PlaybookError(directory, 'the playbooks directory does not exist')
     roots = [directory] if workspace is None or not workspace.is_dir() else [directory, workspace]

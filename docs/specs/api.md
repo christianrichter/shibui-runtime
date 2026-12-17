@@ -165,15 +165,13 @@ checks and records; the API reads them from the record when a task names one (D3
 - **D31** (M10) A workspace's playbooks come from the record: when a task names one, the API reads its current version
   from Postgres ([store](store.md) R38), which the orchestrator writes once it has checked the `Playbook`
   ([orchestrator](orchestrator.md) D51, R59), and loads it with the playbooks' loader, once per version (R33). The
-  built-in playbooks come from the image, loaded at the start as before (R2), and until M10's cleanup
-  ([contracts](contracts.md) D32) the mounted folders too, a recorded playbook taking a folder's place (Christian, Dec
-  15 2026). Why: a new or changed playbook reaches the API with no ConfigMap and no restart, and a broken one in the
-  record can't stop the API's start, which reads none of them; the checks stay advisory (D24), so a version the
-  orchestrator takes a moment later changes nothing that counts.
-- **D32** (M10) `FACTORY_DEFAULT_PLAYBOOK` names a built-in playbook or, until M10's cleanup, a mounted folder, checked
-  at the start as before (R2); one that names a playbook only the record holds fails the start (Christian, Dec 15
-  2026). Why: the chart doesn't set it, so it is `question` on a deployment, and the start reads nothing of the
-  record's playbooks (D31).
+  built-in playbooks come from the image, loaded at the start as before (R2), and a workspace's from the record alone
+  ([contracts](contracts.md) D32) (Christian, Dec 15 2026). Why: a new or changed playbook reaches the API with no
+  ConfigMap and no restart, and a broken one in the record can't stop the API's start, which reads none of them; the
+  checks stay advisory (D24), so a version the orchestrator takes a moment later changes nothing that counts.
+- **D32** (M10) `FACTORY_DEFAULT_PLAYBOOK` names a built-in playbook, checked at the start as before (R2); one that
+  names a playbook only the record holds fails the start (Christian, Dec 15 2026). Why: the chart doesn't set it, so it
+  is `question` on a deployment, and the start reads nothing of the record's playbooks (D31).
 
 ## Requirements
 
@@ -187,13 +185,12 @@ checks and records; the API reads them from the record when a task names one (D3
   `FACTORY_WORKER_AMQP_URL` (R31), required, and its pod's ServiceAccount token, CA and namespace, read as R32 says;
   `FACTORY_API_RUNS`, which an older chart set, isn't read, and any value of it is ignored ([contracts](contracts.md) D29).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.events` and the
-  dead letters (contracts R3), from M9 makes the workers' broker account (R31),
-  and declares its own queue for events (exclusive, auto-delete, no bindings yet); then it serves. A failure exits
-  non-zero. M3: before the broker, the playbooks from `FACTORY_PLAYBOOKS_DIR` and the workspace's
-  ([playbooks](playbooks.md) R1, R5); a playbook that fails its checks, or a `FACTORY_DEFAULT_PLAYBOOK` that names none
-  of them, exits non-zero. (M10) The workspace's are the conf directory's folders until M10's cleanup, and none after
-  it; the start reads no playbook of the record (D31), so none there stops it, and `FACTORY_DEFAULT_PLAYBOOK` names one
-  the start loaded (D32).
+  dead letters (contracts R3), from M9 makes the workers' broker account (R31), and declares its own queue for events
+  (exclusive, auto-delete, no bindings yet); then it serves. A failure exits non-zero. M3: before the broker, the
+  playbooks from `FACTORY_PLAYBOOKS_DIR` and the workspace's ([playbooks](playbooks.md) R1, R5); a playbook that fails
+  its checks, or a `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero. (M10) The workspace's are none:
+  the start reads no folder of a workspace's playbooks and no playbook of the record (D31), so none there stops it, and
+  `FACTORY_DEFAULT_PLAYBOOK` names a built-in one (D32).
 - **R3** `GET /health`: 200 when Postgres and the broker answer; 503, naming which doesn't, otherwise.
 
 ### Tasks
@@ -430,18 +427,16 @@ checks and records; the API reads them from the record when a task names one (D3
   current version, the playbook is that version, loaded from its files in `playbook_versions` ([store](store.md) R37) as
   [orchestrator](orchestrator.md) R58 loads a `Playbook`'s (written into a folder named after the playbook, the
   playbooks' loader run on it unchanged, [playbooks](playbooks.md) R5, D61) the first time the API meets that version,
-  and kept in memory by name and version for every later task that names it, since a version never changes. Until M10's
-  cleanup a name with a current version takes the place of a mounted folder of that name, and one without (never
-  recorded, or deleted, [orchestrator](orchestrator.md) R61) is the folder's when there is one. A name that doesn't
-  match [playbooks](playbooks.md) R1's pattern (`contracts.NAME_PATTERN`, as [orchestrator](orchestrator.md) R58 checks
-  it) has no row, since R58 records none, so its row isn't read: it is a name without a current version (Christian,
-  Dec 16 2026). A name with neither is not loaded: R5's 422, whose reason names the built-ins, until the cleanup the
-  folders, and the names `playbooks` holds with a current version, which the same transaction reads for this 422 alone
-  (Christian, Dec 16 2026). A recorded version that fails to load (one the orchestrator took under an earlier image) is
-  refused with 422 too, its reason saying that the playbook fails its checks, with the loader's first failure; it isn't
-  kept, so a later task loads it again. Until M10's cleanup such a version gives a mounted folder of its name its place
-  back, when there is one, as [orchestrator](orchestrator.md) R62 skips it for the folder. The read writes nothing; the
-  orchestrator's check at the run call is the one that counts ([orchestrator](orchestrator.md) D46, R48).
+  and kept in memory by name and version for every later task that names it, since a version never changes. A name that
+  doesn't match [playbooks](playbooks.md) R1's pattern (`contracts.NAME_PATTERN`, as [orchestrator](orchestrator.md) R58
+  checks it) has no row, since R58 records none, so its row isn't read: it is a name without a current version
+  (Christian, Dec 16 2026). A name without a current version (never recorded, or deleted,
+  [orchestrator](orchestrator.md) R61) is not loaded: R5's 422, whose reason names the built-ins and the names
+  `playbooks` holds with a current version, which the same transaction reads for this 422 alone (Christian, Dec 16
+  2026). A recorded version that fails to load (one the orchestrator took under an earlier image) is refused with 422
+  too, its reason saying that the playbook fails its checks, with the loader's first failure; it isn't kept, so a later
+  task loads it again. The read writes nothing; the orchestrator's check at the run call is the one that counts
+  ([orchestrator](orchestrator.md) D46, R48).
 
 ## Not in scope
 

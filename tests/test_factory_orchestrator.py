@@ -15,7 +15,6 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import socket
 import tempfile
 from pathlib import Path
@@ -31,6 +30,7 @@ import pytest
 from asyncpg.exceptions._base import DataError as ClientDataError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator import core as core_module
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.core import Orchestrator
@@ -1996,28 +1996,6 @@ async def test_a_doubled_or_missing_credential_stops_the_start(
     assert not ready.exists()
 
 
-async def test_a_name_in_both_directories_stops_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """R1, R42 (playbooks R1, R5): a built-in name copied into a workspace."""
-    import shutil
-
-    ready = tmp_path / 'ready'
-    workspace = tmp_path / 'conf' / 'playbooks'
-    monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
-    monkeypatch.setattr(orchestrator_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace)
-    shutil.copytree(PLAYBOOKS / 'question', workspace / 'question')
-    env = OPERATOR_ENV | {
-        'DATABASE_URL': 'postgresql://nowhere',
-        'FACTORY_ENV_FILE': str(tmp_path / 'env'),
-        'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
-    }
-    with pytest.raises(SystemExit, match='a playbook fails its checks') as raised:
-        await run(env)
-    assert str(workspace / 'question') in str(raised.value)
-    assert str(PLAYBOOKS / 'question') in str(raised.value)
-    assert not ready.exists()
-
-
-@pytest.mark.parametrize('workspace', ['the fixture workspace', 'missing'])
 @pytest.mark.parametrize(
     'credential', [('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1'), ('ANTHROPIC_API_KEY', 'sk-1')], ids=['token', 'api key']
 )
@@ -2025,26 +2003,13 @@ async def test_the_ready_file_once_the_sync_server_listens(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    workspace: str,
     credential: tuple[str, str],
 ) -> None:
     """R42, R1, k8s D29: the start runs (the in-memory store), and the file exists once the sync calls' server listens,
-    before the decisions due; the start's log (R1; playbooks R1), with the fixture workspace and without a workspace
-    directory. R40, R32: with each credential."""
+    before the decisions due; the start's log names the built-in playbooks alone (R1, R62; playbooks R1), with the
+    fixture conf directory's `playbooks/` in place. R40, R32: with each credential."""
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
-    workspace_dir = orchestrator_main.WORKSPACE_PLAYBOOKS_DIR
-    if workspace == 'missing':
-        workspace_dir = tmp_path / 'conf' / 'playbooks'
-        monkeypatch.setattr(orchestrator_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace_dir)
-    given: list[Any] = []  # the workspace directory the loader was given
-    load = orchestrator_main.load_playbooks
-
-    def load_and_record(*args: Any, **kwargs: Any) -> Any:
-        given.append(kwargs.get('workspace'))
-        return load(*args, **kwargs)
-
-    monkeypatch.setattr(orchestrator_main, 'load_playbooks', load_and_record)
     seen: dict[str, Any] = {}
     port = free_port()
 
@@ -2074,11 +2039,9 @@ async def test_the_ready_file_once_the_sync_server_listens(
         await run(env)
     assert seen == {'take_due': (True, True), 'credential': credential}
     assert credential[1] not in caplog.text
-    [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('playbooks ')]
-    names, read = started.split(', looked up in ', 1)
-    assert given == [workspace_dir]
-    assert read.split(';')[0] == f'{PLAYBOOKS} and {workspace_dir}'  # a missing one too, the built-in one first
-    assert ('sample' in names) == (workspace != 'missing')
+    assert SAMPLE.is_relative_to(repos.CONF_DIR)  # the fixture conf directory's `playbooks/sample`, in place
+    [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('built-in playbooks ')]
+    assert started == f'built-in playbooks {LOADED}, from {PLAYBOOKS}; Claude Code unknown'
 
 
 @pytest.mark.parametrize(
@@ -3729,7 +3692,7 @@ async def test_a_run_calls_decisions_follow_its_answer(world: World) -> None:
     assert (await world.task(task_id)).state == 'failed'
 
 
-# --- M10: the versions, R58's check, the playbook call, the record's playbooks at the start (R57 to R63, D51 to D54;
+# --- M10: the versions, R58's check, the playbook call, the record's playbooks at the start (R57 to R63, D51 to D53;
 # A23) ---
 
 FILES = folder_files(SAMPLE)  # the fixture workspace's `sample`, as a `Playbook` holds it
@@ -4154,53 +4117,28 @@ async def test_a_delete_clears_the_current_version(world: World) -> None:
     assert await tables(world) == before
 
 
-# until M10's cleanup: the mounted folders (D54)
-
-
-def mounted_world(tmp_path: Path) -> tuple[World, Path]:
-    """A world whose start loaded a copy of `sample` as a mounted folder."""
-    folder = tmp_path / 'conf' / 'sample'
-    shutil.copytree(SAMPLE, folder)
-    return World(tmp_path, mounted={'sample': load_playbook(folder)}), folder
-
-
-async def test_a_playbook_of_a_mounted_folders_name_takes_its_place(tmp_path: Path) -> None:
-    """A23: D54, R59, R61: the folder's own files, then a delete."""
-    world, folder = mounted_world(tmp_path)
-    mounted = world.orch.playbooks['sample']
-    assert mounted is world.orch.mounted['sample']
-    assert await world.playbook(files=CHANGED) == c.PlaybookAnswer(ready=True, playbook_version=V2)
-    assert world.orch.playbooks['sample'].version == V2
-    own = c.PlaybookAnswer(ready=True, playbook_version=version_of(folder))
-    assert await world.playbook(files=folder_files(folder)) == own
-    shutil.rmtree(folder)
-    assert await world.playbook(files={}, deleted=True) == c.PlaybookAnswer(ready=False, playbook_version=V1)
-    assert world.orch.playbooks['sample'] is mounted
-    _task_id, job = await world.submit('sample')
-    assert job.playbook_version == V1
-
-
-async def test_a_recorded_version_that_fails_to_load_gives_the_folder_its_place_back(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+async def test_a_recorded_version_that_fails_to_load_at_a_call_leaves_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R57, D54: a current version memory doesn't hold, which fails to load."""
-    world, folder = mounted_world(tmp_path)
-    mounted = world.orch.playbooks['sample']
+    """A23: R57, R60, D52: a current version memory doesn't hold, which fails to load at a call, with the fixture conf
+    directory's folder `sample` in place: the name leaves the playbooks it decides with."""
+    assert SAMPLE.is_relative_to(repos.CONF_DIR)
     bad = 'b' * 64  # a version an earlier image took, whose files this one's checks refuse
     async with world.store.transaction() as tx:
         await tx.insert_playbook_version(
             PlaybookVersionRow(name='sample', version=bad, files=BROKEN, recorded_at=world.clock())
         )
         await tx.set_playbook(PlaybookRow(name='sample', version=bad, changed_at=world.clock()))
-    shutil.rmtree(folder)
     invalid = FILES | {'notes.txt': 'x'}
     text = "notes.txt: neither the playbook's file nor a template's prompt or result schema (R1)"
     with caplog.at_level(logging.WARNING, logger=CORE_LOG):
         answer = await world.playbook(files=invalid)
-    assert answer == c.PlaybookAnswer(ready=False, message=text, playbook_version=V1)
+    assert answer == c.PlaybookAnswer(ready=False, message=text)
     skipped = f"the playbook sample: the record's current version {bad} fails its checks and is skipped: {BROKEN_TEXT}"
     assert skipped in [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert world.orch.playbooks['sample'] is mounted
+    assert 'sample' not in world.orch.playbooks
+    refused = await world.run_call(uuid4(), run_spec('sample'), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, f"no playbook 'sample': the orchestrator loaded {LOADED}")
 
 
 # the start (R62, R1, R42)
@@ -4227,57 +4165,45 @@ def sources(**others: str) -> str:
     return 'deciding with the playbooks ' + ', '.join(f'{name} ({source})' for name, source in sorted(named.items()))
 
 
-async def test_the_start_records_the_loaded_playbooks_once(start: Start, caplog: pytest.LogCaptureFixture) -> None:
-    """A23: R62, store R37, R38: two starts."""
+async def test_the_start_records_the_built_in_playbooks_once(start: Start, caplog: pytest.LogCaptureFixture) -> None:
+    """A23: R62, R1, store R37, R38: two starts, with the fixture conf directory's `playbooks/sample` in place, of
+    which nothing is loaded or recorded."""
+    assert SAMPLE.is_relative_to(repos.CONF_DIR)
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
     first = copy.deepcopy(start.store.tables.playbook_versions)
-    folders = {name: PLAYBOOKS / name for name in BOOKS} | {'sample': SAMPLE}
+    folders = {name: PLAYBOOKS / name for name in BOOKS}
     assert set(first) == {(name, version_of(folder)) for name, folder in folders.items()}
     for (name, _), row in first.items():
         assert row.files == folder_files(folders[name]), name
     assert start.store.tables.playbooks == {}
-    assert started_with(caplog) == sources(sample='a mounted folder')
+    assert start.orchestrator is not None
+    assert sorted(start.orchestrator.playbooks) == sorted(BOOKS)
+    assert started_with(caplog) == sources()
     await start.run(OPERATOR_ENV)
     assert start.store.tables.playbook_versions == first
-
-
-async def test_a_mounted_folders_recorded_files_give_its_version(
-    start: Start, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A23: R62, store R37, playbooks R6: a folder with `\\r\\n` line endings and a dot file."""
-    workspace = tmp_path / 'conf' / 'playbooks'
-    shutil.copytree(SAMPLE, workspace / 'sample')
-    for path in (workspace / 'sample').iterdir():
-        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
-    (workspace / 'sample' / '.keep').write_text('a dot file')
-    monkeypatch.setattr(orchestrator_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace)
-    await start.run(OPERATOR_ENV)
-    version = version_of(workspace / 'sample')
-    assert version != V1
-    row = start.store.tables.playbook_versions['sample', version]
-    assert set(row.files) == set(FILES)
-    assert row.files['playbook.md'].endswith('\r\n')
-    assert version_of_files(row.files) == version
 
 
 async def test_the_records_current_versions_are_loaded_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R62, D54: one of a mounted folder's name."""
+    """A23: R62: two names, one of them `sample`, which the fixture conf directory holds as a folder too, whose own
+    version (V1) is never recorded."""
     await preload(start, ('other', V1, FILES), ('sample', V2, CHANGED))
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
     assert start.orchestrator is not None
     playbooks = start.orchestrator.playbooks
     assert (playbooks['other'].version, playbooks['sample'].version) == (V1, V2)
+    assert ('sample', V1) not in start.store.tables.playbook_versions
     assert started_with(caplog) == sources(other='the record', sample='the record')
 
 
 async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R62, D52: one of a mounted folder's name."""
+    """A23: R62, D52: two names, one of them `sample`, which the fixture conf directory holds as a folder too: neither
+    is in the playbooks it decides with."""
     bad = 'b' * 64
     await preload(start, ('other', bad, BROKEN), ('sample', bad, BROKEN))
     caplog.set_level(logging.INFO, logger=CORE_LOG)
@@ -4290,8 +4216,8 @@ async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
     ]
     assert start.orchestrator is not None
     assert 'other' not in start.orchestrator.playbooks
-    assert start.orchestrator.playbooks['sample'] is start.orchestrator.mounted['sample']
-    assert started_with(caplog) == sources(sample='a mounted folder')
+    assert 'sample' not in start.orchestrator.playbooks
+    assert started_with(caplog) == sources()
 
 
 async def test_a_recorded_version_of_a_built_ins_name_stops_the_start(start: Start) -> None:
