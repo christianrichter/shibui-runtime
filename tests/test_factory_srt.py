@@ -2098,6 +2098,35 @@ async def test_srt_tui_is_a_usage_error_and_help_does_not_list_it(
     assert fake.requests == []
 
 
+async def test_the_client_srt_builds_talks_to_the_api_url_and_sends_source_api(fake: FakeApi, tmp_path: Any) -> None:
+    """A1, R1, D21: the client `run` builds itself sends every request to `--api-url`, and every write with `source`
+    `api`."""
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(f'{request.url.scheme}://{request.url.host}')
+        return fake(request)
+
+    env = {'FACTORY_API_TOKEN': API_TOKEN}
+    for argv in [
+        ('submit', 'runtime', 'hi'),
+        ('reply', str(TASK), 'go on'),
+        ('approve', str(TASK)),
+        ('cancel', str(TASK)),
+    ]:
+        command = cli.run(
+            ['--api-url', 'http://api.test', *argv],
+            out=io.StringIO(),
+            err=io.StringIO(),
+            env=env,
+            checkout=tmp_path,
+            transport=httpx.MockTransport(handler),
+        )
+        assert await asyncio.wait_for(command, COMMAND_TIMEOUT_S) == 0, argv
+    assert urls == ['http://api.test'] * 4
+    assert [body['source'] for _, body in fake.posted()] == ['api'] * 4
+
+
 @pytest.mark.parametrize('argv', API_COMMANDS, ids=[argv[0] for argv in API_COMMANDS])
 async def test_a_401_exits_1_with_r13s_message(
     fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]

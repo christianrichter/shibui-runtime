@@ -88,7 +88,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 ## A software-change task
 
 ```
- #runtime/software-change <the task>
+ srt submit runtime '<the task>' --playbook software-change, or a Linear issue
    │
    ▼
  shape ─── questions? ──► you reply ──► shape again (same session) ─┐
@@ -165,7 +165,8 @@ them), and from M10 `srt playbook render <dir>` (a playbook's folder as a `Playb
 <id> [text]` rejects it, and the same phase runs again with your reason; `srt cancel <id> [reason]` ends the task, and
 a running job is stopped. Approvals work only while the task is `waiting`; a reply also reaches a task that is `done`
 or `failed`. `srt approve` works only on a question that names a job (it says "/approve approves `<template>` job
-<8 hex>"). A reply can do more than answer: "start the review", "go to the report", "end the task" (once an MR exists).
+`<8 hex>`"). A reply can do more than answer: "start the review", "go to the report", "end the task" (once an MR
+exists).
 
 ## Writing a task
 
