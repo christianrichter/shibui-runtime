@@ -1978,10 +1978,15 @@ API_COMMANDS = [  # every command that calls the API (R13), `replay` included
 
 
 async def srt_looking_up(
-    fake: FakeApi, *argv: str, env: dict[str, str], checkout: Any, call: Any = None
+    fake: FakeApi,
+    *argv: str,
+    env: dict[str, str],
+    checkout: Any,
+    call: Any = None,
+    handler: Callable[[httpx.Request], httpx.Response] | None = None,
 ) -> tuple[int, str, str]:
     """`srt` as it runs, finding the token itself (D14) in `env` or `checkout`'s docker/.env, its requests on the fake
-    API's transport."""
+    API's transport, or on `handler`, which wraps it."""
     out, err = io.StringIO(), io.StringIO()
 
     async def no_sleep(seconds: float) -> None:
@@ -1997,7 +2002,7 @@ async def srt_looking_up(
         call=call,
         env=env,
         checkout=checkout,
-        transport=httpx.MockTransport(fake),
+        transport=httpx.MockTransport(handler or fake),
     )
     code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
     return code, out.getvalue(), err.getvalue()
@@ -2016,20 +2021,39 @@ async def test_every_request_carries_the_token(
     fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     """A7, R13: every request of every command, the event streams' and `srt replay`'s included, carries
-    `Authorization: Bearer <token>`, found in the checkout's docker/.env."""
+    `Authorization: Bearer <token>`, found in the checkout's docker/.env; R1, D21: it goes to `--api-url`, and every
+    write sends `source` `api`."""
     from shibui_runtime.factory.client import replay
+
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(f'{request.url.scheme}://{request.url.netloc.decode()}')
+        return fake(request)
 
     monkeypatch.setattr(replay, 'claude_version', no_host_version)
     docker_env(tmp_path, f'FACTORY_RABBITMQ_PASSWORD=abc\nFACTORY_API_TOKEN={API_TOKEN}\n')
     fake.events[TASK] = [sse(('state', task('done')))] * 3
     fake.details[TASK] = [task('done')]
     for argv in [*API_COMMANDS, ('submit', 'runtime', 'hi', '--follow')]:
-        code, _, err = await srt_looking_up(fake, *argv, env={}, checkout=tmp_path, call=stub_call(router))
+        code, _, err = await srt_looking_up(
+            fake,
+            '--api-url',
+            'http://api.test:9000',
+            *argv,
+            env={},
+            checkout=tmp_path,
+            call=stub_call(router),
+            handler=handler,
+        )
         assert code == 0, (argv, err)
     paths = {path.split('?')[0] for _, path, _ in fake.requests}
     assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions', '/queues'} <= paths
     assert fake.authorizations
     assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
+    assert set(urls) == {'http://api.test:9000'}
+    # the writes of submit, reply, approve, reject, cancel and submit --follow
+    assert [body['source'] for _, body in fake.posted()] == ['api'] * 6
 
 
 async def test_the_token_comes_from_the_environment_or_the_checkouts_docker_env(fake: FakeApi, tmp_path: Any) -> None:
@@ -2096,35 +2120,6 @@ async def test_srt_tui_is_a_usage_error_and_help_does_not_list_it(
     assert out.startswith('usage: srt')
     assert 'tui' not in out
     assert fake.requests == []
-
-
-async def test_the_client_srt_builds_talks_to_the_api_url_and_sends_source_api(fake: FakeApi, tmp_path: Any) -> None:
-    """A1, R1, D21: the client `run` builds itself sends every request to `--api-url`, and every write with `source`
-    `api`."""
-    urls: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        urls.append(f'{request.url.scheme}://{request.url.host}')
-        return fake(request)
-
-    env = {'FACTORY_API_TOKEN': API_TOKEN}
-    for argv in [
-        ('submit', 'runtime', 'hi'),
-        ('reply', str(TASK), 'go on'),
-        ('approve', str(TASK)),
-        ('cancel', str(TASK)),
-    ]:
-        command = cli.run(
-            ['--api-url', 'http://api.test', *argv],
-            out=io.StringIO(),
-            err=io.StringIO(),
-            env=env,
-            checkout=tmp_path,
-            transport=httpx.MockTransport(handler),
-        )
-        assert await asyncio.wait_for(command, COMMAND_TIMEOUT_S) == 0, argv
-    assert urls == ['http://api.test'] * 4
-    assert [body['source'] for _, body in fake.posted()] == ['api'] * 4
 
 
 @pytest.mark.parametrize('argv', API_COMMANDS, ids=[argv[0] for argv in API_COMMANDS])
