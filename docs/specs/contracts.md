@@ -313,7 +313,7 @@ when they are acknowledged, how they may change.
   R42), which are for people, not a contract. `Event` keeps `JobStatus` and `TaskStatus`, the status events the
   orchestrator records (D27) and the API streams ([api](api.md) D33), and `make schemas` gives the smaller
   `event.schema.json`. `version` stays 1: the job event models have no producer after M11's step 1 and no consumer
-  after its step 2 (D34), and every status event keeps its fields; an `srt` of M11 that follows an older API prints a
+  after its step 3 (D34), and every status event keeps its fields; an `srt` of M11 that follows an older API prints a
   job event as an `[invalid event]` line and goes on (R8). Why: since M9's cleanup the broker carried only the live
   output, best effort, while the API's start depended on it; the pod's log gives `kubectl logs` the same content with
   nothing more to run.
@@ -321,11 +321,12 @@ when they are acknowledged, how they may change.
   17 2026):
   1. the worker: its live output as log lines, and no broker ([worker](worker.md) D52, D53, R42); the chart still sets
      its `AMQP_URL`, which it ignores and keeps from the jobs until M11's cleanup ([worker](worker.md) D18);
-  2. the API, `srt follow` and these contracts: the API reaches no broker, its stream holds the status events alone,
+  2. the TUI goes ([clients](clients.md) D21), before step 3 removes the job event models and `GET /queues`, which it
+     uses;
+  3. the API, `srt follow` and these contracts: the API reaches no broker, its stream holds the status events alone,
      and `GET /queues` and `srt queues` go ([api](api.md) D33, D34; [clients](clients.md) D22, R2); the broker's names,
      accounts and properties and the job event models leave `contracts.py` (D33); until M11's cleanup the chart still
      runs RabbitMQ and sets the API's broker variables, which the API ignores ([api](api.md) R1);
-  3. the TUI goes ([clients](clients.md) D21);
   4. the cleanup: the chart's RabbitMQ, its values and every broker variable ([k8s](k8s.md) D50), `aio-pika`,
      `AMQP_URL` in the worker's `WORKER_ONLY` ([worker](worker.md) D18), RUNTIME.md, `charts/factory/Chart.yaml`'s
      `version` raised to 0.8.0, and every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until
@@ -334,7 +335,7 @@ when they are acknowledged, how they may change.
   After step 4's deploy, by hand on a deployment, with the commands in RUNTIME.md: its values' `rabbitmq` and its
   Secret's `FACTORY_RABBITMQ_PASSWORD` are removed (the chart names that key until step 4, so it goes only after the
   deploy), and the claim `data-rabbitmq-0`, which a StatefulSet's removal leaves, is deleted. Each step deploys while
-  jobs run: after step 1 no worker publishes, after step 2 nothing connects to RabbitMQ, and step 4 removes it once no
+  jobs run: after step 1 no worker publishes, after step 3 nothing connects to RabbitMQ, and step 4 removes it once no
   image in use needs it, so no worker of an older image starts without its broker. Why: one release would have
   worked, an older worker only losing its live events, but four steps keep each MR small and leave nothing to the
   order within a deploy.

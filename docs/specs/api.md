@@ -470,7 +470,7 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
   `GET /tasks/{id}` shows the timeline, the job with its result and cost, and the messages.
 - **I3** Removed (Nov 15 2026).
 - **I4** Removed (M11, D33): no binding.
-- **I5** (M11) On a deployment after M11's step 2 ([contracts](contracts.md) D34), with RabbitMQ still up: `srt follow`
+- **I5** (M11) On a deployment after M11's step 3 ([contracts](contracts.md) D34), with RabbitMQ still up: `srt follow`
   of a running task shows its `state` and its status events, nothing of its job's live output, and ends at the task's
   end; `GET /health` answers 200 with nothing down.
 

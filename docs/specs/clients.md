@@ -95,11 +95,11 @@ that runs on the host; from M11 there is no TUI (D21).
 - **D21** (M11) The TUI goes, `srt tui` with it, and Textual leaves the dependencies (Christian, Dec 17 2026). Nothing
   takes the place of what only the TUI showed: a task's live stream beside the task table, the playbook and the phase
   in the task list, and a result's fields rendered as Markdown. The contracts' `Source` value `tui` stays, for the
-  record's tasks and messages that the TUI sent. Why: the stream pane showed the jobs' live output, which no longer
-  reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which `kubectl` and
-  k9s show, a job's live output is its worker's log ([worker](worker.md) D52), and `srt show` prints the record; plans
-  and questions are read where the task came from, its Linear issue for one from Linear. It replaces D3, D4, D12,
-  D13, D17 and D6's Textual.
+  record's tasks and messages that the TUI sent. Why: the stream pane showed the jobs' live output, which from M11
+  no longer reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which
+  `kubectl` and k9s show, a job's live output is its worker's log ([worker](worker.md) D52), and `srt show` prints the
+  record; plans and questions are read where the task came from, its Linear issue for one from Linear. It replaces D3,
+  D4, D12, D13, D17 and D6's Textual.
 - **D22** (M11) `srt follow` prints a task's phase and a job's template on their status lines:
   `[task_status #<seq>] <state> (<phase>)[: <question>]`, the `(<phase>)` only with a phase, and
   `[job_status #<seq>] job <8 hex> <template> attempt <n>: <state>`, the template only when set (Christian, Dec 17
