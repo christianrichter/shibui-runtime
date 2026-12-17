@@ -55,18 +55,6 @@ JOB = UUID('1234abcd-0000-4000-8000-000000000002')
 SESSION = UUID('5e551011-0000-4000-8000-000000000003')
 COMMAND_TIMEOUT_S = 10.0
 ROOT = Path(__file__).resolve().parents[1]  # the checkout, whose playbooks/ `srt replay` reads by default (R12)
-QUEUES = {
-    'queues': [
-        {'name': 'jobs.default', 'exists': True, 'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
-        {
-            'name': c.DEAD_LETTER_QUEUE,
-            'exists': False,
-            'messages_ready': 0,
-            'messages_unacknowledged': 0,
-            'consumers': 0,
-        },
-    ]
-}
 
 
 def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
@@ -188,10 +176,9 @@ async def srt(
 
 @pytest.fixture
 def fake(fake_api: FakeApi) -> FakeApi:
-    """The shared fake API (its teardown checks every write's body), with srt's task, its timeline and the queues."""
+    """The shared fake API (its teardown checks every write's body), with srt's task and its timeline."""
     fake_api.tasks = [task()]
     fake_api.details[TASK] = task()
-    fake_api.queues = QUEUES
     fake_api.created = TASK
     return fake_api
 
@@ -517,12 +504,6 @@ async def test_show_lists_each_messages_inputs(fake: FakeApi) -> None:
     assert lines[start + 4].startswith('reply from api')
 
 
-async def test_queues(fake: FakeApi) -> None:
-    code, out, _ = await srt(fake, 'queues')
-    assert code == 0
-    assert out == f'jobs.default: 2 ready, 0 unacknowledged, 0 consumer(s)\n{c.DEAD_LETTER_QUEUE}: does not exist\n'
-
-
 async def test_an_api_that_does_not_answer_exits_3(fake: FakeApi) -> None:
     fake.down = True
     code, _, err = await srt(fake, 'tasks')
@@ -536,8 +517,8 @@ async def test_an_api_that_fails_exits_3(fake: FakeApi) -> None:
     code, _, err = await srt(fake, 'show', str(TASK))
     assert code == 3
     assert 'the API answered 500: Internal Server Error' in err
-    fake.refuse = {('GET', '/queues'): (503, 'the management API does not answer')}
-    assert (await srt(fake, 'queues'))[0] == 3
+    fake.refuse = {('GET', '/tasks'): (503, 'the database does not answer')}
+    assert (await srt(fake, 'tasks'))[0] == 3
 
 
 # --- linear R10, the Linear spec's MR 3: the client's timeout, and the two kinds of an API that doesn't answer ---
@@ -1972,7 +1953,6 @@ API_COMMANDS = [  # every command that calls the API (R13), `replay` included
     ('approve', 'abcd'),
     ('reject', 'abcd'),
     ('cancel', 'abcd'),
-    ('queues',),
     ('replay', 'abcd'),
 ]
 
@@ -2048,7 +2028,7 @@ async def test_every_request_goes_to_the_api_url_with_the_token_and_every_write_
         )
         assert code == 0, (argv, err)
     paths = {path.split('?')[0] for _, path, _ in fake.requests}
-    assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions', '/queues'} <= paths
+    assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions'} <= paths
     assert fake.authorizations
     assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
     assert set(urls) == {'http://api.test:9000'}
@@ -2103,22 +2083,23 @@ async def test_session_pull_needs_the_token(fake: FakeApi, monkeypatch: pytest.M
     assert fake.authorizations == [f'Bearer {OTHER_TOKEN}', f'Bearer {API_TOKEN}', f'Bearer {API_TOKEN}']
 
 
-async def test_srt_tui_is_a_usage_error_and_help_does_not_list_it(
-    fake: FakeApi, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize('command', ['tui', 'queues'])
+async def test_a_removed_command_is_a_usage_error_and_help_does_not_list_it(
+    fake: FakeApi, tmp_path: Any, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
-    """A2, D21, R4: `srt tui` is argparse's usage error (2), with a token set, so the exit is argparse's and not the
-    token lookup's, and nothing reaches the API; `srt --help` doesn't list it."""
+    """A2, D21, R2, R4; api D34: `srt tui` and `srt queues` are argparse's usage error (2), with a token set, so the
+    exit is argparse's and not the token lookup's, and nothing reaches the API; `srt --help` lists neither."""
     env = {'FACTORY_API_TOKEN': API_TOKEN}
-    assert await srt_looking_up(fake, 'tui', env=env, checkout=tmp_path) == (2, '', '')
+    assert await srt_looking_up(fake, command, env=env, checkout=tmp_path) == (2, '', '')
     err = capsys.readouterr().err
     assert err.startswith('usage: srt')
-    assert "invalid choice: 'tui'" in err
+    assert f"invalid choice: '{command}'" in err
     assert fake.requests == []
     code, _, _ = await srt_looking_up(fake, '--help', env=env, checkout=tmp_path)
     assert code == 0
     out = capsys.readouterr().out
     assert out.startswith('usage: srt')
-    assert 'tui' not in out
+    assert command not in out
     assert fake.requests == []
 
 

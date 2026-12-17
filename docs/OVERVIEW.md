@@ -156,7 +156,7 @@ Who runs what:
 
 `srt submit <repo> <text>` starts a task (without `--playbook`, of the default playbook, `question`), and `srt reply
 <id> <text>` replies to one: the router decides what a reply leads to. Both take `--attach <file>`, repeatable. Also:
-`srt show <id>` (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt
+`srt show <id>` (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt
 session pull <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's
 decisions made again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads
 them), and from M10 `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
