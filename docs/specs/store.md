@@ -357,16 +357,15 @@ M2's first migration creates them. Each holds at least:
   ([playbooks](playbooks.md) R6's SHA-256, in hex), `files` (`jsonb`: an object of each file's name to its text, the
   files the version was taken of, [playbooks](playbooks.md) D60's dot entries left out) and `recorded_at`; its primary
   key the name and the version. The orchestrator inserts a version that isn't there yet: a `Playbook`'s valid version
-  ([orchestrator](orchestrator.md) R59), and at its start each built-in playbook's and, until M10's cleanup, each
-  mounted folder's ([orchestrator](orchestrator.md) R62); a version already there is left as it is, and no row changes
-  (R12). A `Playbook`'s file holds no NUL character, since [orchestrator](orchestrator.md) R58 refuses one, so its
-  recorded files give its version again; a built-in's or, until M10's cleanup, a mounted folder's file with one would be
-  recorded with U+FFFD in its place (R12a), its recorded files then giving another version; no built-in playbook holds
-  one.
+  ([orchestrator](orchestrator.md) R59), and at its start each built-in playbook's ([orchestrator](orchestrator.md)
+  R62); a version already there is left as it is, and no row changes (R12). A `Playbook`'s file holds no NUL character,
+  since [orchestrator](orchestrator.md) R58 refuses one, so its recorded files give its version again; a built-in's file
+  with one would be recorded with U+FFFD in its place (R12a), its recorded files then giving another version; no
+  built-in playbook holds one.
 - **R38** (D17) `0014_playbooks.sql` creates `playbooks`: a workspace playbook's `name`, its primary key; its current
   `version`, empty once its `Playbook` was deleted, `name` and `version` a foreign key to `playbook_versions`; and
-  `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, never a built-in's or a mounted
-  folder's. The orchestrator inserts the row or sets its `version` when a valid version isn't the current one
+  `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, never a built-in's. The
+  orchestrator inserts the row or sets its `version` when a valid version isn't the current one
   ([orchestrator](orchestrator.md) R59), and empties `version` for a deleted `Playbook` ([orchestrator](orchestrator.md)
   R61); nothing deletes the row (R12). The memory store behaves as Postgres does (D11): it checks the foreign key on
   insert and on update, as R26 checks the others.

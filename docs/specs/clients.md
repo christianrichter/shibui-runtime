@@ -2,8 +2,7 @@
 
 - **Milestone:** M2; M3 (playbooks, decisions, `srt replay`); M4 (a task's Linear issue in `srt show`,
   [linear](linear.md) R40); M5 (the API's token); M8 (a job's lease times go at M8's cleanup,
-  [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`
-  from M10's cleanup).
+  [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `follow.py`
   (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`, `clock`, the age),
@@ -216,14 +215,12 @@ both are HTTP and SSE clients of the API and run on the host.
     `workspace.mcpServers`, when given, is a mapping, checked as the catalog's `mcpServers` (absent, it is empty, as the
     chart renders it); `workspace.rules`, when given, is a text with `workspace.md`'s checks, so `""` fails as an empty
     file does, and an absent or `null` one passes (the chart renders an empty `workspace.md`, which the worker takes);
-    until M10's cleanup, `workspace.playbooks`, when given, is a list of names, each with a folder in
-    `<dir>/playbooks/`, and every folder there is named in it, and from the cleanup the value isn't read, as the chart
-    renders nothing of it ([k8s](k8s.md) D49); and `<dir>/playbooks/` gets the checks above. Other keys of the values
-    file are not read. A failure's file is the value's path (`workspace.repos`, `workspace.mcpServers`,
-    `workspace.rules`, until M10's cleanup `workspace.playbooks`), a playbook's its path under `<dir>`, and a values
-    file that doesn't parse its own path. A `--values` that is missing or isn't a file is a usage error. runtime's tests
-    run it on the fixture workspace `tests/fixtures/factory/conf/`, and with `--values` on `examples/values.yaml` with
-    `examples/`.
+    `workspace.playbooks` isn't read, as the chart renders nothing of it ([k8s](k8s.md) D49); and every folder of
+    `<dir>/playbooks/` gets the checks above. Other keys of the values file are not read. A failure's file is the
+    value's path (`workspace.repos`, `workspace.mcpServers`, `workspace.rules`), a playbook's its path under `<dir>`,
+    and a values file that doesn't parse its own path. A `--values` that is missing or isn't a file is a usage error.
+    runtime's tests run it on the fixture workspace `tests/fixtures/factory/conf/`, and with `--values` on
+    `examples/values.yaml` with `examples/`.
   - (M10) `srt playbook render <dir>...`: R14.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
@@ -270,9 +267,9 @@ both are HTTP and SSE clients of the API and run on the host.
   limits, the approvals) taken from the playbook of the same name in `<dir>`, the built-in playbooks (default: the
   checkout's `playbooks/`, the one `srt` is installed from), or in the workspace's directory,
   `$FACTORY_CONF_DIR/playbooks` when that variable is set and not empty, else none ([playbooks](playbooks.md) R1; a
-  missing one holds none; a name in both is refused, naming both folders, as [playbooks](playbooks.md) R5 refuses it at
-  start, and a name in neither names the directories looked in, the built-in one alone without a workspace directory),
-  the task's `left` computed again from that playbook's limits and the stored input alone, per stint
+  missing one holds none; a name in both is refused, naming both folders, as [playbooks](playbooks.md) R5 refuses it,
+  and a name in neither names the directories looked in, the built-in one alone without a workspace directory), the
+  task's `left` computed again from that playbook's limits and the stored input alone, per stint
   ([orchestrator](orchestrator.md) R41; for an input without a stint's start, the whole history and the task's
   `cost_usd`), its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, and its newest result's
   `router_fields` put first, in the order of that playbook's template, as [orchestrator](orchestrator.md) D33 orders
@@ -350,8 +347,8 @@ share) that parses every write's body with the API's own request model (`api_mod
 - **A6** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R5 and D13, offline.
 - **A7** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R13, D14 and D19, offline.
 - **A8** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R6 and D15, offline.
-- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline; from M10's cleanup, a values
-  file's `workspace.playbooks` not read.
+- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline; a values file's
+  `workspace.playbooks` not read.
 - **A10** (M10) `tests/test_factory_playbook_render.py`: R14, D20 and R13's exception for it, a rendered folder's
   `spec.files` read back with a YAML parser giving the folder's version ([playbooks](playbooks.md) R6), also for texts
   with trailing white space, no final line break and lines that look like YAML, offline.

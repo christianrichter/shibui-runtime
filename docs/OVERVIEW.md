@@ -78,12 +78,11 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **`job`**: a task's own job template, any fields (`srt submit --template job.json`).
 - **`software-change`**: from a spec to an MR through the review loop (below).
 - **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
-- **A workspace's own playbooks**: each with its own spec, beside the built-in ones. Until M10's cleanup in its conf
-  directory's `playbooks/` (`/opt/factory/conf/playbooks/` in a pod), where one with a built-in playbook's name stops
-  the start; from M10 each a `Playbook` resource (`srt playbook render <dir> | kubectl apply --server-side -f -`),
-  checked when applied: one that fails, or has a built-in playbook's name, is `Ready` false and stops nothing; only a
-  new image that brings a built-in of a recorded one's name stops the orchestrator's start
-  ([specs/orchestrator.md](specs/orchestrator.md) R62) ([specs/playbooks.md](specs/playbooks.md) R1, R5, D61).
+- **A workspace's own playbooks**: each with its own spec, beside the built-in ones, each a `Playbook` resource
+  (`srt playbook render <dir> | kubectl apply --server-side -f -`), checked when applied: one that fails, or has a
+  built-in playbook's name, is `Ready` false and stops nothing; only a new image that brings a built-in of a recorded
+  one's name stops the orchestrator's start ([specs/orchestrator.md](specs/orchestrator.md) R62)
+  ([specs/playbooks.md](specs/playbooks.md) R1, R5, D61).
 
 ## A software-change task
 
