@@ -99,7 +99,7 @@ that runs on the host; from M11 there is no TUI (D21).
   no longer reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which
   `kubectl` and k9s show, a job's live output is its worker's log ([worker](worker.md) D52), and `srt show` prints the
   record; plans and questions are read where the task came from, its Linear issue for one from Linear. It replaces D3,
-  D4, D12, D13, D17 and D6's Textual.
+  D4, D12, D13, D17, D6's Textual and the TUI's parts of D10, D14 and D15.
 - **D22** (M11) `srt follow` prints a task's phase and a job's template on their status lines:
   `[task_status #<seq>] <state> (<phase>)[: <question>]`, the `(<phase>)` only with a phase, and
   `[job_status #<seq>] job <8 hex> <template> attempt <n>: <state>`, the template only when set (Christian, Dec 17

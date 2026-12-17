@@ -362,9 +362,10 @@ when they are acknowledged, how they may change.
 - **R6** Removed (M11, D33): no AMQP properties; the sync calls' shapes are JSON bodies (R19, R22, R23).
 - **R7** Removed (M11, D33): nothing is published.
 - **R8** A consumer validates every message against its model. A message that doesn't validate, has a `version` it
-  doesn't know, or is of a type or kind it doesn't know, is refused and logged, and never retried: the orchestrator
-  answers such a call's body with 422 ([orchestrator](orchestrator.md) R43, R47, R57), and the API drops such a status
-  event ([api](api.md) R20). Until M11 a broker's consumer rejected it into `factory.dead-letters` (D33).
+  doesn't know, or is of a type or kind it doesn't know, is refused and logged: the orchestrator answers such a call's
+  body with 422 ([orchestrator](orchestrator.md) R43, R47, R57), and the operator sends the call again at growing
+  intervals ([operator](operator.md) R17, R27, R34) until an orchestrator takes it; the API drops such a status event
+  ([api](api.md) R20). Until M11 a broker's consumer rejected it into `factory.dead-letters` (D33).
 - **R9** Consumers ignore fields they don't know, so an added optional field keeps `version` 1 and needs nothing else. An
   added message type, event kind or job kind keeps `version` 1 too, but its consumers are updated before anything sends
   it, since an older consumer refuses it (R8). Removing or renaming a required field, or changing what a field
