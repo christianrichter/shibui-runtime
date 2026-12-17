@@ -2,30 +2,30 @@
 
 - **Milestone:** M2; M3 (playbooks, decisions, `srt replay`); M4 (a task's Linear issue in `srt show`,
   [linear](linear.md) R40); M5 (the API's token); M8 (a job's lease times go at M8's cleanup,
-  [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`).
+  [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`);
+  M11 (no TUI, D21; `srt follow`'s status lines, D22).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `follow.py`
-  (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`, `clock`, the age),
-  `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), from M10 `playbook.py` (`srt playbook render`),
-  `checkout.py` (the checkout, M5's API token and `srt session pull`'s setting, D14) and `tui/`, its input widget in
-  `widgets.py` and its display helpers in `format.py`; and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE,
-  shared with the Linear adapter). The API they use: [api.md](api.md).
+  (a task's stream), `show.py` (`srt show`'s timeline and the helpers `short`, `clock` and the age),
+  `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), from M10 `playbook.py` (`srt playbook render`) and
+  `checkout.py` (the checkout, M5's API token and `srt session pull`'s setting, D14); and
+  `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear adapter). The API they use:
+  [api.md](api.md).
 
 ## The task
 
-Clients talk only to the API (DESIGN.md, principle 5). `srt` is the command line and the TUI the interactive view;
-both are HTTP and SSE clients of the API and run on the host.
+Clients talk only to the API (DESIGN.md, principle 5). `srt` is the command line, an HTTP and SSE client of the API
+that runs on the host; from M11 there is no TUI (D21).
 
 ## Decisions
 
 - **D1** Removed (Nov 15 2026); `srt session pull` is R2's, and R9 holds the rest.
 - **D2** Replaced by D18 (Dec 1 2026), which D19 replaced (Dec 2 2026).
-- **D3** The TUI keeps the old TUI's layout and the commands that still apply; workflows, tags, `/advance` and deleting
-  tasks go (Christian, Nov 2 2026).
-- **D4** The TUI polls `GET /tasks` every 5 seconds for its table and streams only the selected task. A line with
-  `#<repo>` starts a task; other text replies to the selected one (proposed with this spec; Christian, Nov 2 2026).
+- **D3** Removed (M11, D21): no TUI.
+- **D4** Removed (M11, D21): no TUI.
 - **D5** Replaced by the `question` playbook (Nov 3 2026; [playbooks](playbooks.md) D7, R11).
-- **D6** httpx for HTTP and SSE, Textual for the TUI (proposed with this spec; Christian, Nov 2 2026).
+- **D6** httpx for HTTP and SSE, and until M11 Textual for the TUI (D21) (proposed with this spec; Christian, Nov 2
+  2026).
 - **D7** A command that follows a task ends with an exit code per final state, so that a script can tell them apart: 0
   done, 5 failed, 6 cancelled, 7 waiting (after the spec check; Christian, Nov 2 2026).
 - **D8** `submit --follow` also ends at a `state` that shows the task ended: the API creates a task `running`, so such
@@ -34,9 +34,9 @@ both are HTTP and SSE clients of the API and run on the host.
 - **D9** (M3) `srt replay` runs stored decisions again on the host, with the playbooks of a local checkout or
   worktree, and prints which actions changed; it writes nothing (DESIGN.md "The router": replayed before a change goes
   live) (proposed with this spec; Christian, Nov 3 2026).
-- **D10** (M3) `srt submit --playbook` names a playbook, and `--template` means `job`; in the TUI `#<repo>/<playbook>`
-  names one and `#<repo>` alone names none, so the API's default applies ([api](api.md) R4); `/approve` is the only
-  approval (D17); `srt show` and the detail pane list the decisions (proposed with this spec; Christian, Nov 3 2026).
+- **D10** (M3) `srt submit --playbook` names a playbook, and `--template` means `job`; without `--playbook` it names
+  none, so the API's default applies ([api](api.md) R4); `srt show` lists the decisions (proposed with this spec;
+  Christian, Nov 3 2026). The TUI's part went at M11 (D21).
 - **D11** `srt session pull`'s failures end with one line `srt: <what>` on stderr and nothing on stdout, with R4's
   code: 9 when the API answers 404, to the listing or to a file (D19: a session without a transcript in the bucket,
   or a file whose object went between the listing and the read, to the bucket's 90-day lifecycle rule for example),
@@ -51,33 +51,9 @@ both are HTTP and SSE clients of the API and run on the host.
   are unchanged, and in [api](api.md) R26's reads, which answer 503 for them. A pull that fails after writing files
   leaves them and says it is incomplete and that running it again overwrites them, whatever its code (Christian, Nov 3
   2026; the codes through the API, Dec 2 2026).
-- **D12** Textual's own quit stops the TUI's work (Christian, Nov 15 2026; it replaces Nov 4's hook, an override of
-  `App._shutdown`). On the production path, `run_async` (which `App.run` and `srt tui` take), Textual 8.2.8's message
-  loop ends by cancelling the App's workers, setting `is_running` False and stopping its timers, and only then calls
-  `_shutdown`, which removes the screens; uv.lock pins 8.2.8, and a test quits through that path. The TUI's workers use
-  Textual's `work`; every write to a pane goes through `_pane`, which finds none once `is_running` is False;
-  `on_unmount` cancels the workers, saves the history and closes the API client. `run_test` calls `_shutdown` directly,
-  which removes the screens before the workers stop, so a test that starts workers cancels them before it leaves
-  `run_test`.
-- **D13** The TUI's detail pane renders what `srt show` prints as plain lines (Christian, Nov 8 2026). Every message's
-  text (the kinds `prompt`, `reply`, `approval`, `cancel` and `question`) is Markdown, under its header line. The spec
-  under the task's header is left out of the pane, since a job's result shows it. A dim rule without a title, as wide
-  as the pane when the detail is written, comes before each message's block and each job's result block; job and
-  decision lines get none, nor does a job without a result. `srt show` prints exactly what it printed before: `show_lines` joins the lines of
-  `show_entries`, which the pane writes one entry at a time. The header's `question:` line and the notices stay plain
-  lines.
-  - A message's text and a result's Markdown fields (`write_result`, the spec among them) go through
-    `format.PaneMarkdown`, a small subclass of Rich's `Markdown`: parsed by markdown-it with HTML off, so `<name>` and
-    `task <8 hex>` keep their brackets, and with each soft line break rendered as a hard one, so plain lines stay lines
-    (Christian, Nov 15 2026; it replaces Nov 8's hand-written helper). Lost and accepted: a backslash at the end of a
-    line (a shell command's continuation) disappears in the detail pane, as CommonMark's hard break; `srt show` is
-    unaffected.
-  - The rule is written with `expand=True`: RichLog measures a Rule 1 column wide and would draw it at its 78-column
-    `min_width`, not across the pane. Like every line of a RichLog, a rule is rendered once, when the detail is
-    written, and no narrower than that `min_width`: a pane narrower than 78 columns scrolls sideways with or without
-    the rules, and after a resize the rules keep their width until the detail is written again (at a selection, a
-    status event, a `state` from the stream, or a command the API takes).
-- **D14** (M5) `srt` and the TUI send the API's token ([api](api.md) D16), taken from `FACTORY_API_TOKEN` in their
+- **D12** Removed (M11, D21): no TUI.
+- **D13** Removed (M11, D21): no TUI; `srt show` prints the timeline as R2 says.
+- **D14** (M5) `srt` sends the API's token ([api](api.md) D16), taken from `FACTORY_API_TOKEN` in its
   environment when it is set, and otherwise from that variable's line in the checkout's `docker/.env`, the file it is
   made in (RUNTIME.md), as `srt replay` reads the router's credential from the checkout's `.env.docker` (R12). Nothing
   has to export it: an exported token would be in the environment of every Claude Code session started from that shell,
@@ -96,20 +72,12 @@ both are HTTP and SSE clients of the API and run on the host.
   `EVENTS_READ_TIMEOUT_S` (45 seconds; connect, write and pool stay at 30), which every read from the network starts
   again, a comment's too; every other request keeps `DEFAULT_TIMEOUT` (30 seconds, a read 60), but a write with files,
   whose timeouts are 10 minutes ([inputs](inputs.md) R16). httpx's `ReadTimeout` is a transport error, so it becomes the
-  dropped stream's `ApiUnavailableError`, and `srt follow` (R2) and the TUI (R6) open the stream again after 2 seconds
-  and print the new `state`, as after any drop. The timeout also bounds the wait for the stream's response headers: a
-  stream whose headers don't come within 45 seconds counts as one that never opened, so `srt follow` exits 3 (R2, R4)
-  and the TUI opens it again after 2 seconds (R6).
-- **D16** A `tool_result` event ([contracts](contracts.md) D13) is one line in both clients: `[tool_result #<seq>]
-  <name> <text>`, where `<text>` is the preview's first 300 characters with their line breaks shown as the two
-  characters `\n`, so that the line stays one line, as a `tool_use`'s JSON does (`follow.py`'s `tool_result_line`).
-  `srt follow` prints it as a plain line; the TUI's stream pane writes it dim, and red when its `is_error` is true.
-  `srt follow`'s line has no error marker (Christian, Nov 15 2026, the one-line rule proposed in shaping).
-- **D17** `/approve` is the TUI's only approval command: `/go`, its other name under D10, goes, as in the Linear adapter
-  ([linear](linear.md) D28). A typed `/go` is an unknown command like any other `/<word>` (R7), "unknown command /go;
-  /help lists the commands", with no handling of its own (Christian, Nov 23 2026). Why: the factory's record
-  holds 98 Linear prompts starting with `/approve` from Nov 11 to Nov 23 2026 and none with `/go`, and two names made
-  the chat contradict itself: the router's question said "Send /go to approve it" above a footer that said `/approve`.
+  dropped stream's `ApiUnavailableError`, and `srt follow` (R2) opens the stream again after 2 seconds and prints the
+  new `state`, as after any drop. The timeout also bounds the wait for the stream's response headers: a stream whose
+  headers don't come within 45 seconds counts as one that never opened, so `srt follow` exits 3 (R2, R4).
+- **D16** Removed (M11, [contracts](contracts.md) D33): no job event reaches a client; `srt follow` prints the status
+  events (D22).
+- **D17** Removed (M11, D21): no TUI; `srt approve` approves (R2).
 - **D18** Replaced by D19 (Dec 2 2026).
 - **D19** `srt session pull` downloads through the API ([api](api.md) R26, D21), so `srt` needs only the API's URL and
   token: it builds no S3 client, needs no AWS credentials, and has no `--bucket`, `--region` or `--profile`
@@ -124,6 +92,18 @@ both are HTTP and SSE clients of the API and run on the host.
   `Playbook` is the one that counts ([orchestrator](orchestrator.md) R58); `srt conf check` already checks the folders
   with the same loader, all but the orchestrator's own refusal of a text holding a NUL ([orchestrator](orchestrator.md)
   R58), which the loader takes; and a manifest holds only its folder's files, so checking the folder checks the rest.
+- **D21** (M11) The TUI goes, `srt tui` with it, and Textual leaves the dependencies (Christian, Dec 17 2026). Nothing
+  takes the place of what only the TUI showed: a task's live stream beside the task table, the playbook and the phase
+  in the task list, and a result's fields rendered as Markdown. The contracts' `Source` value `tui` stays, for the
+  record's tasks and messages that the TUI sent. Why: the stream pane showed the jobs' live output, which no longer
+  reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which `kubectl` and
+  k9s show, a job's live output is its worker's log ([worker](worker.md) D52), and `srt show` prints the record; plans
+  and questions are read where the task came from, its Linear issue for one from Linear.
+- **D22** (M11) `srt follow` prints a task's phase and a job's template on their status lines:
+  `[task_status #<seq>] <state> (<phase>)[: <question>]`, the `(<phase>)` only with a phase, and
+  `[job_status #<seq>] job <8 hex> <template> attempt <n>: <state>`, the template only when set (Christian, Dec 17
+  2026). Why: from M11 the status events are all a follow prints between its `state`s ([api](api.md) D33), and the
+  phase and the template are what they tell of a task's progress; `follow.py`'s `event_line` printed neither before.
 
 ## Requirements
 
@@ -155,20 +135,17 @@ both are HTTP and SSE clients of the API and run on the host.
     `--playbook` a task of the API's default playbook ([api](api.md) R4: `srt` names none). `--playbook` other than
     `job` with `--template` is a usage error. It prints the task's ID; with `--follow`
     it then follows it.
-  - `srt follow <id> [--forever]`: the task's stream ([api](api.md) R15): the `state` as a summary, then the deltas
-    inline and every other event on its own line, a tool's result as D16's line. It ends when the task leaves
+  - `srt follow <id> [--forever]`: the task's stream ([api](api.md) R15): the `state` as a summary, then each status
+    event on its own line, as D22 prints it. It ends when the task leaves
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
     `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
     above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a silent stream counts as a
     dropped connection (D15); a stream that never opened ends with 3 (R4). A broken `state` (not JSON, not an object,
     without `state` or `status_seq`, a `state` value that isn't a task state, or one its summary fails on) ends that
-    read with `[error] <the exception's repr>; again in 2 s`, and the stream is opened again as after a drop; the TUI
-    has the same rule (R6), through the same loop (`follow.py`'s `stream`), which both clients only render.
-    `overflow` ([api](api.md) R17) is named with `[overflow] the stream fell too far behind and was closed` and ends
-    that read with `[the stream ended] again in 2 s`, and the stream is opened again. The connection of a read that a
-    broken `state` or `overflow` ends is closed before the line that ends the read; when the client closes the stream
-    early (`stream`'s `aclose`, through `contextlib.aclosing`), before that `aclose` returns. A gap in a stream's `seq`
-    is named.
+    read with `[error] <the exception's repr>; again in 2 s`, and the stream is opened again as after a drop, in
+    `follow.py`'s loop `stream`, which `srt follow` only renders. The connection of a read that a broken `state` ends is
+    closed before the line that ends the read; when the client closes the stream early (`stream`'s `aclose`, through
+    `contextlib.aclosing`), before that `aclose` returns. A gap in the status events' `seq` is named.
   - `srt reply <id> <text> [--attach <file>]... [--follow]` (`-` reads stdin; `--attach`: [inputs](inputs.md) R16),
     `srt approve <id> [<text>]`, `srt reject <id> [<text>]`, `srt cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
     reached the orchestrator. `submit --follow` follows as `follow` does (D8). `reply --follow` first waits, asking `GET
@@ -180,7 +157,6 @@ both are HTTP and SSE clients of the API and run on the host.
     that time ends with 4, saying it may still run (the orchestrator may be down). In that wait, a `GET` the API doesn't
     answer, or answers with 500 or above, prints `[disconnected] <the error>; again in 2 s` and is asked again after 2
     seconds, within the same 180 seconds; its 401 (R13) and its other refusals end the command as before.
-  - `srt queues`: [api](api.md) R14.
   - `srt session pull <session id> <repo>`: a job's session pulled to the host through the API ([api](api.md) R26,
     D19): its transcript and its directory, listed and downloaded file by file as [worker](worker.md) R12 restores
     them, to `~/.claude/projects/<project_dir_name(repo path)>/`, the repo path in the host's layout,
@@ -191,7 +167,6 @@ both are HTTP and SSE clients of the API and run on the host.
     naming it, before any request. The job recorded the session at `/home/factory/work/<repo>`; whether `claude -r`
     opens it on the host is untested. `FACTORY_WORK_ROOT` is found as D14 finds the token. Its failures end with R4's
     codes (D11).
-  - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
   - `srt conf check <dir> [--values <file>] [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the
     factory reads them ([worker](worker.md) D29), by hand. `repos.toml` is there, parses, has a `repos` table with at
@@ -231,34 +206,16 @@ both are HTTP and SSE clients of the API and run on the host.
   taken in time (R2); for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`; M3: 8
   `srt replay` found a decision whose action or template changed; 9 the API answered `srt session pull` 404, for its
   listing or a file, 10 `srt session pull` failed to write under `~/.claude/projects/` (D11); 11 `srt conf check`
-  found a failing check (R2); 130 a command other than `srt tui` stopped with Ctrl-C.
+  found a failing check (R2); 130 a command stopped with Ctrl-C.
 
-### The TUI
+### The TUI (until M11)
 
-- **R5** `srt tui`, in Textual: the task table (a state icon, the 8 hex digits, repo, state, age, cost, the question;
-  M3: the playbook and the phase), the stream of the selected task (a tool's result as D16's line), its detail (the
-  timeline as `srt show` gives it, rendered as D13 says; a result's top-level fields one by one; M3: the decisions),
-  the queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`; Ctrl+Enter
-  submits; the history in `~/.srt_history`).
-- **R6** The table comes from `GET /tasks` every 5 seconds (D4). A poll out of turn (at the start, after a status
-  event, after a command) cancels an earlier one still in flight, so that an older answer never replaces a newer one
-  in the table; the 5-second poll isn't one of them. The selected task's stream (`GET /tasks/{id}/events`)
-  opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
-  500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one; a silent stream counts as dropped
-  (D15); a broken `state` ends the read and the stream is opened again, by R2's rule. A `state` that the detail pane
-  fails to show is named in the stream pane, `[error] <the exception's repr>`, and the stream goes on. While its task
-  is selected, the TUI's stream doesn't end at a final state; only the API's refusal (404: no such task; 401: the
-  token, R13) ends it, and an exception the loop doesn't name, written as `[error] <the exception's repr>`, so that a
-  bug in one stream doesn't end the TUI; selecting another task and then this one opens it again.
-  Quitting closes the stream. As the TUI quits, before its screens are removed, Textual stops its poll timer and
-  cancels its workers (D12); no worker or poll writes to a pane from then on.
-- **R7** (M3) The input: `#<repo> <prompt>` starts a task of the API's default playbook (the TUI names none),
-  `#<repo>/<playbook> <prompt>` one of that playbook (`#runtime/software-change …`); other text replies to the selected
-  task; `/approve [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
-  API's refusals (a reply or an approval while a job runs, an approval of a question that names no job: 409) show in
-  the detail pane. The TUI sends `source` `tui`.
-- **R8** The display helpers (`format.py`: the icons, a result's fields; `show.py`: the age) and the input widget have
-  their tests; nothing refers to the old `TaskEnvelope`, its workflows or its stages.
+- **R5** Removed (M11, D21): no `srt tui`.
+- **R6** Removed (M11, D21): no TUI.
+- **R7** Removed (M11, D21): no TUI; `srt submit`, `reply`, `approve`, `reject` and `cancel` (R2) send `source` `api`
+  (R1).
+- **R8** Removed (M11, D21): `format.py` and the input widget went with the TUI; `show.py`'s age, which `srt tasks`
+  prints (R2), keeps its tests in A2's file.
 
 ### Replay (M3)
 
@@ -295,12 +252,12 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ### M5: the token
 
-- **R13** Every request of `srt` and the TUI to the API, `srt replay`'s and the event streams included, carries
+- **R13** Every request of `srt` to the API, `srt replay`'s and the event streams included, carries
   `Authorization: Bearer <the token>`, the token as D14 finds it. Without one, a command that calls the API stops before
   it does, with "FACTORY_API_TOKEN is neither set nor in docker/.env" and exit code 2 (R4: a usage error), `srt session
   pull` included (D19); `srt conf check` and, from M10, `srt playbook render` (R14), which don't call the API, don't
-  need it. A 401 is reported as "the API refused the token (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows
-  it in its status line and goes on. The token is never printed or logged.
+  need it. A 401 is reported as "the API refused the token (FACTORY_API_TOKEN)", exit code 1 (R4). The token is never
+  printed or logged.
 
 ### M10: a playbook as a resource
 
@@ -323,30 +280,33 @@ both are HTTP and SSE clients of the API and run on the host.
 
 - A web UI; the Linear adapter, which has [a spec of its own](linear.md); a token stored anywhere but the environment
   and the checkout's `docker/.env` (D14).
-- Tags, workflows and deleting tasks (D3).
+- Tags, workflows and deleting tasks.
 - (M10) A `srt` command that applies or reads a `Playbook`, and `srt conf check` of a rendered manifest (D20);
   `srt replay` from the record's playbook versions ([store](store.md) R37), which reads folders as R12 says; a task's or
-  a job's playbook version in `srt show` and the TUI.
+  a job's playbook version in `srt show`.
+- (M11) A view in `srt` of what only the TUI showed (D21), and a job's live output through the API
+  ([api](api.md) D33).
 
 ## Open checks
 
-- **O1** Answered: see [contracts](contracts.md) R18.
+- **O1** Answered: see [contracts](contracts.md) R18; moot from M11, whose stream carries no job event
+  ([api](api.md) D33).
 
 ## Acceptance
 
-Offline, in CI, with a fake API (httpx's mock transport, `tests/factory_client_api.py`, which both clients' suites
-share) that parses every write's body with the API's own request model (`api_models`), answers one that fails it with
+Offline, in CI, with a fake API (httpx's mock transport, `tests/factory_client_api.py`, which `srt`'s suites use)
+that parses every write's body with the API's own request model (`api_models`), answers one that fails it with
 422 as the API does, and fails the test when a client sent one:
 
 - **A1** `tests/test_factory_srt.py`, `tests/test_factory_worker_job.py`: R1, R3, R4, D7, D11 and D19, offline.
-- **A2** `tests/test_factory_srt.py`: R2 and D16, offline.
-- **A3** `tests/test_factory_tui.py`: R5 to R8, D12 and D16, offline.
+- **A2** `tests/test_factory_srt.py`: R2 and D22, and the age `srt tasks` prints (`show.py`'s `age_str`, its tests
+  moved from the TUI's file at M11), offline.
+- **A3** Removed (M11, D21): `tests/test_factory_tui.py` went with the TUI.
 - **A4** `tests/test_factory_playbooks.py`: D5 and [playbooks](playbooks.md) A1, offline.
-- **A5** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R12, D17 and [orchestrator](orchestrator.md) R31, D31
-  and D33, offline.
-- **A6** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R5 and D13, offline.
-- **A7** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R13, D14 and D19, offline.
-- **A8** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R6 and D15, offline.
+- **A5** `tests/test_factory_srt.py`: R12 and [orchestrator](orchestrator.md) R31, D31 and D33, offline.
+- **A6** `tests/test_factory_srt.py`: R2, offline.
+- **A7** `tests/test_factory_srt.py`: R13, D14 and D19, offline.
+- **A8** `tests/test_factory_srt.py`: R2 and D15, offline.
 - **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline; a values file's
   `workspace.playbooks` not read.
 - **A10** (M10) `tests/test_factory_playbook_render.py`: R14, D20 and R13's exception for it, a rendered folder's
@@ -355,21 +315,13 @@ share) that parses every write's body with the API's own request model (`api_mod
 
 Integration runs with Haiku:
 
-- **I1** Two clients stream the same job independently (M2's first acceptance line): `srt follow` and the TUI,
-  or two `srt follow`, on one job that streams for at least 10 minutes (for example, a summary of each file of a repo
-  in turn). Both get every event of the attempt (`seq` without gaps) and the same status events; the lag from each
-  event's `sent_at` to each client, and the API's CPU, are measured against these limits: no client misses an event or
-  lags more than a second behind the worker's `sent_at`, and the API stays below 20 % of a core, or one event per
-  delta is too chatty ([worker](worker.md) R16, [contracts](contracts.md) R18).
-- **I2** `srt` end to end: `submit`, `follow`, `show`, `reply`, `approve`, `cancel`, `queues`, and `session pull`,
-  whose transcript opens with `claude -r` on the host.
-- **I3** The TUI by hand: a task started with `#runtime`, followed, replied to, approved and cancelled; the table and
-  the queue depths change as it goes.
-- **I4** (M3) `srt replay`: [orchestrator](orchestrator.md) I18. The TUI with a playbook, `/go` and `/approve`:
-  [playbooks](playbooks.md) I2.
-- **I5** (M5) `srt` and the TUI on the host against a deployment with the token: [k8s](k8s.md) I8.
+- **I1** Removed (M11, [api](api.md) D33): no job event reaches a client.
+- **I2** `srt` end to end: `submit`, `follow`, `show`, `reply`, `approve`, `cancel` and `session pull`, whose
+  transcript opens with `claude -r` on the host.
+- **I3** Removed (M11, D21): no TUI.
+- **I4** (M3) `srt replay`: [orchestrator](orchestrator.md) I18.
+- **I5** (M5) `srt` on the host against a deployment with the token: [k8s](k8s.md) I8.
 
 ## Stops
 
-- A TUI or `srt` feature that needs an endpoint [api.md](api.md) doesn't have.
-- One event per delta found too chatty (I1).
+- A `srt` feature that needs an endpoint [api.md](api.md) doesn't have.

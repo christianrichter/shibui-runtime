@@ -435,7 +435,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   there are none, and never points to them elsewhere ("listed below", "see `questions`") (Christian, Nov 14 2026):
   "Your questions last" was read two ways, and one plan pointed to a question "below", where nothing followed.
   - The order stays (Christian, Nov 14 2026): the router's question first, then the summary, then the approval line
-    ([orchestrator](orchestrator.md) D23, R34), so the task tables of `srt tasks` and the TUI keep showing the router's
+    ([orchestrator](orchestrator.md) D23, R34), so the task table of `srt tasks` keeps showing the router's
     sentence. Showing the question twice is accepted.
   - Prose only: plan's step 3, in "The steps" that the new and resumed prompts share, and the `summary` description in
     `plan.schema.json` say it; no code checks the summary's text.

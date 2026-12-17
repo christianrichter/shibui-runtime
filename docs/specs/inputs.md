@@ -85,7 +85,7 @@ R18, R20 and R22 rest on, which a job can't look up.
   them, the workers' keys and their role; on EKS the workers' role may come through the chart's ServiceAccount instead
   ([worker](worker.md) D41, [k8s](k8s.md) D35). No IAM identity and no Secret of its own. Every job can read that
   identity already ([worker](worker.md) D18), so a put-only identity would guard only against a compromised API pod,
-  which holds Postgres's and the broker's passwords anyway. This replaces [api](api.md) D5's "no S3 for the API" for
+  which holds Postgres's password anyway. This replaces [api](api.md) D5's "no S3 for the API" for
   inputs, and amends [api](api.md) D9: the API gets these four variables of the workers' Secret and none of the
   others. Changed by [worker](worker.md) D41 (Christian, Dec 2 2026): the keys became optional and the role was added,
   so that a deployment can reach S3 through a role.

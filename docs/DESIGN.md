@@ -591,10 +591,11 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |
 | M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | built, Dec 15 2026 |
 | M10 | `Playbook` as a resource: a workspace's playbooks applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next decision without a restart; each task and job records its playbook's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D31) | A playbook applied with `kubectl` is used by the next task without a pod restarting, a broken change shows `Ready` false while the version before it stays in use, and no workspace playbook is mounted from a ConfigMap ([specs/operator.md](specs/operator.md) I24 to I28, [specs/orchestrator.md](specs/orchestrator.md) I24 to I26) | built, Dec 17 2026 |
-| M11 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
+| M11 | No broker, no TUI: a worker's live output becomes its pod's log lines, the API's event stream holds the status events from Postgres alone, and RabbitMQ and the TUI go; deployed in four steps ([specs/contracts.md](specs/contracts.md) D34) | No RabbitMQ object is left on a deployment and a task runs end to end; a worker's live output shows in `kubectl logs`; `srt follow` shows the state and the status lines; `srt tui` is gone | planned |
+| M12 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
 | later | `ClaudeAgent` as a resource: an agent profile (model, effort, tools, MCP servers, credentials, image, resources, timeouts), once a second one is needed | Settled by its spec | planned |
 
-M11's line and the later one are proposed; each is settled by its milestone's spec.
+M12's line and the later one are proposed; each is settled by its milestone's spec.
 
 ## Where it heads
 
@@ -603,7 +604,7 @@ watches lives in custom resources that one operator reconciles, so the factory r
 (`kubectl get`, k9s, GitOps), and building the operator is how to learn how one works. In the target, the operator
 reconciles every resource and is the only writer of their status; the orchestrator is a decision service the operator
 calls, and the only writer of the factory's record in Postgres; a job's outcome and result come back through
-Kubernetes, with S3 as the archive; RabbitMQ keeps only the workers' live output. M7 to M11, with M8b, are its steps,
+Kubernetes, with S3 as the archive; RabbitMQ keeps only the workers' live output. M7 to M12, with M8b, are its steps,
 each of which stands alone, and each step's design comes into this document with its milestone's spec.
 
 ## Open decisions
