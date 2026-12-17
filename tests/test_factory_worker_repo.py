@@ -167,12 +167,12 @@ def test_the_mcp_server_lists_are_repos_toml_in_order() -> None:
     ]
 
 
-def test_srt_and_the_tui_import_without_the_conf_directory(tmp_path: Path) -> None:
-    """D29: `srt` and the TUI read no conf file at import, so they import on the host, where FACTORY_CONF_DIR's
-    directory is empty here."""
+def test_srt_imports_without_the_conf_directory(tmp_path: Path) -> None:
+    """D29: `srt` reads no conf file at import, so it imports on the host, where FACTORY_CONF_DIR's directory is empty
+    here."""
     empty = tmp_path / 'conf'
     empty.mkdir()
-    code = 'import shibui_runtime.factory.client.cli, shibui_runtime.factory.client.tui.app'
+    code = 'import shibui_runtime.factory.client.cli'
     done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
         [sys.executable, '-c', code],
         env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},

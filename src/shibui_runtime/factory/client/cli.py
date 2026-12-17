@@ -8,7 +8,6 @@
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt queues
     srt session pull <session id> <repo>
-    srt tui
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
     srt conf check <dir> [--values <file>] [--playbooks <dir>]
     srt playbook render <dir>...
@@ -18,10 +17,10 @@ Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error;
 7 waiting; 8 `srt replay` found a decision whose action or template changed; 9 the API answered `srt session pull`
 404, 10 `srt session pull` failed to write under ~/.claude/projects/ (D11); 11 `srt conf check` found a failing check.
 
-M5 (R13, D14): every command that calls the API, `tui`, `replay` and `session pull` included, sends the API's token,
-found once per run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without
-either it stops with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries
-it. `conf check` and (M10, R14) `playbook render` don't call the API and don't look for the token. `session pull`
+M5 (R13, D14): every command that calls the API, `replay` and `session pull` included, sends the API's token, found
+once per run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without either it
+stops with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries it.
+`conf check` and (M10, R14) `playbook render` don't call the API and don't look for the token. `session pull`
 downloads through the API (D19) and finds its setting FACTORY_WORK_ROOT, the directory that holds the host's
 checkouts, the same way (R2); without it, it stops with exit 2 before any request.
 """
@@ -262,12 +261,6 @@ class Cli:
             )
         return EXIT_OK
 
-    async def tui(self, args: argparse.Namespace) -> int:
-        """R5: the TUI on this client, until the user quits (0). Textual is imported only here."""
-        from shibui_runtime.factory.client.tui.app import run_tui
-
-        return await run_tui(self.api)
-
     async def replay(self, args: argparse.Namespace) -> int:
         """R12: the stored decisions made again on the host with a checkout's playbooks; writes nothing."""
         try:
@@ -446,8 +439,6 @@ def parser() -> argparse.ArgumentParser:
     pull.add_argument('session_id')
     pull.add_argument('repo', help='the repo the session ran in')
 
-    sub.add_parser('tui', help='the interactive view')
-
     replay_ = sub.add_parser('replay', help="stored decisions made again with a checkout's playbooks")
     replay_.add_argument('ids', nargs='+', metavar='id')
     replay_.add_argument(
@@ -502,10 +493,9 @@ async def run(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> int:
     """`srt`'s commands. Without `api`, a command that calls the API builds its client with the token found once,
-    before any request (for `srt tui`, before Textual starts), from `env` (default the process's) or else
-    `checkout`'s `docker/.env` (default the package's checkout), D14, R13: without either, exit 2; the TUI's client
-    sends `source` `tui` (R7); `session pull` finds its setting in the same places (R2); `transport` is httpx's, for
-    the tests."""
+    before any request, from `env` (default the process's) or else `checkout`'s `docker/.env` (default the package's
+    checkout), D14, R13: without either, exit 2; `session pull` finds its setting in the same places (R2); `transport`
+    is httpx's, for the tests."""
     try:
         args = parser().parse_args(argv)
     except SystemExit as e:
@@ -517,8 +507,7 @@ async def run(
         except NoTokenError as e:
             err.write(f'srt: {e}\n')
             return EXIT_USAGE
-        source = 'tui' if args.command == 'tui' else 'api'
-        client = ApiClient(args.api_url, token=token, source=source, transport=transport)
+        client = ApiClient(args.api_url, token=token, transport=transport)
     cli = Cli(client, out, stdin, sleep, reconnect_s, call, env, checkout)
     commands: dict[str, Callable[[argparse.Namespace], Awaitable[int]]] = {
         'tasks': cli.tasks,
@@ -531,7 +520,6 @@ async def run(
         'cancel': cli.cancel,
         'queues': cli.queues,
         'session': cli.session_pull,
-        'tui': cli.tui,
         'replay': cli.replay,
         'conf': cli.conf_check,
         'playbook': cli.playbook_render,
@@ -562,8 +550,7 @@ async def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The console script: `run` on the arguments; 130 when Ctrl-C stops it (R4), which inside `srt tui` Textual takes
-    as a key."""
+    """The console script: `run` on the arguments; 130 when Ctrl-C stops it (R4)."""
     with contextlib.suppress(KeyboardInterrupt):
         return asyncio.run(run(sys.argv[1:] if argv is None else argv))
     return 130

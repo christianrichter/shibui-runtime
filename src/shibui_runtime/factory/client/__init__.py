@@ -1,1 +1,1 @@
-"""The clients (docs/specs/clients.md): `srt` and the TUI, both HTTP and SSE clients of the API."""
+"""`srt` (docs/specs/clients.md), the only client of the API on the host: an HTTP and SSE client of it."""

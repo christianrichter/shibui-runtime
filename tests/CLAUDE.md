@@ -7,7 +7,7 @@
   `later`), `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world: each task a
   run and each input a `RunMessage` through the run call, the status events from the record),
   `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
-  `FakeApi`, used by the `srt` and TUI suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
+  `FakeApi`, used by the `srt` suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
   (every built-in playbook's rendered case), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service
   served), `factory_pg.py` (the record suites' Postgres), `factory_sidecar_child.py` (the result sidecar in a child
   process, for its SIGTERM cases), `fixtures/factory/`.

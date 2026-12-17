@@ -59,7 +59,7 @@ def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], d
 def repo_maps() -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     """D29: CONF_DIR's repos.toml through `load_repos`, read once, on first use: a module that imports a name below
     loads it at its own import (the API, the Linear adapter), the render when it renders (the orchestrator), the worker
-    in a job's setup, and `srt` and the TUI never."""
+    in a job's setup, and `srt` never."""
     return load_repos((CONF_DIR / 'repos.toml').read_text())
 
 

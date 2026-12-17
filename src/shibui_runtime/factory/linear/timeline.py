@@ -1,5 +1,5 @@
 """A task as the Linear adapter reads it (docs/specs/linear.md R16 to R23, R28 to R34, D15): `GET /tasks/{id}`, over HTTP
-like the TUI, one task at a time; the adapter reads the session's linked tasks and the issue's, which are few. The pass
+like `srt show`, one task at a time; the adapter reads the session's linked tasks and the issue's, which are few. The pass
 (R30) also lists the newest tasks (`GET /tasks?limit=500`) and reads a `done` task's decisions (`GET
 /tasks/{id}/decisions`, api R23) for the summary of its end (R29). Any read that fails, however it fails, is R8's
 (`FailsForNowError`, `for_now.py`): the prompt that needed it stays unhandled and is tried again at the next tick, and
