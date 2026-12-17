@@ -392,7 +392,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
   `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it again gets R29's 404 (`srt submit
   --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged and tried again a second later,
   and the streams stay open. (M11) No job events beside the rows, and no binding (D33).
-- **R31** Removed (M11, [contracts](contracts.md) D33): no workers' broker account.
+- **R31** Removed (M11, [contracts](contracts.md) D33): from M11's step 3 the API makes no workers' broker account;
+  until M11's cleanup the account it made stays on the broker, as [k8s](k8s.md) R17 says.
 - **R32** (M9, D29) The Kubernetes client: httpx to the API server that k8s's `KUBERNETES_SERVICE_HOST` and
   `KUBERNETES_SERVICE_PORT` name ([k8s](k8s.md) R3), with the pod's ServiceAccount token, read from
   `/var/run/secrets/kubernetes.io/serviceaccount/token` for each call, and the cluster's CA and the namespace from the

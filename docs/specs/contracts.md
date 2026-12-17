@@ -355,7 +355,8 @@ when they are acknowledged, how they may change.
   `sessions/<session id>/…`, `artifacts/<task id>/<job id>/<name>` and `inputs/<task id>/<message id>/<name>`, built by
   `session_key`, `session_dir_prefix`, `artifact_key` and `input_key` ([inputs](inputs.md) R6). `project_dir_name`
   gives the directory under `~/.claude/projects/` that a session started in a working directory belongs to.
-- **R5a** Removed (M11, D33): no broker, so no broker accounts, and nothing a job holding one could do.
+- **R5a** Removed (M11, D33): from M11's step 3 `contracts.py` holds no broker account; until M11's cleanup the
+  workers' account stays on the broker, as [k8s](k8s.md) R17 says.
 
 ### Messages
 
@@ -364,7 +365,8 @@ when they are acknowledged, how they may change.
 - **R8** A consumer validates every message against its model. A message that doesn't validate, has a `version` it
   doesn't know, or is of a type or kind it doesn't know, is refused and logged: the orchestrator answers such a call's
   body with 422 ([orchestrator](orchestrator.md) R43, R47, R57), and the operator sends the call again at growing
-  intervals ([operator](operator.md) R17, R27, R34) until an orchestrator takes it; the API drops such a status event
+  intervals ([operator](operator.md) R17, R27, R34) until an orchestrator takes it (a start report until its end
+  report takes its place, [operator](operator.md) R17a); the API drops such a status event
   ([api](api.md) R20). Until M11 a broker's consumer rejected it into `factory.dead-letters` (D33).
 - **R9** Consumers ignore fields they don't know, so an added optional field keeps `version` 1 and needs nothing else. An
   added message type, event kind or job kind keeps `version` 1 too, but its consumers are updated before anything sends

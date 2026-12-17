@@ -730,6 +730,8 @@ Christian's, Dec 17 2026, with M11's spec:
   - (M8b) a job that escapes its container holds its sidecar's token, which may patch any job's `JobResult`: the
     orchestrator's hash check fails the job whose result it changed ([orchestrator](orchestrator.md) R46); and job code
     may hand its sidecar any result for its own job, as it may write its own outcome ([worker](worker.md) D45);
+  - until M11's step 3, a job event sent with the workers' login for a task or job whose IDs the job knows, which a
+    stream shows;
   - until M11's cleanup (D50) RabbitMQ's metrics on 15692; another running job's open ports.
 
 ## Not in scope

@@ -447,8 +447,11 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   lines (R42). Why: the lines are redacted (R19, D34) and written before the worker's own last line (R42), so a worker
   that gets to write its last line ends the tail with it; after a SIGKILL or the OOM killer the tail ends with what
   was written last, redacted all the same; and what the job did last is useful there. The tail reaches the record only
-  when the operator still finds the pod: not after a deleted `FactoryJob` ([operator](operator.md) R15b) or a deleted
-  pod. Not taken: the operator dropping the live lines from the message.
+  when the operator takes the pod's terminated message: not after a deleted `FactoryJob`, whose end is
+  [operator](operator.md) R15b's text; not after a pod deleted by hand, by a drain or at its Job's deadline
+  ([operator](operator.md) D9), which the operator no longer finds; and not after the liveness probe's kill, whose
+  message is its marker ([k8s](k8s.md) R4, [operator](operator.md) R15's `Hung`). Not taken: the operator dropping the
+  live lines from the message.
 
 ## Requirements
 
