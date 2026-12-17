@@ -67,7 +67,7 @@ type Script = Body | Callable[[], AsyncIterator[bytes]] | BaseException | int | 
 def sse(*items: tuple[str, Any]) -> bytes:
     """A `text/event-stream` body, with a keep-alive comment first (api R18). A `state` given as a dict goes through
     `TaskDetail`, so it keeps the API's shape; a model is written as its JSON; a str is written as it is (a broken
-    `state`, an `overflow`); anything else as JSON."""
+    `state`, an older API's job event); anything else as JSON."""
     parts = [': keep-alive\n\n']
     for name, data in items:
         if isinstance(data, BaseModel):

@@ -1,7 +1,6 @@
 """The factory's contracts (docs/specs/contracts.md): validation rules, names, and the generated schemas."""
 
 import json
-import re
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
@@ -225,39 +224,36 @@ def test_credentials_default_to_true() -> None:
 
 
 def test_events_by_kind() -> None:
+    """A1: R16, D33: `Event` takes a task's two status events, and nothing else: the schema holds them alone."""
     adapter: TypeAdapter = TypeAdapter(c.Event)
     task, job_id = uuid4(), uuid4()
     events = [
-        c.ThinkingDelta(task_id=task, job_id=job_id, attempt=1, seq=0, sent_at=NOW, text='hm'),
-        c.TextDelta(task_id=task, job_id=job_id, attempt=1, seq=1, sent_at=NOW, text='hi'),
-        c.ToolUse(
-            task_id=task, job_id=job_id, attempt=1, seq=2, sent_at=NOW, name='Bash', input_preview='{"command": "ls"}'
-        ),
-        c.ToolResult(
-            task_id=task, job_id=job_id, attempt=1, seq=3, sent_at=NOW, name='Bash', is_error=True, preview='exit 1'
-        ),
-        c.ResultDelta(task_id=task, job_id=job_id, attempt=1, seq=4, sent_at=NOW, partial_json='{"verd'),
         c.JobStatus(task_id=task, job_id=job_id, attempt=1, seq=0, sent_at=NOW, state='running', template='plan'),
         c.TaskStatus(task_id=task, seq=1, sent_at=NOW, state='waiting', phase='plan', question='Approve the plan?'),
     ]
     for event in events:
         assert adapter.validate_json(event.model_dump_json()) == event
+    assert set(schema_of('event')['$defs']) == {'JobStatus', 'TaskStatus'}
 
 
-def test_tool_input_preview_is_capped() -> None:
-    """R18: a `tool_use` carries the tool's input cut at 2,000 characters."""
+JOB_EVENT = {'task_id': str(uuid4()), 'job_id': str(uuid4()), 'attempt': 1, 'seq': 0, 'sent_at': NOW.isoformat()}
+
+
+@pytest.mark.parametrize(
+    'event',
+    [
+        JOB_EVENT | {'kind': 'thinking', 'text': 'hm'},
+        JOB_EVENT | {'kind': 'text', 'text': 'hi'},
+        JOB_EVENT | {'kind': 'tool_use', 'name': 'Bash', 'input_preview': '{"command": "ls"}'},
+        JOB_EVENT | {'kind': 'tool_result', 'name': 'Bash', 'is_error': True, 'preview': 'exit 1'},
+        JOB_EVENT | {'kind': 'result_delta', 'partial_json': '{"verd'},
+    ],
+    ids=['thinking', 'text', 'tool_use', 'tool_result', 'result_delta'],
+)
+def test_a_former_job_event_is_refused(event: dict) -> None:
+    """A1: D33, R8: the five job events, as a worker before M11 sent them, are no `Event`."""
     with pytest.raises(ValidationError):
-        c.ToolUse(
-            task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, name='Write', input_preview='x' * 2001
-        )
-
-
-def test_tool_result_preview_is_capped() -> None:
-    """R18, D13."""
-    fields = {'task_id': uuid4(), 'job_id': uuid4(), 'attempt': 1, 'seq': 0, 'sent_at': NOW, 'name': 'Read'}
-    assert len(c.ToolResult(**fields, is_error=False, preview='x' * 2000).preview) == 2000
-    with pytest.raises(ValidationError):
-        c.ToolResult(**fields, is_error=False, preview='x' * 2001)
+        TypeAdapter(c.Event).validate_python(event)
 
 
 OBSERVED_REASONS = (
@@ -622,18 +618,6 @@ def test_source_takes_kubectl() -> None:
     assert NewTask(repo='runtime', prompt='Say hello.', source='kubectl').source == 'kubectl'
 
 
-def test_broker_names() -> None:
-    """A1, R1, R4, D29: the names of contracts.md's table, as literals, and the functions that build the others; no
-    commands queue."""
-    assert c.EVENTS_EXCHANGE == 'factory.events'
-    assert (c.DEAD_LETTER_EXCHANGE, c.DEAD_LETTER_QUEUE) == ('factory.dlx', 'factory.dead-letters')
-    assert not hasattr(c, 'COMMANDS_QUEUE')
-    task = UUID('00000000-0000-4000-8000-000000000001')
-    job_id = UUID('00000000-0000-4000-8000-000000000002')
-    assert c.job_event_key(task, job_id, 'text') == f'task.{task}.job.{job_id}.text'
-    assert c.events_key(task) == f'task.{task}.job.#'
-
-
 def test_s3_keys() -> None:
     """R5: the keys `session_key`, `session_dir_prefix` and `artifact_key` build."""
     session = UUID('f4bef325-30b4-402f-a28c-fc4873cc3d03')
@@ -694,46 +678,6 @@ def test_a_spec_without_inputs_keeps_version_1() -> None:
     assert attached.inputs[0].name == 'run.log'
 
 
-@pytest.mark.parametrize(
-    'name',
-    [
-        'factory.commands',  # gone at M9's cleanup (contracts D29), deleted by hand
-        'factory.results',  # gone at M8's cleanup (contracts D20), deleted by hand
-        'factory.results-in',
-        c.DEAD_LETTER_QUEUE,
-        c.DEAD_LETTER_EXCHANGE,
-        'amq.default',  # RabbitMQ's name for the default exchange: a write there reaches every queue
-        'amq.topic',
-        'factory.worker.0a1b2c3d.0a1b2c3d',  # a status queue of the worker's, before M9's cleanup (worker D51)
-    ],
-)
-def test_the_worker_account_can_not_touch(name: str) -> None:
-    """Contracts R5a."""
-    for pattern in (c.WORKER_CONFIGURE, c.WORKER_WRITE, c.WORKER_READ):
-        assert not re.search(pattern, name), (pattern, name)
-
-
-def test_the_worker_account_can_do_its_job() -> None:
-    """Contracts R5a, D29, api R31: what the workers did until M11's step 1 (worker D52), and no more: write on
-    `factory.events` alone; configure and read withheld, as `^$`, which matches no name."""
-    assert c.WORKER_WRITE == r'^factory\.events$'
-    assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)
-    assert not re.search(c.WORKER_WRITE, f'{c.EVENTS_EXCHANGE}x')
-    assert (c.WORKER_CONFIGURE, c.WORKER_READ, c.WORKER_TOPIC_READ) == ('^$', '^$', '^$')
-    for pattern in (c.WORKER_CONFIGURE, c.WORKER_READ, c.WORKER_TOPIC_READ):
-        assert not re.search(pattern, c.EVENTS_EXCHANGE)
-
-
-def test_the_worker_account_on_the_events_exchange() -> None:
-    """Contracts R4, R5a, D29: job keys to publish, and nothing broader; no key to bind."""
-    task, job_id = uuid4(), uuid4()
-    for kind in ('thinking', 'text', 'tool_use', 'tool_result', 'result_delta'):
-        assert re.search(c.WORKER_TOPIC_WRITE, c.job_event_key(task, job_id, kind)), kind
-    for key in (f'task.{task}.status', '#', 'task.#', f'task.{task}.#', 'task.*.status', c.events_key(task)):
-        assert not re.search(c.WORKER_TOPIC_WRITE, key), key
-        assert not re.search(c.WORKER_TOPIC_READ, key), key
-
-
 def test_project_dir_name_matches_claude_code() -> None:
     # The rule matched all 21 session directories Claude Code had created on the host (Nov 2 2026), underscores and
     # spaces included: every character but a letter or digit becomes '-'.
@@ -750,20 +694,3 @@ def test_job_spec_options() -> None:
     )
     assert spec.effort == 'medium'
     assert spec.tools.mcp_servers == ('example-mcp',)
-
-
-def test_durable_queue_arguments() -> None:
-    assert c.DURABLE_QUEUE_ARGUMENTS == {'x-queue-type': 'classic', 'x-dead-letter-exchange': c.DEAD_LETTER_EXCHANGE}
-
-
-def test_amqp_properties() -> None:
-    spec = c.ClaudeJob.model_validate(job())
-    assert c.amqp_properties(spec) == {
-        'content_type': 'application/json',
-        'type': 'claude',
-        'message_id': f'{spec.job_id}:1',
-    }
-    event = c.TextDelta(task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, text='x')
-    assert c.amqp_properties(event) == {'content_type': 'application/json', 'type': 'text'}
-    with pytest.raises(TypeError):
-        c.amqp_properties(c.Limits(timeout_s=1))

@@ -4,7 +4,7 @@ The package `src/shibui_runtime/factory/`. Each package's spec names its modules
 module's docstring cites the requirements it builds.
 
 ```
-contracts.py               The messages, broker names, S3 keys (contracts.md), the shapes and limits the parts share;
+contracts.py               The messages, S3 keys (contracts.md), the shapes and limits the parts share;
                            schemas.py: `make schemas`
 repos.py, repos.toml       The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
                            read through repos.py's REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS; a repo's forge and
