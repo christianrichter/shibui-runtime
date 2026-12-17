@@ -2,7 +2,8 @@
 
 The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres and the clients; the orchestrator
 with the router, the guards and the playbooks; the Linear adapter; the factory on a k8s cluster, whose operator
-starts the workers (M7) and, from M9, reconciles each task as a `PlaybookRun` ("Operator", "Runs and messages").
+starts the workers (M7), from M9 reconciles each task as a `PlaybookRun` ("Operator", "Runs and messages") and,
+from M10, each workspace playbook as a `Playbook` ("Playbooks").
 "Where it heads" says what follows. "Milestones" has each milestone's state and what is planned,
 [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
@@ -10,8 +11,8 @@ starts the workers (M7) and, from M9, reconciles each task as a `PlaybookRun` ("
 ![The factory's components](factory-architecture.svg)
 
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
-(menu, Open), edit it, save it back here and export the SVG next to it. It shows the factory as built after M9, and in
-grey, dashed, what is still planned: the web UI and the resources of M10 and M11.
+(menu, Open), edit it, save it back here and export the SVG next to it. It shows the factory as built after M10, and in
+grey, dashed, what is still planned: the web UI, `ClaudeAgent` and M11's `Workspace`.
 
 This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
 component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
@@ -589,7 +590,7 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | built, Dec 9 2026 |
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |
 | M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | built, Dec 15 2026 |
-| M10 | `Playbook` as a resource: a workspace's playbooks applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next decision without a restart; each task and job records its playbook's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D31) | A playbook applied with `kubectl` is used by the next task without a pod restarting, a broken change shows `Ready` false while the version before it stays in use, and no workspace playbook is mounted from a ConfigMap ([specs/operator.md](specs/operator.md) I24 to I28, [specs/orchestrator.md](specs/orchestrator.md) I24 to I26) | planned |
+| M10 | `Playbook` as a resource: a workspace's playbooks applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next decision without a restart; each task and job records its playbook's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D31) | A playbook applied with `kubectl` is used by the next task without a pod restarting, a broken change shows `Ready` false while the version before it stays in use, and no workspace playbook is mounted from a ConfigMap ([specs/operator.md](specs/operator.md) I24 to I28, [specs/orchestrator.md](specs/orchestrator.md) I24 to I26) | built, Dec 17 2026 |
 | M11 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
 | later | `ClaudeAgent` as a resource: an agent profile (model, effort, tools, MCP servers, credentials, image, resources, timeouts), once a second one is needed | Settled by its spec | planned |
 
