@@ -691,8 +691,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   and changes nothing, [orchestrator](orchestrator.md) R58, R60, and a recorded one that fails at the orchestrator's
   start is skipped, but one whose name a new image gives a built-in stops it, [orchestrator](orchestrator.md) R62):
   - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook (only
-    `srt replay` and `srt conf check` look in a workspace's directory, [clients](clients.md) R2, R12; the starts of the
-    orchestrator and the API look in none, and a `Playbook` of a built-in's name is refused,
+    the readers R1 names look in a workspace's directory; a `Playbook` of a built-in's name is refused,
     [orchestrator](orchestrator.md) R58);
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or

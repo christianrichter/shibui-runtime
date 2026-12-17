@@ -198,11 +198,11 @@ both are HTTP and SSE clients of the API and run on the host.
     least one repo, gives each repo a `url`, and passes `load_repos`'s checks (every `context` entry a repo of the file,
     none naming its own repo, in `load_repos`'s words); each repo's name matches the contracts' `NAME_PATTERN`, and its
     URL's host is one of `repos.FORGES`. Every MCP server a repo names is in `mcp-servers.json`'s `mcpServers`; the
-    file, when it is there, is JSON with an object
-    `mcpServers`, and may be absent only when no repo names a server. `workspace.md` is there and is a bullet list
-    without a heading ([worker](worker.md) R31, D35): not empty, its first non-blank line starts with `- `, every other
-    non-blank line with `- ` or white space, and no line with `#`. When `<dir>/playbooks/` is there, each folder in it
-    passes [playbooks](playbooks.md) R5's checks and has no built-in playbook's name, both through the playbooks loader,
+    file, when it is there, is JSON with an object `mcpServers`, and may be absent only when no repo names a server.
+    `workspace.md` is there and is a bullet list without a heading ([worker](worker.md) R31, D35): not empty, its first
+    non-blank line starts with `- `, every other non-blank line with `- ` or white space, and no line with `#`. When
+    `<dir>/playbooks/` is there, each folder in it, but one whose name starts with a dot or an underscore, passes
+    [playbooks](playbooks.md) R5's checks and has no built-in playbook's name, both through the playbooks loader,
     against `--playbooks` (default the checkout's `playbooks/`, as `srt replay` finds them). Other files of `<dir>` are
     ignored. Every check runs, and one whose input failed to load is skipped (the forges when `repos.toml` doesn't
     parse). Each failure is one line on stdout, `<file>: <check>`, the file's path under `<dir>`, a workspace playbook
@@ -215,8 +215,8 @@ both are HTTP and SSE clients of the API and run on the host.
     `workspace.mcpServers`, when given, is a mapping, checked as the catalog's `mcpServers` (absent, it is empty, as the
     chart renders it); `workspace.rules`, when given, is a text with `workspace.md`'s checks, so `""` fails as an empty
     file does, and an absent or `null` one passes (the chart renders an empty `workspace.md`, which the worker takes);
-    `workspace.playbooks` isn't read, as the chart renders nothing of it ([k8s](k8s.md) D49); and every folder of
-    `<dir>/playbooks/` gets the checks above. Other keys of the values file are not read. A failure's file is the
+    `workspace.playbooks` isn't read, as the chart renders nothing of it ([k8s](k8s.md) D49); and the folders of
+    `<dir>/playbooks/` get the checks above. Other keys of the values file are not read. A failure's file is the
     value's path (`workspace.repos`, `workspace.mcpServers`, `workspace.rules`), a playbook's its path under `<dir>`,
     and a values file that doesn't parse its own path. A `--values` that is missing or isn't a file is a usage error.
     runtime's tests run it on the fixture workspace `tests/fixtures/factory/conf/`, and with `--values` on

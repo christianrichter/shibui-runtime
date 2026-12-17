@@ -325,6 +325,37 @@ async def test_workspace_playbooks_is_not_read(tmp_path: Path, playbooks: Any) -
     assert await conf_check(tmp_path, '--values', str(values), str(conf)) == (0, f'{conf}: every check passed\n', '')
 
 
+async def both_ways(tmp_path: Path, change: Callable[[Path], None]) -> list[tuple[int, str, str]]:
+    """`srt conf check` on a copy of the fixture workspace and, with `--values`, on a copy of examples/, each with
+    `change` applied to its directory, and what each passes when it passes."""
+    conf = copy(tmp_path)
+    values, example = example_copy(tmp_path)
+    found = []
+    for argv, folder in (([str(conf)], conf), (['--values', str(values), str(example)], example)):
+        change(folder)
+        found += [await conf_check(tmp_path, *argv), (0, f'{folder}: every check passed\n', '')]
+    return found
+
+
+async def test_a_workspace_without_playbooks_passes(tmp_path: Path) -> None:
+    """R2, playbooks R1: `<dir>/playbooks/` is optional, with and without `--values`."""
+    found = await both_ways(tmp_path, lambda folder: shutil.rmtree(folder / 'playbooks'))
+    assert found[0::2] == found[1::2]
+
+
+def unplayable(folder: Path) -> None:
+    """A folder of `playbooks/` named with a dot and one with an underscore, neither a playbook."""
+    for name in ('.git', '_draft'):
+        (folder / 'playbooks' / name).mkdir()
+        (folder / 'playbooks' / name / 'notes.txt').write_text('not a playbook\n')
+
+
+async def test_a_folder_named_with_a_dot_or_an_underscore_is_not_checked(tmp_path: Path) -> None:
+    """R2: a folder of `<dir>/playbooks/` whose name starts with a dot or an underscore, with and without `--values`."""
+    found = await both_ways(tmp_path, unplayable)
+    assert found[0::2] == found[1::2]
+
+
 async def test_absent_rules_pass(tmp_path: Path) -> None:
     """R2, k8s D35: without `workspace.rules` the chart renders an empty workspace.md, which the worker takes."""
     values, conf = example_copy(tmp_path)
