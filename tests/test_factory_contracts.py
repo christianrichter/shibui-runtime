@@ -714,8 +714,8 @@ def test_the_worker_account_can_not_touch(name: str) -> None:
 
 
 def test_the_worker_account_can_do_its_job() -> None:
-    """Contracts R5a, D29, api R31: what `AmqpBroker` does, and no more: write on `factory.events` alone; configure and
-    read withheld, as `^$`, which matches no name."""
+    """Contracts R5a, D29, api R31: what the workers did until M11's step 1 (worker D52), and no more: write on
+    `factory.events` alone; configure and read withheld, as `^$`, which matches no name."""
     assert c.WORKER_WRITE == r'^factory\.events$'
     assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)
     assert not re.search(c.WORKER_WRITE, f'{c.EVENTS_EXCHANGE}x')

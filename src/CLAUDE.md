@@ -6,8 +6,8 @@ module's docstring cites the requirements it builds.
 ```
 contracts.py               The messages, broker names, S3 keys (contracts.md), the shapes and limits the parts share;
                            schemas.py: `make schemas`
-topology.py                The exchanges and the dead letters (contracts R1 to R3), declared by the API; the worker looks
-                           up `factory.events`
+topology.py                The exchanges and the dead letters (contracts R1 to R3), declared by the API; from M11 no
+                           worker uses them (worker D52)
 repos.py, repos.toml       The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
                            read through repos.py's REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS; a repo's forge and
                            clone path, git's credential helper

@@ -11,8 +11,8 @@ run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type".
 
 ## Environment variables
 
-Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL` and `AWS_REGION`,
-and from the operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`,
+Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AWS_REGION` (and, until M11's
+cleanup, `AMQP_URL`, which the worker ignores), and from the operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when the file has them, to put a task's files and read the sessions
 ([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26); the orchestrator gets none of its variables
 ([specs/orchestrator.md](specs/orchestrator.md) D44), but the file mounted (it reads Claude Code's credential,
@@ -41,9 +41,9 @@ subscription plan credentials, or 3P inference provider credential" and that cus
 restrict any authentication method built into it": the image's Claude Code takes either credential.
 
 A deployment's `.env.docker` may hold other credentials of its own, which reach every job too (worker D22); nothing in
-this repo reads them. The worker keeps its own credentials (the AWS keys, `AMQP_URL`, the `FACTORY_*` variables) out of
-the environment of a job's commands; that is no boundary, since a job's tool can read them from the worker's process
-(worker D18, an accepted risk).
+this repo reads them. The worker keeps its own credentials (the AWS keys, the `FACTORY_*` variables, and `AMQP_URL`,
+which the chart sets until M11's cleanup and the worker ignores) out of the environment of a job's commands; that is no
+boundary, since a job's tool can read them from the worker's process (worker D18, an accepted risk).
 
 `docker/.env` (not committed, mode 600) holds four variables. The deployment makes the Secret `factory-env` from
 them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)

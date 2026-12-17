@@ -36,8 +36,9 @@ exception: a workspace's playbook may leave the merge to its repo's CI, on a lab
 
 ## Principles
 
-1. **Postgres holds the truth.** RabbitMQ moves the workers' live output alone (until M9 commands and status events
-   too); Kubernetes runs each job as a resource of the factory's own, a `FactoryJob` (M7), and from M9 holds each
+1. **Postgres holds the truth.** RabbitMQ moved the workers' live output alone after M9 (before it commands and
+   status events too), and from M11's step 1 no worker publishes: a job's live output is its pod's log
+   ([specs/worker.md](specs/worker.md) D52); Kubernetes runs each job as a resource of the factory's own, a `FactoryJob` (M7), and from M9 holds each
    task as a `PlaybookRun` and each reply, approval or cancel as a `RunMessage` ("Runs and messages"); S3 holds
    sessions, artifacts and a task's files.
 2. **A job is one run**, of Claude Code or of a command: input in, a structured result out, its session ID chosen
@@ -66,26 +67,29 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 - It reads tasks, jobs and results from Postgres for the clients.
 - Each API instance binds its own queue to the `events` exchange and fans the events out to its SSE clients, filtered
   by task. Every client gets every event of the tasks it follows, independent of the other clients. A task's status
-  events come from a table the orchestrator writes in Postgres, and the queue carries the workers' live output
-  ([specs/api.md](specs/api.md) D27).
+  events come from a table the orchestrator writes in Postgres, and the queue carried the workers' live output, which
+  from M11's step 1 no worker publishes ([specs/api.md](specs/api.md) D27, [specs/worker.md](specs/worker.md) D52).
 
 ### RabbitMQ
 
 | Name | Type | From | To | Carries |
 |---|---|---|---|---|
-| `events` | topic exchange | worker | each API instance's own queue | thinking and text deltas, tool calls |
+| `events` | topic exchange | worker | each API instance's own queue | until M11's step 1, thinking and text deltas and tool calls; nothing since (a worker's live output is its log, [specs/worker.md](specs/worker.md) R42) |
 
 - On the broker the names carry a `factory.` prefix ([specs/contracts.md](specs/contracts.md) D4). Until M7 a `jobs`
   queue per pool carried the job specs to the workers; since M7 a job is a `FactoryJob` ("Operator";
   [specs/contracts.md](specs/contracts.md) D16).
-- Routing keys on `events`: `task.<task id>.job.<job id>.<kind>` from workers. Before M9's cleanup a `commands` queue
-  carried the API's commands to the orchestrator, and `task.<task id>.status` its status events
-  ([specs/contracts.md](specs/contracts.md) D29).
-- A job's events are live only, never stored; a task's status events are rows in Postgres ("Runs and messages"). A
-  running job is visible as it runs; once it ends, its transcript in S3 is the complete record.
+- Routing keys on `events`: `task.<task id>.job.<job id>.<kind>` from workers, until M11's step 1. Before M9's
+  cleanup a `commands` queue carried the API's commands to the orchestrator, and `task.<task id>.status` its status
+  events ([specs/contracts.md](specs/contracts.md) D29).
+- A job's live output is never stored as such: until M11's step 1 it was the job's events, from then its worker's log
+  lines, kept until its Job goes ([specs/operator.md](specs/operator.md) D8); a task's status events are rows in
+  Postgres ("Runs and messages"). A running job is visible as it runs; once it ends, its transcript in S3 is the
+  complete record.
 - A job waits for a free worker as a `Pending` `FactoryJob`. Time limits are the orchestrator's (see "Guards").
-- The broker carries only the workers' live output: a command is a resource, and a status event a row in Postgres
-  ([specs/contracts.md](specs/contracts.md) D29).
+- The broker carried only the workers' live output after M9's cleanup, and from M11's step 1 nothing: a command is a
+  resource, a status event a row in Postgres ([specs/contracts.md](specs/contracts.md) D29), and a job's live output
+  its worker's log ([specs/worker.md](specs/worker.md) D52).
 
 ### Orchestrator
 
@@ -151,8 +155,9 @@ The wrapper around `claude -p`: one job per container, then it exits.
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. For a task with files attached, downloads them from S3 to `local_state/inputs/` and lists them in
    `local_state/manifest.json` ([specs/inputs.md](specs/inputs.md) R13, R14).
-5. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and touches its alive file about
-   every minute.
+5. Runs Claude Code ("Running Claude Code" below), writes its live output to its log, a line per block
+   ([specs/worker.md](specs/worker.md) R42; until M11 it published its stream to `events`), and touches its alive file
+   about every minute.
 6. Uploads the session and the job's artifacts to S3, also when the run failed.
 7. From M8b, hands a finished job's `result.json` to its pod's sidecar, which writes it into the job's `JobResult`.
 8. Writes its outcome, `finished` or `failed`, as its container's termination message.
@@ -162,7 +167,7 @@ and exits ([specs/worker.md](specs/worker.md) D50). It listens for no status eve
 and stopped the run on a cancel as at its limit (decided Nov 3 2026).
 
 The worker has no database access: everything it needs is in the job spec, and everything it reports goes through
-its pod's status, S3, `events` and, from M8b, its sidecar.
+its pod's status and log, S3 and, from M8b, its sidecar (until M11 also `events`).
 
 ### Postgres
 
@@ -233,7 +238,8 @@ round, and it would hand every job everything earlier jobs produced.
 - **A run and its messages** (M9): a `PlaybookRun`'s spec holds the task (playbook, repo, ref, prompt, its files as
   references), a `RunMessage`'s spec one reply, approval or cancel; both are written once, and the resource's name, a
   UUID, is the task's or the message's ID ([specs/operator.md](specs/operator.md) R23, R24).
-- **`events`:** deltas, keyed by task and job ID; the status changes are rows in Postgres (M9).
+- **`events`:** until M11's step 1, deltas keyed by task and job ID, since then a worker's log lines
+  ([specs/worker.md](specs/worker.md) R42); the status changes are rows in Postgres (M9).
 
 ### A job's start, liveness and end
 
@@ -604,7 +610,7 @@ watches lives in custom resources that one operator reconciles, so the factory r
 (`kubectl get`, k9s, GitOps), and building the operator is how to learn how one works. In the target, the operator
 reconciles every resource and is the only writer of their status; the orchestrator is a decision service the operator
 calls, and the only writer of the factory's record in Postgres; a job's outcome and result come back through
-Kubernetes, with S3 as the archive; RabbitMQ keeps only the workers' live output. M7 to M12, with M8b, are its steps,
+Kubernetes, with S3 as the archive; a worker's live output is its pod's log (M11). M7 to M12, with M8b, are its steps,
 each of which stands alone, and each step's design comes into this document with its milestone's spec.
 
 ## Open decisions

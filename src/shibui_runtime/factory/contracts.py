@@ -311,8 +311,8 @@ def has_state_fields(outcome: JobOutcome) -> bool:
     return outcome.session_id is not None and outcome.num_turns is not None and outcome.duration_s is not None
 
 
-# --- events: a job's live stream (workers -> exchange factory.events), never stored, and a task's status events
-# (orchestrator -> the record, D27) ---
+# --- events: a job's live stream (workers -> exchange factory.events until M11's step 1, worker D52), never stored,
+# and a task's status events (orchestrator -> the record, D27) ---
 
 
 class _Event(_Message):
@@ -345,7 +345,7 @@ class TextDelta(_JobEvent):
 class ToolUse(_JobEvent):
     kind: Literal['tool_use'] = 'tool_use'
     name: str
-    # contracts R18: the cut the worker makes after its redaction (worker/broker.py's PREVIEW_CHARS)
+    # contracts R18: the cut the worker made after its redaction until M11 (PREVIEW_CHARS, now worker/live.py's, R42)
     input_preview: str = Field(max_length=2000, description="The tool's input as JSON, cut at 2,000 characters.")
 
 
@@ -355,7 +355,7 @@ class ToolResult(_JobEvent):
     kind: Literal['tool_result'] = 'tool_result'
     name: str = Field(description="The tool's name, from its tool use; `?` for a tool use the worker never saw.")
     is_error: bool
-    # contracts R18: the cut the worker makes after its redaction (worker/broker.py's PREVIEW_CHARS)
+    # contracts R18: the cut the worker made after its redaction until M11 (PREVIEW_CHARS, now worker/live.py's, R42)
     preview: str = Field(max_length=2000, description="The tool's result as text, cut at 2,000 characters.")
 
 
