@@ -60,7 +60,7 @@ def context_json(spec: dict[str, Any], s3: FakeS3) -> Any:
 async def test_the_inputs_and_the_manifest(tmp_path: Path) -> None:
     """inputs A4, R13, R14."""
     spec, s3 = with_inputs()
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED, outcome_of(tmp_path)
     state = local_state(tmp_path)
     for name, data in FILES.items():
@@ -80,7 +80,7 @@ async def test_the_inputs_and_the_manifest(tmp_path: Path) -> None:
 async def test_without_inputs_no_manifest_and_no_inputs_dir(tmp_path: Path) -> None:
     """inputs A4, R14."""
     spec = job_spec()
-    code, _, s3, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, s3, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert sorted(p.name for p in local_state(tmp_path).iterdir()) == []
     assert context_json(spec, s3)['inputs'] == []
@@ -121,7 +121,7 @@ async def test_a_local_state_make_init_changed_fails_with_setup(
     spec, s3 = with_inputs()
     runner = FakeRunner()
     runner.at_make_init = change
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, runner=runner, lines=success('x'))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, runner=runner, lines=success('x'))
     assert code == EXIT_FAILED
     assert (outcome_of(tmp_path).reason, detail in outcome_of(tmp_path).detail) == ('setup', True)
     assert [call for call in s3.calls if call[0] == 'get_object'] == []
@@ -149,7 +149,7 @@ async def test_a_bad_download_fails_with_setup_naming_the_input(
             del s3.objects[key]
         elif data != FILES[name]:
             s3.objects[key] = data
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success('x'))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success('x'))
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
     assert failed.reason == 'setup'
@@ -164,7 +164,7 @@ async def test_a_download_failing_three_times_fails_with_setup(tmp_path: Path) -
     spec, s3 = with_inputs()
     key = spec['inputs'][0]['key']
     s3.failing_gets[key] = 3
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success('x'))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success('x'))
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
     assert 'the input shot.png' in outcome_of(tmp_path).detail
@@ -177,7 +177,7 @@ async def test_a_download_failing_once_is_tried_again(tmp_path: Path) -> None:
     spec, s3 = with_inputs()
     key = spec['inputs'][0]['key']
     s3.failing_gets[key] = 1
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED, outcome_of(tmp_path)
     assert s3.calls.count(('get_object', key)) == 2
     assert (local_state(tmp_path) / 'inputs' / 'shot.png').read_bytes() == FILES['shot.png']
@@ -192,7 +192,7 @@ async def test_a_sigterm_during_the_downloads(tmp_path: Path) -> None:
     try:
         await until(lambda: any(call[0] == 'get_object' for call in s3.calls))
         sigterm()
-        code, _, s3, _ = await worker
+        code, s3, _ = await worker
     finally:
         s3.held_gets.set()
     assert code == EXIT_SIGTERM
@@ -214,7 +214,7 @@ async def test_a_symlink_at_the_manifests_path_is_replaced(tmp_path: Path) -> No
     spec, s3 = with_inputs()
     runner = FakeRunner()
     runner.at_make_init = symlink_at_the_manifest(target)
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, runner=runner, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, s3=s3, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED, outcome_of(tmp_path)
     manifest = local_state(tmp_path) / 'manifest.json'
     assert not manifest.is_symlink()
@@ -227,7 +227,7 @@ async def test_a_directory_at_the_manifests_path_fails_with_setup(tmp_path: Path
     spec, s3 = with_inputs()
     runner = FakeRunner()
     runner.at_make_init = lambda clone: (clone / 'local_state' / 'manifest.json').mkdir()
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, runner=runner, lines=success('x'))
+    code, _, _ = await run(tmp_path, spec, s3=s3, runner=runner, lines=success('x'))
     assert code == EXIT_FAILED
     assert (outcome_of(tmp_path).reason, 'manifest.json` is a directory' in outcome_of(tmp_path).detail) == (
         'setup',
@@ -248,7 +248,7 @@ async def test_a_manifest_that_cannot_be_written_fails_with_setup(
 
     monkeypatch.setattr(Path, 'write_text', failing)
     spec, s3 = with_inputs()
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, lines=success('x'))
+    code, _, _ = await run(tmp_path, spec, s3=s3, lines=success('x'))
     assert code == EXIT_FAILED
     assert (outcome_of(tmp_path).reason, 'writing `local_state/manifest.json`' in outcome_of(tmp_path).detail) == (
         'setup',

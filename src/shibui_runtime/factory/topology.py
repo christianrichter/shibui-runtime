@@ -1,8 +1,8 @@
 """Declaring the factory's exchanges and queues (contracts R1 to R3).
 
 The API declares, at start, `factory.events` and the dead-letter exchange and queue. Declaring is idempotent; one that
-exists with other arguments fails the declaration, and that failure is wanted (contracts R3). A worker declares
-nothing: it looks up `factory.events`, which the API declared (contracts R3, R5a; worker/broker.py).
+exists with other arguments fails the declaration, and that failure is wanted (contracts R3). From M11's step 1 no
+worker uses the broker (worker D52).
 """
 
 from __future__ import annotations

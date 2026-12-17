@@ -28,7 +28,7 @@ delegated to the factory into a task.
   `PlaybookRun`, `RunMessage` or `Playbook` resource runs `make operator-crd` and commits the definitions it writes into
   `charts/factory/crds/`; `make operator-check` fails while one is stale (operator R22).
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
-  `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
+  `claude`, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`tests/CLAUDE.md`), through `tests/factory_pg.py`.
 - **PR titles.** GitHub's squash commit takes the PR title, so PR titles are plain imperatives without a
   `fix:`/`feat:` prefix.

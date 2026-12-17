@@ -37,7 +37,8 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **From M9** a task is a `PlaybookRun` on the cluster, and each reply, approval or cancel a `RunMessage`: the API
   creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates the
   `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue went at M9's
-  cleanup, and RabbitMQ keeps only the workers' live output (DESIGN.md "Runs and messages").
+  cleanup (DESIGN.md "Runs and messages"), and from M11's step 1 no worker publishes to RabbitMQ: a running job's live
+  output is its pod's log ("Where to look").
 - **From M10** a workspace's playbook is a `Playbook` on the cluster: the operator sends its files to the orchestrator,
   which checks them and uses a valid version from the next decision, with no restart; `kubectl get pb` shows each one's
   `Ready` and the version in use (DESIGN.md "Playbooks").
@@ -286,5 +287,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 ## Where to look
 
 - A task's story: `srt show <id>`; the decisions with their reasons are the fastest way to see why it did something.
+- A running job's live output: its pod's log, a line per block of its run (`kubectl logs`, k9s;
+  [specs/worker.md](specs/worker.md) R42), kept until its Job goes, an hour after it ends
+  ([specs/operator.md](specs/operator.md) D8); after that, its `stream.jsonl` in S3.
 - A job's work: its `stream.jsonl` in S3, or its transcript through `srt session pull`.
 - The design and the rules: [DESIGN.md](DESIGN.md), [specs/](specs/README.md).

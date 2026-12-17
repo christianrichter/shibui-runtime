@@ -1,4 +1,5 @@
-"""Claude Code's stream-json output: lines in, events out (worker R16, R17); ported from the old pipeline (945bbc7)."""
+"""Claude Code's stream-json output: lines in, the run's state and from M11 the live lines out (worker R16, R17, R42);
+ported from the old pipeline (945bbc7)."""
 
 from __future__ import annotations
 
@@ -6,8 +7,6 @@ import json
 import logging
 from collections import deque
 from collections.abc import AsyncIterator
-from collections.abc import Awaitable
-from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
@@ -15,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from shibui_runtime.factory.redact import Redactor
+from shibui_runtime.factory.worker.live import LiveLog
 
 log = logging.getLogger(__name__)
 
@@ -183,11 +183,6 @@ class StreamLog:
                 f.write(line.data + b'\n')
 
 
-# emit(kind, fields): publishes one job event; the sink adds the IDs, `attempt` and `seq` (contracts R16), redacts
-# every field and cuts the tool previews (D34, contracts R18), so the parser hands it whole texts
-Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
-
-
 @dataclass
 class StreamState:
     """What the stream told the worker."""
@@ -200,11 +195,11 @@ class StreamState:
 
 
 class StreamParser:
-    """Turns stream-json lines into job events (R16) and checks the init event's session ID (R17)."""
+    """Hands the `assistant` and `user` events' blocks whole to the live log (R16, R42) and checks the init event's
+    session ID (R17)."""
 
     def __init__(
         self,
-        emit: Emit,
         expected_session_id: UUID | None,
         source_session_id: UUID | None = None,
         *,
@@ -212,14 +207,13 @@ class StreamParser:
     ) -> None:
         """`expected_session_id` is None for a fork without a given ID; then the init event's ID must differ from
         `source_session_id`, since a job never writes to the session it forks (R20). The `redactor` redacts a skipped
-        line before it is cut for a warning (R19)."""
-        self.emit = emit
+        line before it is cut for a warning (R19), and every live line (R42, D34)."""
         self.redactor = redactor
+        self.live = LiveLog(redactor)
         self.expected_session_id = expected_session_id
         self.source_session_id = source_session_id
         self.state = StreamState()
         self._line_no = 0
-        self._blocks: dict[tuple[str | None, int], str] = {}  # (parent tool use, block index) -> tool name
         self._tool_names: dict[str, str] = {}  # tool use ID -> tool name, each tool use seen
 
     def _warn(self, text: str) -> None:
@@ -245,16 +239,14 @@ class StreamParser:
         if not isinstance(event, dict):
             self._warn(f'stdout line {self._line_no} skipped, not a JSON object: {self.redactor.text(text)[:200]}')
             return
-        await self._handle(event)
+        self._handle(event)  # R42: its live lines are written before feed returns, in the task that reads stdout
 
-    async def _handle(self, event: dict[str, Any]) -> None:
+    def _handle(self, event: dict[str, Any]) -> None:
         kind = event.get('type')
-        if kind == 'stream_event':
-            await self._stream_event(event)
-        elif kind == 'assistant':
-            await self._assistant(event)
+        if kind == 'assistant':
+            self._assistant(event)
         elif kind == 'user':
-            await self._user(event)
+            self._user(event)
         elif kind == 'system' and event.get('subtype') == 'init':
             self._init(event)
         elif kind == 'result':
@@ -292,32 +284,20 @@ class StreamParser:
         elif session_id == self.source_session_id and self.expected_session_id is None:
             self.state.session_mismatch = f'the fork writes to its source session {session_id}'
 
-    async def _stream_event(self, event: dict[str, Any]) -> None:
-        inner = event.get('event') or {}
-        parent = event.get('parent_tool_use_id')
-        inner_type = inner.get('type')
-        if inner_type == 'message_start':
-            self._blocks = {k: v for k, v in self._blocks.items() if k[0] != parent}
-        elif inner_type == 'content_block_start':
-            block = inner.get('content_block') or {}
-            if block.get('type') == 'tool_use' and isinstance(inner.get('index'), int):
-                self._blocks[(parent, inner['index'])] = str(block.get('name'))
-        elif inner_type == 'content_block_delta':
-            delta = inner.get('delta') or {}
-            delta_type = delta.get('type')
-            # an empty delta (Claude Code sends one at the start of a block) carries nothing and isn't published
-            if delta_type == 'thinking_delta' and delta.get('thinking'):
-                await self.emit('thinking', {'text': str(delta['thinking'])})
-            elif delta_type == 'text_delta' and delta.get('text'):
-                await self.emit('text', {'text': str(delta['text'])})
-            elif delta_type == 'input_json_delta' and delta.get('partial_json'):
-                if self._blocks.get((parent, inner.get('index', -1))) == STRUCTURED_OUTPUT_TOOL:
-                    await self.emit('result_delta', {'partial_json': str(delta['partial_json'])})
-
-    async def _assistant(self, event: dict[str, Any]) -> None:
+    def _assistant(self, event: dict[str, Any]) -> None:
+        """R42: a `text` block, a `thinking` block that isn't empty, and each tool use once per ID but the
+        StructuredOutput tool's (`result.json` holds the result, R20); any other block gives no line."""
         content = (event.get('message') or {}).get('content') or []
         for block in content:
-            if not isinstance(block, dict) or block.get('type') != 'tool_use':
+            if not isinstance(block, dict):
+                continue
+            kind = block.get('type')
+            if kind in ('text', 'thinking'):
+                value = block.get(kind)
+                if isinstance(value, str) and value:
+                    self.live.text(kind, value)
+                continue
+            if kind != 'tool_use':
                 continue
             name = str(block.get('name'))
             tool_use_id = block.get('id')
@@ -327,12 +307,12 @@ class StreamParser:
                 self._tool_names[str(tool_use_id)] = name  # the StructuredOutput tool's too, for its result
             if name == STRUCTURED_OUTPUT_TOOL:
                 continue
-            # the whole input: the sink redacts it, then cuts it (D34, contracts R18)
-            input_json = json.dumps(block.get('input'), ensure_ascii=False)
-            await self.emit('tool_use', {'name': name, 'input_preview': input_json})
+            # the whole input: the live log redacts it, then cuts it (D34)
+            self.live.tool_use(name, json.dumps(block.get('input'), ensure_ascii=False))
 
-    async def _user(self, event: dict[str, Any]) -> None:
-        """Each `tool_result` block as a `tool_result` event, but the StructuredOutput tool's (R16)."""
+    def _user(self, event: dict[str, Any]) -> None:
+        """R42: each `tool_result` block of `message.content`, in the stream's order, but the StructuredOutput
+        tool's."""
         message = event.get('message')
         content = message.get('content') if isinstance(message, dict) else None
         if not isinstance(content, list):
@@ -342,17 +322,12 @@ class StreamParser:
                 continue
             name = self._tool_names.get(str(block.get('tool_use_id')), '?')  # `?`: a tool use never seen
             if name == STRUCTURED_OUTPUT_TOOL:
-                continue  # its input is the result_delta
-            fields = {
-                'name': name,
-                'is_error': block.get('is_error') is True,
-                'preview': result_text(block.get('content')),
-            }
-            await self.emit('tool_result', fields)
+                continue
+            self.live.tool_result(name, block.get('is_error') is True, result_text(block.get('content')))
 
 
 def result_text(content: Any) -> str:
-    """A `tool_result` block's text (R16), whole: a string as it is; of a list, its `text` blocks' texts joined by
+    """A `tool_result` block's text (R42), whole: a string as it is; of a list, its `text` blocks' texts joined by
     newlines, `[image]` for an `image` block, other blocks skipped; anything else ''."""
     if isinstance(content, str):
         return content

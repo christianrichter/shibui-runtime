@@ -1,5 +1,5 @@
-"""Worker R16 and R17 at the parser: the lines, the events, the init event's session ID; R19 and R20 at
-stream.jsonl."""
+"""Worker R16 and R17 at the parser: the lines, a tool result's text (R42), the init event's session ID; R19 and R20 at
+stream.jsonl. The live lines' cases are in test_factory_worker_live."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from shibui_runtime.factory.worker.stream import OversizedLine
 from shibui_runtime.factory.worker.stream import StreamLog
 from shibui_runtime.factory.worker.stream import StreamParser
 from shibui_runtime.factory.worker.stream import read_lines
+from shibui_runtime.factory.worker.stream import result_text
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
@@ -44,57 +45,8 @@ async def test_an_overlong_line_across_many_chunks_is_one_line() -> None:
     assert await lines_of(data, 1024) == [b'{"a": 1}', OversizedLine(200 * 1024), b'{"b": 2}']
 
 
-class Collect:
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict[str, Any]]] = []
-
-    async def __call__(self, kind: str, fields: dict[str, Any]) -> None:
-        self.events.append((kind, fields))
-
-
 def line(event: dict[str, Any]) -> bytes:
     return json.dumps(event).encode()
-
-
-def assistant(*blocks: dict[str, Any]) -> bytes:
-    return line({'type': 'assistant', 'message': {'content': list(blocks)}, 'parent_tool_use_id': None})
-
-
-async def test_tool_use_is_sent_once_with_its_whole_input() -> None:
-    """R16, D34."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    block = {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Write', 'input': {'content': 'ü' * 5000}}
-    await parser.feed(assistant(block))
-    await parser.feed(assistant(block))  # the same block again: not a second event
-    assert collect.events == [('tool_use', {'name': 'Write', 'input_preview': '{"content": "' + 'ü' * 5000 + '"}'})]
-
-
-# --- tool results (R16) ---
-
-
-def user(*blocks: Any, parent: str | None = None) -> bytes:
-    return line({'type': 'user', 'message': {'role': 'user', 'content': list(blocks)}, 'parent_tool_use_id': parent})
-
-
-def tool_result(tool_use_id: str, content: Any, **flags: Any) -> dict[str, Any]:
-    return {'tool_use_id': tool_use_id, 'type': 'tool_result', 'content': content, **flags}
-
-
-def tool_use(tool_use_id: str, name: str = 'Bash') -> dict[str, Any]:
-    return {'type': 'tool_use', 'id': tool_use_id, 'name': name, 'input': {}}
-
-
-async def test_a_tool_result_carries_its_error_flag() -> None:
-    """R16."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    await parser.feed(assistant(tool_use('toolu_1'), tool_use('toolu_2', 'Read')))
-    await parser.feed(user(tool_result('toolu_1', 'exit 1', is_error=True), tool_result('toolu_2', 'text')))
-    assert collect.events[2:] == [
-        ('tool_result', {'name': 'Bash', 'is_error': True, 'preview': 'exit 1'}),
-        ('tool_result', {'name': 'Read', 'is_error': False, 'preview': 'text'}),
-    ]
 
 
 @pytest.mark.parametrize(
@@ -115,142 +67,38 @@ async def test_a_tool_result_carries_its_error_flag() -> None:
         (None, ''),
     ],
 )
-async def test_a_tool_results_text_from_its_content(content: Any, text: str) -> None:
-    """R16."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    await parser.feed(assistant(tool_use('toolu_1')))
-    await parser.feed(user(tool_result('toolu_1', content)))
-    assert collect.events[1] == ('tool_result', {'name': 'Bash', 'is_error': False, 'preview': text})
-
-
-async def test_a_result_for_an_unknown_tool_use_is_named_question_mark() -> None:
-    """R16: the tool use's line skipped as over 10 MB."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    await parser.feed(OversizedLine(11 * 1024 * 1024))
-    await parser.feed(user(tool_result('toolu_9', 'out')))
-    assert collect.events == [('tool_result', {'name': '?', 'is_error': False, 'preview': 'out'})]
-
-
-async def test_a_subagents_tool_result_is_published() -> None:
-    """R16."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    subagent_use = {'type': 'assistant', 'message': {'content': [tool_use('toolu_5', 'Grep')]}}
-    await parser.feed(line({**subagent_use, 'parent_tool_use_id': 'toolu_1'}))
-    await parser.feed(user(tool_result('toolu_5', 'match'), parent='toolu_1'))
-    assert collect.events == [
-        ('tool_use', {'name': 'Grep', 'input_preview': '{}'}),
-        ('tool_result', {'name': 'Grep', 'is_error': False, 'preview': 'match'}),
-    ]
-
-
-async def test_the_structured_output_tools_result_is_not_published() -> None:
-    """R16."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    await parser.feed(assistant(tool_use('toolu_1', 'StructuredOutput')))
-    await parser.feed(user(tool_result('toolu_1', 'Structured output provided successfully')))
-    assert collect.events == []
-
-
-async def test_a_user_message_without_tool_results_publishes_nothing() -> None:
-    """R16."""
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    await parser.feed(assistant(tool_use('toolu_1')))
-    await parser.feed(line({'type': 'user', 'message': {'role': 'user', 'content': 'toolu_1 the prompt'}}))
-    await parser.feed(line({'type': 'user', 'message': 'not a dict'}))
-    await parser.feed(user({'type': 'text', 'text': 'more'}, 'not a block'))
-    assert collect.events == [('tool_use', {'name': 'Bash', 'input_preview': '{}'})]
-
-
-async def test_structured_output_is_a_result_delta_not_a_tool_use() -> None:
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-
-    def stream(inner: dict[str, Any], parent: str | None = None) -> bytes:
-        return line({'type': 'stream_event', 'event': inner, 'parent_tool_use_id': parent})
-
-    await parser.feed(stream({'type': 'message_start', 'message': {}}))
-    await parser.feed(
-        stream({'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'tool_use', 'name': 'Bash'}})
-    )
-    await parser.feed(
-        stream(
-            {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'input_json_delta', 'partial_json': '{"c'}}
-        )
-    )
-    await parser.feed(
-        stream(
-            {
-                'type': 'content_block_start',
-                'index': 1,
-                'content_block': {'type': 'tool_use', 'name': 'StructuredOutput'},
-            }
-        )
-    )
-    await parser.feed(
-        stream({'type': 'content_block_delta', 'index': 1, 'delta': {'type': 'input_json_delta', 'partial_json': ''}})
-    )
-    await parser.feed(
-        stream(
-            {'type': 'content_block_delta', 'index': 1, 'delta': {'type': 'input_json_delta', 'partial_json': '{"v'}}
-        )
-    )
-    # a subagent's block 1 is a different block
-    await parser.feed(
-        stream(
-            {'type': 'content_block_delta', 'index': 1, 'delta': {'type': 'input_json_delta', 'partial_json': 'x'}},
-            'toolu_9',
-        )
-    )
-    await parser.feed(assistant({'type': 'tool_use', 'id': 't2', 'name': 'StructuredOutput', 'input': {'v': 1}}))
-    assert collect.events == [('result_delta', {'partial_json': '{"v'})]
-
-
-async def test_empty_deltas_are_not_published() -> None:
-    collect = Collect()
-    parser = StreamParser(collect, None, redactor=NO_SECRETS)
-    for delta in (
-        {'type': 'thinking_delta', 'thinking': ''},
-        {'type': 'text_delta', 'text': ''},
-        {'type': 'signature_delta', 'signature': 'x'},
-    ):
-        await parser.feed(
-            line({'type': 'stream_event', 'event': {'type': 'content_block_delta', 'index': 0, 'delta': delta}})
-        )
-    assert collect.events == []
+def test_a_tool_results_text_from_its_content(content: Any, text: str) -> None:
+    """R42."""
+    assert result_text(content) == text
 
 
 async def test_init_session_checks() -> None:
     expected, other = uuid4(), uuid4()
-    parser = StreamParser(Collect(), expected, redactor=NO_SECRETS)
+    parser = StreamParser(expected, redactor=NO_SECRETS)
     await parser.feed(line({'type': 'system', 'subtype': 'init', 'session_id': str(expected)}))
     assert (parser.state.init_session_id, parser.state.session_mismatch) == (expected, None)
-    parser = StreamParser(Collect(), expected, redactor=NO_SECRETS)
+    parser = StreamParser(expected, redactor=NO_SECRETS)
     await parser.feed(line({'type': 'system', 'subtype': 'init', 'session_id': str(other)}))
     assert parser.state.session_mismatch is not None
-    parser = StreamParser(Collect(), None, source_session_id=other, redactor=NO_SECRETS)
+    parser = StreamParser(None, source_session_id=other, redactor=NO_SECRETS)
     await parser.feed(line({'type': 'system', 'subtype': 'init', 'session_id': str(expected)}))
     assert (parser.state.init_session_id, parser.state.session_mismatch) == (expected, None)
     await parser.feed(line({'type': 'system', 'subtype': 'init', 'session_id': str(other)}))  # only the first counts
     assert parser.state.init_session_id == expected
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     await parser.feed(line({'type': 'system', 'subtype': 'init', 'session_id': 'not-a-uuid'}))
     assert parser.state.session_mismatch is not None
 
 
 @pytest.mark.parametrize('bad', [b'not json', b'[1, 2]', OversizedLine(11 * 1024 * 1024)])
 async def test_skipped_lines_are_warnings(bad: bytes | OversizedLine) -> None:
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     await parser.feed(bad)
     assert len(parser.state.warnings) == 1
 
 
 async def test_warnings_are_capped() -> None:
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     for _ in range(MAX_WARNINGS + 5):
         await parser.feed(b'nope')
     assert len(parser.state.warnings) == MAX_WARNINGS + 1
@@ -258,7 +106,7 @@ async def test_warnings_are_capped() -> None:
 
 
 async def test_the_last_result_counts() -> None:
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     await parser.feed(line({'type': 'result', 'subtype': 'error_during_execution'}))
     await parser.feed(line({'type': 'result', 'subtype': 'success'}))
     assert parser.state.result == {'type': 'result', 'subtype': 'success'}
@@ -268,7 +116,7 @@ async def test_the_last_result_counts() -> None:
 async def test_the_own_cost_of_one_result_event() -> None:
     """R19: a real result event (a deployment, Haiku, Claude Code 2.1.316): its one model's `costUSD` since the last
     one."""
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     await parser.feed((FIXTURES / 'result_own_cost.json').read_bytes().strip())
     assert parser.state.own_cost_usd == pytest.approx(0.00369487)
 
@@ -276,7 +124,7 @@ async def test_the_own_cost_of_one_result_event() -> None:
 async def test_the_own_cost_sums_every_result_event() -> None:
     """R19 (orchestrator D30): a real run with two result events, the second after a background command: the costs
     since the last event, added, not the second event's cumulative `modelUsage` added to the first's."""
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     for event in (FIXTURES / 'result_own_cost_two_events.jsonl').read_bytes().splitlines():
         await parser.feed(event)
     assert parser.state.own_cost_usd == pytest.approx(0.0005466199999999999 + 0.0005853200000000001)
@@ -285,7 +133,7 @@ async def test_the_own_cost_sums_every_result_event() -> None:
 
 async def test_the_own_cost_counts_each_model() -> None:
     """R19: every model of an event, and a value that isn't a cost left out."""
-    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    parser = StreamParser(None, redactor=NO_SECRETS)
     usage = {'a': {'costUSD': 0.5}, 'b': {'costUSD': 0.25}, 'c': {'costUSD': 'x'}, 'd': {}}
     await parser.feed(line({'type': 'result', 'model_usage_since_last_result': usage}))
     await parser.feed(line({'type': 'result', 'subtype': 'success'}))
@@ -295,7 +143,7 @@ async def test_the_own_cost_counts_each_model() -> None:
 async def test_a_skipped_line_is_redacted_before_it_is_cut() -> None:
     """R19: the warning keeps the first 200 characters, which end inside the token."""
     token = LONG_TOKEN
-    parser = StreamParser(Collect(), uuid4(), redactor=Redactor((token,)))
+    parser = StreamParser(uuid4(), redactor=Redactor((token,)))
     await parser.feed(b'z' * 185 + token.encode())
     assert parser.state.warnings == [f'stdout line 1 skipped, not JSON: {"z" * 185}***']
 
