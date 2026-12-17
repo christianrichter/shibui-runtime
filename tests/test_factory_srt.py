@@ -2017,11 +2017,11 @@ async def no_host_version() -> str:
     return '2.1.317'
 
 
-async def test_every_request_carries_the_token(
+async def test_every_request_goes_to_the_api_url_with_the_token_and_every_write_with_source_api(
     fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     """A7, R13: every request of every command, the event streams' and `srt replay`'s included, carries
-    `Authorization: Bearer <token>`, found in the checkout's docker/.env; R1, D21: it goes to `--api-url`, and every
+    `Authorization: Bearer <token>`, found in the checkout's docker/.env; A1, R1: it goes to `--api-url`, and every
     write sends `source` `api`."""
     from shibui_runtime.factory.client import replay
 
