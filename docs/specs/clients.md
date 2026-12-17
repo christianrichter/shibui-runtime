@@ -98,7 +98,8 @@ that runs on the host; from M11 there is no TUI (D21).
   record's tasks and messages that the TUI sent. Why: the stream pane showed the jobs' live output, which no longer
   reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which `kubectl` and
   k9s show, a job's live output is its worker's log ([worker](worker.md) D52), and `srt show` prints the record; plans
-  and questions are read where the task came from, its Linear issue for one from Linear.
+  and questions are read where the task came from, its Linear issue for one from Linear. It replaces D3, D4, D12,
+  D13, D17 and D6's Textual.
 - **D22** (M11) `srt follow` prints a task's phase and a job's template on their status lines:
   `[task_status #<seq>] <state> (<phase>)[: <question>]`, the `(<phase>)` only with a phase, and
   `[job_status #<seq>] job <8 hex> <template> attempt <n>: <state>`, the template only when set (Christian, Dec 17
@@ -289,8 +290,7 @@ that runs on the host; from M11 there is no TUI (D21).
 
 ## Open checks
 
-- **O1** Answered: see [contracts](contracts.md) R18; moot from M11, whose stream carries no job event
-  ([api](api.md) D33).
+- **O1** Answered: see [contracts](contracts.md) O1.
 
 ## Acceptance
 
@@ -299,8 +299,8 @@ that parses every write's body with the API's own request model (`api_models`), 
 422 as the API does, and fails the test when a client sent one:
 
 - **A1** `tests/test_factory_srt.py`, `tests/test_factory_worker_job.py`: R1, R3, R4, D7, D11 and D19, offline.
-- **A2** `tests/test_factory_srt.py`: R2 and D22, and the age `srt tasks` prints (`show.py`'s `age_str`, its tests
-  moved from the TUI's file at M11), offline.
+- **A2** `tests/test_factory_srt.py`: R2, D22, D21 (`srt tui` is a usage error, R4's 2), and the age `srt tasks` prints
+  (`show.py`'s `age_str`, its tests moved from the TUI's file at M11), offline.
 - **A3** Removed (M11, D21): `tests/test_factory_tui.py` went with the TUI.
 - **A4** `tests/test_factory_playbooks.py`: D5 and [playbooks](playbooks.md) A1, offline.
 - **A5** `tests/test_factory_srt.py`: R12 and [orchestrator](orchestrator.md) R31, D31 and D33, offline.

@@ -96,7 +96,8 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   job can run for three hours. One persistent job line per ended job, which leaves the history in the chat. Both are
   `thought`s, which never become comments. Short notes that answer Christian (D5). Nothing after a task's end: Linear
   takes a session's state from its last activity, so a `thought` would reopen a session the end closed (O3). Nothing at
-  tool level: the timeline doesn't hold it (D15), and a job's stream stays `srt follow`'s.
+  tool level: the timeline doesn't hold it (D15), and a job's tool-level output is its worker's log
+  ([worker](worker.md) D52; until M11, `srt follow`'s).
 - **D18 One worker.** As in the orchestrator (D1 there): one loop does one thing at a time, so that a prompt and a pass
   never race for a session, and one replica only, on the cluster too. The webhook handler only stores and answers.
 - **D19 The cases D1 to D7 don't name.**

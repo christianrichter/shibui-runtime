@@ -168,7 +168,7 @@ job's live output is its worker's log, which the API doesn't read (D33).
   (R2, R3), and it makes no workers' broker account ([contracts](contracts.md) D33) (Christian, Dec 17 2026). Why:
   since M9's cleanup the broker carried only the live output, best effort, while the API's start depended on it; and
   streaming a pod's log would take a new right, parsing the worker's lines, and a fallback to S3 once the pod is gone.
-  It replaces D6's queue and binding, D8, D12's queue, D27's job events and D28.
+  It replaces D6's queue and binding, D8, D12's queue, D20, D27's job events, D28, R17, R19 and R31.
 - **D34** (M11) `GET /queues` goes, and `srt queues` with it ([clients](clients.md) R2) (Christian, Dec 17 2026). Why:
   without the broker it would hold one count, `jobs.default`, the jobs recorded `queued`, named after a queue gone
   since M7 (D23); the waiting jobs are `FactoryJob`s, which `kubectl get fj` shows. It replaces D23 and R14.

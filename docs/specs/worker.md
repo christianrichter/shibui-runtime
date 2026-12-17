@@ -444,9 +444,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   SIGKILL, the OOM killer, a crash) leaves its log's tail as its container's terminated message (the template's
   `FallbackToLogsOnError`, [k8s](k8s.md) R4; [operator](operator.md) R5), which the orchestrator keeps as the job's
   `failure_detail` ([orchestrator](orchestrator.md) R44), where the router reads it; from M11 that tail can hold live
-  lines (R42). Why: the lines are redacted (R19, D34) and written before the worker's own last line (R42), so the tail
-  ends with what the worker says, and what the job did last is useful there. Not taken: the operator dropping the live
-  lines from the message.
+  lines (R42). Why: the lines are redacted (R19, D34) and written before the worker's own last line (R42), so a worker
+  that gets to write its last line ends the tail with it; after a SIGKILL or the OOM killer the tail ends with what
+  was written last, redacted all the same; and what the job did last is useful there. Not taken: the operator dropping
+  the live lines from the message.
 
 ## Requirements
 
@@ -843,7 +844,7 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 
 ### M11: the live lines
 
-- **R42** (D52) The worker writes one line to its log for each block of the run, through the logger
+- **R42** (D52) The worker writes one line to its log for each of these blocks of the run, through the logger
   `shibui_runtime.factory.worker.live` (`worker/live.py`), at INFO, so with the time, level and logger prefix of its
   other lines, on stderr like them:
   - an `assistant` event's `text` block: `[text] <text>`;
@@ -858,14 +859,15 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
     list's `text` blocks' texts joined by `\n` with `[image]` for an `image` block (other blocks skipped), anything else
     `''`. Results aren't de-duplicated: Claude Code writes each one once.
 
-  No line for a delta, an empty `text` block, the `StructuredOutput` tool (`result.json` holds the result, R20) or
-  any other event. A subagent's blocks (`parent_tool_use_id` set) are
-  written as the main thread's, unmarked; a line carries no `seq` and no attempt. Each text of a block is redacted
-  first (R19, D34); then a tool's input and result are cut to their first 2,000 characters (`PREVIEW_CHARS`, as
-  [contracts](contracts.md) R18 cut the job events' until M11); text and thinking stay whole. Then each character
-  below U+0020 but tab, and U+007F, is written as Python's `repr` writes it (`\n`, `\r`, `\x1b`), so each line is one
-  physical line. The line is written in the task that reads stdout, as the block is read, not queued, so the lines
-  keep the stream's order and the worker's own lines after the run, its last line among them, come after them (D53).
+  No line for a delta, an empty `text` block, the `StructuredOutput` tool (`result.json` holds the result, R20), any
+  other block (a `user` event's `text` block, a `redacted_thinking` or an `image` block) or any other event. A
+  subagent's blocks (`parent_tool_use_id` set) are written as the main thread's, unmarked; a line carries no `seq` and
+  no attempt. Each text of a block is redacted first (R19, D34); then a tool's input and result are cut to their first
+  2,000 characters (`PREVIEW_CHARS`, as [contracts](contracts.md) R18 cut the job events' until M11); text and thinking
+  stay whole. Then each control character but tab (U+0000 to U+001F, U+007F to U+009F) and the line separators U+2028
+  and U+2029 are written as Python's `repr` writes them (`\n`, `\r`, `\x1b`, `\x85`, `\u2028`), so each line is one
+  physical line. The line is written in the task that reads stdout, as the block is read, not queued, so the lines keep
+  the stream's order and the worker's own lines after the run, its last line among them, come after them (D53).
 
 ## Not in scope
 
@@ -1012,8 +1014,9 @@ M11's check, on a deployment after its step 1 ([contracts](contracts.md) D34):
 
 - **I17** A `job` probe whose prompt has it run a tool whose output holds a known token (one of R19's secrets): its
   pod's log (`kubectl logs`) shows one live line per block (R42), the token as `***`; and a `job` probe whose pod is
-  deleted while its run goes on (a SIGTERM, R41): its container's terminated `message`, the log's tail (D53), ends with
-  the worker's own SIGTERM lines, after the live lines.
+  deleted while its run goes on (a SIGTERM, R41): the log's tail (D53), read from its `FactoryJob`'s
+  `status.message` ([operator](operator.md) R5) or the job's `failure_detail`, ends with the worker's own lines after
+  the run, from `claude exited` to its last line (R41), with no live line after `claude exited`.
 
 ## Stops
 

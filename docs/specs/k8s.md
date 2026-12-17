@@ -421,7 +421,8 @@ Christian's, Dec 17 2026, with M11's spec:
   (R9), which the chart no longer names; the deployment deletes the claim and removes the key, and its line in
   `docker/.env`, after the cleanup's deploy ([RUNTIME.md](../RUNTIME.md)). Why: the workers' live output is their log
   lines ([worker](worker.md) D52) and the API streams the record's status alone ([api](api.md) D33), so nothing uses
-  the broker; and a deploy whose values still set `rabbitmq` keeps working until the deployment changes them.
+  the broker; and a deploy whose values still set `rabbitmq` keeps working until the deployment changes them. It
+  replaces D19.
 
 ## Requirements
 
@@ -474,6 +475,7 @@ Christian's, Dec 17 2026, with M11's spec:
   | Name | Kind | Ports (a ClusterIP Service of the name) | Ready when |
   |---|---|---|---|
   | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, placed by its `nodeSelector` (D13) | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures |
+  | `rabbitmq`, until M11's cleanup (D50) | StatefulSet, a 5 Gi claim at `/var/lib/rabbitmq`, placed by its `nodeSelector` (D13) | 5672, 15672 | `rabbitmq-diagnostics -q ping` succeeds, every 10 s, 10 s timeout, 6 failures, after 30 s |
   | `api` | Deployment, `RollingUpdate` (D28) | 8000 | port 8000 listens |
   | `orchestrator` | StatefulSet, `Parallel` (D23) | 8020, the sync call ([orchestrator](orchestrator.md) R43) | `/tmp/ready` exists (D29) |
   | `linear`, only with `linear.enabled` (D36) | StatefulSet, `Parallel` (D23) | 8010 | port 8010 listens |
@@ -481,22 +483,22 @@ Christian's, Dec 17 2026, with M11's spec:
 
   Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. `linear` and its Services
   `linear` and `linear-pods` exist only with `linear.enabled` (D36). Each workload has one container, of its name, and
-  no container has `args`; `postgres` runs its image's own command, as a StatefulSet with the default pod management
-  policy, and its claim is `ReadWriteOnce`. A Service's `targetPort` equals its `port`, each port is
-  named when there are more, and each Service selects its workload's name label. No pod sets `hostname`, `subdomain`,
-  `hostNetwork` or `hostPort`. The chart mounts `factory-conf`'s `repos.toml` into `api`, `orchestrator` and, with
-  `linear.enabled`, `linear` (D34, D36), beside it into `orchestrator` its `.env.docker` (R10), and nothing else into
-  these three (D49); no pod mounts a directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/` (D34). The
-  checks are readiness probes; nothing has a liveness or startup probe but, from M8, the worker's container its liveness
-  probe (R4, D41). A worker's pod reaches every pod and Service (D1, R17). k8s adds the `KUBERNETES_*` variables to
-  every container, which `enableServiceLinks: false` doesn't remove (the operator's and, from M9, the API's Kubernetes
-  clients use them). There is no start order: a service that can't reach Postgres at its start exits non-zero
-  ([store](store.md) R4, [api](api.md) R2,
-  [orchestrator](orchestrator.md) R1) and k8s restarts it; the operator asks the orchestrator again until it answers
-  ([operator](operator.md) R17). A worker's name in the record is its pod's name,
-  `factory-worker-<job id>-a<attempt>-<restarts>-<5 characters>` ([operator](operator.md) R9). A worker's Job has the
-  deadline as its `activeDeadlineSeconds` ([operator](operator.md) D9). The workers take the chart's image, which a
-  deploy changes with the control plane's ([operator](operator.md) D12).
+  no container has `args`; `postgres` (and until M11's cleanup `rabbitmq`) runs its image's own command, as a
+  StatefulSet with the default pod management policy, and its claim is `ReadWriteOnce`. A Service's `targetPort` equals
+  its `port`, each port is named when there are more, and each Service selects its workload's name label. No pod sets
+  `hostname`, `subdomain`, `hostNetwork` or `hostPort`. The chart mounts `factory-conf`'s `repos.toml` into `api`,
+  `orchestrator` and, with `linear.enabled`, `linear` (D34, D36), beside it into `orchestrator` its `.env.docker` (R10),
+  and nothing else into these three (D49); no pod mounts a directory at `/opt/factory/conf/` or
+  `/opt/factory/conf/playbooks/` (D34). The checks are readiness probes; nothing has a liveness or startup probe but,
+  from M8, the worker's container its liveness probe (R4, D41). A worker's pod reaches every pod and Service (D1, R17).
+  k8s adds the `KUBERNETES_*` variables to every container, which `enableServiceLinks: false` doesn't remove (the
+  operator's and, from M9, the API's Kubernetes clients use them). There is no start order: a service that can't reach
+  Postgres at its start exits non-zero ([store](store.md) R4, [api](api.md) R2, [orchestrator](orchestrator.md) R1) and
+  k8s restarts it; the operator asks the orchestrator again until it answers ([operator](operator.md) R17). A worker's
+  name in the record is its pod's name, `factory-worker-<job id>-a<attempt>-<restarts>-<5 characters>`
+  ([operator](operator.md) R9). A worker's Job has the deadline as its `activeDeadlineSeconds` ([operator](operator.md)
+  D9). The workers take the chart's image, which a deploy changes with the control plane's ([operator](operator.md)
+  D12).
 
 - **R4** The worker's Job template, `charts/factory/templates/_worker-job.tpl`, rendered from the values `awsRegion`,
   `worker.resources` and `secrets.envDocker`, whose defaults are the region, the resources and the Secret's name below,
@@ -546,7 +548,8 @@ Christian's, Dec 17 2026, with M11's spec:
   more hex digits: more when 8 are ambiguous among the objects of the clone that makes it; the workflow's shallow clone
   gives 8). The operator's container runs `<operator.image.repository>:<operator.image.tag>`, by default
   `ghcr.io/christianrichter/shibui-runtime-operator` at `image.tag`'s value, the same commit ([operator](operator.md)
-  R21). Postgres runs `postgres:16`. The image installs `tini` (D18). CI is
+  R21). Postgres runs `postgres:16`, and until M11's cleanup RabbitMQ `rabbitmq:4-management` (D50). The image
+  installs `tini` (D18). CI is
   the workflow `.github/workflows/ci.yml` (D9, D37):
   - a push to master and every pull request run the jobs `test` and `operator`, then the job `build`, which builds
     the two images;
@@ -562,6 +565,7 @@ Christian's, Dec 17 2026, with M11's spec:
   | a worker | 500m | 2 | 1 Gi | 2 Gi |
   | a worker's sidecar (M8b) | 10m | 200m | 32 Mi | 128 Mi |
   | `postgres` | 100m | | 256 Mi | 1 Gi |
+  | `rabbitmq`, until M11's cleanup (D50) | 100m | | 256 Mi | 1 Gi |
   | `api` | 100m | | 128 Mi | 512 Mi |
   | `orchestrator` | 100m | | 256 Mi | 1 Gi (the router's `claude -p` takes about 300 MB for seconds) |
   | `linear` | 50m | | 128 Mi | 512 Mi |
@@ -638,7 +642,8 @@ Christian's, Dec 17 2026, with M11's spec:
   | Pod | Secrets |
   |---|---|
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
-  | `api` | `factory-env`: Postgres's password and the API's token; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
+  | `rabbitmq`, until M11's cleanup (D50) | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` |
+  | `api` | `factory-env`: Postgres's password and the API's token, and until M11's cleanup the broker's password (D50); `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
   | `orchestrator` | `factory-env`: Postgres's password and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE`; nothing of `factory-env-docker` ([orchestrator](orchestrator.md) D44) |
   | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `operator` | `factory-env`: the sync call's token |
