@@ -3,7 +3,8 @@
 - **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job); M7 (the job
   from a file the operator mounts, exit 5); M8 (the outcome as the termination message, the ready and alive files);
   M8b (the result handed to the pod's sidecar, which writes it into the job's `JobResult`); M9 (the stop on SIGTERM,
-  and from its cleanup no cancel through the status events); M10 (D29's workspace playbooks as `Playbook` resources).
+  and from its cleanup no cancel through the status events); M10 (D29's workspace playbooks as `Playbook` resources);
+  M11 (the live output as log lines, and no broker).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `repos.py`
   (the conf directory, and the target repos, their context repos and their MCP servers from its `repos.toml`, D29 to
@@ -16,12 +17,12 @@
 ## The task
 
 The worker runs one job spec in one container and exits. It reads the spec from its job file, checks out the repo,
-restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens, uploads
+restores the session it continues, runs Claude Code headless with the job's result schema, logs what happens, uploads
 the session and the job's files to S3, from M8b hands a finished job's result to its pod's sidecar, which writes it into
 the job's `JobResult`, and writes its outcome as its container's termination message (M8). It keeps
 nothing: no mounts but the workspace's files and its job file (R24), no memory, no database. The [operator](operator.md)
-starts it and delivers the job (D42), and `srt` shows what it does. From M9 it stops on SIGTERM, which a cancel sends
-it when the operator deletes its `FactoryJob` (D50); it takes nothing from the broker (D51).
+starts it and delivers the job (D42), and its log shows what it does (R42). From M9 it stops on SIGTERM, which a cancel
+sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches no broker (D52).
 
 ## Decisions
 
@@ -65,11 +66,12 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   aren't versioned; nothing in this repo creates or changes them. Later a small Terraform project in the deployment's
   infrastructure manages the factory's cloud resources, importing these (Christian, Nov 2 2026).
 - **D18** Claude Code and the job's setup commands (`git`, and `make init`, which runs the repo's code at the job's ref)
-  don't get the worker's own credentials in their environment: it is the worker's without `AMQP_URL` and every `AWS_*`
+  don't get the worker's own credentials in their environment: it is the worker's without `AMQP_URL` (until M11's
+  cleanup, while the chart still sets it, R24) and every `AWS_*`
   and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an SDK that reads `AWS_*`). It
   is no boundary: the job's commands run as the worker's user, so a tool that reads the
-  worker's `/proc/<pid>/environ` gets them, and with them could do what the worker's broker account allows
-  ([contracts](contracts.md) R5a) or overwrite objects in the bucket (DESIGN.md "Security"). That risk is accepted for
+  worker's `/proc/<pid>/environ` gets them, and with them could overwrite objects in the bucket (DESIGN.md
+  "Security"). That risk is accepted for
   now; running the job's commands as a second user would close it. `GITHUB_TOKEN` and `GITLAB_TOKEN` stay, for `gh` and
   `glab` (taken while implementing, by the implementing session, Nov 2 2026; extended to the setup commands, and the
   risk accepted by Christian, the same day). The setup commands get neither `CLAUDE_CODE_OAUTH_TOKEN` nor
@@ -101,13 +103,13 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   place ([playbooks](playbooks.md) D47) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`;
   the worker doesn't check it; [RUNTIME.md](../RUNTIME.md)'s "Adding a target repo" asks for it. D11's "no shared
   `local_state`" means the host's shared one, which stays absent: an empty directory per clone doesn't contradict it.
-- **D25** A job reaches the broker with its own account, and the rest of the factory only with credentials no job gets
-  (Christian, Nov 5 2026; on k8s, Nov 9 2026): the API asks for a token ([api](api.md) D16), Postgres for a password
-  ([store](store.md) R23), and the broker's admin password is in nothing a job gets ([contracts](contracts.md) R5a).
-  Approvals come only through the API.
+- **D25** A job reaches the rest of the factory only with credentials no job gets (Christian, Nov 5 2026; on k8s, Nov 9
+  2026; from M11 there is no broker, [contracts](contracts.md) D33): the API asks for a token ([api](api.md) D16), and
+  Postgres for a password ([store](store.md) R23). Approvals come only through the API.
   - Jobs running at once share a node's bridge, and a job is root through the image's `sudo`. With `NET_RAW` it could
-    spoof ARP on that bridge and read or forge another worker's plaintext AMQP, so the worker drops it ([k8s](k8s.md)
-    R4). Accepted: one job can reach a port another has open, while no job serves anything.
+    spoof ARP on that bridge and read or forge another pod's plaintext traffic, so the worker drops it ([k8s](k8s.md)
+    R4). The drop stays though a worker's own plaintext AMQP, its first reason, went with M11 (Christian, Dec 17
+    2026): it costs nothing. Accepted: one job can reach a port another has open, while no job serves anything.
   - Accepted, with no firewall: a job reaches every pod and Service of the cluster, the LAN, the tailnet and the host's
     ports open on all interfaces ([k8s](k8s.md) D1, R17).
 - **D26** The image installs no plugin (Christian, Nov 6 2026). A private plugin left it, with the Dockerfile's step
@@ -151,8 +153,8 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
     and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
     import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map
-    when it renders, so a broken one fails its first render (accepted); the worker reads it in a job's setup; `srt` and
-    the TUI never read it, so they work on the host without a workspace.
+    when it renders, so a broken one fails its first render (accepted); the worker reads it in a job's setup;
+    `srt` never reads it, so it works on the host without a workspace.
   - Without a workspace, the services stop at start (Christian, Nov 25 2026): a missing file gave a traceback
     at import, or the orchestrator's failure at its first render. `repos.py`'s `missing_workspace_file` gives the one
     line `<path> is missing: FACTORY_CONF_DIR names the workspace's directory (default /opt/factory/conf)`. The API's,
@@ -223,17 +225,16 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   - Only the job's own session: a fork's source is neither redacted nor uploaded. A later job that resumes the session
     restores the redacted copy, which resumes (`claude -p --resume`), and gets its tokens through its environment.
   - Every artifact is redacted too (R20; Christian, Nov 15 2026). Only the result in `finished` isn't, so a
-    token the model writes into its structured output still reaches the broker and Postgres.
-- **D34** Every job event is redacted before it leaves the worker (Christian, Nov 15 2026): `text`, `thinking`,
-  `tool_use` and `result_delta` went to the broker and the clients unredacted, and a tool's output in a `tool_result`
-  ([contracts](contracts.md) D13), from `env` or an error message, can hold a token.
-  - One place does it, the event sink (`EventSink.emit` in `worker/broker.py`, which takes R19's secrets): each secret
-    becomes `***` in every string field of every kind. Only then are `tool_use`'s input and `tool_result`'s text cut at
-    2,000 characters (`PREVIEW_CHARS`, [contracts](contracts.md) R18), so a cut never leaves part of a secret. The
-    parser (R16) hands the sink whole texts.
-  - Accepted: a secret that two consecutive deltas carry in pieces isn't redacted in the live events, since each event
-    is redacted alone. `stream.jsonl`'s redaction (R20) handles that case there, and the live events don't take on its
-    machinery.
+    token the model writes into its structured output still reaches Postgres.
+- **D34** Every live line is redacted before it is written (Christian, Nov 15 2026, for the job events; for the live
+  lines, Christian, Dec 17 2026): a tool's output in a `tool_result`, from `env` or an error message, can hold a token,
+  and the log is read by people and, in a failed worker's tail, by the record (D53).
+  - One place does it, the live log (`worker/live.py`, which takes R19's secrets): each secret becomes `***` in each
+    text of a block. Only then are a tool's input and result cut at 2,000 characters (`PREVIEW_CHARS`, R42), so a cut
+    never leaves part of a secret. The parser (R16) hands the live log whole blocks.
+  - (M11) A secret is redacted whole, since each block comes whole: the gap the job events accepted until M11, a
+    secret that two consecutive deltas carried in pieces, went with the deltas. `stream.jsonl`'s redaction (R20) still
+    handles that case there.
 - **D35** The factory's workspace file, `docker/workspace.md`, and the workspace's rules, the workspace's
   `workspace.md` (D29), hold every rule a job of any repo follows that no target repo owns, R31 lists them (Christian,
   Nov 18 2026).
@@ -380,8 +381,7 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   median of 18 KB and a maximum of 84 KB in a deployment's bucket, Dec 6 2026). A job runs as the worker's user and can
   write the file too; the worker's write at its end replaces what the file holds, so only a worker that dies before it
   leaves a job's own text there. Accepted: such a text, when it is an outcome ([contracts](contracts.md) D19), is the
-  job's own outcome, made up by the job, while the workers' broker account can send a result for any job whose IDs it
-  knows ([contracts](contracts.md) R5a).
+  job's own outcome, made up by the job.
 - **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
   file, which the worker touches from its start every `heartbeat_s` from a task of its event loop, so that a
   worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written
@@ -433,15 +433,31 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   D46's wait for the subscription (Christian, Dec 10 2026). Why: from the cleanup the orchestrator publishes no status
   event ([contracts](contracts.md) D29) and no longer repeats `cancelled` at a job's start
   ([orchestrator](orchestrator.md) D48, D49), since a cancel deletes the worker's `FactoryJob` whether it has started
-  or not ([operator](operator.md) R30); the workers' broker account then keeps only its write of job events
-  ([contracts](contracts.md) R5a).
+  or not ([operator](operator.md) R30); the workers' broker account then kept only its write of job events, until M11
+  took it (D52).
+- **D52** (M11) The worker logs its live output as lines of its own log, one per complete block, and publishes no job
+  event (R42; Christian, Dec 17 2026). Why: from M11 there is no broker ([contracts](contracts.md) D33), and
+  `kubectl logs` and k9s read a pod's log with nothing more to run; a whole block is one readable line where deltas
+  were fragments, and Claude Code already writes each block whole, an `assistant` line of its own beside the deltas
+  that R14's `--include-partial-messages` adds, which stay for `stream.jsonl` (R20). Replaces R16's job events.
+- **D53** (M11) Accepted (Christian, Dec 17 2026): a worker that ends without its outcome (R22's 143, the kubelet's
+  SIGKILL, the OOM killer, a crash) leaves its log's tail as its container's terminated message (the template's
+  `FallbackToLogsOnError`, [k8s](k8s.md) R4; [operator](operator.md) R5), which the orchestrator keeps as the job's
+  `failure_detail` ([orchestrator](orchestrator.md) R44), where the router reads it; from M11 that tail can hold live
+  lines (R42). Why: the lines are redacted (R19, D34) and written before the worker's own last line (R42), so a worker
+  that gets to write its last line ends the tail with it; after a SIGKILL or the OOM killer the tail ends with what
+  was written last, redacted all the same; and what the job did last is useful there. The tail reaches the record only
+  when the operator takes the pod's terminated message: not after a deleted `FactoryJob`, whose end is
+  [operator](operator.md) R15b's text; not after a pod deleted by hand, by a drain or at its Job's deadline
+  ([operator](operator.md) D9), which the operator no longer finds; and not after the liveness probe's kill, whose
+  message is its marker ([k8s](k8s.md) R4, [operator](operator.md) R15's `Hung`). Not taken: the operator dropping the
+  live lines from the message.
 
 ## Requirements
 
 ### Start
 
-- **R1** The configuration comes from the environment: `AMQP_URL` (its account, [contracts](contracts.md) R5a),
-  `FACTORY_JOB_FILE` (R5, D42),
+- **R1** The configuration comes from the environment: `FACTORY_JOB_FILE` (R5, D42),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), the AWS credentials as boto3's default chain finds them
   and `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional (D41), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
   `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60, at most 120, R2: the alive
@@ -450,12 +466,13 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
   `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40); from M8b
   `FACTORY_RESULT_DIR`, optional, the directory the worker shares with its sidecar (R39, [k8s](k8s.md) R4), an empty
-  value counting as unset.
+  value counting as unset. (M11) The worker reads no `AMQP_URL`; one still set is ignored (until M11's cleanup the
+  chart sets it, R24, and D18 keeps it from a job).
 - **R2** Before it reads its job, the worker checks that every required variable is set, and exactly one of
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never a
   value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are provided),
-  then that `claude --version` answers, that R4's git config is written and that the broker answers and has
-  `factory.events` ([contracts](contracts.md) R3). From M8 it also checks that `FACTORY_HEARTBEAT_S` is at most 120, so
+  then that `claude --version` answers and that R4's git config is written (until M11 also that the broker answered,
+  [contracts](contracts.md) D33). From M8 it also checks that `FACTORY_HEARTBEAT_S` is at most 120, so
   that the alive file (R37) is touched well inside the liveness probe's 300 seconds ([k8s](k8s.md) R4). A failure exits
   with 3 and reads no job.
 - **R3** The environment Claude Code runs in holds the credential given (R1) and not the other variable, even one the
@@ -564,24 +581,9 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
   and the credential given (R1, R3).
 - **R16** Each line on stdout is one JSON event. A line that isn't JSON, or is longer than 10 MB, is skipped, logged,
-  and named in the outcome's warnings or detail (R36). The worker publishes,
-  each with the job's `attempt` ([contracts](contracts.md) R16 to R18):
-  - `thinking_delta` as `thinking`, `text_delta` as `text`;
-  - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
-  - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID, with its whole input as
-    JSON, which the sink redacts and cuts (D34);
-  - each `tool_result` block of a `user` event's `message.content` as `tool_result`, but the `StructuredOutput`
-    tool's, in the stream's order: `name` the tool's, from the `tool_use` block with its `tool_use_id` (`?` for a tool
-    use never seen, for example on a line skipped as too long); `is_error` the block's flag, false when it has none;
-    `preview` the result's whole text: a `content` that is a string as it is, a list's `text` blocks' texts joined by
-    `\n` with `[image]` for an `image` block (other blocks skipped), anything else `''`. Results aren't de-duplicated:
-    Claude Code writes each one once.
-
-  A subagent's tool uses and results (`parent_tool_use_id` set) are published as the main thread's, without
-  attribution. An empty delta (Claude Code sends one at the start of a block) isn't published; in `-p` every `thinking_delta` is
-  empty on 2.1.316 with Haiku 5.5 and Sonnet 5.5, so no `thinking` events come yet (I1). Events are
-  queued and published by a background task, so a slow broker doesn't hold up the reading of stdout; past 10,000
-  queued events the worker drops them, which leaves a gap in `seq`.
+  and named in the outcome's warnings or detail (R36). From the `assistant` and `user` events the worker writes R42's
+  live lines (M11; until M11 it published job events, D52); the `system`/`init` event is R17's, the `result` event
+  R19's.
 - **R17** The session ID in the stream's `system`/`init` event must be the expected one (`new`, `resume`, and `fork`
   with a given ID); a different one fails the job with `claude_error`, since nobody could find that session. For a
   `fork` without a given ID, the init event's ID is the job's session, and it must differ from the source's (a fork
@@ -619,8 +621,8 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   `model_usage_since_last_result`, summed over every `result` event of the run (a run can have more than one, as when a
   background command ends after the turn); none when no `result` event carried that field. The GitHub and GitLab tokens
   and Claude Code's credential (the token or the API key, R1) are replaced by `***` in `detail`, the warnings, every
-  artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`, R20) and every job event (D34),
-  before a text is cut, and in the uploaded session (R20, D33).
+  artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`, R20) and every live line (R42,
+  D34), before a text is cut, and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts `prompt.md`,
   `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted (R19, D33):
@@ -678,8 +680,9 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   after `tini --`, and its container mounts no volume but the workspace's files ([k8s](k8s.md) D34), the job file's
   ConfigMap and, from M8b, the directory it shares with its sidecar (R39). Its
   environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
-  `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_JOB_FILE` (the operator's) and
-  `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL` from the chart's `git.name` and
+  `FACTORY_JOB_FILE` (the operator's) and `AWS_REGION=eu-central-1` (until M11's cleanup also
+  `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, which the worker ignores, R1), and `FACTORY_GIT_NAME` and
+  `FACTORY_GIT_EMAIL` from the chart's `git.name` and
   `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25). From M8 its container has the
   template's liveness and readiness probes (D46). From M8b its pod has the result sidecar (D49), and its environment
   `FACTORY_RESULT_DIR` (R39).
@@ -843,6 +846,34 @@ it when the operator deletes its `FactoryJob` (D50); it takes nothing from the b
   Dec 14 2026). The record can still show such a job `lost`, when the pod alone was deleted
   ([operator](operator.md) "Not in scope").
 
+### M11: the live lines
+
+- **R42** (D52) The worker writes one line to its log for each of these blocks of the run, through the logger
+  `shibui_runtime.factory.worker.live` (`worker/live.py`), at INFO, so with the time, level and logger prefix of its
+  other lines, on stderr like them:
+  - an `assistant` event's `text` block: `[text] <text>`;
+  - an `assistant` event's `thinking` block: `[thinking] <thinking>`, only when not empty (in `-p` every thinking
+    block is empty on 2.1.316 with Haiku 5.5 and Sonnet 5.5, I1);
+  - an `assistant` event's `tool_use` block but the `StructuredOutput` tool's, once per tool use ID:
+    `[tool_use] <name> <input as JSON>`;
+  - a `user` event's `tool_result` block of `message.content` but the `StructuredOutput` tool's, in the stream's
+    order: `[tool_result] <name>: <text>`, or `[tool_result] <name> error: <text>` when the block's `is_error` is
+    true. `<name>` is the tool's, from the `tool_use` block with its `tool_use_id` (`?` for a tool use never seen, for
+    example on a line skipped as too long); `<text>` the result's whole text: a `content` that is a string as it is, a
+    list's `text` blocks' texts joined by `\n` with `[image]` for an `image` block (other blocks skipped), anything else
+    `''`. Results aren't de-duplicated: Claude Code writes each one once.
+
+  No line for a delta, an empty `text` block, the `StructuredOutput` tool (`result.json` holds the result, R20), any
+  other block (a `user` event's `text` block, a `redacted_thinking` or an `image` block) or any other event. A
+  subagent's blocks (`parent_tool_use_id` set) are written as the main thread's, unmarked; a line carries no `seq` and
+  no attempt. Each text of a block is redacted first (R19, D34); then a tool's input and result are cut to their first
+  2,000 characters (`PREVIEW_CHARS`, as [contracts](contracts.md) R18 cut the job events' until M11); text and thinking
+  stay whole. Then each control character (U+0000 to U+001F, U+007F to U+009F, tab included) and the line and
+  paragraph separators U+2028 and U+2029 are written as Python's `repr` writes them (`\t`, `\n`, `\r`, `\x1b`, `\x85`,
+  `\u2028`), so each line is one physical line. The line is written in the task that reads stdout, as the block is read,
+  not queued, so the lines keep the stream's order and the worker's own lines after the run, its last line among them,
+  come after them (D53).
+
 ## Not in scope
 
 - `command` jobs and pools other than `default` (M6); KEDA ([k8s](k8s.md) D5).
@@ -871,7 +902,7 @@ O1 to O9 answered.
 Offline, in CI:
 
 - **A1** `tests/test_factory_worker_command.py`, `tests/test_factory_worker_job.py`: R14, R33 and D30, offline.
-- **A2** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_broker.py`,
+- **A2** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_live.py`,
   `tests/test_factory_worker_stream.py`: R16, offline.
 - **A3** `tests/test_factory_worker_outcome.py`, `tests/test_factory_worker_job.py`,
   `tests/test_factory_worker_stream.py`: R19, offline.
@@ -891,15 +922,14 @@ Offline, in CI:
 - **A15** `tests/test_factory_worker_repo.py`, `tests/test_factory_worker_context.py`: R31, R34, D29 and D31, offline.
 - **A16** `tests/test_factory_worker_repo.py`: R4 and D32, offline.
 - **A17** `tests/test_factory_worker_job.py`: R20 and D33, offline.
-- **A18** `tests/test_factory_worker_stream.py`, `tests/test_factory_worker_broker.py`,
+- **A18** `tests/test_factory_worker_stream.py`, `tests/test_factory_worker_live.py`,
   `tests/test_factory_worker_job.py`: R16 and D34, offline.
 - **A19** `tests/test_factory_worker_repo.py`, `tests/test_factory_worker_context.py`,
   `tests/test_factory_worker_job.py`: R9, R35, D36 and D37, offline.
 - **A20** `tests/test_factory_worker_repo.py`: R35 and D37, offline.
 - **A21** `tests/test_factory_worker_repo.py`: R35 and D38, offline.
 - **A22** `tests/test_factory_worker_s3.py`, `tests/test_factory_worker_start.py`: R2 and D41, offline.
-- **A23** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`,
-  `tests/test_factory_worker_broker.py`: R5, R6, R22 and D42, offline.
+- **A23** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`: R5, R6, R22 and D42, offline.
 - **A24** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`,
   `tests/test_factory_worker_start.py`: R20, R22, R36 to R38, D45, D46 and D48, offline.
 - **A25** (M8b) `tests/test_factory_worker_outcome.py`, `tests/test_factory_sidecar.py`: R1's `FACTORY_RESULT_DIR`,
@@ -910,12 +940,17 @@ Offline, in CI:
   then fails, as the preparation succeeds, after a failed preparation, during the run, after a valid or an invalid
   `success`, after the run, and a second SIGTERM), R22's 143, R36's emptied file and D50; and D51's worker, without a
   status subscription and with R38's ready file once the job is read and validated, offline.
+- **A27** (M11) `tests/test_factory_worker_live.py`, `tests/test_factory_worker_job.py`: R42 (each kind, the empty
+  thinking and text left out, the `StructuredOutput` tool left out, the cut after the redaction, the escapes, a
+  secret in a tool's result, the order against the worker's own last line), R1's and R2's `AMQP_URL` and broker
+  parts gone, R16, R19's live lines, D34 and D52, offline.
 
 Integration runs with Haiku, by hand:
 
 - **I1** A `new` job in the `factory-worker` container, without volumes, that reads a file with a tool and is told a code
-  word: `finished`, a valid result, the transcript in S3, the events in `srt submit --template <job.json> --follow`.
-  Its stream, with `tool_use`, the tool's result and `result_delta`, is A2's fixture
+  word: `finished`, a valid result, the transcript in S3, the live lines in its pod's log (`kubectl logs`, R42; until
+  M11 the events in `srt submit --template <job.json> --follow`). Its stream, with `tool_use`, the tool's result and
+  the `StructuredOutput` tool's input deltas, is A2's fixture
   (`tests/fixtures/factory/stream_i1.jsonl`).
 - **I2** A `resume` job in a new container: the model recalls I1's code word, under the same session ID (O2).
 - **I3** A `fork` job: the copy's session ID (O3), and the source unchanged in S3. I3b, a fork without a given ID.
@@ -936,7 +971,8 @@ Integration runs with Haiku, by hand:
   has no context repos, asked for a fact that only the host's workspace file holds (the scratch directories' table),
   doesn't know it, and knows one that only runtime's CLAUDE.md holds (O7). Its `effort` is `low`,
   and its transcript's requests carry `low` (D16, R14).
-- **I10** A job spec with `version` 2 lands in `factory.dead-letters` ([contracts](contracts.md) I1).
+- **I10** Removed (M11, [contracts](contracts.md) D33): no dead-letter queue; a job file that doesn't validate exits 2
+  (R6, R22).
 - **I11** Before I1, the bucket and identity (R28; [RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers'
   identity"): with the workers' keys, `head-bucket` answers and a `put-object` into another bucket is refused;
   `get-public-access-block`, `get-bucket-encryption` and `get-bucket-lifecycle-configuration` show the bucket's
@@ -978,6 +1014,15 @@ M8's check, after the deploy of its first step ([contracts](contracts.md) D20); 
   token refused; after it, its sidecar's log shows one patch and no token.
 
 M9's: the stop on SIGTERM in [operator](operator.md) I19 and I20; and this spec's O10, answered.
+
+M11's check, on a deployment after its step 1 ([contracts](contracts.md) D34):
+
+- **I17** A `job` probe whose prompt has it run a tool whose output holds a known token (one of R19's secrets): its
+  pod's log (`kubectl logs`) shows one live line per block (R42), the token as `***`; and a `job` probe whose worker
+  gets a SIGTERM while its run goes on, its pod left in place (sent to the worker's process with `kubectl exec`; R41):
+  its `FactoryJob`'s `status.message` ([operator](operator.md) R5) and its job's `failure_detail`, the log's tail (D53),
+  end with the worker's own lines after the run, from `claude exited` to its last line, with no live line after `claude
+  exited`.
 
 ## Stops
 

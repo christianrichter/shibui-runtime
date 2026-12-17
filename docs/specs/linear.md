@@ -13,7 +13,7 @@ An issue delegated to the factory's Linear app becomes a `software-change` task.
 session, the chat next to the issue: the factory's questions, Christian's answers, his approvals and his stop. Each
 job's result becomes a comment on the issue, and the MR names the issue, so that his merge closes it. The workload
 `linear` is the only part of the factory that talks to Linear: it answers Linear's webhook, calls the API over
-HTTP as the TUI does, and keeps a small record of its own: which session holds which task, and what it has posted.
+HTTP as `srt` does, and keeps a small record of its own: which session holds which task, and what it has posted.
 
 ## Decisions
 
@@ -21,7 +21,7 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
 
 - **D1** Its own workload, `linear`. Funnel points only at it. It holds the Linear secrets (`.env.linear`, never
   `.env.docker`), answers the webhook, posts the first activity within 10 seconds (later behind another prompt's
-  downloads, [inputs](inputs.md) D16), and calls the API over HTTP like the TUI. The API stays off the internet: no
+  downloads, [inputs](inputs.md) D16), and calls the API over HTTP like `srt`. The API stays off the internet: no
   `/hooks/`, no Linear code, no Linear secret. This changes DESIGN.md, which put `/hooks/` on the API. D13 is the API's
   one addition.
 - **D2** A sweep at start, on the cluster, where the Tailscale operator creates the Funnel by itself. The sweep finds
@@ -63,7 +63,7 @@ From this spec's writing:
 - **D13** A task can name its Linear issue: `POST /tasks` gains an optional `linear_issue`, `tasks` a column for it, and
   the API's `Source` the value `linear`, which the contracts already have (Christian, Nov 6 2026). Without it an MR that
   names its issue breaks the guard, and the router starts a `fix` to remove the name. The field is optional: a task
-  from `srt` or the TUI goes on without one. No new endpoint, and no Linear code in the API.
+  from `srt` goes on without one. No new endpoint, and no Linear code in the API.
 
 Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D7 left open:
 
@@ -96,7 +96,8 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   job can run for three hours. One persistent job line per ended job, which leaves the history in the chat. Both are
   `thought`s, which never become comments. Short notes that answer Christian (D5). Nothing after a task's end: Linear
   takes a session's state from its last activity, so a `thought` would reopen a session the end closed (O3). Nothing at
-  tool level: the timeline doesn't hold it (D15), and a job's stream stays `srt follow`'s.
+  tool level: the timeline doesn't hold it (D15), and a job's tool-level output is its worker's log
+  ([worker](worker.md) D52; until M11, `srt follow`'s).
 - **D18 One worker.** As in the orchestrator (D1 there): one loop does one thing at a time, so that a prompt and a pass
   never race for a session, and one replica only, on the cluster too. The webhook handler only stores and answers.
 - **D19 The cases D1 to D7 don't name.**
@@ -121,7 +122,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   - D7's move follows Linear's guidance: only from a state of the type `triage`, `backlog` or `unstarted`, so a state of
     the type `started`, `completed`, `canceled` or `duplicate` stays. A follow-up on a merged issue leaves it closed,
     and its own MR names the issue all the same.
-  - The adapter never opens a session, and a task from `srt` or the TUI doesn't show in Linear.
+  - The adapter never opens a session, and a task from `srt` doesn't show in Linear.
 - **D20 The sweep.** D2's sweep also runs on a timer, not only at start: a sweep at start alone doesn't notice Funnel
   gone while the factory stays up. It reads prompts directly (`agentActivities`, R35), so nothing depends
   on which sessions changed. A prompt older than the adapter's first start doesn't count, such as the spike's sessions.
@@ -206,11 +207,11 @@ Christian's, Nov 22 2026:
 
 Christian's, Nov 23 2026:
 
-- **D28 `/approve` only** (replaces D19's "`/go` counts as `/approve`"). `/go` is no longer an approval, here or in the
-  TUI ([clients](clients.md) D17): a body that starts with `/go` is an ordinary reply (R19), like any other text, with
-  no handling of its own. Why: the factory's record holds 98 Linear prompts starting with `/approve` from Nov 11 to
-  Nov 23 2026 and none with `/go`, and on Nov 23 2026 the router's question in a chat said "Send /go to approve it"
-  above a footer that said "/approve approves shape job …".
+- **D28 `/approve` only** (replaces D19's "`/go` counts as `/approve`"). `/go` is no longer an approval: a body that
+  starts with `/go` is an ordinary reply (R19), like any other text, with no handling of its own. Why: the factory's
+  record holds 98 Linear prompts starting with `/approve` from Nov 11 to Nov 23 2026 and none with `/go`, and on Nov 23
+  2026 the router's question in a chat said "Send /go to approve it" above a footer that said "/approve approves shape
+  job …".
 
 Christian's, Nov 22 and 24 2026:
 
@@ -691,7 +692,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   has no Linear token and its MCP catalog holds no Linear server, so shape couldn't read the issue. It would need a
   client that reads the issue and sets `linear_issue` (`srt submit --linear-issue`), or a read-only Linear server in the
   catalog. D13's field is what either would set, and without the adapter's link such a task doesn't show in Linear.
-- Mirroring a task from `srt` or the TUI into Linear; the adapter opening sessions (D19).
+- Mirroring a task from `srt` into Linear; the adapter opening sessions (D19).
 - Comments and issue events (D12): a reply to a result comment, a label change, removing the delegate.
 - The session's `plan` checklist, tool-level progress (D17).
 - A guard that the MR really names the issue (R43), and reading the MR's state from GitLab (D19).

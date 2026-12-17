@@ -90,7 +90,7 @@ M3's decisions:
   question that names none is refused, by the API and here (R9), since it would approve nothing and the router could
   only guess what it meant (Christian, Nov 3 2026); a later rejection of the same job undoes an approval.
 - **D16** The MR guard checks the branch, title and description a job's result reports (`mr_fields`) for any Linear
-  issue ID but the task's own, its `linear_issue` ([linear](linear.md) R42), which a task from `srt` or the TUI doesn't
+  issue ID but the task's own, its `linear_issue` ([linear](linear.md) R42), which a task from `srt` doesn't
   have. The jobs' tool policies deny merging, approving and force pushes ([playbooks](playbooks.md) R16). The real MR
   isn't read through GitLab's API, and the workers' token is unchanged (Christian, Nov 3 2026). Deny lists are best
   effort against a job with Bash and a token, so the review job, which runs any Bash on untrusted diffs, runs without
@@ -113,7 +113,7 @@ M3's decisions:
   second breaks one too, the task waits for Christian with both verdicts as its question (DESIGN.md "Guards"; M3's
   acceptance; the list of guards proposed with this spec, Christian, Nov 3 2026).
 - **D23** The decision: `action` and `reason` always; `template`, `params`, `source_job` and `notes` for `start_job`;
-  `question` for `ask_user`, asked in the TUI and `srt`, and `approve_job` when it asks for an
+  `question` for `ask_user`, asked in `srt`, and `approve_job` when it asks for an
   approval (D15); `summary` for `complete`. The router's input is capped at 100,000 characters. The question Christian
   sees is the router's, followed verbatim by the newest job's `user_field`, so the job's own words reach him (proposed
   with this spec; Christian, Nov 3 2026).
@@ -171,7 +171,7 @@ M3's decisions:
   - every limit counts per stint: the jobs per template, the jobs in all, and the cost, the router's calls included.
     There is no ceiling on the whole task, and the code names no playbook (DESIGN.md principle 7), so a reply to an
     ended `question` or `job` task gets fresh limits too;
-  - the task's cost stays its total, recorded and shown (R18; [store](store.md) R6): the API, `srt`, the TUI and
+  - the task's cost stays its total, recorded and shown (R18; [store](store.md) R6): the API, `srt` and
     Linear show it, the router sees it beside the stint's, and software-change's summary names it
     ([playbooks](playbooks.md) D42). A stint's cost exists only where a limit is checked: guard 3, `left`, a job's
     budget and `srt replay`'s `left`;
@@ -207,8 +207,8 @@ M7's decisions:
   From M9 the run call is a second route of the same server (D45, R47).
 - **D37** Replaced by D42 (M8's cleanup, [contracts](contracts.md) D20): an end without the worker's outcome of a job
   that may have run makes it lost at once (R44).
-- **D38** Removed (M9's cleanup, [contracts](contracts.md) D29): the [API](api.md) makes the workers' broker account
-  at its start ([api](api.md) D28, R31); the orchestrator holds no broker credential (D49).
+- **D38** Removed (M9's cleanup, [contracts](contracts.md) D29): the orchestrator holds no broker credential (D49);
+  from M11 there is no broker ([contracts](contracts.md) D33).
 - **D39** Removed (M9's cleanup, [contracts](contracts.md) D29): the orchestrator has no Kubernetes client or token
   (D49).
 - **D40** Removed (M7's cleanup): a job reaches its worker only as a `FactoryJob` ([operator](operator.md) D26).
@@ -263,11 +263,11 @@ M9's decisions:
   `FactoryJob`s, and no `cancelled` is repeated at a start report. Why: the cancel works while the
   orchestrator is down, reaches a worker without a broker, and stops a job that hasn't started before it runs.
 - **D49** (M9) The orchestrator has no commands consumer, no Kubernetes client or token, no broker connection and no
-  management API's credential; the workers' broker account is the API's ([api](api.md) D28). No task gets a `FactoryJob`
-  from the orchestrator (R56), and a task without a run, one recorded from a `task_created` before the API's switch
-  ([contracts](contracts.md) D28), takes no input ([api](api.md) R28) (Christian, Dec 10 2026; from M9's cleanup,
-  [contracts](contracts.md) D29, before which such a task kept the commands' path). Why: the orchestrator reaches only
-  Postgres, its playbooks and the router's call.
+  management API's credential, and from M11 there is no broker ([contracts](contracts.md) D33). No task gets a
+  `FactoryJob` from the orchestrator (R56), and a task without a run, one recorded from a `task_created` before the
+  API's switch ([contracts](contracts.md) D28), takes no input ([api](api.md) R28) (Christian, Dec 10 2026; from M9's
+  cleanup, [contracts](contracts.md) D29, before which such a task kept the commands' path). Why: the orchestrator
+  reaches only Postgres, its playbooks and the router's call.
 - **D50** (M9) A task's ID is its run's name, a UUID ([operator](operator.md) D27). The orchestrator records the run's
   uid on its task (`tasks.run_uid`, [store](store.md) R35) and refuses a run whose name is a task recorded with
   another uid or with none (R49) (Christian, Dec 10 2026). Why: a name used again, a run applied again after a delete,
@@ -666,8 +666,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
     (R30), marked due in the same unit.
 
   A report sent again after its answer was lost finds its job changed already, and changes nothing more.
-- **R45** Removed (M9's cleanup, [contracts](contracts.md) D29): the [API](api.md) makes the workers' broker account
-  at its start ([api](api.md) R31).
+- **R45** Removed (M9's cleanup, [contracts](contracts.md) D29): the orchestrator makes no broker account (D49); from
+  M11 there is no broker ([contracts](contracts.md) D33).
 
 ### M8: the outcome's result
 
@@ -847,8 +847,6 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 
 - The router's own read-only tools (DESIGN.md "The router": later), and the Linear adapter (M4, [linear](linear.md)).
 - A check of the real MR through GitLab's API, and a workers' GitLab token that can't merge (D16).
-- A RabbitMQ volume that is removed: the broker holds nothing of the orchestrator's; the jobs waiting to start are
-  `FactoryJob`s, and the workers' account comes back when the API restarts ([api](api.md) D28).
 - Deleting a cancelled task's `FactoryJob`s: the operator deletes them (D48, [operator](operator.md) R30). The sync
   calls' token rotated without a restart of the orchestrator and the operator.
 - An S3 or AWS identity of the orchestrator's: it uses none (D44).

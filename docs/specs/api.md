@@ -5,25 +5,26 @@
   (the token, k8s). M7 (a job spec's limit, the queued jobs from Postgres). M8 (a job's lease and `factory.results` go
   at M8's cleanup, [contracts](contracts.md) D20). M9 (a task as a `PlaybookRun` and each reply, approval or cancel a
   `RunMessage`, which the API creates; the status stream from Postgres; the workers' broker account; a Kubernetes token
-  of its own). M10 (a workspace's playbooks read from the record).
+  of its own). M10 (a workspace's playbooks read from the record). M11 (no broker: the stream holds the status events
+  alone, no `GET /queues`, no workers' broker account; [contracts](contracts.md) D33, D34).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter reads
-  the API's answers with them), and the RabbitMQ management API client, `src/shibui_runtime/factory/management.py` (R14,
-  R31); from M9 its Kubernetes client in `api/` (R32), and its checks of R5 and R9 to R11's 422s in
-  `src/shibui_runtime/factory/checks.py`, which the orchestrator's run call runs too ([orchestrator](orchestrator.md)
-  D46). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its clients:
-  [clients.md](clients.md).
+  the API's answers with them); from M9 its Kubernetes client in `api/` (R32), and its checks of R5 and R9 to R11's
+  422s in `src/shibui_runtime/factory/checks.py`, which the orchestrator's run call runs too
+  ([orchestrator](orchestrator.md) D46). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md);
+  its clients: [clients.md](clients.md).
 
 ## The task
 
 The API is the clients' only way into the factory (DESIGN.md, principle 5). It checks what comes in and creates it as a
-resource, serves the tasks and their timelines from Postgres, and streams each task's events over server-sent
+resource, serves the tasks and their timelines from Postgres, and streams each task's status events over server-sent
 events (SSE). It runs on a k8s cluster, reachable on the tailnet ([k8s](k8s.md)), and asks every client for its
 token. From M9 a new task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, which the API creates
 and the [operator](operator.md) brings to the orchestrator, the record's only writer; the API then only reads Postgres,
 the status stream included (D24, D27). From M10 a workspace's playbooks are `Playbook` resources, which the orchestrator
-checks and records; the API reads them from the record when a task names one (D31).
+checks and records; the API reads them from the record when a task names one (D31). From M11 it reaches no broker: a
+job's live output is its worker's log, which the API doesn't read (D33).
 
 ## Decisions
 
@@ -42,12 +43,13 @@ checks and records; the API reads them from the record when a task names one (D3
   identity.
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
   state; no replay (proposed with this spec; Christian, Nov 2 2026). From M9 the binding carries the job events
-  alone, and the status events come from the record (D27).
+  alone, and the status events come from the record (D27). From M11 there is no queue and no binding: a stream opens
+  with the task's state, then sends its status events from the record (D33).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
   `default`, a time limit above 3 hours (a worker's deadline is 4.5, [operator](operator.md) D9), a job spec above
   its limit (D5, D22) (proposed with this spec; Christian, Nov 2 2026).
-- **D8** When the API's broker connection comes back, every open stream gets a fresh `state`, since events were missed
-  meanwhile (proposed with this spec; Christian, Nov 2 2026).
+- **D8** Removed (M11, [contracts](contracts.md) D33): no broker connection, so none comes back; a client that
+  reconnects gets a fresh `state` (R16).
 - **D9** The API gets no `.env.docker`: it needs none of its secrets (proposed with this spec, for the orchestrator
   too; Christian, Nov 2 2026). The orchestrator reads one of them ([orchestrator](orchestrator.md) D19). Amended by
   [inputs](inputs.md) D3: the API takes the bucket and the workers' AWS credentials of the workers' Secret, and none of
@@ -56,9 +58,9 @@ checks and records; the API reads them from the record when a task names one (D3
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
   M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
   by the implementing session, Nov 2 2026).
-- **D12** The API's queue for events is named `factory.api.<8 random hex digits>`, so the management API shows whose it
-  is (I4); FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
-  2026).
+- **D12** FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
+  2026). The API's queue for events, `factory.api.<8 random hex digits>`, went with the broker (M11,
+  [contracts](contracts.md) D33).
 - **D13** Removed (Nov 15 2026); the names on k8s are [k8s](k8s.md) D12's and R3's.
 - **D14** (M3) A new task names a playbook ([playbooks](playbooks.md) D7), or gets the default, `question`; a playbook
   with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026).
@@ -67,9 +69,9 @@ checks and records; the API reads them from the record when a task names one (D3
   nothing (Christian, Nov 3 2026).
 - **D16** (M5) A bearer token, one for all clients: the API is on the tailnet, and every pod of the
   cluster reaches it, a job's included, on a cluster that enforces no NetworkPolicy and whose configuration stays as
-  it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
-  the TUI and the Linear adapter send it (Christian, Nov 9 2026). The token is `docker/.env`'s, made as the broker's
-  password is (RUNTIME.md), and never `.env.docker`'s, which every job gets.
+  it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt` and
+  the Linear adapter send it, until M11 the TUI too (Christian, Nov 9 2026). The token is `docker/.env`'s, made as
+  Postgres's password is (RUNTIME.md), and never `.env.docker`'s, which every job gets.
 - **D17** (M5) R24's header is read as HTTP reads credentials, `auth-scheme 1*SP token68` (RFC 9110 11.4, which
   replaced RFC 7235 with the same grammar). First the spaces and tabs at the start and the end of the field's value are
   left out, since they aren't part of it (RFC 9110 5.5; uvicorn strips them already, an ASGI transport may not). What
@@ -86,20 +88,15 @@ checks and records; the API reads them from the record when a task names one (D3
   burst about 40 seconds after the tailnet was back, none lost or doubled ([k8s](k8s.md) O2, Nov 11 2026, before
   [clients](clients.md) D15's read timeout): a keepalive would reach
   only the proxy, and a send timeout would fire only once the proxy's and the kernels' buffers are full (not tested). A
-  stale stream costs its buffer and its task's binding until its connection fails (R18).
+  stale stream costs its read of the record once a second until its connection fails (R18, R30).
 - **D19** The four writes, `POST /tasks`, `/tasks/{id}/messages`, `/tasks/{id}/approvals` and `/tasks/{id}/cancel`,
   take an optional `request_id`, a UUID the client chooses, which becomes the new task's or message's own ID and the
   answer's `id`; a client that lost an answer sends the write again with the same ID and gets the first answer (R25).
-  Without one the API makes the ID, as before; `srt` and the TUI send none. It isn't called `id`: a template ignores
+  Without one the API makes the ID, as before; `srt` sends none. It isn't called `id`: a template ignores
   the fields it doesn't know (D11), so a stray `id` in an old template would pin a task's ID. The primary keys of
   `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026:
   the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
-- **D20** (Christian, Nov 22 2026) The management API's client opens a new connection for every call, with no
-  keep-alive (`httpx.Limits(max_keepalive_connections=0)`). RabbitMQ's management server closes an idle keep-alive
-  connection after 5 seconds, and httpx keeps an idle one for 5 seconds too (its default `keepalive_expiry`, httpx
-  0.28.1), so the first call of the TUI's poll of `/queues` every 5 seconds ([clients](clients.md) D4, R5) raced the
-  server's close, and R14 answered 503 to 8 polls of 1216 on the cluster. The cost: a TCP connection per call inside
-  the cluster, four per `/queues` poll. The client makes the workers' account too (R31), under the same rule.
+- **D20** Removed (M11, [contracts](contracts.md) D33): the API has no client of RabbitMQ's management API.
 - **D21** (Christian, Dec 2 2026) `srt session pull` downloads through the API, so `srt` needs only the API's URL and
   token ([clients](clients.md) D19). The API serves a session file by file, a listing and one file per request, not one
   archive, so that a later web viewer can open single files (a transcript, a tool result, a subagent's transcript).
@@ -113,9 +110,7 @@ checks and records; the API reads them from the record when a task names one (D3
   Why: a job's spec is also its `FactoryJob`'s `spec.job` and its ConfigMap's file ([operator](operator.md) D5, D6),
   and 256 KiB, four times the largest real one (a prompt of 60 KB, Dec 6 2026), keeps a wide margin below a
   ConfigMap's 1 MiB. It replaces D5's and D7's 1 MiB.
-- **D23** (M7) `GET /queues` counts the jobs waiting to start from Postgres, the jobs recorded `queued`, in place of
-  the jobs queue's depth (Christian, Dec 6 2026). Why: the waiting jobs are `FactoryJob`s, and the API needs no
-  Kubernetes token to count them; `srt queues` and the TUI's footer keep working unchanged.
+- **D23** Removed (M11, D34): no `GET /queues`.
 - **D24** (M9) A task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage` ([operator](operator.md)
   R23, R24), which the API creates in place of its rows (R27, R28); the orchestrator records them when the operator's
   call brings them ([orchestrator](orchestrator.md) D45), so the API writes no row ([store](store.md) R36). Its checks
@@ -124,7 +119,7 @@ checks and records; the API reads them from the record when a task names one (D3
   without a run, one made before the switch, takes no input: it gets a 409 (R28) (Christian, Dec 10 2026; from M9's
   cleanup, [contracts](contracts.md) D29, before which such a task took its input through the outbox). Why: a task
   made through the API and one made with `kubectl apply` take one path, the orchestrator is the record's only writer,
-  and the checks still answer `srt`, the TUI and the Linear adapter at once. It replaces D4's outbox and
+  and the checks still answer `srt` and the Linear adapter at once. It replaces D4's outbox and
   [store](store.md) D4's writes.
 - **D25** (M9) A run's or a message's name is its ID, a UUID: the request's `request_id`, or one the API draws (D19); a
   run or a message of that name that exists, found before the create or by the create's "already exists", makes the
@@ -142,18 +137,13 @@ checks and records; the API reads them from the record when a task names one (D3
   D30), then gets R25's 422 and shows the refusal, and `srt` R30's close.
 - **D27** (M9) The status stream comes from Postgres: the API sends a followed task's rows of `status_events`
   ([store](store.md) R34), which the orchestrator writes in the transaction of the change each reports
-  ([orchestrator](orchestrator.md) D47), read at least once a second; the job events still come from RabbitMQ, and a
-  status event from the broker is dropped (R30) (Christian, Dec 10 2026). It replaces D6's binding of `task.<id>.#` for
+  ([orchestrator](orchestrator.md) D47), read at least once a second; until M11 the job events came from RabbitMQ
+  beside them (D33) (Christian, Dec 10 2026). It replaces D6's binding of `task.<id>.#` for
   the status events. Why: the orchestrator has no broker connection ([orchestrator](orchestrator.md) D49); the events,
   their `seq` and every client stay as they are, and a stream can't miss a status event between its `state` and the rows
   after it. A watch on the runs was not taken: one status write can stand for several changes, so it can't give each
   event its `seq`.
-- **D28** (M9) The API makes the workers' broker account at its start (R31), with the admin account and the management
-  API's client it holds (D20; [contracts](contracts.md) R5a) (Christian, Dec 10 2026). Why: the orchestrator keeps no
-  broker access ([orchestrator](orchestrator.md) D49). Its three idempotent `PUT`s set the account's rights whatever
-  they were, so an account made before M9's cleanup is narrowed to [contracts](contracts.md) R5a's at the API's start
-  ([contracts](contracts.md) D29). Accepted: a broker whose volume is replaced while the API runs has no workers'
-  account until the API restarts, which [RUNTIME.md](../RUNTIME.md) says to do.
+- **D28** Removed (M11, [contracts](contracts.md) D33): no broker, so no workers' broker account.
 - **D29** (M9) The API reaches the Kubernetes API with httpx and the token of its own ServiceAccount, `factory-api`
   ([k8s](k8s.md) D43), read from its file for each call, since the kubelet rotates it; its Role allows
   `create` and `get` on `playbookruns` and `runmessages` and nothing else ([k8s](k8s.md) R2) (Christian, Dec 9 and 10
@@ -172,26 +162,36 @@ checks and records; the API reads them from the record when a task names one (D3
 - **D32** (M10) `FACTORY_DEFAULT_PLAYBOOK` names a built-in playbook, checked at the start as before (R2); one that
   names a playbook only the record holds fails the start (Christian, Dec 15 2026). Why: the chart doesn't set it, so it
   is `question` on a deployment, and the start reads nothing of the record's playbooks (D31).
+- **D33** (M11) The event stream holds the task's `state` and its status events from the record alone (R15, R30): a
+  job's live output is its worker's log lines ([worker](worker.md) D52), which the API doesn't read, and for which it
+  gets no Kubernetes right. The API reaches no broker: its start, `/health` and its streams depend on Postgres alone
+  (R2, R3), and it makes no workers' broker account ([contracts](contracts.md) D33) (Christian, Dec 17 2026). Why:
+  since M9's cleanup the broker carried only the live output, best effort, while the API's start depended on it; and
+  streaming a pod's log would take a new right, parsing the worker's lines, and a fallback to S3 once the pod is gone.
+  It replaces D6's queue and binding, D8, D12's queue, D20, D27's job events, D28, R17, R19 and R31.
+- **D34** (M11) `GET /queues` goes, and `srt queues` with it ([clients](clients.md) R2) (Christian, Dec 17 2026). Why:
+  without the broker it would hold one count, `jobs.default`, the jobs recorded `queued`, named after a queue gone
+  since M7 (D23); the waiting jobs are `FactoryJob`s, which `kubectl get fj` shows. It replaces D23 and R14.
 
 ## Requirements
 
 ### Start
 
-- **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`
-  (with its credentials, `admin` and the password of [contracts](contracts.md) R5a), `FACTORY_API_PORT` (default 8000)
+- **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `FACTORY_API_PORT` (default 8000)
   and, from M5, `FACTORY_API_TOKEN` (R24); for a task's inputs and the sessions (R26), `FACTORY_S3_BUCKET`,
   `AWS_REGION` and the AWS credentials ([inputs](inputs.md) R2). It listens on all interfaces of its container; from
-  outside the cluster only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8). From M9 also
-  `FACTORY_WORKER_AMQP_URL` (R31), required, and its pod's ServiceAccount token, CA and namespace, read as R32 says;
-  `FACTORY_API_RUNS`, which an older chart set, isn't read, and any value of it is ignored ([contracts](contracts.md) D29).
-- **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.events` and the
-  dead letters (contracts R3), from M9 makes the workers' broker account (R31), and declares its own queue for events
-  (exclusive, auto-delete, no bindings yet); then it serves. A failure exits non-zero. M3: before the broker, the
-  playbooks from `FACTORY_PLAYBOOKS_DIR` and the workspace's ([playbooks](playbooks.md) R1, R5); a playbook that fails
-  its checks, or a `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero. (M10) The workspace's are none:
-  the start reads no folder of a workspace's playbooks and no playbook of the record (D31), so none there stops it, and
-  `FACTORY_DEFAULT_PLAYBOOK` names a built-in one (D32).
-- **R3** `GET /health`: 200 when Postgres and the broker answer; 503, naming which doesn't, otherwise.
+  outside the cluster only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8). From M9 also its pod's
+  ServiceAccount token, CA and namespace, read as R32 says; `FACTORY_API_RUNS`, which an older chart set, isn't read,
+  and any value of it is ignored ([contracts](contracts.md) D29). (M11) `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and
+  `FACTORY_WORKER_AMQP_URL` aren't read either, and a value still set is ignored: the chart sets them until M11's
+  cleanup (D33; [contracts](contracts.md) D34).
+- **R2** At start: the store's migrations ([store](store.md) R4); then it serves. A failure exits non-zero. M3: before
+  it serves, the playbooks from `FACTORY_PLAYBOOKS_DIR` and the workspace's ([playbooks](playbooks.md) R1, R5); a
+  playbook that fails its checks, or a `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero. (M10) The
+  workspace's are none: the start reads no folder of a workspace's playbooks and no playbook of the record (D31), so
+  none there stops it, and `FACTORY_DEFAULT_PLAYBOOK` names a built-in one (D32). (M11) No broker: it declares
+  nothing, makes no account and has no queue of its own (D33).
+- **R3** `GET /health`: 200 when Postgres answers; 503, naming `postgres`, otherwise. (M11) No broker to check (D33).
 
 ### Tasks
 
@@ -260,52 +260,40 @@ checks and records; the API reads them from the record when a task names one (D3
 
 ### Queues
 
-- **R14** `GET /queues`: first, from M7 (D23), the entry `jobs.default`, which always exists and whose messages ready
-  are the jobs recorded `queued` in Postgres, with none unacknowledged and no consumers; then, for
-  `factory.dead-letters`, from RabbitMQ's management API: the messages ready
-  and unacknowledged, and the consumers. 503 when the management API doesn't answer.
+- **R14** Removed (M11, D34): no `GET /queues`.
 
 ### Events
 
-- **R15** `GET /tasks/{id}/events`, `text/event-stream`; 404 for an unknown task. First the API makes sure its queue is
-  bound to `task.<id>.#` (one binding per task with at least one open stream, contracts R4), then sends `event: state`
-  with the task as R8 gives it, then each of the task's events as it arrives: `event: <the event's kind>`, `data: <the
-  event's JSON>`, unchanged. Since the binding comes before the state, no event falls between the two. A status event
-  can be in both: one whose `seq` is below the state's `status_seq` is in the state already, and the first one after
-  it should carry `status_seq` (contracts R16). A job's own events count from 0 per attempt, and the state shows its
-  jobs, not their streams' positions. (M9) From M9 the binding is `task.<id>.job.#` and the status events come from
-  Postgres (R30), from the state's `status_seq` on, so none of them is in the state already.
+- **R15** `GET /tasks/{id}/events`, `text/event-stream`; 404 for an unknown task. First `event: state` with the task as
+  R8 gives it, then the task's status events from the record, from the state's `status_seq` on (R30), each as `event:
+  <the event's kind>`, `data: <the event's JSON>`, unchanged; so none falls between the state and the rows after it,
+  and none is in the state already. (M11) No job events and no binding: the stream holds the state and the status
+  events alone (D33).
 - **R16** No replay (contracts R17): the stream sends no `id:` and ignores `Last-Event-ID`. A client that reconnects
-  gets a new `state` and the live stream from then on.
-- **R17** Each stream has its own buffer of 10,000 events. A stream that falls that far behind gets `event: overflow`
-  and is closed; the other streams don't wait for it (DESIGN.md "Backend API": every client independent of the
-  others).
+  gets a new `state` and the status events from its `status_seq` on (R30).
+- **R17** Removed (M11, D33): only the status events from the record are left, read once a second, so a stream has no
+  buffer and no `overflow`.
 - **R18** A comment line every 15 seconds keeps an idle stream open. A client that disconnects is noticed by the next
-  one at the latest; its buffer goes, and after a task's last stream the task's binding. M5: a client whose host
-  vanishes without closing its connection isn't noticed by the next comment, and the stream stays until its connection
-  fails (D18, [k8s](k8s.md) O2).
-- **R19** When the API's broker connection was lost and is back (aio-pika's robust connection restores the queue and
-  its bindings), every open stream gets a new `state` event, since events were missed meanwhile (D8). A binding whose
-  unbind failed while the connection was down stays recorded, as aio-pika keeps it to restore, and once the connection
-  is back it is unbound if the task still has no stream. (M9) The stream's status events go on from that new state's
-  `status_seq` (R30).
-- **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and logged
-  (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is every status from
-  the broker (R30). A stream ends only at R17's
-  `overflow`, from M9 at R30's close for a run refused or gone, when the client closes it or its connection fails (R18),
-  or at a stop of the API (SIGTERM), which cuts the open streams after 3 seconds so that it exits within the pod's
-  10-second grace period ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every stream.
+  one at the latest, and its stream ends. M5: a client whose host vanishes without closing its connection isn't
+  noticed by the next comment, and the stream stays until its connection fails (D18, [k8s](k8s.md) O2).
+- **R19** Removed (M11, D33): no broker connection to lose; a client that reconnects gets a new `state` (R16).
+- **R20** Each status event is validated against the contracts' `Event` before it is sent; an invalid row is dropped
+  and logged, and the stream goes on with the next (contracts R8). A stream ends only at R30's close for a run refused
+  or gone, when the client closes it or its connection fails (R18), or at a stop of the API (SIGTERM), which cuts the
+  open streams after 3 seconds so that it exits within the pod's 10-second grace period ([k8s](k8s.md) R2); uvicorn's
+  graceful shutdown would wait for every stream.
 
 ### Deployment
 
 - **R21** The Deployment `api` ([k8s](k8s.md) R3, D28): the runtime image with the entrypoint `python3 -m
-  shibui_runtime.factory.api`, the port 8000, `DATABASE_URL` with Postgres's password ([store](store.md) R23),
-  `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_API_TOKEN` (R24), the passwords and the token from the Secret
-  `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of
-  its variables by key from `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2), for a task's inputs and
-  the sessions (R26). (M9) Its pod runs as the ServiceAccount `factory-api` and mounts its token ([k8s](k8s.md) D43,
-  R2); it gets `FACTORY_WORKER_AMQP_URL` as the workers' `AMQP_URL` ([k8s](k8s.md) R4) (R31).
-- **R22** Removed (Nov 15 2026); the ports, the names and RabbitMQ's node are [k8s](k8s.md) R3's and R8's.
+  shibui_runtime.factory.api`, the port 8000, `DATABASE_URL` with Postgres's password ([store](store.md) R23) and
+  `FACTORY_API_TOKEN` (R24), the password and the token from the Secret `factory-env` ([k8s](k8s.md) R10), ready once
+  its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of its variables by key from
+  `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2), for a task's inputs and the sessions (R26). (M9) Its
+  pod runs as the ServiceAccount `factory-api` and mounts its token ([k8s](k8s.md) D43, R2). (M11) Until M11's
+  cleanup it still gets `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`, `FACTORY_WORKER_AMQP_URL` and the broker's password,
+  which it ignores (R1).
+- **R22** Removed (Nov 15 2026); the ports and the names are [k8s](k8s.md) R3's and R8's.
 
 ### Decisions (M3)
 
@@ -396,22 +384,16 @@ checks and records; the API reads them from the record when a task names one (D3
   answers it no decisions, and R9 to R11 check it in that state. A run whose status is `Refused` is no task: 404, its
   detail naming the run's `message`. No run: 404, as before. A `get` that fails (no answer within 30 seconds, a 403,
   a 429, a 5xx): 503, naming the call. `GET /tasks` lists only the tasks Postgres holds.
-- **R30** (M9, D27) The status stream: R15's binding is `task.<id>.job.#`, the job events alone. After the `state`,
-  beside the job events as they arrive, a stream gets each of its task's rows of `status_events` ([store](store.md) R34)
-  whose `seq` is at least that `state`'s `status_seq`, in `seq` order and each once, as R15 sends an event (`event: <the
-  event's kind>`, `data: <the event's JSON>`); the API reads the rows of every task with an open stream at least once a
-  second. A new `state` (R19) moves the stream on to that state's `status_seq`. While the followed task isn't in
-  Postgres, the API also gets its run once a second, with its read of the rows, when the read of the rows succeeds, and
-  closes the stream once the run is `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it
-  again gets R29's 404 (`srt submit --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged
-  and tried again a second later, and the streams stay open. Every `task_status` or `job_status` from the broker is
-  dropped and logged (R20), whoever sent it.
-- **R31** (M9, D28) At start, after its declarations (R2), the API makes sure the workers' broker account exists: three
-  idempotent `PUT`s to the management API at `RABBITMQ_MANAGEMENT_URL`, through its client (D20): the user and password
-  of `FACTORY_WORKER_AMQP_URL`, without tags; its permissions; its topic permissions on `factory.events`
-  ([contracts](contracts.md) R5a), which narrow an existing account to those rights. The URL has to name a user and a
-  password, and a user other than `AMQP_URL`'s and the management API's, whose rights the `PUT`s would overwrite. Such a
-  URL, or a call that fails, fails the start with a non-zero exit, and k8s restarts it.
+- **R30** (M9, D27) The status stream: after the `state`, a stream gets each of its task's rows of `status_events`
+  ([store](store.md) R34) whose `seq` is at least that `state`'s `status_seq`, in `seq` order and each once, as R15
+  sends an event (`event: <the event's kind>`, `data: <the event's JSON>`); the API reads the rows of every task with
+  an open stream at least once a second. While the followed task isn't in Postgres, the API also gets its run once a
+  second, with its read of the rows, when the read of the rows succeeds, and closes the stream once the run is
+  `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it again gets R29's 404 (`srt submit
+  --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged and tried again a second later,
+  and the streams stay open. (M11) No job events beside the rows, and no binding (D33).
+- **R31** Removed (M11, [contracts](contracts.md) D33): from M11's step 3 the API makes no workers' broker account;
+  until M11's cleanup the account it made stays on the broker, as [k8s](k8s.md) R17 says.
 - **R32** (M9, D29) The Kubernetes client: httpx to the API server that k8s's `KUBERNETES_SERVICE_HOST` and
   `KUBERNETES_SERVICE_PORT` name ([k8s](k8s.md) R3), with the pod's ServiceAccount token, read from
   `/var/run/secrets/kubernetes.io/serviceaccount/token` for each call, and the cluster's CA and the namespace from the
@@ -447,6 +429,7 @@ checks and records; the API reads them from the record when a task names one (D3
 - (M10) Reading a `Playbook` resource, or any Kubernetes right on `playbooks` ([k8s](k8s.md) D47): the API reads the
   record (D31); a workspace playbook read at the start; a `FACTORY_DEFAULT_PLAYBOOK` that names a playbook only the
   record holds (D32).
+- (M11) A job's live output: it is its worker's log ([worker](worker.md) D52), which the API doesn't read (D33).
 
 ## Open checks
 
@@ -454,8 +437,8 @@ checks and records; the API reads them from the record when a task names one (D3
 
 ## Acceptance
 
-Offline, in CI, with the in-memory store `MemoryStore` (`shibui_runtime.factory.store`) and the fake broker
-`FakeApiBroker` (`tests/test_factory_api.py`); the requests through httpx's ASGI transport, the event streams through
+Offline, in CI, with the in-memory store `MemoryStore` (`shibui_runtime.factory.store`); the requests through httpx's
+ASGI transport, the event streams through
 uvicorn on `127.0.0.1:0` in the test's process, since httpx's ASGI transport returns a response only after the app has
 finished (httpx 0.28.1), and a stream doesn't finish while it is followed (R20); and a few scenarios of A1, A2, A7 and
 A10 (R8's timeline and R23's decisions read, R25's lookup of a message the record holds and of a task, R12's 404 and
@@ -465,8 +448,8 @@ R28's 409, one request after another) also over a `PgStore` on Postgres in CI, a
 - **A1** `tests/test_factory_api.py`: R4, R5 and R27, offline; R25's lookup of a task also on Postgres in CI.
 - **A2** `tests/test_factory_api.py`: R9 to R12 and R28, offline; R12's 404 and R28's 409 also on Postgres in CI.
 - **A3** Removed (M9's cleanup): R13 went.
-- **A4** `tests/test_factory_api.py`: R15 to R20, offline.
-- **A5** `tests/test_factory_api.py`: R3, R14, D20 and D23, offline.
+- **A4** `tests/test_factory_api.py`: R15, R16, R18, R20 and D33, offline.
+- **A5** `tests/test_factory_api.py`: R3 and D34, offline.
 - **A6** Removed (Nov 15 2026).
 - **A7** `tests/test_factory_api.py`: R4, R5, R8, R10 and R23, offline; R8 and R23 also on Postgres in CI.
 - **A8** `tests/test_factory_api.py`: R4, R5, R7, R8 and [linear](linear.md) R40, offline.
@@ -474,10 +457,9 @@ R28's 409, one request after another) also over a `PgStore` on Postgres in CI, a
 - **A10** `tests/test_factory_api.py`: R5, R12, R25 and D19, offline and on Postgres in CI.
 - **A11** `tests/test_factory_api_sessions.py`, `tests/test_factory_api.py`: R26 and D21, R24 on R26's routes included,
   offline.
-- **A12** (M9) `tests/test_factory_api.py`: R1, R2, R4, R5, R7 to R12, R14, R15, R19, R20, R25 and R27 to R32, D24 to
-  D29, and from M9's cleanup R28's 409 and `FACTORY_API_RUNS` ignored, with fakes of the Kubernetes client and the
-  management API, offline; R30's read of
-  `status_events` also on Postgres in CI.
+- **A12** (M9) `tests/test_factory_api.py`: R1, R2, R4, R5, R7 to R12, R15, R20, R25, R27 to R30 and R32, D24 to D27
+  and D29, and from M9's cleanup R28's 409 and `FACTORY_API_RUNS` ignored, from M11 the broker's variables ignored
+  (R1), with a fake of the Kubernetes client, offline; R30's read of `status_events` also on Postgres in CI.
 - **A13** (M10) `tests/test_factory_api.py`: R2's and R5's M10 parts, R33, D31 and D32, with the record's playbooks in
   the in-memory store, offline; R33's reads of `playbooks` and `playbook_versions` also on Postgres in CI.
 
@@ -485,11 +467,13 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 
 - **I1** Removed (M9's cleanup): no outbox.
 - **I2** A client reconnects (M2's second acceptance line): a follower stopped during a job and started again gets a
-  `state` with the job's state, then the live events; after the job,
+  `state` with the job's state, then the task's status events; after the job,
   `GET /tasks/{id}` shows the timeline, the job with its result and cost, and the messages.
 - **I3** Removed (Nov 15 2026).
-- **I4** (O1) A follower killed: the binding `task.<id>.#` is gone from the API's queue within 15 seconds (the
-  management API's bindings).
+- **I4** Removed (M11, D33): no binding.
+- **I5** (M11) On a deployment after M11's step 3 ([contracts](contracts.md) D34), with RabbitMQ still up: `srt follow`
+  of a running task shows its `state` and its status events, nothing of its job's live output, and ends at the task's
+  end; `GET /health` answers 200 with nothing down.
 
 ## Stops
 
@@ -497,4 +481,5 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
   ([inputs](inputs.md)) and R26's reads of sessions, or a contract change beyond an added optional field.
 - A check of R5 that refuses a job spec M1's integration runs used.
 - (M9) Kubernetes rights beyond D29's (`create` and `get` of `playbookruns` and `runmessages`), a watch or a patch, or
-  a row the API writes; (M10) any right on `playbooks` (D31).
+  a row the API writes; (M10) any right on `playbooks` (D31); (M11) any right on a pod's log, or a broker connection
+  (D33).
