@@ -648,8 +648,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     the recorded ones at its start ([orchestrator](orchestrator.md) R62), and the API reads them from the record
     ([api](api.md) R33); neither reads a folder of them.
 
-  Where a directory's folders are listed rather than named, one whose name starts with a dot or an underscore is
-  skipped; named, it is refused, its name not `<name>`'s pattern.
+  The orchestrator and the API at their start, which list the built-in directory, and `srt conf check`, which lists a
+  workspace's, skip a folder whose name starts with a dot or an underscore, which no playbook's name does; `srt replay`
+  looks up the playbooks it replays by name (R5).
 
   The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
   ([api](api.md) R4).

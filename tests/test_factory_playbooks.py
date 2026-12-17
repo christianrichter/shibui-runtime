@@ -312,6 +312,14 @@ def test_a_playbook_name_is_checked(tmp_path: Path) -> None:
         load_playbook(write_playbook(tmp_path, name='Tiny'))
 
 
+def test_a_listed_directory_skips_a_folder_named_with_a_dot_or_an_underscore(tmp_path: Path) -> None:
+    """R1: the listing load_playbooks makes without names."""
+    write_playbook(tmp_path, name='tiny')
+    for name in ('.git', '_draft'):
+        write_playbook(tmp_path, name=name)
+    assert list(load_playbooks(tmp_path)) == ['tiny']
+
+
 def test_load_playbooks_named_ones_and_a_missing_one(tmp_path: Path) -> None:
     write_playbook(tmp_path, name='tiny')
     write_playbook(tmp_path, name='other')
