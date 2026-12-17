@@ -347,7 +347,7 @@ async def handed_over(
     directory = tmp_path / 'result'
     directory.mkdir()
     s3 = s3 or FakeS3()
-    (code, _, _, _), body = await asyncio.gather(
+    (code, _, _), body = await asyncio.gather(
         run(tmp_path, spec, s3=s3, lines=finished_lines(spec), cfg=config(result_dir=directory), **scenario),
         sidecar(directory, answer),
     )
@@ -376,7 +376,7 @@ async def test_no_handover_without_the_result_dir(
     monkeypatch.setattr(job_module, 'hand_over', spy)
     spec = job_spec()
     cfg = config(result_dir=Config.from_env({**ENV, **given}).result_dir)
-    code, _, s3, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=cfg)
+    code, s3, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=cfg)
     assert code == EXIT_FINISHED
     assert calls == []
     finished = outcome_of(tmp_path)
@@ -390,7 +390,7 @@ async def test_no_handover_for_a_failed(tmp_path: Path) -> None:
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), result_event(sid, 'error_max_turns')]
-    code, _, _, _ = await run(tmp_path, spec, lines=lines, cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, lines=lines, cfg=config(result_dir=directory))
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'max_turns'
     assert list(directory.iterdir()) == []
@@ -419,7 +419,7 @@ async def test_a_result_above_524288_bytes_fails_with_upload(tmp_path: Path) -> 
     directory.mkdir()
     spec = job_spec()
     lines = finished_lines(spec, result='x' * 524_288)
-    code, _, s3, _ = await run(tmp_path, spec, lines=lines, cfg=config(result_dir=directory))
+    code, s3, _ = await run(tmp_path, spec, lines=lines, cfg=config(result_dir=directory))
     assert code == EXIT_FAILED
     size = len(s3.objects[result_key(spec)])
     assert size > 524_288
@@ -490,7 +490,7 @@ async def test_no_answer_fails_with_upload(tmp_path: Path, monkeypatch: pytest.M
     directory = tmp_path / 'result'
     directory.mkdir()
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=config(result_dir=directory))
     assert code == EXIT_FAILED
     assert_failed_with_upload(tmp_path, spec, 'the result sidecar did not answer within 0.3 seconds')
     assert [path.name for path in directory.iterdir()] == ['result.json']
@@ -500,7 +500,7 @@ async def test_a_write_that_fails_fails_with_upload(tmp_path: Path) -> None:
     """A25, R39, R19: a directory that isn't there."""
     directory = tmp_path / 'missing'
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=config(result_dir=directory))
     assert code == EXIT_FAILED
     error = f"[Errno 2] No such file or directory: '{directory / 'result.json.tmp'}'"
     assert_failed_with_upload(tmp_path, spec, f'handing result.json to the sidecar: {error}')
@@ -590,7 +590,7 @@ async def test_a_sigterm_during_the_run_ends_with_143(
     if signals == 2:
         sigterm_at_the_uploads(monkeypatch)
     started = time.monotonic()
-    code, _, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path,
         spec,
         start=True,
@@ -643,7 +643,7 @@ async def test_a_sigterm_after_an_invalid_success_ends_with_143(
     sid = spec['session']['session_id']
     after_the_line(monkeypatch, b'"type": "result"', lambda: sigterm(signals))
     lines = [init_event(sid), result_event(sid, structured_output={'code_word': 7})]
-    code, _, _, _ = await run(tmp_path, spec, start=True, cfg=config(result_dir=directory), lines=lines, sleep_s=30)
+    code, _, _ = await run(tmp_path, spec, start=True, cfg=config(result_dir=directory), lines=lines, sleep_s=30)
     assert code == EXIT_SIGTERM
     assert list(directory.iterdir()) == []
     assert paths(tmp_path).termination_log.read_bytes() == b''
@@ -678,7 +678,7 @@ async def test_a_sigterm_after_a_failed_run_finishes_as_usual(
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), result_event(sid, 'error_max_turns')]
-    code, _, _, _ = await run(tmp_path, spec, start=True, lines=lines, cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, start=True, lines=lines, cfg=config(result_dir=directory))
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'max_turns'
     assert list(directory.iterdir()) == []

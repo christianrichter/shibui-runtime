@@ -1,4 +1,4 @@
-"""Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A18): no network. Also the
+"""Stand-ins for S3, git and `claude` in the factory worker's tests (worker A1 to A27): no network. Also the
 helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which installs the
 SIGTERM's handler), a real SIGTERM to it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's
 repos.toml read apart from the loader. And RabbitMQ's management API, for the API's start (api A12)."""
@@ -31,7 +31,6 @@ from uuid import uuid4
 import httpx
 import pytest
 from botocore.exceptions import ClientError
-from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
@@ -106,7 +105,6 @@ JOB_FILE = '/opt/factory/job/job.json'  # where the operator mounts a worker's j
 
 def config(**overrides: Any) -> Config:
     values: dict[str, Any] = {
-        'amqp_url': 'amqp://test/',
         'job_file': JOB_FILE,
         'bucket': 'factory-test',
         'region': 'eu-central-1',
@@ -125,6 +123,7 @@ def config(**overrides: Any) -> Config:
 
 
 ENV = {
+    # worker R1: ignored, as the chart still sets it until M11's cleanup; D18 keeps it from a job
     'AMQP_URL': 'amqp://test/',
     'FACTORY_JOB_FILE': JOB_FILE,
     'FACTORY_S3_BUCKET': 'factory-test',
@@ -132,23 +131,6 @@ ENV = {
     'GITLAB_TOKEN': 'gl-secret',
     'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',
 }
-
-
-# --- RabbitMQ ---
-
-
-class FakeBroker:
-    """Records the job's events in `events`, in order."""
-
-    def __init__(self) -> None:
-        self.events: list[tuple[str, BaseModel]] = []
-        self.closed = False
-
-    async def publish_event(self, event: BaseModel, routing_key: str) -> None:
-        self.events.append((routing_key, event))
-
-    async def close(self) -> None:
-        self.closed = True
 
 
 # --- S3 ---
@@ -249,7 +231,6 @@ class FakeRunner:
         self.failing_clones: set[str] = set()  # a `git clone` whose URL or target path is in it fails (worker R33)
         # rev-parse answers of a clone by its directory's name (a context repo's own commit, R33); others use `refs`
         self.repo_refs: dict[str, dict[str, str]] = {}
-        self.log: list[str] | None = None  # a shared log, to order setup against broker actions
         # opt-in, empty by default: what `git checkout` leaves in the clone (the fake clone is a fresh directory, so a
         # test can't place anything there before), a file by its relative path and text, or a symlink by its target
         self.checkout_files: dict[str, str] = {}
@@ -270,8 +251,6 @@ class FakeRunner:
         args = list(args)
         self.calls.append((args, cwd))
         self.envs.append(env)
-        if self.log is not None:
-            self.log.append(' '.join(args[:2]))
         if args[:2] == ['git', 'clone'] and self.delay_s:
             await asyncio.sleep(self.delay_s)
         if args[:2] == ['make', 'init'] and cwd is not None:
@@ -473,7 +452,6 @@ async def run(
     spec: dict[str, Any] | bytes,
     *,
     lines: list[Any] | None = None,
-    broker: FakeBroker | None = None,
     s3: FakeS3 | None = None,
     runner: FakeRunner | None = None,
     catalog: dict[str, Any] | None = None,
@@ -483,7 +461,7 @@ async def run(
     cfg: Any = None,
     start: bool = False,
     **scenario: Any,
-) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
+) -> tuple[int, FakeS3, FakeRunner]:
     """One worker run on `spec`, its job file (worker R5, D42); the stub claude prints `lines` and does what `scenario`
     says (STUB). With `start`, through `run_worker` (R2's check with the fakes, then the job), which installs the
     SIGTERM's handler (R41): `cfg`'s grace and result directory go into its environment."""
@@ -491,7 +469,6 @@ async def run(
     path = tmp_path / 'job.json'
     path.write_bytes(body)
     cfg = dataclasses.replace(cfg or config(), job_file=str(path))
-    broker = broker or FakeBroker()
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
     p = paths(tmp_path, catalog, workspace, workspace_rules)
@@ -505,22 +482,16 @@ async def run(
         given = {'FACTORY_JOB_FILE': str(path), 'FACTORY_STOP_GRACE_S': str(cfg.stop_grace_s)}
         if cfg.result_dir is not None:
             given['FACTORY_RESULT_DIR'] = str(cfg.result_dir)
-
-        async def connect(_: Config) -> FakeBroker:
-            return broker
-
         code = await run_worker(
             env | given,
             storage_factory=lambda _: storage,
-            broker_factory=connect,
             runner=runner,  # type: ignore[arg-type]
             paths=p,
             claude_bin=str(stub_claude(tmp_path)),
         )
-        return code, broker, s3, runner
+        return code, s3, runner
     worker = Worker(
         cfg,
-        broker,
         storage,
         claude_version='2.1.316',
         runner=runner,  # type: ignore[arg-type]
@@ -529,7 +500,7 @@ async def run(
         env=env,
     )
     code = await worker.run()
-    return code, broker, s3, runner
+    return code, s3, runner
 
 
 # --- a real SIGTERM to the worker (worker A26) ---

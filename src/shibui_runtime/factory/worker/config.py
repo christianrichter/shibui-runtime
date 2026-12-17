@@ -1,5 +1,6 @@
 """The worker's configuration, from the environment (worker R1), with from M8 R2's cap on `FACTORY_HEARTBEAT_S` and
-from M8b `FACTORY_RESULT_DIR` (R39), and the environment Claude Code runs in (R3, R15)."""
+from M8b `FACTORY_RESULT_DIR` (R39), and from M11 without `AMQP_URL` (R1, D52); and the environment Claude Code runs
+in (R3, R15)."""
 
 from __future__ import annotations
 
@@ -15,12 +16,13 @@ from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.redact import Redactor
 
 # and exactly one of Claude Code's credentials, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (R1, R2)
-REQUIRED = ('AMQP_URL', 'FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN')
+REQUIRED = ('FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN')
 
 # Variables the worker needs and the job's commands don't (worker D18): kept out of their environment, so nothing in a
 # job picks them up by itself; a tool that reads the worker's /proc/<pid>/environ still gets them (D18's accepted
-# risk). Both of Claude Code's credentials are kept out of the setup commands, `make init` included, with and without
-# credentials, and out of Claude Code's environment; claude_env gives the one given back to Claude Code alone (R3, R15).
+# risk). `AMQP_URL`, which the worker ignores (R1) and the chart sets until M11's cleanup (R24), is kept out too. Both
+# of Claude Code's credentials are kept out of the setup commands, `make init` included, with and without credentials,
+# and out of Claude Code's environment; claude_env gives the one given back to Claude Code alone (R3, R15).
 WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 # What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
@@ -35,7 +37,6 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Config:
-    amqp_url: str
     job_file: str  # R5, D42: the job's file, which the operator mounts
     bucket: str
     region: str
@@ -68,7 +69,6 @@ class Config:
         except EnvFileError as e:
             raise ConfigError(str(e)) from None
         return cls(
-            amqp_url=env['AMQP_URL'],
             job_file=env['FACTORY_JOB_FILE'],
             bucket=env['FACTORY_S3_BUCKET'],
             region=env.get('AWS_REGION') or 'eu-central-1',

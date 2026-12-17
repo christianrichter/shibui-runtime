@@ -34,8 +34,6 @@ from shibui_runtime.factory.repos import repo_dir
 from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
-from shibui_runtime.factory.worker.broker import Broker
-from shibui_runtime.factory.worker.broker import EventSink
 from shibui_runtime.factory.worker.command import MCP_CATALOG
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
@@ -117,7 +115,6 @@ class JobRun:
         job: c.ClaudeJob,
         *,
         config: Config,
-        broker: Broker,
         storage: Storage,
         claude_version: str,
         runner: Runner,
@@ -131,7 +128,6 @@ class JobRun:
         self.valid_before_sigterm = False  # R41: a `success` with a valid result came before the SIGTERM
         self.credentials = job.tools.credentials  # R32
         self.config = config
-        self.broker = broker
         self.storage = storage
         self.claude_version = claude_version
         self.runner = runner
@@ -153,9 +149,7 @@ class JobRun:
             'context': {},  # R13, R33: each context repo's commit
             'inputs': [i.name for i in job.inputs],  # inputs R14
         }
-        self.events = EventSink(broker, job, self.redactor)  # D34
-        self.parser = StreamParser(
-            self.events.emit,
+        self.parser = StreamParser(  # R16, R17; R42's live lines, redacted with R19's secrets (D34)
             expected_session_id(job),
             job.session.source_session_id if job.session.mode == 'fork' else None,
             redactor=self.redactor,
@@ -445,7 +439,6 @@ class JobRun:
         except Exception as e:
             log.exception('the job crashed in %s', stage)
             outcome = Outcome('setup' if stage == 'setup' else 'claude_error', f'{stage} crashed: {e!r}')
-        await self.events.close()
 
         keys, problems = await self.upload()
         if outcome is None:  # R41, D50: no handover (R39) and no outcome
@@ -509,7 +502,6 @@ class Worker:
     def __init__(
         self,
         config: Config,
-        broker: Broker,
         storage: Storage,
         *,
         claude_version: str,
@@ -520,7 +512,6 @@ class Worker:
         sigterm: asyncio.Event | None = None,
     ) -> None:
         self.config = config
-        self.broker = broker
         self.storage = storage
         self.claude_version = claude_version
         self.runner = runner or Runner()
@@ -581,7 +572,6 @@ class Worker:
                 run = JobRun(
                     job,
                     config=self.config,
-                    broker=self.broker,
                     storage=self.storage,
                     claude_version=self.claude_version,
                     runner=self.runner,

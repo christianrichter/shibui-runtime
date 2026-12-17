@@ -1,6 +1,7 @@
 """The worker's start: from M8 the alive file, touched from the very start until the worker exits (worker R37, D46),
 the configuration check (R1 to R4), then one job, from its job file (R5 to R22, D42); from M9 the SIGTERM's handler,
-from the very start (R41, D50), which ends the worker with 143 before the job is read, and otherwise stops the job."""
+from the very start (R41, D50), which ends the worker with 143 before the job is read, and otherwise stops the job;
+from M11 no broker (R1, R2, D52)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ import contextlib
 import logging
 import os
 import signal
-from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,8 +19,6 @@ from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.storage import s3_client
-from shibui_runtime.factory.worker.broker import AmqpBroker
-from shibui_runtime.factory.worker.broker import Broker
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import ConfigError
 from shibui_runtime.factory.worker.job import EXIT_CONFIG
@@ -33,7 +31,6 @@ from shibui_runtime.factory.worker.repo import configure_git
 log = logging.getLogger(__name__)
 
 StorageFactory = Callable[[Config], Storage]
-BrokerFactory = Callable[[Config], Awaitable[Broker]]
 
 
 def default_storage(config: Config) -> Storage:
@@ -42,11 +39,6 @@ def default_storage(config: Config) -> Storage:
     except Exception as e:  # botocore's, e.g. ProfileNotFound for an AWS_PROFILE that doesn't exist: R2, exit 3
         raise StorageError(f'the S3 client: {e}') from e
     return Storage(client, config.bucket)
-
-
-async def default_broker(config: Config) -> Broker:
-    """R2: the broker answers and has `factory.events`."""
-    return await AmqpBroker.connect(config.amqp_url)
 
 
 async def claude_version(run: Runner, claude_bin: str = 'claude') -> str:
@@ -103,12 +95,11 @@ async def check_configuration(
     env: Mapping[str, str],
     alive: AliveFile,
     storage_factory: StorageFactory,
-    broker_factory: BrokerFactory,
     runner: Runner,
     claude_bin: str,
-) -> tuple[Config, Storage, str, Broker] | int:
-    """R2: every check, the broker's last; a failure gives 3. R37: the alive file is touched every `heartbeat_s` from
-    right after the configuration is read (which does no I/O)."""
+) -> tuple[Config, Storage, str] | int:
+    """R2: every check; a failure gives 3. From M11 no broker is checked (D52). R37: the alive file is touched every
+    `heartbeat_s` from right after the configuration is read (which does no I/O)."""
     try:
         config = Config.from_env(env)
         alive.start(config.heartbeat_s)
@@ -119,19 +110,13 @@ async def check_configuration(
     except (ConfigError, StorageError, SetupError) as e:
         log.error('configuration check failed: %s', e)
         return EXIT_CONFIG
-    try:
-        broker = await broker_factory(config)
-    except Exception as e:
-        log.error('configuration check failed: the broker does not answer, or lacks what the worker uses: %r', e)
-        return EXIT_CONFIG
-    return config, storage, version, broker
+    return config, storage, version
 
 
 async def run_worker(
     env: Mapping[str, str] | None = None,
     *,
     storage_factory: StorageFactory = default_storage,
-    broker_factory: BrokerFactory = default_broker,
     runner: Runner | None = None,
     paths: Paths | None = None,
     claude_bin: str = 'claude',
@@ -148,9 +133,7 @@ async def run_worker(
     try:
         env = os.environ if env is None else env
         runner = runner or Runner()
-        checking = asyncio.create_task(
-            check_configuration(env, alive, storage_factory, broker_factory, runner, claude_bin)
-        )
+        checking = asyncio.create_task(check_configuration(env, alive, storage_factory, runner, claude_bin))
         terminated = asyncio.create_task(sigterm.wait())
         try:
             await asyncio.wait({checking, terminated}, return_when=asyncio.FIRST_COMPLETED)
@@ -167,29 +150,23 @@ async def run_worker(
         checked = checking.result()
         if isinstance(checked, int):
             return checked
-        config, storage, version, broker = checked
-        try:
-            worker = Worker(
-                config,
-                broker,
-                storage,
-                claude_version=version,
-                runner=runner,
-                paths=paths,
-                claude_bin=claude_bin,
-                env=env,
-                sigterm=sigterm,
-            )
-            return await worker.run()
-        finally:
-            await broker.close()
+        config, storage, version = checked
+        worker = Worker(
+            config,
+            storage,
+            claude_version=version,
+            runner=runner,
+            paths=paths,
+            claude_bin=claude_bin,
+            env=env,
+            sigterm=sigterm,
+        )
+        return await worker.run()
     finally:
         await alive.stop()
 
 
 def main(**kwargs: Any) -> int:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-    logging.getLogger('aiormq').setLevel(logging.WARNING)
-    logging.getLogger('aio_pika').setLevel(logging.WARNING)
     logging.getLogger('botocore').setLevel(logging.WARNING)
     return asyncio.run(run_worker(**kwargs))

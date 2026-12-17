@@ -1,13 +1,14 @@
 """Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A23: the job
 file's variable, and a job file that can't be read (R5, D42). A13 and R23: the image's files, no plugin (D26, D27),
 the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44). A24: the alive file from the start (R37, D46), and
-R2's cap on the heartbeat."""
+R2's cap on the heartbeat. A27: no broker (R1, R2, D52)."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import re
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,6 @@ from shibui_runtime.factory.worker.main import run_worker
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import ENV
-from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
@@ -39,24 +39,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Start:
-    """run_worker with the fakes; records whether the broker was ever reached."""
+    """run_worker with the fakes."""
 
     def __init__(self, tmp_path: Path) -> None:
         self.s3 = FakeS3()
-        self.broker = FakeBroker()
         self.runner = FakeRunner()
-        self.broker_connected = False
         self.tmp_path = tmp_path
 
     async def __call__(self, env: dict[str, str]) -> int:
-        async def connect(_: Config) -> FakeBroker:
-            self.broker_connected = True
-            return self.broker
-
         return await run_worker(
             env,
             storage_factory=lambda cfg: Storage(self.s3, cfg.bucket),
-            broker_factory=connect,
             runner=self.runner,  # type: ignore[arg-type]
             paths=paths(self.tmp_path),
         )
@@ -69,22 +62,14 @@ async def test_an_s3_client_that_cannot_be_made_exits_3(tmp_path: Path, monkeypa
     monkeypatch.setenv('AWS_PROFILE', 'factory-test-missing')
     monkeypatch.setenv('AWS_CONFIG_FILE', str(empty))
     monkeypatch.setenv('AWS_SHARED_CREDENTIALS_FILE', str(empty))
-    connected = False
-
-    async def connect(_: Config) -> FakeBroker:
-        nonlocal connected
-        connected = True
-        return FakeBroker()
-
-    code = await run_worker(ENV, broker_factory=connect, runner=FakeRunner(), paths=paths(tmp_path))  # type: ignore[arg-type]
+    code = await run_worker(ENV, runner=FakeRunner(), paths=paths(tmp_path))  # type: ignore[arg-type]
     assert code == EXIT_CONFIG
-    assert not connected
 
 
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
 @pytest.mark.parametrize(
     'name',
-    ['AMQP_URL', 'FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+    ['FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
 )
 async def test_a_missing_variable_exits_3_before_the_job_is_read(
     tmp_path: Path, name: str, value: str | None, caplog: pytest.LogCaptureFixture
@@ -93,7 +78,6 @@ async def test_a_missing_variable_exits_3_before_the_job_is_read(
     start = Start(tmp_path)
     env = {k: v for k, v in ENV.items() if k != name} | ({} if value is None else {name: value})
     assert await start(env) == EXIT_CONFIG
-    assert not start.broker_connected
     assert start.s3.calls == []
     if name != 'CLAUDE_CODE_OAUTH_TOKEN':  # the credential has its own message (R2)
         assert f'missing environment variables: {name}' in caplog.text
@@ -138,7 +122,6 @@ async def test_both_credentials_or_neither_exit_3_before_the_job_is_read(
     """R1, R2: both, neither, both empty, and each alone set empty."""
     start = Start(tmp_path)
     assert await start({**WITHOUT_CREDENTIAL, **given}) == EXIT_CONFIG
-    assert not start.broker_connected
     assert start.s3.calls == []
     [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('configuration check failed')]
     which = 'both' if all(given.values()) and len(given) == 2 else 'neither'
@@ -152,24 +135,6 @@ async def test_a_bucket_that_does_not_answer_exits_3(tmp_path: Path) -> None:
     start.s3.head_fails = True
     assert await start(dict(ENV)) == EXIT_CONFIG
     assert start.s3.calls == [('head_bucket', 'factory-test')]
-    assert not start.broker_connected
-    assert not alive_task_pending()  # R37: no alive task is left once run_worker returns
-
-
-async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
-    async def refuse(_: Config) -> Any:
-        raise ConnectionRefusedError('no broker')
-
-    assert (
-        await run_worker(
-            dict(ENV),
-            storage_factory=lambda cfg: Storage(FakeS3(), cfg.bucket),
-            broker_factory=refuse,
-            runner=FakeRunner(),
-            paths=paths(tmp_path),
-        )
-        == EXIT_CONFIG
-    )  # type: ignore[arg-type]
     assert not alive_task_pending()  # R37: no alive task is left once run_worker returns
 
 
@@ -181,20 +146,38 @@ async def test_a_missing_claude_exits_3(tmp_path: Path) -> None:
 
     start.runner = no_claude  # type: ignore[assignment]
     assert await start(dict(ENV)) == EXIT_CONFIG
-    assert not start.broker_connected
 
 
 async def test_all_checks_pass_then_the_job_file_is_read(tmp_path: Path) -> None:
-    """R2, R5, R6: every check first, then the job file, here one that doesn't validate: exit 2, nothing published."""
+    """R2, R5, R6: every check first, then the job file, here one that doesn't validate: exit 2."""
     path = tmp_path / 'job.json'
     path.write_text('not json')
     start = Start(tmp_path)
     assert await start({**ENV, 'FACTORY_JOB_FILE': str(path)}) == EXIT_INVALID
-    assert start.broker_connected
-    assert start.broker.events == []
-    assert start.broker.closed
     assert ['git', 'config', '--global', '--replace-all', 'user.name', 'Claude'] in start.runner.commands()
     assert ['git', 'config', '--global', '--replace-all', 'user.email', 'claude@localhost'] in start.runner.commands()
+
+
+@pytest.mark.parametrize('amqp_url', ['amqp://test/', None], ids=['set', 'unset'])
+async def test_the_worker_starts_without_a_broker(
+    tmp_path: Path, amqp_url: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A27: R1, R2, D52: every check passes and the job file is read (here one that doesn't validate), with no
+    connection tried."""
+    connections: list[Any] = []
+
+    def connect(self: socket.socket, address: Any) -> None:
+        connections.append(address)
+        raise OSError('no network in the tests')
+
+    monkeypatch.setattr(socket.socket, 'connect', connect)
+    path = tmp_path / 'job.json'
+    path.write_text('not json')
+    env = {k: v for k, v in ENV.items() if k != 'AMQP_URL'} | {'FACTORY_JOB_FILE': str(path)}
+    if amqp_url is not None:
+        env['AMQP_URL'] = amqp_url
+    assert await Start(tmp_path)(env) == EXIT_INVALID
+    assert connections == []
 
 
 @pytest.mark.parametrize('where', ['missing', 'directory'])
@@ -207,9 +190,6 @@ async def test_a_job_file_that_cannot_be_read_exits_3(
         path.mkdir()
     start = Start(tmp_path)
     assert await start({**ENV, 'FACTORY_JOB_FILE': str(path)}) == EXIT_CONFIG
-    assert start.broker_connected  # after R2's other checks
-    assert start.broker.events == []
-    assert start.broker.closed
     assert 'configuration check failed: the job file' in caplog.text
 
 
@@ -224,18 +204,15 @@ async def test_the_heartbeat_is_at_most_120(
     start = Start(tmp_path)
     assert await start({**ENV, 'FACTORY_JOB_FILE': str(path), 'FACTORY_HEARTBEAT_S': value}) == code
     if code == EXIT_CONFIG:
-        assert not start.broker_connected
         assert start.s3.calls == []
         assert 'configuration check failed: FACTORY_HEARTBEAT_S must be at most 120: 121' in caplog.text
-    else:
-        assert start.broker_connected
 
 
 async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> None:
     """A24, R37, R36, R38: touched before the configuration check; an exit with 3 writes no outcome and no ready
     file."""
     start = Start(tmp_path)
-    assert await start({k: v for k, v in ENV.items() if k != 'AMQP_URL'}) == EXIT_CONFIG
+    assert await start({k: v for k, v in ENV.items() if k != 'FACTORY_S3_BUCKET'}) == EXIT_CONFIG
     p = paths(tmp_path)
     assert p.alive_file.is_file()
     assert not p.termination_log.exists()
@@ -266,10 +243,6 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
         seen.append((' '.join(args[:2]), alive_task_pending()))  # `claude --version`, then git's config
         return await runner(args, **kwargs)
 
-    async def connect(_: Config) -> FakeBroker:
-        seen.append(('the broker', alive_task_pending()))
-        return FakeBroker()
-
     def reading(self: Worker, path: str) -> Any:
         seen.append(('the job file', alive_task_pending()))
         return read_job(self, path)
@@ -279,9 +252,9 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     job_file = tmp_path / 'job.json'
     job_file.write_text('not json')
     env = {**ENV, 'FACTORY_JOB_FILE': str(job_file)}
-    code = await run_worker(env, storage_factory=storage, broker_factory=connect, runner=run, paths=paths(tmp_path))  # type: ignore[arg-type]
+    code = await run_worker(env, storage_factory=storage, runner=run, paths=paths(tmp_path))  # type: ignore[arg-type]
     assert code == EXIT_INVALID
-    steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the broker', 'the job file']
+    steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the job file']
     assert list(dict.fromkeys(step for step, _ in seen)) == steps
     assert all(pending for _, pending in seen), seen
     assert not alive_task_pending()

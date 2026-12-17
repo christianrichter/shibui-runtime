@@ -227,7 +227,7 @@ def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
 
 async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
     """A9, R9."""
-    code, _, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "unknown repo 'other'" in failed.detail
@@ -248,7 +248,7 @@ async def test_an_existing_local_state_directory_is_kept(tmp_path: Path) -> None
     runner = FakeRunner()
     runner.checkout_files = {'local_state/notes.txt': 'kept'}
     spec = job_spec()
-    code, _, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    code, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert (tmp_path / 'work' / 'shibui' / 'alpha' / 'local_state' / 'notes.txt').read_text() == 'kept'
     assert runner.local_state_at_init == [True]
@@ -270,7 +270,7 @@ async def test_a_failing_step_is_a_setup_failure(tmp_path: Path, step: str) -> N
     """R9."""
     runner = FakeRunner()
     runner.failing.add(step)
-    code, _, _, _ = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    code, _, _ = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert 'exited 1' in failed.detail
@@ -281,7 +281,7 @@ async def test_a_failing_sparse_checkout_is_a_setup_failure(tmp_path: Path) -> N
     """A19, R35, R19: no checkout follows, and the output is redacted."""
     runner = FakeRunner()
     runner.failing.add('sparse-checkout')
-    code, _, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert f'`{" ".join(SPARSE_CHECKOUT)}` exited 1: sparse-checkout failed with *** in the output' in failed.detail
@@ -746,7 +746,7 @@ async def test_every_setup_path_creates_local_state_before_make_init(tmp_path: P
     """R9, D24: with and without credentials (R32), the clone has an empty `local_state/` when `make init` runs, and
     no setup command was added for it."""
     spec = job_spec(**({} if credentials else {'tools': {'credentials': False}}))
-    code, _, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     local_state = tmp_path / 'work' / 'shibui' / 'alpha' / 'local_state'
     assert local_state.is_dir()
@@ -770,7 +770,7 @@ async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, 
         runner.checkout_files = {'local_state': 'a file'}
     else:
         runner.checkout_links = {'local_state': str(outside if found == 'symlink' else tmp_path / 'gone')}
-    code, _, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert f'`local_state` in the clone {error}: the worker creates it as a directory' in failed.detail

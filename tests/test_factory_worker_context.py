@@ -41,7 +41,7 @@ async def test_the_workspace_file_is_written_above_the_repo(tmp_path: Path) -> N
     MCP servers); A9, R9, D9: the job's repo is the only clone, a full one from the map's URL at its path under the
     work root."""
     spec = job_spec()
-    code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     work = tmp_path / 'work' / 'shibui'
     assert (work / 'CLAUDE.md').read_text() == WRITTEN
@@ -57,7 +57,7 @@ async def test_a_resumed_job_gets_the_workspace_file_too(tmp_path: Path) -> None
     source = uuid4()
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
+    code, _, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
     assert code == EXIT_FINISHED
     assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == WRITTEN
 
@@ -66,7 +66,7 @@ async def test_r10_accepts_only_the_factorys_file(tmp_path: Path) -> None:
     spec = job_spec()
     (tmp_path / 'work').mkdir(parents=True)
     (tmp_path / 'work' / 'CLAUDE.local.md').write_text('a rule above the repo')
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert 'CLAUDE.local.md exists' in failed.detail
@@ -75,7 +75,7 @@ async def test_r10_accepts_only_the_factorys_file(tmp_path: Path) -> None:
 async def test_a_workspace_file_that_cant_be_written_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31: a directory where the file goes fails the job with `setup`, before `make init`."""
     (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').mkdir(parents=True)
-    code, _, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "the factory's workspace file" in failed.detail
@@ -84,7 +84,7 @@ async def test_a_workspace_file_that_cant_be_written_fails_the_setup(tmp_path: P
 
 async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31: without the image's file the job fails with `setup` before `make init`, and nothing is written."""
-    code, _, _, runner = await run(tmp_path, job_spec(), workspace=False, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(), workspace=False, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "the factory's workspace file" in failed.detail
@@ -95,7 +95,7 @@ async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
 async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31, D35: without conf's workspace.md the job fails with `setup` before `make init`, the detail naming the
     file, and nothing is written."""
-    code, _, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert failed.detail == repos.missing_workspace_file(tmp_path / 'conf' / 'workspace.md')
@@ -106,7 +106,7 @@ async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) ->
 async def test_a_missing_repos_toml_fails_the_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """D29: without repos.toml in the conf directory."""
     monkeypatch.setattr(repos, 'CONF_DIR', tmp_path / 'empty')
-    code, _, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
     failed = outcome_of(tmp_path)
     line = repos.missing_workspace_file(tmp_path / 'empty' / 'repos.toml')
     assert line is not None
@@ -145,9 +145,7 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     credentials."""
     tools = {} if credentials else {'tools': {'credentials': False}}
     spec = job_spec(repo='delta', **tools)
-    code, _, _, runner = await run(
-        tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id'])
-    )
+    code, _, runner = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     own = work(tmp_path) / 'delta'
     expected: list[tuple[list[str], Path | None]] = [
@@ -179,9 +177,7 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
 async def test_the_context_repos_get_no_setup(tmp_path: Path) -> None:
     """A14, R33, R9, D24."""
     spec = job_spec(repo='delta')
-    code, _, _, runner = await run(
-        tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id'])
-    )
+    code, _, runner = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert [cwd for args, cwd in runner.calls if args[:2] == ['make', 'init']] == [work(tmp_path) / 'delta']
     assert runner.local_state_at_init == [True]
@@ -196,7 +192,7 @@ async def test_the_jobs_local_state_comes_before_the_context_clones(tmp_path: Pa
     outside.mkdir()
     runner = context_runner()
     runner.checkout_links = {'local_state': str(outside)}
-    code, _, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert '`local_state` in the clone is a symlink' in failed.detail
@@ -223,7 +219,7 @@ async def test_a_failing_context_setup_fails_the_job(tmp_path: Path, failure: st
         runner.repo_refs[repo] = {}
     else:
         runner.failing.add('remote')
-    code, _, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert f'context repo {repo}: ' in failed.detail
@@ -236,7 +232,7 @@ async def test_a_failing_context_setup_fails_the_job(tmp_path: Path, failure: st
 async def test_context_json_records_the_context_commits(tmp_path: Path) -> None:
     """A14, R13, R33."""
     spec = job_spec(repo='delta')
-    code, _, s3, _ = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
+    code, s3, _ = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
     assert list(context['context'].items()) == list(COMMITS.items())
@@ -245,7 +241,7 @@ async def test_context_json_records_the_context_commits(tmp_path: Path) -> None:
 async def test_claude_gets_the_context_repos_in_its_settings(tmp_path: Path) -> None:
     """A14, R14, R33, D30: a delta job."""
     spec = job_spec(repo='delta')
-    code, _, _, _ = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     argv = recorded(tmp_path)['argv']
     assert '--add-dir' not in argv
@@ -259,7 +255,7 @@ async def test_claude_gets_the_context_repos_in_its_settings(tmp_path: Path) -> 
 async def test_the_workspace_file_names_the_context_repos(tmp_path: Path) -> None:
     """A14, R31, R33."""
     spec = job_spec(repo='delta')
-    code, _, _, _ = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     w = work(tmp_path)
     line = (
@@ -285,7 +281,7 @@ def mcp_line(task_id: str) -> str:
 async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
     """A15, R31, R34: an alpha job (no context repos) with `example-mcp`."""
     spec = job_spec(tools={'mcp_servers': ['example-mcp'], 'allowed_tools': ['mcp__example-mcp']})
-    code, _, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     text = (work(tmp_path) / 'CLAUDE.md').read_text()
     assert text == WRITTEN + mcp_line(spec['task_id']) + '\n'
@@ -295,7 +291,7 @@ async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
     """A15, R31, R33, R34, D35: a beta job, whose context repo is alpha: the file in R31's order, the image's text, the
     workspace's rules, the context repos' line, then the MCP servers' line."""
     spec = job_spec(repo='beta', tools={'mcp_servers': ['example-mcp']})
-    code, _, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     w = work(tmp_path)
     context = (
@@ -311,7 +307,7 @@ async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
 async def test_a_job_without_context_runs_as_before(tmp_path: Path) -> None:
     """A14, R33: alpha, which has no context repos; A19, R35."""
     spec = job_spec()
-    code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     own = work(tmp_path) / 'alpha'
     assert runner.calls[:4] == [

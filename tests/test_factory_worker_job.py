@@ -1,7 +1,7 @@
-"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), a job without credentials
-(A12, R32), the job file (A23, D42), the outcome and the ready file (A24, R20, R36, R38, D45, D46 and D48), and the stop
-on SIGTERM before the job is read and around the preparation, a cancel's only way to the worker (A26, R41, D50, D51;
-the run's other cases are in test_factory_worker_outcome)."""
+"""The worker end to end, with a stubbed S3, git and `claude` (worker A2 to A7, A17), a job without credentials (A12,
+R32), the job file (A23, D42), the outcome and the ready file (A24, R20, R36, R38, D45, D46 and D48), the stop on
+SIGTERM before the job is read and around the preparation, a cancel's only way to the worker (A26, R41, D50, D51; the
+run's other cases are in test_factory_worker_outcome), and the live lines of a run (A27, R42, D53)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker import job as job_module
+from shibui_runtime.factory.worker import live
 from shibui_runtime.factory.worker import main as main_module
 from shibui_runtime.factory.worker import process as process_module
 from shibui_runtime.factory.worker import stream as stream_module
@@ -45,7 +46,6 @@ from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import WORKSPACE_RULES_TEXT
 from tests.factory_fakes import WORKSPACE_TEXT
-from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
@@ -79,35 +79,30 @@ I1_RESULT_SCHEMA = {
 }
 
 
-# --- A2: a recorded stream gives the expected events and outcome ---
+# --- A2, A27: a recorded stream gives the expected live lines and outcome ---
 
 
-async def test_recorded_stream_gives_events_and_result(tmp_path: Path) -> None:
-    """A2, R16: I1's stream (Claude Code 2.1.316, Haiku, in the factory-worker container), trimmed: no usage blobs or
-    signatures, short init lists and tool results. Its thinking deltas carry no text (I1: `-p` streams none, whatever
-    showThinkingSummaries says), so they publish nothing (R16's empty deltas); Haiku wrote no text."""
+async def test_recorded_stream_gives_live_lines_and_result(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, live_lines: Callable[[], list[str]]
+) -> None:
+    """A2, A27: R16, R42, D53: I1's stream (Claude Code 2.1.316, Haiku, in the factory-worker container), trimmed: no
+    usage blobs or signatures, short init lists and tool results. Its thinking blocks are empty (I1), the
+    StructuredOutput tool's use and result give no line, and Haiku wrote no text."""
+    caplog.set_level(logging.INFO)
     spec = job_spec(session={'mode': 'new', 'session_id': str(FIXTURE_SESSION)}, result_schema=I1_RESULT_SCHEMA)
     lines = (FIXTURES / 'stream_i1.jsonl').read_text().splitlines()
-    code, broker, s3, _ = await run(tmp_path, spec, lines=lines)
+    code, s3, _ = await run(tmp_path, spec, lines=lines)
     assert code == EXIT_FINISHED
     task, job = UUID(spec['task_id']), UUID(spec['job_id'])
-    kinds = [(e.kind, getattr(e, 'text', None) or getattr(e, 'partial_json', None) or e.name) for _, e in broker.events]
-    assert kinds == [
-        ('tool_use', 'Read'),
-        ('tool_result', 'Read'),
-        ('result_delta', '{"heading": "Specs'),
-        ('result_delta', '", "code_word": "osprey-27'),
-        ('result_delta', '"}'),
-    ]
-    assert [e.seq for _, e in broker.events] == list(range(5))
-    assert {(e.attempt, e.task_id, e.job_id) for _, e in broker.events} == {(1, task, job)}
-    assert [key for key, _ in broker.events] == [c.job_event_key(task, job, e.kind) for _, e in broker.events]
-    tool_use = broker.events[0][1]
-    assert json.loads(tool_use.input_preview) == {'file_path': '/home/factory/work/runtime/docs/specs/README.md'}
-    tool_result = broker.events[1][1]
     read = next(json.loads(line) for line in lines if '"type":"tool_result"' in line)
-    assert (tool_result.is_error, tool_result.preview) == (False, read['message']['content'][0]['content'])
-    assert tool_result.preview.startswith('1\t# Specs\n')
+    text = read['message']['content'][0]['content']
+    assert text.startswith('1\t# Specs\n')
+    assert live_lines() == [
+        '[tool_use] Read {"file_path": "/home/factory/work/runtime/docs/specs/README.md"}',
+        '[tool_result] Read: ' + text.replace('\t', r'\t').replace('\n', r'\n'),
+    ]
+    exited = next(i for i, r in enumerate(caplog.records) if r.getMessage().startswith('claude exited '))
+    assert max(i for i, r in enumerate(caplog.records) if r.name == live.log.name) < exited
 
     finished = outcome_of(tmp_path)
     assert finished.state == 'finished'
@@ -131,20 +126,18 @@ async def test_a_job_file_runs(tmp_path: Path, ends: str, caplog: pytest.LogCapt
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = success(sid) if ends == 'finished' else [init_event(sid)]
-    code, _, _, _ = await run(tmp_path, spec, lines=lines)
+    code, _, _ = await run(tmp_path, spec, lines=lines)
     assert code == (EXIT_FINISHED if ends == 'finished' else EXIT_FAILED)
     assert outcome_of(tmp_path).state == ends
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
-async def test_nothing_but_the_events_reach_the_broker(tmp_path: Path) -> None:
-    """Worker A24, A26: R36, D51 (contracts R20): the worker publishes its job's events and takes nothing from the
-    broker (the fake has no way to subscribe); its end is its outcome, and no `started`, heartbeat or final message goes
-    through the broker."""
+async def test_a_run_without_blocks_writes_no_live_line(tmp_path: Path, live_lines: Callable[[], list[str]]) -> None:
+    """Worker A24, A27: R36, R42."""
     spec = job_spec()
-    code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    assert all(key.startswith(f'task.{spec["task_id"]}.job.{spec["job_id"]}.') for key, _ in broker.events)
+    assert live_lines() == []
     assert outcome_of(tmp_path).state == 'finished'
 
 
@@ -159,9 +152,8 @@ async def test_nothing_but_the_events_reach_the_broker(tmp_path: Path) -> None:
 )
 async def test_an_invalid_job_file_exits_2(tmp_path: Path, body: bytes, caplog: pytest.LogCaptureFixture) -> None:
     """Worker A23: R6, D42."""
-    code, broker, _, runner = await run(tmp_path, body)
+    code, _, runner = await run(tmp_path, body)
     assert code == EXIT_INVALID
-    assert broker.events == []
     assert runner.calls == []
     assert 'the job file does not validate' in caplog.text
 
@@ -174,12 +166,10 @@ async def test_no_scratch_dir_still_writes_one_failed(tmp_path: Path, monkeypatc
         raise OSError(28, 'No space left on device')
 
     monkeypatch.setattr(job_module.tempfile, 'mkdtemp', full)
-    broker = FakeBroker()
     job_file = tmp_path / 'job.json'
     job_file.write_text(json.dumps(job_spec()))
     worker = Worker(
         config(job_file=str(job_file)),
-        broker,
         Storage(FakeS3(), 'b'),
         claude_version='2.1.316',
         runner=FakeRunner(),  # type: ignore[arg-type]
@@ -194,7 +184,7 @@ async def test_no_scratch_dir_still_writes_one_failed(tmp_path: Path, monkeypatc
 
 async def test_non_zero_exit_after_a_success_finishes(tmp_path: Path) -> None:
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']), exit_code=3)
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']), exit_code=3)
     assert code == EXIT_FINISHED
     assert outcome_of(tmp_path).state == 'finished'
 
@@ -206,7 +196,7 @@ async def test_a_success_without_a_total_finishes_without_a_cost(tmp_path: Path)
     sid = spec['session']['session_id']
     event = result_event(sid)
     del event['total_cost_usd']
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(sid), event])
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(sid), event])
     assert code == EXIT_FINISHED
     finished = outcome_of(tmp_path)
     assert finished.state == 'finished'
@@ -221,7 +211,7 @@ async def test_finished_carries_the_runs_own_cost(tmp_path: Path) -> None:
     sid = event['session_id']
     schema = {'type': 'object', 'properties': {'slept': {'type': 'boolean'}}, 'required': ['slept']}
     spec = job_spec(session={'mode': 'new', 'session_id': sid}, result_schema=schema)
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(sid), event])
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(sid), event])
     assert code == EXIT_FINISHED
     finished = outcome_of(tmp_path)
     assert finished.state == 'finished'
@@ -234,7 +224,7 @@ async def test_failed_carries_the_own_cost_of_every_result_event(tmp_path: Path)
     events = [json.loads(line) for line in (FIXTURES / 'result_own_cost_two_events.jsonl').read_text().splitlines()]
     sid = events[0]['session_id']
     spec = job_spec(session={'mode': 'new', 'session_id': sid})
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *events])
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *events])
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
     assert (failed.reason, failed.cost_usd) == ('no_structured_output', pytest.approx(0.00113194))
@@ -245,7 +235,7 @@ async def test_a_failure_writes_failed_and_exits_1(tmp_path: Path) -> None:
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), result_event(sid, 'error_max_turns')]
-    code, _, s3, _ = await run(tmp_path, spec, lines=lines, exit_code=1, stderr='boom')
+    code, s3, _ = await run(tmp_path, spec, lines=lines, exit_code=1, stderr='boom')
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
     assert (failed.reason, failed.session_id, failed.cost_usd) == ('max_turns', UUID(sid), 0.0062)
@@ -256,7 +246,7 @@ async def test_a_failure_writes_failed_and_exits_1(tmp_path: Path) -> None:
 
 async def test_no_result_event_is_a_claude_error(tmp_path: Path) -> None:
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(spec['session']['session_id'])], exit_code=1)
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(spec['session']['session_id'])], exit_code=1)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'claude_error'
     assert 'no result event' in outcome_of(tmp_path).detail
@@ -267,7 +257,7 @@ async def test_a_token_cut_by_the_stderr_tail_is_redacted(tmp_path: Path) -> Non
     token = LONG_TOKEN
     spec = job_spec()
     lines = [init_event(spec['session']['session_id'])]
-    code, _, _, _ = await run(
+    code, _, _ = await run(
         tmp_path, spec, lines=lines, exit_code=1, stderr=token + 'y' * 1990, cfg=config(gitlab_token=token)
     )
     assert code == EXIT_FAILED
@@ -282,7 +272,7 @@ async def test_a_fork_without_an_init_event_fails(tmp_path: Path, subtype: str) 
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     spec = job_spec(session={'mode': 'fork', 'source_session_id': str(source)})
     lines = [result_event(copy, subtype)]
-    code, _, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path, spec, s3=s3, lines=lines, write_transcript=False, exit_code=3, stderr='warning: X'
     )
     assert code == EXIT_FAILED
@@ -313,7 +303,7 @@ async def test_stderr_log_is_redacted_before_its_tail_is_cut(
     token = LONG_TOKEN
     spec = job_spec()
     sid = spec['session']['session_id']
-    code, _, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path, spec, lines=success(sid), stderr='a' * lead + token + 'b' * 90, cfg=config(gitlab_token=token)
     )
     assert code == EXIT_FINISHED
@@ -334,7 +324,7 @@ async def test_stream_jsonl_is_redacted_and_keeps_its_newest_lines(
     monkeypatch.setattr(stream_module, 'STREAM_KEEP', sum(len(line) + 1 for line in kept))
     old = 'not json, read first: ' + 'x' * 200
     overlong = '{"type": "x", "pad": "' + 'y' * (10 * 1024 * 1024) + '"}'
-    code, _, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path,
         spec,
         lines=[old, init, f'not json, with {LONG_TOKEN} in it', overlong, result],
@@ -346,26 +336,28 @@ async def test_stream_jsonl_is_redacted_and_keeps_its_newest_lines(
     assert len(outcome_of(tmp_path).warnings) == 3  # the two non-JSON lines and the overlong one (R16)
 
 
-async def test_every_job_event_is_redacted(tmp_path: Path) -> None:
-    """D34, R19: the job's three tokens in a tool's input, its result and a text delta reach no event."""
+async def test_every_live_line_is_redacted(tmp_path: Path, live_lines: Callable[[], list[str]]) -> None:
+    """A27: D34, R19, R42: the job's three tokens, in a tool's input, its result and a text block."""
     spec = job_spec()
     sid = spec['session']['session_id']
     use = {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Bash', 'input': {'command': 'echo gh-secret; env'}}
     result = {'type': 'tool_result', 'tool_use_id': 'toolu_1', 'content': 'gh-secret\nGITLAB_TOKEN=gl-secret'}
-    text = {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': 'oauth-secret.'}}
+    text = {'type': 'text', 'text': 'oauth-secret.'}
     lines = [
         init_event(sid),
         {'type': 'assistant', 'message': {'content': [use]}, 'parent_tool_use_id': None},
         {'type': 'user', 'message': {'role': 'user', 'content': [result]}, 'parent_tool_use_id': None},
-        {'type': 'stream_event', 'event': text, 'parent_tool_use_id': None},
+        {'type': 'assistant', 'message': {'content': [text]}, 'parent_tool_use_id': None},
         result_event(sid),
     ]
-    code, broker, _, _ = await run(tmp_path, spec, lines=lines)
+    code, _, _ = await run(tmp_path, spec, lines=lines)
     assert code == EXIT_FINISHED
-    published = [event.model_dump_json() for _, event in broker.events]
-    assert [event.kind for _, event in broker.events] == ['tool_use', 'tool_result', 'text']
-    assert not any(token in body for body in published for token in ('gh-secret', 'gl-secret', 'oauth-secret'))
-    assert broker.events[1][1].preview == '***\nGITLAB_TOKEN=***'  # type: ignore[attr-defined]
+    assert live_lines() == [
+        '[tool_use] Bash {"command": "echo ***; env"}',
+        r'[tool_result] Bash: ***\nGITLAB_TOKEN=***',
+        '[text] ***.',
+    ]
+    assert not any(token in each for each in live_lines() for token in ('gh-secret', 'gl-secret', 'oauth-secret'))
 
 
 async def test_stream_jsonl_keeps_the_lines_read_before_a_crash(
@@ -383,7 +375,7 @@ async def test_stream_jsonl_keeps_the_lines_read_before_a_crash(
         raise RuntimeError('a bug after two lines')
 
     monkeypatch.setattr(job_module, 'run_claude', crash_after_two_lines)
-    code, _, s3, _ = await run(tmp_path, spec)
+    code, s3, _ = await run(tmp_path, spec)
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
     assert failed.reason == 'claude_error'
@@ -399,7 +391,7 @@ async def test_unexpected_session_id_fails_and_stops_the_run(tmp_path: Path) -> 
     spec = job_spec()
     other = uuid4()
     started = time.monotonic()
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(other)], sleep_s=20, on_stop=[result_event(other)])
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(other)], sleep_s=20, on_stop=[result_event(other)])
     assert time.monotonic() - started < 10
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'claude_error'
@@ -411,7 +403,7 @@ async def test_non_json_and_overlong_lines_are_skipped_and_named(tmp_path: Path)
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), 'this is not json', '{"type": "x", "pad": "' + 'y' * (10 * 1024 * 1024) + '"}']
-    code, _, _, _ = await run(tmp_path, spec, lines=[*lines, result_event(sid)])
+    code, _, _ = await run(tmp_path, spec, lines=[*lines, result_event(sid)])
     assert code == EXIT_FINISHED
     warnings = outcome_of(tmp_path).warnings
     assert any('line 2 skipped, not JSON: this is not json' in w for w in warnings)
@@ -428,7 +420,7 @@ async def test_a_claude_that_ignores_signals_is_killed_at_the_limit(tmp_path: Pa
     pid_file = tmp_path / 'tool.pid'
     started = time.monotonic()
     try:
-        code, _, _, _ = await run(
+        code, _, _ = await run(
             tmp_path,
             spec,
             lines=[init_event(spec['session']['session_id'])],
@@ -454,7 +446,7 @@ async def test_a_tool_that_holds_stdout_after_claude_exits(tmp_path: Path) -> No
     pid_file = tmp_path / 'tool.pid'
     started = time.monotonic()
     try:
-        code, _, _, _ = await run(
+        code, _, _ = await run(
             tmp_path,
             spec,
             lines=[init_event(spec['session']['session_id'])],
@@ -477,7 +469,7 @@ async def test_a_process_that_left_the_group_cannot_hold_the_worker(tmp_path: Pa
     pid_file = tmp_path / 'tool.pid'
     started = time.monotonic()
     try:
-        code, _, s3, _ = await run(
+        code, s3, _ = await run(
             tmp_path,
             spec,
             lines=success(spec['session']['session_id']),
@@ -494,7 +486,7 @@ async def test_a_success_after_the_stop_finishes(tmp_path: Path) -> None:
     """R19: the result decides, even after the limit."""
     spec = job_spec(limits={'timeout_s': 1})
     sid = spec['session']['session_id']
-    code, _, s3, _ = await run(tmp_path, spec, lines=[init_event(sid)], sleep_s=120, on_stop=[result_event(sid)])
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid)], sleep_s=120, on_stop=[result_event(sid)])
     assert code == EXIT_FINISHED
     assert result_of(s3, spec) == {'code_word': 'heron'}
 
@@ -503,7 +495,7 @@ async def test_claude_is_killed_when_it_lingers_after_its_result(tmp_path: Path)
     """R19: up to FACTORY_STOP_GRACE_S after the result, then killed; the outcome stands."""
     spec = job_spec()
     started = time.monotonic()
-    code, _, _, _ = await run(
+    code, _, _ = await run(
         tmp_path, spec, lines=success(spec['session']['session_id']), ignore_signals=True, sleep_s=120
     )
     assert time.monotonic() - started < 10
@@ -525,7 +517,7 @@ async def test_resume_restores_keys_into_the_project_dir(tmp_path: Path) -> None
         }
     )
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
     assert code == EXIT_FINISHED
     proj = project_dir(paths(tmp_path))
     downloads = [(call[1], call[2]) for call in s3.calls if call[0] == 'download_file']
@@ -542,7 +534,7 @@ async def test_resume_restores_keys_into_the_project_dir(tmp_path: Path) -> None
 
 async def test_a_missing_transcript_fails_with_session_restore(tmp_path: Path) -> None:
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(uuid4())})
-    code, _, _, _ = await run(tmp_path, spec, write_transcript=False)
+    code, _, _ = await run(tmp_path, spec, write_transcript=False)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'session_restore'
     assert outcome_of(tmp_path).session_id is None
@@ -554,7 +546,7 @@ async def test_another_storage_error_of_the_restore_fails_with_setup(tmp_path: P
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     s3.failing_downloads.add(c.session_key(source))
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
+    code, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
     assert 'restoring the session' in outcome_of(tmp_path).detail
@@ -567,7 +559,7 @@ async def test_a_failing_listing_of_the_restore_fails_with_setup(tmp_path: Path)
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     s3.list_fails = True
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
+    code, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
     prefix = c.session_dir_prefix(source)
@@ -581,7 +573,7 @@ async def test_a_failing_session_file_of_the_restore_fails_with_setup(tmp_path: 
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n', key: b'{}\n'})
     s3.failing_downloads.add(key)
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
+    code, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
     assert outcome_of(tmp_path).detail.startswith(f'restoring the session: downloading s3://factory-test/{key}: ')
@@ -651,7 +643,7 @@ async def test_after_a_fork_only_the_jobs_own_session_is_uploaded(tmp_path: Path
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     proj = project_dir(paths(tmp_path))
     spec = job_spec(session={'mode': 'fork', 'source_session_id': str(source)})  # no given ID: the init event's
-    code, _, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path,
         spec,
         s3=s3,
@@ -669,7 +661,7 @@ async def test_a_fork_that_writes_to_its_source_fails(tmp_path: Path) -> None:
     source = uuid4()
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     spec = job_spec(session={'mode': 'fork', 'source_session_id': str(source)})
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'claude_error'
     assert not [key for key in s3.uploaded() if key.startswith('sessions/')]
@@ -680,7 +672,7 @@ async def test_a_failing_upload_becomes_a_warning(tmp_path: Path) -> None:
     s3 = FakeS3()
     key = c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stderr.log')
     s3.failing_uploads.add(key)
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     finished = outcome_of(tmp_path)
     assert finished.warnings == (f'upload of {key} failed 3 times: An error occurred (500)',)
@@ -730,7 +722,7 @@ async def test_the_uploaded_session_holds_no_token(tmp_path: Path, monkeypatch: 
         return write_bytes(self, data)
 
     monkeypatch.setattr(Path, 'write_bytes', spy)
-    code, _, s3, _ = await run(tmp_path, spec, lines=success(session), write_files=text_files)
+    code, s3, _ = await run(tmp_path, spec, lines=success(session), write_files=text_files)
     assert code == EXIT_FINISHED
     assert outcome_of(tmp_path).warnings == ()
     prefix = c.session_dir_prefix(UUID(session))
@@ -769,7 +761,7 @@ async def test_a_session_file_whose_redaction_fails_is_not_uploaded(
         return read_bytes(self)
 
     monkeypatch.setattr(Path, 'read_bytes', refuse)
-    code, _, s3, _ = await run(tmp_path, spec, lines=success(session), write_files=text_files)
+    code, s3, _ = await run(tmp_path, spec, lines=success(session), write_files=text_files)
     assert code == EXIT_FINISHED
     prefix = c.session_dir_prefix(UUID(session))
     assert [key for key in s3.uploaded() if key.startswith('sessions/')] == [
@@ -788,7 +780,7 @@ async def test_a_resume_restores_the_redacted_session(tmp_path: Path, monkeypatc
     first.mkdir()
     second.mkdir()
     transcript = str(project_dir(paths(first)) / f'{session}.jsonl')
-    code, _, s3, _ = await run(first, spec, lines=success(session), write_files={transcript: 'token gh-secret\n'})
+    code, s3, _ = await run(first, spec, lines=success(session), write_files={transcript: 'token gh-secret\n'})
     assert code == EXIT_FINISHED
     restored: list[str] = []
     restore = Storage.restore_session
@@ -800,7 +792,7 @@ async def test_a_resume_restores_the_redacted_session(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(Storage, 'restore_session', recording)
     resume = job_spec(session={'mode': 'resume', 'source_session_id': session})
-    code, _, _, _ = await run(second, resume, s3=s3, lines=success(session), write_transcript=False)
+    code, _, _ = await run(second, resume, s3=s3, lines=success(session), write_transcript=False)
     assert code == EXIT_FINISHED
     assert restored == ['token ***\n']
 
@@ -815,7 +807,7 @@ async def test_each_artifact_is_uploaded_without_a_token(tmp_path: Path, name: s
     spec = job_spec(prompt=f'The prompt, with {ALL_TOKENS}.')
     sid = spec['session']['session_id']
     result = result_event(sid, structured_output={'code_word': ALL_TOKENS}, result=f'Done, {ALL_TOKENS}.')
-    code, _, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path,
         spec,
         lines=[init_event(sid), f'not json, with {ALL_TOKENS}', result],
@@ -832,11 +824,11 @@ async def test_the_prompt_from_prompt_key(tmp_path: Path) -> None:
     """R11."""
     s3 = FakeS3({'artifacts/t/j/prompt.md': b'the prompt from S3'})
     spec = job_spec(prompt=None, prompt_key='artifacts/t/j/prompt.md')
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert recorded(tmp_path)['stdin'] == 'the prompt from S3'
     spec = job_spec(prompt=None, prompt_key='artifacts/t/j/missing.md')
-    code, _, _, _ = await run(tmp_path, spec, s3=FakeS3())
+    code, _, _ = await run(tmp_path, spec, s3=FakeS3())
     assert (code, outcome_of(tmp_path).reason) == (EXIT_FAILED, 'setup')
 
 
@@ -846,7 +838,7 @@ async def test_the_prompt_from_prompt_key(tmp_path: Path) -> None:
 async def test_claude_gets_the_prompt_on_stdin_and_a_clean_environment(tmp_path: Path) -> None:
     """R14 (stdin), R15, D18 (no worker credentials)."""
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     rec = recorded(tmp_path)
     assert rec['stdin'] == spec['prompt']
@@ -866,7 +858,7 @@ async def test_the_log_line_holds_the_whole_command_and_no_prompt(
     """R14, A1: the worker logs the command it runs, `--output-format stream-json` included; the prompt is on stdin."""
     caplog.set_level(logging.INFO, logger=job_module.__name__)
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('running claude in ')]
     argv = recorded(tmp_path)['argv']
@@ -885,7 +877,7 @@ async def test_anthropic_api_key_does_not_reach_claude(tmp_path: Path, monkeypat
         return {**original(path, **scenario), 'ANTHROPIC_API_KEY': 'sk-x', 'AWS_SECRET_ACCESS_KEY': 'aws-x'}
 
     monkeypatch.setattr('tests.factory_fakes.scenario_env', with_key)
-    code, _, _, _ = await run(tmp_path, spec, lines=success(sid))
+    code, _, _ = await run(tmp_path, spec, lines=success(sid))
     assert code == EXIT_FINISHED
     env = recorded(tmp_path)['env']
     assert 'ANTHROPIC_API_KEY' not in env
@@ -904,7 +896,7 @@ async def test_setup_commands_run_without_the_workers_credentials(
 
     monkeypatch.setattr('tests.factory_fakes.scenario_env', with_credentials)
     runner = FakeRunner()
-    code, _, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert [args[:2] for args in runner.commands()] == [
         ['git', 'clone'],
@@ -926,7 +918,7 @@ async def test_setup_commands_run_without_the_oauth_token(tmp_path: Path, creden
     OAuth token; Claude Code does."""
     spec = job_spec(tools={'credentials': credentials})
     runner = FakeRunner()
-    code, _, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     commands = list(zip(runner.commands(), runner.envs, strict=True))
     assert ['make', 'init'] in [args for args, _ in commands]
@@ -960,7 +952,7 @@ async def test_claude_gets_the_api_key_and_no_setup_command_gets_either(
     cfg = with_api_key(monkeypatch)
     spec = job_spec(tools={'credentials': credentials})
     runner = FakeRunner()
-    code, _, _, _ = await run(tmp_path, spec, runner=runner, cfg=cfg, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, runner=runner, cfg=cfg, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     commands = list(zip(runner.commands(), runner.envs, strict=True))
     assert ['make', 'init'] in [args for args, _ in commands]
@@ -973,20 +965,25 @@ async def test_claude_gets_the_api_key_and_no_setup_command_gets_either(
     assert 'CLAUDE_CODE_OAUTH_TOKEN' not in claude
 
 
-async def test_the_api_key_is_redacted_as_the_tokens_are(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """R19, R20, D33, D34: the API key given, in the prompt, a stdout line, a text delta, stderr and the transcript."""
+async def test_the_api_key_is_redacted_as_the_tokens_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live_lines: Callable[[], list[str]]
+) -> None:
+    """R19, R20, D33, D34, R42 (A27): the API key given, in the prompt, a stdout line, a text delta and a text block,
+    stderr and the transcript."""
     cfg = with_api_key(monkeypatch)
     spec = job_spec(prompt=f'The prompt, with {API_KEY}.')
     sid = spec['session']['session_id']
-    text = {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': f'{API_KEY}.'}}
+    delta = {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': f'{API_KEY}.'}}
+    text = {'type': 'text', 'text': f'{API_KEY}.'}
     lines = [
         init_event(sid),
         f'not json, with {API_KEY}',
-        {'type': 'stream_event', 'event': text, 'parent_tool_use_id': None},
+        {'type': 'stream_event', 'event': delta, 'parent_tool_use_id': None},
+        {'type': 'assistant', 'message': {'content': [text]}, 'parent_tool_use_id': None},
         result_event(sid, result=f'Done, {API_KEY}.'),
     ]
     transcript = str(project_dir(paths(tmp_path)) / f'{sid}.jsonl')
-    code, broker, s3, _ = await run(
+    code, s3, _ = await run(
         tmp_path,
         spec,
         cfg=cfg,
@@ -998,9 +995,7 @@ async def test_the_api_key_is_redacted_as_the_tokens_are(tmp_path: Path, monkeyp
     finished = outcome_of(tmp_path)
     assert [w for w in finished.warnings if 'not JSON' in w] == ['stdout line 2 skipped, not JSON: not json, with ***']
     assert API_KEY not in finished.model_dump_json()
-    published = [event.model_dump_json() for _, event in broker.events]
-    assert [event.kind for _, event in broker.events] == ['text']
-    assert not [body for body in published if API_KEY in body]
+    assert live_lines() == ['[text] ***.']
     keys = [c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), name) for name in ARTIFACTS]
     keys.append(c.session_key(UUID(sid)))
     for key in keys:
@@ -1012,7 +1007,7 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
     """R13; R33: an empty `context` for a repo without context repos."""
     spec = job_spec(ref='feature-x')
     runner = FakeRunner({'origin/feature-x': 'c0ffee' * 6 + 'abcd'})
-    code, _, s3, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    code, s3, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     key = c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')
     assert json.loads(s3.objects[key]) == {
@@ -1030,7 +1025,7 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
 async def test_mcp_config_holds_only_the_named_servers(tmp_path: Path) -> None:
     servers = {'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}, 'other': {'type': 'http'}}
     spec = job_spec(tools={'mcp_servers': ['example-mcp']})
-    code, _, _, _ = await run(tmp_path, spec, catalog=servers, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, catalog=servers, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     argv = recorded(tmp_path)['argv']
     config_path = Path(argv[argv.index('--mcp-config') + 1])
@@ -1038,7 +1033,7 @@ async def test_mcp_config_holds_only_the_named_servers(tmp_path: Path) -> None:
 
 
 async def test_an_unknown_mcp_server_fails_with_setup(tmp_path: Path) -> None:
-    code, _, _, _ = await run(tmp_path, job_spec(tools={'mcp_servers': ['nope']}))
+    code, _, _ = await run(tmp_path, job_spec(tools={'mcp_servers': ['nope']}))
     assert (code, outcome_of(tmp_path).reason) == (EXIT_FAILED, 'setup')
 
 
@@ -1046,7 +1041,7 @@ async def test_setup_failures_and_redaction(tmp_path: Path) -> None:
     """R9: a failing clone is `setup`; the tokens never reach the result message."""
     runner = FakeRunner()
     runner.failing.add('clone')
-    code, _, _, _ = await run(tmp_path, job_spec(), runner=runner)
+    code, _, _ = await run(tmp_path, job_spec(), runner=runner)
     assert (code, outcome_of(tmp_path).reason) == (EXIT_FAILED, 'setup')
     assert 'gl-secret' not in outcome_of(tmp_path).detail
     assert '***' in outcome_of(tmp_path).detail
@@ -1057,7 +1052,7 @@ async def test_a_crash_in_the_job_still_sends_one_failed(tmp_path: Path, monkeyp
         raise RuntimeError('a bug')
 
     monkeypatch.setattr(job_module.JobRun, 'execute', crash)
-    code, _, _, _ = await run(tmp_path, job_spec())
+    code, _, _ = await run(tmp_path, job_spec())
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'claude_error'
     assert 'a bug' in outcome_of(tmp_path).detail
@@ -1069,7 +1064,7 @@ async def test_a_crash_in_the_job_still_sends_one_failed(tmp_path: Path, monkeyp
 async def test_a_job_without_credentials(tmp_path: Path) -> None:
     """A12, R32, R9, D32."""
     spec = job_spec(tools={'credentials': False})
-    code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     # A12, R31: the workspace file as with the credentials
     written = WORKSPACE_TEXT.rstrip() + '\n' + WORKSPACE_RULES_TEXT.rstrip() + '\n'
@@ -1093,7 +1088,7 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
 async def test_by_default_the_tokens_stay(tmp_path: Path) -> None:
     """A12, R32."""
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
     assert (claude_env['GITHUB_TOKEN'], claude_env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
@@ -1117,7 +1112,7 @@ async def test_a_finished_writes_its_outcome(tmp_path: Path) -> None:
     for result.json; no reason or detail."""
     spec = job_spec()
     sid = spec['session']['session_id']
-    code, _, s3, _ = await run(tmp_path, spec, lines=success(sid))
+    code, s3, _ = await run(tmp_path, spec, lines=success(sid))
     assert code == EXIT_FINISHED
     task, job = UUID(spec['task_id']), UUID(spec['job_id'])
     assert outcome_of(tmp_path).model_dump() == {
@@ -1143,7 +1138,7 @@ async def test_a_failed_writes_its_outcome(tmp_path: Path) -> None:
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), result_event(sid, 'error_max_turns')]
-    code, _, _, _ = await run(tmp_path, spec, lines=lines, exit_code=1, stderr='boom')
+    code, _, _ = await run(tmp_path, spec, lines=lines, exit_code=1, stderr='boom')
     assert code == EXIT_FAILED
     outcome = outcome_of(tmp_path)
     assert (outcome.state, outcome.reason) == ('failed', 'max_turns')
@@ -1161,7 +1156,7 @@ async def test_a_failed_without_its_transcript_names_no_session(tmp_path: Path) 
     """A24, R36, R19: a `failed` carries the job's session only when its transcript exists."""
     spec = job_spec()
     sid = spec['session']['session_id']
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(sid)], exit_code=1, write_transcript=False)
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(sid)], exit_code=1, write_transcript=False)
     assert code == EXIT_FAILED
     outcome = outcome_of(tmp_path)
     assert (outcome.state, outcome.reason, outcome.session_id) == ('failed', 'claude_error', None)
@@ -1171,7 +1166,7 @@ async def test_the_outcome_replaces_what_the_file_holds(tmp_path: Path) -> None:
     """A24, R36, D45: a job's own text in the file is replaced, not appended to."""
     paths(tmp_path).termination_log.write_text('{"version":1,"state":"failed"}' + 'x' * 5000)
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     body, outcome = written(tmp_path)
     assert len(body) <= OUTCOME_MAX_BYTES
@@ -1187,7 +1182,7 @@ async def test_a_long_detail_is_cut_in_its_middle(tmp_path: Path) -> None:
     """A24, R36: a `failed` whose detail (R19's, then the warnings) passes the cap keeps its start and its end."""
     spec = job_spec()
     sid = spec['session']['session_id']
-    code, _, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12], exit_code=1)
+    code, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12], exit_code=1)
     assert code == EXIT_FAILED
     detail = '\n'.join(['no result event; exit code 1', *SKIPPED])
     assert len(detail.encode()) > OUTCOME_MAX_BYTES
@@ -1205,7 +1200,7 @@ async def test_many_warnings_are_dropped_from_the_last(tmp_path: Path) -> None:
     """A24, R36: a `finished` whose warnings pass the cap keeps the first of them."""
     spec = job_spec()
     sid = spec['session']['session_id']
-    code, _, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12, result_event(sid)])
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12, result_event(sid)])
     assert code == EXIT_FINISHED
     body, outcome = written(tmp_path)
     assert len(body) <= OUTCOME_MAX_BYTES
@@ -1234,7 +1229,7 @@ async def test_artifacts_that_are_not_written_fail_with_upload(
     else:
         (artifacts / 'stderr.log').mkdir(parents=True)  # written after result.json, it fails
         error = f"writing the artifacts: [Errno 21] Is a directory: '{artifacts / 'stderr.log'}'"
-    code, _, s3, _ = await run(tmp_path, spec, lines=success(sid))
+    code, s3, _ = await run(tmp_path, spec, lines=success(sid))
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
     assert (failed.state, failed.reason, failed.detail, failed.result_sha256) == ('failed', 'upload', error, None)
@@ -1252,7 +1247,7 @@ async def test_a_result_json_whose_upload_fails_is_a_warning(tmp_path: Path) -> 
     s3 = FakeS3()
     key = result_key(spec)
     s3.failing_uploads.add(key)
-    code, _, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(sid))
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(sid))
     assert code == EXIT_FINISHED
     finished = outcome_of(tmp_path)
     assert finished.state == 'finished'
@@ -1281,7 +1276,7 @@ async def test_the_outcome_is_written_after_the_uploads(tmp_path: Path, monkeypa
         write(self, outcome)
 
     monkeypatch.setattr(job_module.Worker, 'write_outcome', writing)
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, lines=success(sid))
+    code, _, _ = await run(tmp_path, spec, s3=s3, lines=success(sid))
     assert code == EXIT_FINISHED
     assert seen == [(False, True)]
     assert outcome_of(tmp_path).state == 'finished'
@@ -1292,7 +1287,7 @@ async def test_a_failed_outcome_write_is_logged(tmp_path: Path, caplog: pytest.L
     termination = paths(tmp_path).termination_log
     termination.mkdir()
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     [line] = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert line.startswith(f'writing the outcome to {termination} failed; the operator finds none: ')
@@ -1319,7 +1314,7 @@ async def test_the_ready_file_follows_the_jobs_validation_and_precedes_the_prepa
     monkeypatch.setattr(job_module.Worker, 'read_job', reading)
     monkeypatch.setattr(job_module.JobRun, 'prepare', preparing)
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert seen == [('read', False), ('prepare', True)]
     assert ready.read_bytes() == b''
@@ -1332,14 +1327,14 @@ async def test_a_failed_ready_write_is_logged_and_the_job_runs(
     ready = paths(tmp_path).ready_file
     ready.mkdir()
     spec = job_spec()
-    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert f'writing the ready file {ready} failed; the job runs on: ' in caplog.text
 
 
 async def test_exit_2_writes_neither_file(tmp_path: Path) -> None:
     """A24, R36, R38, R22: a job file that doesn't validate."""
-    code, _, _, _ = await run(tmp_path, b'not json')
+    code, _, _ = await run(tmp_path, b'not json')
     assert code == EXIT_INVALID
     p = paths(tmp_path)
     assert not p.termination_log.exists()
@@ -1419,11 +1414,10 @@ async def test_a_sigterm_during_the_check_exits_143_without_an_outcome(
     worker = asyncio.create_task(run(tmp_path, job_spec(), runner=runner, start=True))
     await until(runner.pids.exists)
     sigterm(signals)
-    code, broker, s3, _ = await worker
+    code, s3, _ = await worker
     assert time.monotonic() - started < 10
     assert code == EXIT_SIGTERM
     assert all(ended(pid) for pid in runner.held())
-    assert not broker.closed  # run_worker never had it
     assert [call for call in s3.calls if call[0] in ('upload_file', 'put_object')] == []
     p = paths(tmp_path)
     assert not p.termination_log.exists()
@@ -1446,10 +1440,8 @@ async def test_a_sigterm_as_the_check_ends_exits_143_before_the_job_is_read(
         return checked
 
     monkeypatch.setattr(main_module, 'check_configuration', checking)
-    code, broker, s3, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
+    code, s3, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
     assert code == EXIT_SIGTERM
-    assert broker.events == []
-    assert broker.closed
     assert [call for call in s3.calls if call[0] in ('upload_file', 'put_object')] == []
     p = paths(tmp_path)
     assert not p.termination_log.exists()
@@ -1468,7 +1460,7 @@ async def test_a_sigterm_before_the_preparation_ends_with_143(
     if signals == 2:
         sigterm_at_the_uploads(monkeypatch)
     spec = job_spec()
-    code, _, s3, runner = await run(tmp_path, spec, start=True, lines=success(spec['session']['session_id']))
+    code, s3, runner = await run(tmp_path, spec, start=True, lines=success(spec['session']['session_id']))
     assert code == EXIT_SIGTERM
     assert [args for args in runner.commands() if args[:2] == ['git', 'clone']] == []
     assert not (tmp_path / 'record.json').exists()  # claude never started
@@ -1492,7 +1484,7 @@ async def test_a_sigterm_during_a_setup_command_kills_it(
     worker = asyncio.create_task(run(tmp_path, spec, runner=runner, start=True, lines=success('x')))
     await until(runner.pids.exists)
     sigterm()
-    code, _, s3, _ = await worker
+    code, s3, _ = await worker
     assert time.monotonic() - started < 10
     assert code == EXIT_SIGTERM
     assert all(ended(pid) for pid in runner.held())
@@ -1513,7 +1505,7 @@ async def test_a_sigterm_after_a_failed_preparation_finishes_as_usual(
     sigterm_at_the_uploads(monkeypatch, signals)
     runner = FakeRunner()
     runner.failing = {'make'}
-    code, _, _, _ = await run(tmp_path, job_spec(), runner=runner, start=True, lines=success('x'))
+    code, _, _ = await run(tmp_path, job_spec(), runner=runner, start=True, lines=success('x'))
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
     assert 'SIGTERM received' in caplog.text
@@ -1533,7 +1525,7 @@ async def test_a_sigterm_as_the_preparation_fails_finishes_as_usual(
         raise SetupError('make init exited 2')
 
     monkeypatch.setattr(job_module.JobRun, 'prepare', failing)
-    code, _, _, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
+    code, _, _ = await run(tmp_path, job_spec(), start=True, lines=success('x'))
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'setup'
     assert 'SIGTERM received' in caplog.text
@@ -1556,7 +1548,7 @@ async def test_a_sigterm_as_the_preparation_succeeds_ends_with_143(
 
     monkeypatch.setattr(job_module.JobRun, 'prepare', succeeding)
     spec = job_spec()
-    code, _, s3, _ = await run(tmp_path, spec, start=True, lines=success(spec['session']['session_id']), sleep_s=30)
+    code, s3, _ = await run(tmp_path, spec, start=True, lines=success(spec['session']['session_id']), sleep_s=30)
     assert code == EXIT_SIGTERM
     assert not (tmp_path / 'record.json').exists()  # claude never started
     assert 'stopping claude' not in caplog.text
@@ -1587,7 +1579,7 @@ async def test_a_sigterm_during_a_preparation_that_swallows_its_cancel(
     worker = asyncio.create_task(run(tmp_path, job_spec(), start=True, lines=success('x')))
     await until(started.is_set)
     sigterm(signals)
-    code, _, _, _ = await worker
+    code, _, _ = await worker
     assert code == EXIT_SIGTERM
     assert not (tmp_path / 'record.json').exists()  # claude never started
     assert 'SIGTERM during the preparation: stopped' in caplog.text
@@ -1602,7 +1594,7 @@ async def test_a_failed_emptying_is_logged_and_the_exit_stays_143(
     termination.mkdir()
     spec = job_spec()
     sigterm_at_the_ready_file(monkeypatch, caplog)
-    code, _, _, _ = await run(tmp_path, spec, start=True, lines=success('x'))
+    code, _, _ = await run(tmp_path, spec, start=True, lines=success('x'))
     assert code == EXIT_SIGTERM
     [line] = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert line.startswith(f'emptying {termination} failed; the exit stays 143: ')
