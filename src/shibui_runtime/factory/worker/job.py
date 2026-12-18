@@ -426,7 +426,7 @@ class JobRun:
         return preparing.result()
 
     async def execute(self) -> c.JobOutcome | None:
-        """R19's outcome after R20's uploads and, with `FACTORY_RESULT_DIR`, R39's handover, as the `JobOutcome` R36
+        """R19's outcome after R20's uploads and, for a `finished`, R39's handover, as the `JobOutcome` R36
         writes (contracts D19): a `finished` with the SHA-256 of `result.json` as the worker wrote it, a `failed` with
         the session only when its transcript exists. None after R41's SIGTERM came before the preparation had ended in a
         failure (also after it succeeded, before claude starts), or in the run before a valid result: R20's uploads as
@@ -452,7 +452,7 @@ class JobRun:
             return None
         if outcome.finished and self.result_bytes is None:  # R20, D48: artifacts not written fail a `finished`
             outcome = Outcome('upload', problems.pop(0))  # the write's problem, the first (`upload`)
-        if outcome.finished and self.config.result_dir is not None:  # R39, D48: after the uploads
+        if outcome.finished:  # R39, D48: after the uploads
             assert self.result_bytes is not None  # R20: a `finished` whose artifacts weren't written failed above
             problem = await hand_over(self.config.result_dir, self.result_bytes)
             if problem is not None:

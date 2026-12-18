@@ -1,16 +1,14 @@
 """Worker A3: each case of R19 gives its outcome and reason (the end-to-end cases are in test_factory_worker_job).
-A24: the `JobOutcome`'s cut (R36, contracts D19); the outcome a run writes is in test_factory_worker_job. A25: R1's
-`FACTORY_RESULT_DIR` and the result's handover to the sidecar (R39, R36, D48), end to end with a stand-in sidecar.
+A24: the `JobOutcome`'s cut (R36, contracts D19); the outcome a run writes is in test_factory_worker_job. A25: the
+result's handover to the sidecar (R39, R36, D48), end to end with the stand-in sidecar of `run`.
 A26: a SIGTERM during the run, after a valid `success` and after the run, with and without the handover (R41, D50; its
 other cases are in test_factory_worker_job)."""
 
-import asyncio
 import hashlib
 import json
 import os
 import signal
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -22,7 +20,6 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.worker import handover as handover_module
 from shibui_runtime.factory.worker import job as job_module
-from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import ARTIFACTS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
@@ -32,13 +29,13 @@ from shibui_runtime.factory.worker.outcome import OUTCOME_MAX_BYTES
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.outcome import outcome_json
 from shibui_runtime.factory.worker.outcome import schema_errors_of
-from tests.factory_fakes import ENV
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
 from tests.factory_fakes import RESULT_SCHEMA
+from tests.factory_fakes import Answer
 from tests.factory_fakes import FakeS3
+from tests.factory_fakes import ack
 from tests.factory_fakes import after_the_line
-from tests.factory_fakes import config
 from tests.factory_fakes import init_event
 from tests.factory_fakes import job_spec
 from tests.factory_fakes import outcome_of
@@ -291,24 +288,9 @@ def test_warnings_go_from_the_last() -> None:
     assert read.model_dump(exclude={'warnings'}) == outcome.model_dump(exclude={'warnings'})
 
 
-# --- A25: FACTORY_RESULT_DIR and the handover (R1, R39, R36, D48) ---
+# --- A25: the handover (R39, R36, D48) ---
 
 USAGE = {'claude-haiku-4-5': {'costUSD': 0.004}}  # the run's own cost (R19), which a `failed` of R39 carries
-Answer = Callable[[bytes], tuple[str, bytes]]
-
-
-@pytest.mark.parametrize(
-    ('given', 'expected'),
-    [
-        ({}, None),
-        ({'FACTORY_RESULT_DIR': ''}, None),
-        ({'FACTORY_RESULT_DIR': '/opt/factory/result'}, Path('/opt/factory/result')),
-    ],
-    ids=['unset', 'empty', 'set'],
-)
-def test_the_result_dir_is_optional(given: dict[str, str], expected: Path | None) -> None:
-    """A25, R1."""
-    assert Config.from_env({**ENV, **given}).result_dir == expected
 
 
 def sha256(body: bytes) -> str:
@@ -324,21 +306,6 @@ def finished_lines(spec: dict[str, Any], **fields: Any) -> list[Any]:
     return [init_event(sid), result_event(sid, model_usage_since_last_result=USAGE, **fields)]
 
 
-def ack(body: bytes) -> tuple[str, bytes]:
-    """The sidecar's acknowledgment of the bytes it read (R40)."""
-    return 'ack', json.dumps({'sha256': sha256(body)}).encode()
-
-
-async def sidecar(directory: Path, answer: Answer) -> bytes:
-    """A stand-in for the result sidecar (R40): waits for result.json, reads it, and writes `answer`'s file."""
-    result = directory / 'result.json'
-    await until(result.exists)
-    body = result.read_bytes()
-    name, text = answer(body)
-    (directory / name).write_bytes(text)
-    return body
-
-
 async def handed_over(
     tmp_path: Path,
     spec: dict[str, Any],
@@ -347,17 +314,11 @@ async def handed_over(
     lines: list[Any] | None = None,
     **scenario: Any,
 ) -> tuple[int, FakeS3, bytes]:
-    """A run that finishes, with FACTORY_RESULT_DIR `tmp_path/result`, beside the stand-in sidecar: its exit code, S3,
-    and the bytes the sidecar read. `lines` default to `finished_lines`; `scenario` goes to `run`."""
-    directory = tmp_path / 'result'
-    directory.mkdir()
-    s3 = s3 or FakeS3()
+    """A run that finishes, its result directory `tmp_path/result`, the stand-in sidecar answering with `answer`: its
+    exit code, S3, and the bytes handed over. `lines` default to `finished_lines`; `scenario` goes to `run`."""
     lines = finished_lines(spec) if lines is None else lines
-    (code, _, _), body = await asyncio.gather(
-        run(tmp_path, spec, s3=s3, lines=lines, cfg=config(result_dir=directory), **scenario),
-        sidecar(directory, answer),
-    )
-    return code, s3, body
+    code, s3, _ = await run(tmp_path, spec, s3=s3, lines=lines, answer=answer, **scenario)
+    return code, s3, (tmp_path / 'result' / 'result.json').read_bytes()
 
 
 def assert_failed_with_upload(tmp_path: Path, spec: dict[str, Any], detail: str) -> None:
@@ -368,35 +329,13 @@ def assert_failed_with_upload(tmp_path: Path, spec: dict[str, Any], detail: str)
     assert (failed.session_id, failed.cost_usd, failed.own_cost_usd) == (session, 0.0062, 0.004)
 
 
-@pytest.mark.parametrize('given', [{}, {'FACTORY_RESULT_DIR': ''}], ids=['unset', 'empty'])
-async def test_no_handover_without_the_result_dir(
-    tmp_path: Path, given: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A25, R39, D48: the `finished` as before, its hash that of result.json as written, which S3 holds."""
-    calls: list[Path] = []
-
-    async def spy(directory: Path, body: bytes) -> str | None:
-        calls.append(directory)
-        return None
-
-    monkeypatch.setattr(job_module, 'hand_over', spy)
-    spec = job_spec()
-    cfg = config(result_dir=Config.from_env({**ENV, **given}).result_dir)
-    code, s3, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=cfg)
-    assert code == EXIT_FINISHED
-    assert calls == []
-    finished = outcome_of(tmp_path)
-    assert (finished.state, finished.result_sha256) == ('finished', sha256(s3.objects[result_key(spec)]))
-
-
 async def test_no_handover_for_a_failed(tmp_path: Path) -> None:
     """A25, R39."""
     directory = tmp_path / 'result'
-    directory.mkdir()
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), result_event(sid, 'error_max_turns')]
-    code, _, _ = await run(tmp_path, spec, lines=lines, cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, lines=lines)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'max_turns'
     assert list(directory.iterdir()) == []
@@ -422,10 +361,9 @@ async def test_a_result_json_whose_upload_failed_is_still_handed_over(tmp_path: 
 async def test_a_result_above_524288_bytes_fails_with_upload(tmp_path: Path) -> None:
     """A25, R39, D48: nothing is written into the directory."""
     directory = tmp_path / 'result'
-    directory.mkdir()
     spec = job_spec()
     lines = finished_lines(spec, result='x' * 524_288)
-    code, s3, _ = await run(tmp_path, spec, lines=lines, cfg=config(result_dir=directory))
+    code, s3, _ = await run(tmp_path, spec, lines=lines)
     assert code == EXIT_FAILED
     size = len(s3.objects[result_key(spec)])
     assert size > 524_288
@@ -494,9 +432,8 @@ async def test_no_answer_fails_with_upload(tmp_path: Path, monkeypatch: pytest.M
     """A25, R39, R19: the 630 seconds shortened."""
     monkeypatch.setattr(handover_module, 'WAIT_S', 0.3)
     directory = tmp_path / 'result'
-    directory.mkdir()
     spec = job_spec()
-    code, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), answer=None)
     assert code == EXIT_FAILED
     assert_failed_with_upload(tmp_path, spec, 'the result sidecar did not answer within 0.3 seconds')
     assert [path.name for path in directory.iterdir()] == ['result.json']
@@ -506,7 +443,7 @@ async def test_a_write_that_fails_fails_with_upload(tmp_path: Path) -> None:
     """A25, R39, R19: a directory that isn't there."""
     directory = tmp_path / 'missing'
     spec = job_spec()
-    code, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, lines=finished_lines(spec), result_dir=directory)
     assert code == EXIT_FAILED
     error = f"[Errno 2] No such file or directory: '{directory / 'result.json.tmp'}'"
     assert_failed_with_upload(tmp_path, spec, f'handing result.json to the sidecar: {error}')
@@ -587,7 +524,6 @@ async def test_a_sigterm_during_the_run_ends_with_143(
     claude writes on SIGINT an error or a valid `success`; with 2 `signals`, a second at the uploads."""
     monkeypatch.setattr(handover_module, 'WAIT_S', 0.3)
     directory = tmp_path / 'result'
-    directory.mkdir()
     spec = job_spec()
     sid = spec['session']['session_id']
     termination = paths(tmp_path).termination_log
@@ -600,7 +536,6 @@ async def test_a_sigterm_during_the_run_ends_with_143(
         tmp_path,
         spec,
         start=True,
-        cfg=config(result_dir=directory),
         lines=[init_event(sid)],
         sleep_s=30,
         on_stop=[result_event(sid, subtype)],
@@ -672,12 +607,11 @@ async def test_a_sigterm_after_an_invalid_success_ends_with_143(
     """Worker A26: R41's run case, R19, R39, R36, R22, D50: a `success` whose structured_output doesn't validate,
     then the SIGTERM, while claude lingers (R19's wait); with 2 `signals`, a second at once."""
     directory = tmp_path / 'result'
-    directory.mkdir()
     spec = job_spec()
     sid = spec['session']['session_id']
     after_the_line(monkeypatch, b'"type": "result"', lambda: sigterm(signals))
     lines = [init_event(sid), result_event(sid, structured_output={'code_word': 7})]
-    code, _, _ = await run(tmp_path, spec, start=True, cfg=config(result_dir=directory), lines=lines, sleep_s=30)
+    code, _, _ = await run(tmp_path, spec, start=True, lines=lines, sleep_s=30)
     assert code == EXIT_SIGTERM
     assert list(directory.iterdir()) == []
     assert paths(tmp_path).termination_log.read_bytes() == b''
@@ -708,11 +642,10 @@ async def test_a_sigterm_after_a_failed_run_finishes_as_usual(
     uploads; with 2 `signals`, a second at once."""
     sigterm_at_the_uploads(monkeypatch, signals)
     directory = tmp_path / 'result'
-    directory.mkdir()
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = [init_event(sid), result_event(sid, 'error_max_turns')]
-    code, _, _ = await run(tmp_path, spec, start=True, lines=lines, cfg=config(result_dir=directory))
+    code, _, _ = await run(tmp_path, spec, start=True, lines=lines)
     assert code == EXIT_FAILED
     assert outcome_of(tmp_path).reason == 'max_turns'
     assert list(directory.iterdir()) == []

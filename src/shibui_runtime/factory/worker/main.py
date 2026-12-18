@@ -32,6 +32,8 @@ log = logging.getLogger(__name__)
 
 StorageFactory = Callable[[Config], Storage]
 
+ALIVE_INTERVAL_S = 60  # R37, D46: how often the alive file is touched, well inside the liveness probe's 300 s (k8s R4)
+
 
 def default_storage(config: Config) -> Storage:
     try:
@@ -99,10 +101,10 @@ async def check_configuration(
     claude_bin: str,
 ) -> tuple[Config, Storage, str] | int:
     """R2: every check; a failure gives 3. From M11 no broker is checked (D52). R37: the alive file is touched every
-    `heartbeat_s` from right after the configuration is read (which does no I/O)."""
+    60 seconds from right after the configuration is read (which does no I/O)."""
     try:
         config = Config.from_env(env)
-        alive.start(config.heartbeat_s)
+        alive.start(ALIVE_INTERVAL_S)
         storage = storage_factory(config)
         await storage.check()
         version = await claude_version(runner, claude_bin)

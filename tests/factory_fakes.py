@@ -1,13 +1,15 @@
-"""Stand-ins for S3, git and `claude` in the factory worker's tests (worker A1 to A27): no network. Also the
-helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which installs the
-SIGTERM's handler), a real SIGTERM to it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's
-repos.toml read apart from the loader."""
+"""Stand-ins for S3, git, `claude` and the result sidecar in the factory worker's tests (worker A1 to A27): no network.
+Also the helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which
+installs the SIGTERM's handler), beside a stand-in sidecar that answers its handover (worker R39, R40), a real SIGTERM to
+it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's repos.toml read apart from the
+loader."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import io
 import json
 import os
@@ -99,6 +101,7 @@ def make_job(**overrides: Any) -> c.ClaudeJob:
 
 
 JOB_FILE = '/opt/factory/job/job.json'  # where the operator mounts a worker's job file (operator R9)
+RESULT_DIR = '/opt/factory/result'  # the directory the chart's template shares with the sidecar (worker R1, k8s R4)
 
 
 def config(**overrides: Any) -> Config:
@@ -109,12 +112,11 @@ def config(**overrides: Any) -> Config:
         'github_token': 'gh-secret',
         'gitlab_token': 'gl-secret',
         'credential': ('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret'),
-        'heartbeat_s': 60,
         'stop_grace_s': 1,
         'worker_name': 'factory-worker-test',
         'git_name': 'Claude',
         'git_email': 'claude@localhost',
-        'result_dir': None,  # worker R39: no handover unless a test gives the directory
+        'result_dir': Path(RESULT_DIR),  # worker R1, R39; `run` gives each run its own
         'env_secrets': (),  # worker R19: none of the environment's credential-named variables unless a test gives them
     }
     values.update(overrides)
@@ -127,6 +129,7 @@ ENV = {
     'GITHUB_TOKEN': 'gh-secret',
     'GITLAB_TOKEN': 'gl-secret',
     'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',
+    'FACTORY_RESULT_DIR': RESULT_DIR,
 }
 
 
@@ -441,6 +444,27 @@ async def until(check: Any, within_s: float = 10.0) -> None:
         await asyncio.sleep(0.02)
 
 
+# --- the result sidecar (worker R40), a stand-in ---
+
+Answer = Callable[[bytes], tuple[str, bytes]]
+
+
+def ack(body: bytes) -> tuple[str, bytes]:
+    """The sidecar's acknowledgment of the bytes it read (worker R40)."""
+    return 'ack', json.dumps({'sha256': hashlib.sha256(body).hexdigest()}).encode()
+
+
+async def stand_in_sidecar(directory: Path, answer: Answer) -> bytes:
+    """A stand-in for the result sidecar (worker R40): waits for result.json, reads it, and writes `answer`'s file."""
+    result = directory / 'result.json'
+    while not result.exists():
+        await asyncio.sleep(0.02)
+    body = result.read_bytes()
+    name, text = answer(body)
+    (directory / name).write_bytes(text)
+    return body
+
+
 # --- one worker run ---
 
 
@@ -457,15 +481,22 @@ async def run(
     write_transcript: bool = True,
     cfg: Any = None,
     start: bool = False,
+    result_dir: Path | None = None,
+    answer: Answer | None = ack,
     **scenario: Any,
 ) -> tuple[int, FakeS3, FakeRunner]:
     """One worker run on `spec`, its job file (worker R5, D42); the stub claude prints `lines` and does what `scenario`
-    says (STUB). With `start`, through `run_worker` (R2's check with the fakes, then the job), which installs the
-    SIGTERM's handler (R41): `cfg`'s grace and result directory go into its environment."""
+    says (STUB). Its result directory (worker R1, R39) is `result_dir`, by default `tmp_path/result`, made here, where
+    a stand-in sidecar answers the handover with `answer`'s file (`ack` by default; None: no answer) until the run
+    ends. With `start`, through `run_worker` (R2's check with the fakes, then the job), which installs the SIGTERM's
+    handler (R41): `cfg`'s grace and the result directory go into its environment."""
     body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
     path = tmp_path / 'job.json'
     path.write_bytes(body)
-    cfg = dataclasses.replace(cfg or config(), job_file=str(path))
+    if result_dir is None:
+        result_dir = tmp_path / 'result'
+        result_dir.mkdir(exist_ok=True)
+    cfg = dataclasses.replace(cfg or config(), job_file=str(path), result_dir=result_dir)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
     p = paths(tmp_path, catalog, workspace, workspace_rules)
@@ -475,29 +506,38 @@ async def run(
         scenario.setdefault('write_files', {str(project_dir(p, spec['repo']) / f'{own}.jsonl'): '{"type":"user"}\n'})
     env = scenario_env(tmp_path, lines=lines or [], **scenario)
     storage = Storage(s3, 'factory-test', retry_pause_s=0)
-    if start:
-        given = {'FACTORY_JOB_FILE': str(path), 'FACTORY_STOP_GRACE_S': str(cfg.stop_grace_s)}
-        if cfg.result_dir is not None:
-            given['FACTORY_RESULT_DIR'] = str(cfg.result_dir)
-        code = await run_worker(
-            env | given,
-            storage_factory=lambda _: storage,
+    sidecar = asyncio.create_task(stand_in_sidecar(result_dir, answer)) if answer is not None else None
+    try:
+        if start:
+            given = {
+                'FACTORY_JOB_FILE': str(path),
+                'FACTORY_STOP_GRACE_S': str(cfg.stop_grace_s),
+                'FACTORY_RESULT_DIR': str(result_dir),
+            }
+            code = await run_worker(
+                env | given,
+                storage_factory=lambda _: storage,
+                runner=runner,  # type: ignore[arg-type]
+                paths=p,
+                claude_bin=str(stub_claude(tmp_path)),
+            )
+            return code, s3, runner
+        worker = Worker(
+            cfg,
+            storage,
+            claude_version='2.1.316',
             runner=runner,  # type: ignore[arg-type]
             paths=p,
             claude_bin=str(stub_claude(tmp_path)),
+            env=env,
         )
+        code = await worker.run()
         return code, s3, runner
-    worker = Worker(
-        cfg,
-        storage,
-        claude_version='2.1.316',
-        runner=runner,  # type: ignore[arg-type]
-        paths=p,
-        claude_bin=str(stub_claude(tmp_path)),
-        env=env,
-    )
-    code = await worker.run()
-    return code, s3, runner
+    finally:
+        if sidecar is not None:
+            sidecar.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sidecar
 
 
 # --- a real SIGTERM to the worker (worker A26) ---
