@@ -5,7 +5,8 @@
   `factory_fakes.py` (stub claude, S3, git),
   `test_factory_api.py`'s `FakeCluster` (the API's Kubernetes client, api A12), `factory_rows.py` (the decision rows,
   `later`), `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world: each task a
-  run and each input a `RunMessage` through the run call, the status events from the record),
+  run and each input a `RunMessage` through the run call, the status events from the record; the in-memory store, or
+  the `store` a test gives, a `PgStore` for the scenarios `ON_BOTH_STORES` runs on Postgres too),
   `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
   `FakeApi`, used by the `srt` suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
   (every built-in playbook's rendered case), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service

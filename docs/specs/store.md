@@ -94,6 +94,15 @@ express.
   (Christian, Dec 18 2026, [linear](linear.md) D31). Why: the adapter links a task at the API's 201, before the
   orchestrator records it ([api](api.md) D26), and a run the orchestrator refuses is never recorded, so a key to
   `tasks` refused the link. It amends R22 and R26 on the record's keys.
+- **D19** Every connection of a component's pool limits each statement to 60 seconds, a constant with no setting or
+  variable, while the migrations and the wait for their advisory lock at a start keep no limit (R5) (Christian, Dec 18
+  2026). Why: the pool's `timeout=10` limited only connecting, so a connection that died without a word (the
+  database's node losing its network) held a statement for ever, inside the orchestrator's one lock
+  ([orchestrator](orchestrator.md) D1), and nothing else moved. With 60 seconds, one silent transaction holds that lock
+  for at most about 2 minutes, the statement's limit and then the rollback's, so a decision whose router calls
+  ([orchestrator](orchestrator.md) D13) come before such a transaction stays under the 5 minutes the operator waits for
+  a sync call's answer (`SyncCall.TIMEOUT`). Not taken: a setting or an environment variable for it; a limit on the
+  migrations, or on the wait for their lock, which a start may rightly need longer than that.
 
 ## Requirements
 
@@ -113,7 +122,12 @@ express.
   serve or consume anything. A database that doesn't answer within 60 seconds fails the start; k8s restarts the
   component ([k8s](k8s.md) R3).
 - **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:<R23's password>@postgres/factory`), as an
-  asyncpg pool. The worker never gets it (worker R25).
+  asyncpg pool. The worker never gets it (worker R25). (D19) Every connection of the pool limits each statement,
+  `BEGIN`, `COMMIT` and `ROLLBACK` included, to 60 seconds (asyncpg's `command_timeout`, `STATEMENT_TIMEOUT_S` in
+  `database.py`, a constant that no setting or variable changes): a statement without an answer by then fails with a
+  `TimeoutError`, a database failure ([orchestrator](orchestrator.md) D9), and asyncpg drops its connection, so the
+  next transaction gets a new one. The migrations (R1 to R3) run on a connection of their own without the limit, made
+  with the pool within R4's 60 seconds and closed after them: neither a migration nor the wait for its lock has one.
 
 ### The tables
 
@@ -153,8 +167,13 @@ M2's first migration creates them. Each holds at least:
 - **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
   text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr
-  (`decode(errors='replace')` keeps it). The orchestrator's in-memory copy of a row it wrote holds the text as written,
-  the same replacement made, so a status event never carries a NUL the record doesn't hold.
+  (`decode(errors='replace')` keeps it). So is a lone surrogate, every code point from U+D800 to U+DFFF in a Python
+  `str`, which Postgres refuses in both too: a worker's result can hold one half of a surrogate pair as its JSON escape
+  (`\ud83d` alone). `json.loads` joins an escaped pair into one character, so a whole emoji is written as it is; two
+  surrogate code points next to each other in one `str` become two U+FFFD. Both stores and the Linear adapter's
+  record, on both backends, replace them. The orchestrator's in-memory copy of a row it wrote holds the text as
+  written, the same replacement made, so a status event never carries a NUL or a lone surrogate the record doesn't
+  hold.
 
 ### Who writes what
 
@@ -241,14 +260,15 @@ M2's first migration creates them. Each holds at least:
   ([orchestrator](orchestrator.md) D9).
 - **R26** The memory backends hold what Postgres would. On every insert and update, after R12a's replacement, each
   JSON column (each dict and list of a row: the store's JSON columns) goes through
-  `json.dumps(..., allow_nan=False)` and `json.loads`: an integer key reads back as text and a tuple as a list, and a
-  value `json` can't encode (a UUID, a datetime), NaN or ±Infinity raises a `ValueError` naming the column, where
-  asyncpg or Postgres refuses it. The memory store checks the foreign keys: a row's task (R11, R17) and a decision's
-  job and message on insert, and `messages.job_id`, R19's `approves_job_id` and `jobs.resumes_job_id` on insert and on
-  update; an input's task and message, and its name once per task, on insert ([inputs](inputs.md) R8). The memory
-  record checks a link's session (`linear_tasks.session_id`); from 0015 no column of the record refers to `tasks`
-  (R41), so it holds no tasks. The rows of the store and of the record hold the columns the migrations create and add,
-  less those they drop.
+  `json.dumps(..., allow_nan=False)` and `json.loads`: an integer key reads back as text and a tuple as a list, each
+  object's keys come back in the order `jsonb` gives them, at every depth (the shorter first by its length in UTF-8
+  bytes, then by its bytes), and a value `json` can't encode (a UUID, a datetime), NaN or ±Infinity raises a
+  `ValueError` naming the column, where asyncpg or Postgres refuses it. The memory store checks the foreign keys: a
+  row's task (R11, R17) and a decision's job and message on insert, and `messages.job_id`, R19's `approves_job_id` and
+  `jobs.resumes_job_id` on insert and on update; an input's task and message, and its name once per task, on insert
+  ([inputs](inputs.md) R8). The memory record checks a link's session (`linear_tasks.session_id`); from 0015 no column
+  of the record refers to `tasks` (R41), so it holds no tasks. The rows of the store and of the record hold the columns
+  the migrations create and add, less those they drop.
 - **R27** (D13) A transaction is read-only with `read_only=True`, on both bases. On a pool it is `REPEATABLE READ` and
   read-only: it reads one snapshot, and Postgres refuses a write in it. On the suites' one connection (I2) it is a
   savepoint, as every transaction there is: a savepoint can't set its own isolation, and one connection sees nothing
@@ -399,8 +419,9 @@ M2's first migration creates them. Each holds at least:
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now, later the deployment's infrastructure's.
-- Testing only against Postgres: the other suites use the in-memory store (D11, DESIGN.md "S3"); CI runs I2 and the
-  API's scenarios on Postgres ([api](api.md)'s acceptance) against its service.
+- Testing only against Postgres: the other suites use the in-memory store (D11, DESIGN.md "S3"); CI runs I2, the
+  API's scenarios ([api](api.md)'s acceptance) and the orchestrator's main scenarios ([orchestrator](orchestrator.md)'s
+  acceptance) on Postgres against its service.
 
 ## Open checks
 
@@ -413,7 +434,9 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 
 - **A1** `tests/test_factory_store.py`: R1 to R3, offline.
 - **A2** `tests/test_factory_store.py`: R6 to R10, offline.
-- **A3** `tests/test_factory_store.py`: R12a, R15, R18, R19, R25 to R27 and D8, offline and on Postgres in CI.
+- **A3** `tests/test_factory_store.py`: R12a (a NUL and a lone surrogate), R15, R18, R19, R25 to R27 (R26's key order
+  among them) and D8, offline and on Postgres in CI; R4's start, R5's statement limit and D19 on Postgres in CI, over
+  a pool of their own.
 - **A4** `tests/test_factory_store.py`: R17 to R19, offline.
 - **A5** Removed Nov 15 2026 by R3a (D14).
 - **A6** `tests/test_factory_store.py`: R21, offline and on Postgres in CI.
@@ -435,13 +458,15 @@ Integration runs:
 - **I1** From an empty volume, with the API and the orchestrator started together: `0001` is applied once (one row in
   `schema_migrations`, no error in the other component's log); `\d` shows the tables, foreign keys and indexes of R6
   to R11; a restart applies nothing; an applied file edited by hand stops the start with R3's error.
-- **I2** A3's suite against Postgres, and with it the Linear adapter's record's suite (A7, [linear](linear.md) I1): a
-  database of its own, `factory_test`, which the suites drop and create once per run, before the first test that needs
-  it, and migrate with the runner (`tests/factory_pg.py`), named by `FACTORY_TEST_DATABASE_URL`. CI's `test` job runs
-  it on every pipeline against a `postgres:16` service with a CI-only login; in CI (`CI` set) the suites fail without
-  the URL instead of skipping that side, as they do elsewhere. By hand it is only for a run against a deployment's
-  Postgres. The suites refuse a URL whose database isn't `factory_test`, so the factory's own is never
-  touched. Each test runs in a transaction that is rolled back, so no test sees another's rows.
+- **I2** A3's suite against Postgres, and with it the Linear adapter's record's suite (A7, [linear](linear.md) I1) and
+  the orchestrator's main scenarios ([orchestrator](orchestrator.md)'s acceptance): a database of its own,
+  `factory_test`, which the suites drop and create once per run, before the first test that needs it, and migrate with
+  the runner (`tests/factory_pg.py`), named by `FACTORY_TEST_DATABASE_URL`. CI's `test` job runs it on every pipeline
+  against a `postgres:16` service with a CI-only login; in CI (`CI` set) the suites fail without the URL instead of
+  skipping that side, as they do elsewhere. By hand it is only for a run against a deployment's Postgres. The suites
+  refuse a URL whose database isn't `factory_test`, so the factory's own is never touched. Each test runs in a
+  transaction that is rolled back, so no test sees another's rows; a test over a pool of its own (R5, R27) commits
+  nothing.
 - **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.

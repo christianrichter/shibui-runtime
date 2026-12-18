@@ -1,9 +1,10 @@
-"""The orchestrator (docs/specs/orchestrator.md A1 to A23): every unit with the in-memory store, each task a run and
-each reply, approval or cancel a `RunMessage` brought by the operator's run call (R47 to R53), from M10 each workspace
-playbook a `Playbook` brought by its playbook call (R57), and the router's call through a stub `claude`
-(tests/factory_router.py) that records its command line, environment and stdin and answers what a test sets, or else by
-the `job` and `question` playbooks' prose; the sync calls through httpx's ASGI transport or served by uvicorn; the
-status events from the record (R54)."""
+"""The orchestrator (docs/specs/orchestrator.md A1 to A23): every unit with the in-memory store, and the main scenarios
+(`ON_BOTH_STORES`) also with a `PgStore` on the suites' Postgres (store I2), each task a run and each reply, approval
+or cancel a `RunMessage` brought by the operator's run call (R47 to R53), from M10 each workspace playbook a
+`Playbook` brought by its playbook call (R57), and the router's call through a stub `claude` (tests/factory_router.py)
+that records its command line, environment and stdin and answers what a test sets, or else by the `job` and
+`question` playbooks' prose; the sync calls through httpx's ASGI transport or served by uvicorn; the status events
+from the record (R54)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import logging
 import os
 import socket
 import tempfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from typing import get_args
@@ -75,6 +77,7 @@ from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import job_row
 from shibui_runtime.factory.testing import message_row
 from tests.factory_http import serve
+from tests.factory_pg import postgres_store
 from tests.factory_samples import sample
 from tests.factory_world import BOOKS
 from tests.factory_world import PLAYBOOKS
@@ -93,8 +96,18 @@ from tests.factory_world import sha256_of
 
 
 @pytest.fixture
-async def world(tmp_path: Path) -> World:
-    return World(tmp_path)
+async def world(tmp_path: Path, request: pytest.FixtureRequest) -> AsyncIterator[World]:
+    """The memory store's world; with `ON_BOTH_STORES`, also one over a `PgStore` on the suites' Postgres (store I2),
+    whose test reads through the store."""
+    if getattr(request, 'param', 'memory') == 'memory':
+        yield World(tmp_path)
+        return
+    async with postgres_store() as pg:
+        yield World(tmp_path, store=pg)
+
+
+# store I2: the scenarios that run on the memory store and, in CI, on Postgres
+ON_BOTH_STORES = pytest.mark.parametrize('world', ['memory', 'postgres'], indirect=True)
 
 
 NAMES = ['README.md', 'api.md', 'clients.md']
@@ -963,6 +976,28 @@ async def test_the_spec_follows_the_spec_field(world: World) -> None:
     assert task.question.startswith('Do you approve the spec?\n\nTwo questions.\n\n/approve approves shape job')
 
 
+@ON_BOTH_STORES
+async def test_a_run_to_its_end_with_a_result_and_a_spec(world: World) -> None:
+    """R7, R15, R18, R30, R54, D55, playbooks R10 (store I2): a software-change run's shape job, its stored spec a
+    `ClaudeJob`, ends with its result; the decision takes the result's `spec` as the task's before the router's call,
+    and the router's `fail` ends the task; its rows and status events read back from the store."""
+    task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.')
+    spec = c.ClaudeJob.model_validate(shape.spec)
+    assert (spec.job_id, spec.task_id, spec.attempt, shape.template) == (shape.id, task_id, 1, 'shape')
+    result = {**sample('shape'), 'spec': '## The task\nA clean error.'}
+    world.router.decide({'action': 'fail', 'reason': 'not now'})
+    await world.run_job(shape, result, cost=0.02)
+    row = await world.job(shape.id)
+    assert (row.state, row.result, row.cost_usd) == ('finished', result, 0.02)
+    task = await world.task(task_id)
+    assert (task.state, task.spec, task.ended_at is not None) == ('failed', '## The task\nA clean error.', True)
+    assert task.cost_usd == pytest.approx(0.02 + ROUTER)
+    [decision] = await decisions(world, task_id)
+    assert (decision.action, decision.input['task']['spec']) == ('fail', '## The task\nA clean error.')
+    events = [(e['kind'], e['state']) for e in await world.recorded_events(task_id)]
+    assert events[-2:] == [('job_status', 'finished'), ('task_status', 'failed')]
+
+
 async def test_a_late_result_of_an_older_job_leaves_the_spec(world: World) -> None:
     """R15, R30, D55, playbooks D5 and R10: the spec is the newest value of a `spec_field`; a lost shape's late result,
     after a newer shape gave one, is recorded on its job and changes no spec, neither at once nor at the next
@@ -1220,6 +1255,38 @@ async def test_retry_none_goes_to_the_router(world: World) -> None:
     assert world.router.inputs()[-1]['trigger']['kind'] == 'lost'
 
 
+@ON_BOTH_STORES
+@pytest.mark.parametrize(
+    ('playbook', 'text', 'mode'),
+    [
+        ('test-flow', 'Count the specs.', 'fresh'),
+        ('software-change', 'Make srt session pull fail cleanly.', 'resume'),
+    ],
+    ids=['fresh', 'resume'],
+)
+async def test_a_retrys_factoryjob_is_attempt_1s_claudejob_with_attempt_2s_fields(
+    world: World, playbook: str, text: str, mode: str
+) -> None:
+    """R29, R53, R56 (store I2): the `FactoryJob` the next run call names is attempt 1's `ClaudeJob` with attempt 2's
+    `attempt`, `created_at` and session, and nothing else changed."""
+    task_id, job = await world.submit(playbook, text)
+    old = c.ClaudeJob.model_validate(job.spec)
+    world.clock.advance(60)
+    before = world.clock()
+    await lose(world, job)
+    row = await world.job(job.id)
+    created_at = c.ClaudeJob.model_validate(row.spec).created_at
+    assert created_at > before
+    if mode == 'fresh':
+        assert row.session_id not in (None, job.session_id)
+        session = c.SessionSpec(mode='new', session_id=row.session_id)
+    else:
+        session = c.SessionSpec(mode='resume', source_session_id=job.session_id)
+    expected = old.model_copy(update={'attempt': 2, 'created_at': created_at, 'session': session})
+    [created] = (await world.run_call(task_id, uid=await world.uid(task_id))).factory_jobs
+    assert (created.name, created.job) == (fj(job, 2), expected.model_dump(mode='json'))
+
+
 # --- a stored spec that no longer validates (R21a, R53), the sweep (R19, R38), D9; A3, A4 ---
 
 
@@ -1307,6 +1374,27 @@ async def test_a_stored_spec_that_no_longer_validates_fails_without_a_question(
     assert (task.state, task.question) == (state, question)
     assert await world.messages(task_id) == messages
     assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'failed')]
+
+
+@ON_BOTH_STORES
+async def test_a_lost_first_attempt_whose_stored_spec_no_longer_validates_is_retried_then_failed(world: World) -> None:
+    """R29, R44, R53, R21a (store I2): the loss of a first attempt whose stored spec no longer validates is recorded:
+    attempt 2, `queued`, its stored spec kept but for the three keys R29 replaces, with its `JobStatus`; the next run
+    call names no `FactoryJob` for it and fails it `invalid_spec`, and the task waits with R21a's question."""
+    task_id, count = await world.submit('test-flow')  # `count`: a fresh retry
+    await stored_by_an_older_image(world, count)
+    await lose(world, count)
+    row = await world.job(count.id)
+    assert (row.state, row.attempt, row.spec['attempt'], row.spec['version']) == ('queued', 2, 2, 2)
+    assert row.spec['session'] == {'mode': 'new', 'session_id': str(row.session_id), 'source_session_id': None}
+    last = (await world.recorded_events(task_id))[-1]
+    assert (last['kind'], last['state'], last['attempt']) == ('job_status', 'queued', 2)
+    answer = await world.run_call(task_id, uid=await world.uid(task_id))
+    assert answer.factory_jobs == ()
+    row = await world.job(count.id)
+    assert (row.state, row.attempt, row.failure_reason, row.failure_detail) == ('failed', 2, 'invalid_spec', STALE)
+    task = await world.task(task_id)
+    assert (task.state, task.question) == ('waiting', invalid_spec_question(row, STALE))
 
 
 def test_r21as_question_for_a_job_without_a_template() -> None:
@@ -2440,6 +2528,27 @@ async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: 
     assert (await world.task(task_id)).decision_due_at is not None
 
 
+HIGH, LOW = chr(0xD83D), chr(0xDC00)  # each a lone surrogate, which the result's JSON escapes as `\ud83d`, `\udc00`
+OWL = '\U0001f989'  # a whole emoji, which the JSON escapes as a pair and `json.loads` joins again
+
+
+@ON_BOTH_STORES
+async def test_a_result_with_a_lone_surrogate_ends_the_job_finished_with_u_fffd(world: World) -> None:
+    """R46, R15, R30, store R12a (store I2): a result whose JSON holds a lone surrogate, in a value and in a key, passes
+    R46's check; the report is recorded, the job `finished` with U+FFFD in each one's place and the whole emoji kept,
+    and the decision's input holds the result as stored."""
+    task_id, job = await world.submit('question')
+    sent = {'answer': f'A {HIGH} heron {OWL}', LOW: 'k'}
+    assert '\\ud83d' in result_text(sent)  # the escape, as a worker's result.json holds it
+    await world.run_job(job, sent)
+    expected = {'answer': f'A � heron {OWL}', '�': 'k'}
+    row = await world.job(job.id)
+    assert (row.state, row.result) == ('finished', expected)
+    [decision] = await decisions(world, task_id)
+    assert decision.input['history'][-1]['result'] == expected
+    assert (await world.task(task_id)).state == 'done'  # the stub's rule: complete
+
+
 async def test_a_start_report_makes_a_queued_job_running(world: World, caplog: pytest.LogCaptureFixture) -> None:
     """A20, A21: R44's start report (operator R17a), D42: a `queued` job becomes `running`, with the report's `pod` as
     its worker and its `started_at` as its start, and a `JobStatus` (`running`); its Claude Code version comes only
@@ -3496,10 +3605,11 @@ async def test_a_run_approval_is_taken_as_r9_takes_one(world: World, approved: b
     assert (await message(world, again)).refused
 
 
+@ON_BOTH_STORES
 async def test_a_cancel_of_a_run_ends_its_queued_job_without_a_factoryjob(world: World) -> None:
     """A22: R50, R10, R55: a run's cancel ends its task, and each `queued` job whose `FactoryJob` the call doesn't
     list fails, `cancelled`, with a `JobStatus`; a listed one stays for its `Deleted` report; a second cancel is
-    refused and its message marked (R6a)."""
+    refused and its message marked (R6a). Also on Postgres (store I2)."""
     task_id, uid, _ = await world.new_run()
     [job] = await world.jobs(task_id)
     name = uuid4()
@@ -3779,8 +3889,9 @@ async def test_a_start_jobs_playbook_version(world: World) -> None:
     assert [d.playbook_version for d in await decisions(world, task_id)] == [version, version]
 
 
+@ON_BOTH_STORES
 async def test_a_changed_playbook_is_used_by_the_next_decision_and_start_job(world: World) -> None:
-    """A23: R59, R63, D51: a version made current while a job runs."""
+    """A23: R59, R63, D51: a version made current while a job runs. Also on Postgres (store I2)."""
     await world.playbook()
     task_id, first = await world.submit('sample')
     assert first.playbook_version == V1

@@ -48,6 +48,7 @@ from typing import get_args
 from uuid import UUID
 from uuid import uuid4
 
+from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import checks
@@ -117,6 +118,7 @@ _NAME = re.compile(_UUID)
 SOURCES = frozenset(get_args(c.Source))
 # D55: how long after the start a playbook whose recorded current version isn't held is missing for now, a constant
 PLAYBOOK_WAIT = timedelta(minutes=15)
+_DATETIME = TypeAdapter(datetime)  # R29: a retry's `created_at` as `ClaudeJob`'s JSON holds it
 
 
 def utcnow() -> datetime:
@@ -1000,22 +1002,27 @@ class Orchestrator:
     # --- a lost job's retry (R29) ---
 
     async def _retry(self, tx: Tx, task: TaskRow, job: JobRow, mode: str) -> None:
-        """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to;
-        attempt 1's publication, start, end, worker, second worker and failure detail cleared, its playbook's version
-        kept (R63); its `FactoryJob` is the operator's, from R53's answer (R56)."""
+        """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to, its
+        spec attempt 1's stored spec as it is, with `attempt`, `created_at` and `session` replaced and nothing
+        validated: one that no longer validates fails at the next run call (R53, R21a); attempt 1's publication,
+        start, end, worker, second worker and failure detail cleared, its playbook's version kept (R63); its
+        `FactoryJob` is the operator's, from R53's answer (R56)."""
         now = self.now()
         if mode == 'fresh':
             session = c.SessionSpec(mode='new', session_id=uuid4())
         else:
             assert job.session_id is not None
             session = c.SessionSpec(mode='resume', source_session_id=job.session_id)
-        spec = c.ClaudeJob.model_validate(
-            {**job.spec, 'attempt': 2, 'created_at': now, 'session': session.model_dump(mode='json')}
-        )
+        spec = {
+            **job.spec,
+            'attempt': 2,
+            'created_at': _DATETIME.dump_python(now, mode='json'),  # the JSON text `ClaudeJob` dumps it as
+            'session': session.model_dump(mode='json'),
+        }
         retried = {
             'attempt': 2,
             'state': 'queued',
-            'spec': spec.model_dump(mode='json'),
+            'spec': spec,
             'session_id': session.session_id or session.source_session_id,
             'published_at': None,
             'started_at': None,

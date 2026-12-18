@@ -60,11 +60,12 @@ take a built-in playbook's place (D55).
 - **D8** Removed (M8's cleanup, [contracts](contracts.md) D20): no lease to renew at start or after an outage (R1,
   R19).
 - **D9** A database failure means the database is unreachable, going away or out of resources: a lost connection, a
-  timeout, SQLSTATE class 08 (connection), 53 (disk full, out of memory, too many connections), 58 (system errors) or
-  57P01 to 57P03. The sync call and the run call answer one 503, and the operator asks again (R43, R47). An error about
-  the data (classes 22 and 23, such as a NUL character in a text) is the call's own, answered 500, since asking again
-  would fail the same way (proposed with this spec; Christian, Nov 2 2026; from the spec check, Nov 2 2026; the
-  commands' requeue and dead letters went at M9's cleanup, [contracts](contracts.md) D29).
+  timeout (a statement past the store's limit among them, [store](store.md) R5, D19), SQLSTATE class 08 (connection),
+  53 (disk full, out of memory, too many connections), 58 (system errors) or 57P01 to 57P03. The sync call and the run
+  call answer one 503, and the operator asks again (R43, R47). An error about the data (classes 22 and 23, such as a
+  NUL character in a text) is the call's own, answered 500, since asking again would fail the same way (proposed with
+  this spec; Christian, Nov 2 2026; from the spec check, Nov 2 2026; the commands' requeue and dead letters went at
+  M9's cleanup, [contracts](contracts.md) D29).
 - **D10** A reply to a task none of whose jobs reported a session (its first job failed in its setup, or was lost)
   starts a new session, with the reply as its prompt (proposed with this spec; Christian, Nov 2 2026).
 - **D11** Removed (M8's cleanup) with R13: no `started`.
@@ -491,17 +492,20 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 ### M3: a lost job
 
 - **R29** The retry (D18): a job lost in R44 whose attempt is 1 and whose template's `retry` is `fresh` or `resume`
-  becomes attempt 2 of the same job, in the unit that lost it: its spec is attempt 1's with `attempt` 2, `created_at`
-  now, and the session `new` with a new ID (`fresh`), or `resume` of the session attempt 1 wrote to (`resume`: the
-  session the job writes to: its row's `session_id`, the copy's for a fork); its row takes attempt 2, `queued`, the new
-  spec and session (its playbook's version kept, R63), and loses attempt 1's publication, start, end, worker, second
-  worker and failure detail; `JobStatus` (`queued`, attempt 2); its `FactoryJob`, `<job id>-a2`, is named in the run
-  call's next answer (R53, R56); the task stays as it was. A report of attempt 1 that arrives afterwards changes nothing
-  (R44). Attempt 2 lost, or a template whose `retry` is `none`: the loss is the trigger of a decision (R44). (D55) The
-  `retry` is read from the playbook the orchestrator holds: while the task's playbook is missing for now, the loss of
-  attempt 1 of a `running` task is answered 503 with nothing written (R44), so the retry follows the operator's report
-  once the playbook is held; once 15 minutes have passed since the start, and for a deleted playbook (R61), the job is
-  lost without a retry, and its loss is a decision's trigger.
+  becomes attempt 2 of the same job, in the unit that lost it: its spec is attempt 1's stored spec, its JSON object as
+  it is, with only `attempt` (2), `created_at` (now, as the JSON text `ClaudeJob` validates as a time) and the session
+  replaced, `new` with a new ID (`fresh`), or `resume` of the session attempt 1 wrote to (`resume`: the session the job
+  writes to: its row's `session_id`, the copy's for a fork); nothing else is added, removed or normalised, and nothing
+  is validated, so that a stored spec that no longer validates is retried all the same, and the next run call fails it
+  as R21a has it (R53); its row takes attempt 2, `queued`, the new spec and session (its playbook's version kept,
+  R63), and loses attempt 1's publication, start, end, worker, second worker and failure detail; `JobStatus`
+  (`queued`, attempt 2); its `FactoryJob`, `<job id>-a2`, is named in the run call's next answer (R53, R56); the task
+  stays as it was. A report of attempt 1 that arrives afterwards changes nothing (R44). Attempt 2 lost, or a template
+  whose `retry` is `none`: the loss is the trigger of a decision (R44). (D55) The `retry` is read from the playbook the
+  orchestrator holds: while the task's playbook is missing for now, the loss of attempt 1 of a `running` task is
+  answered 503 with nothing written (R44), so the retry follows the operator's report once the playbook is held; once
+  15 minutes have passed since the start, and for a deleted playbook (R61), the job is lost without a retry, and its
+  loss is a decision's trigger.
 
 ### M3: a decision, step by step
 
@@ -905,10 +909,12 @@ All answered.
 
 ## Acceptance
 
-Offline, in CI, with an in-memory store, each task a run brought by the run call (`tests/factory_world.py`):
+Offline, in CI, with an in-memory store, each task a run brought by the run call (`tests/factory_world.py`); the
+scenarios an item names "on Postgres in CI" also with a `PgStore` on CI's Postgres ([store](store.md) I2):
 
 - **A1** `tests/test_factory_orchestrator.py`: R6a and R7 to R10, offline.
-- **A2** `tests/test_factory_orchestrator.py`: R6a, R8, R15, R16, R18, D30 and D32, offline.
+- **A2** `tests/test_factory_orchestrator.py`: R6a, R8, R15, R16, R18, D30 and D32, offline; a run to its end, with a
+  result and a spec, offline and on Postgres in CI.
 - **A3** `tests/test_factory_orchestrator.py`: R1, R19, R20 and R21a, offline.
 - **A4** `tests/test_factory_orchestrator.py`: R2 and D9, offline.
 - **A5** `tests/test_factory_orchestrator.py`: R7 and R8, offline.
@@ -921,7 +927,8 @@ returns a decision a test sets, as the worker's tests stub Claude Code):
 - **A8** `tests/test_factory_orchestrator.py`: R8, R9, R15, R16, R18, R19 and R38, offline.
 - **A9** `tests/test_factory_orchestrator.py`, `tests/test_factory_router.py`: R9, R33 to R35 and
   [playbooks](playbooks.md) R9, R13, R18, D18 and D26, offline.
-- **A10** `tests/test_factory_orchestrator.py`: R29, offline.
+- **A10** `tests/test_factory_orchestrator.py`: R29, offline; a lost job's retry, and that of one whose stored spec no
+  longer validates (R21a, R53), offline and on Postgres in CI.
 - **A11** `tests/test_factory_orchestrator.py`: R10 and R44, offline.
 - **A12** `tests/test_factory_router.py`, `tests/test_factory_orchestrator.py`, `tests/test_factory_playbooks.py`: R31,
   R35 to R37, D31 and D33, offline.
@@ -941,11 +948,13 @@ M7's:
   outcome, offline. Its S3 cases (R1's S3 settings and bucket check, R46's read of S3, D43) were replaced by A21 (M8b's
   cleanup).
 - **A21** (M8b) `tests/test_factory_orchestrator.py`: R46 from the report's `result`, R43 without the 503 for S3, R1
-  without S3, and D44, offline.
+  without S3, and D44, offline; a result with a lone surrogate ([store](store.md) R12a) offline and on Postgres in CI.
 - **A22** (M9) `tests/test_factory_orchestrator.py`: R47 to R56 and D45 to D50, with R7's, R10's, R20's, R22's, R38's
-  and R44's changes, and R1's start without the broker, Kubernetes' variables or a token file (D49), offline.
+  and R44's changes, and R1's start without the broker, Kubernetes' variables or a token file (D49), offline; a cancel
+  of a running task offline and on Postgres in CI.
 - **A23** (M10) `tests/test_factory_orchestrator.py`: R57 to R63, D51 to D53 and D55, with R1's, R2's, R7's, R15's,
-  R29's, R30's, R34's, R42's, R43's, R44's, R47's and R48's changes, offline.
+  R29's, R30's, R34's, R42's, R43's, R44's, R47's and R48's changes, offline; a playbook call, and a run on the version
+  it brought, offline and on Postgres in CI.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 

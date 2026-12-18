@@ -456,6 +456,38 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
         assert post.linear_id == 'id�'
 
 
+HIGH, LOW = chr(0xD83D), chr(0xDC00)  # each a lone surrogate, which neither UTF-8 nor Postgres takes
+
+
+async def test_a_lone_surrogate_is_replaced(both: tuple[Store, LinearRecord]) -> None:
+    """store R12a: every text, before it is written, on both backends; a whole emoji stays."""
+    store, record = both
+    task = await add_task(store)
+    session = session_row(request=f'wait{HIGH}', issue_identifier=f'ENG{LOW}-1')
+    prompt = prompt_row(session.id, body=f'hi{HIGH} \U0001f989', signal=f'st{LOW}p')
+    async with record.transaction() as tx:
+        await tx.insert_session(session)
+        await tx.insert_prompt(prompt)
+        await tx.link_task(link_row(task, session.id, f'issue{HIGH}{LOW}'))
+        await tx.record_post(post_row(f'key{LOW}', session.id, linear_id=f'id{HIGH}'))
+    async with record.transaction() as tx:
+        stored = await tx.get_prompt(prompt.id)
+        assert stored is not None
+        assert (stored.body, stored.signal) == ('hi� \U0001f989', 'st�p')
+        session_back = await tx.get_session(session.id)
+        assert session_back is not None
+        assert (session_back.request, session_back.issue_identifier) == ('wait�', 'ENG�-1')
+        await tx.set_waiting(session.id, True, f'repo{LOW}')
+        assert [link.issue_id for link in await tx.links_of_issue('issue��')] == ['issue��']
+        post = await tx.get_post('key�')
+        assert post is not None
+        assert post.linear_id == 'id�'
+    async with record.transaction() as tx:
+        session_back = await tx.get_session(session.id)
+        assert session_back is not None
+        assert session_back.request == 'repo�'
+
+
 async def test_a_link_needs_its_session_and_no_task(both: tuple[Store, LinearRecord]) -> None:
     """linear A9, store R26: the link's foreign key to `linear_sessions`, in both records; nothing is linked. store
     R41, linear D31 (A9): a link, a `started` outcome and a post that name a task `tasks` doesn't hold are written."""
@@ -809,7 +841,9 @@ async def test_a_database_failure_is_told_by_is_db_failure() -> None:
     assert not is_db_failure(missing.value)
 
 
-# --- the Postgres record's start (linear R2, store R4), with asyncpg's pool faked ---
+# --- the Postgres record's start (linear R2, store R4, R5, D19), with asyncpg's pool and connection faked ---
+
+URL = 'postgresql://factory@postgres/factory'
 
 
 class FakePool:
@@ -825,30 +859,52 @@ class FakePool:
         self.closed = True
 
 
+class OwnConnection(RecordingConnection):
+    """The migrations' connection of their own (store D19), which `connect` closes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 async def test_connect_runs_the_stores_migrations(monkeypatch: pytest.MonkeyPatch) -> None:
-    """linear R2, store R4: a pool with the store's codec once the database answers, then the store's runner; a failed
-    migration closes the pool and fails the start."""
+    """linear R2, store R4, R5, D19: once the database answers, a pool with the store's codec and the statement limit,
+    and the store's runner on a connection of its own without the limit, closed after it; a failed migration, or that
+    connection refused, closes the pool and fails the start."""
     from shibui_runtime.factory.linear.record import postgres
     from shibui_runtime.factory.store import database
     from shibui_runtime.factory.store.database import init_connection
 
     pool = FakePool()
-    created: list[tuple[str, Any]] = []
+    created: list[tuple[str, Any, Any]] = []
+    opened: list[OwnConnection] = []
     migrated: list[Any] = []
 
     async def create_pool(url: str, **options: Any) -> FakePool:
-        created.append((url, options['init']))
+        created.append((url, options['init'], options['command_timeout']))
         return pool
+
+    async def connect(url: str, **options: Any) -> OwnConnection:
+        assert (url, 'command_timeout' in options) == (URL, False)
+        opened.append(OwnConnection())
+        return opened[-1]
 
     async def migrate(conn: Any) -> list[str]:
         migrated.append(conn)
         return []
 
     monkeypatch.setattr(database.asyncpg, 'create_pool', create_pool)
+    monkeypatch.setattr(database.asyncpg, 'connect', connect)
     monkeypatch.setattr(database, 'migrate', migrate)
-    record = await postgres.PgLinearRecord.connect('postgresql://factory@postgres/factory', timeout_s=0.1)
-    assert created == [('postgresql://factory@postgres/factory', init_connection)]
-    assert len(migrated) == 1
+    record = await postgres.PgLinearRecord.connect(URL, timeout_s=0.1)
+    assert database.STATEMENT_TIMEOUT_S == 60.0
+    assert created == [(URL, init_connection, 60.0)]
+    assert len(opened) == 1
+    assert migrated == opened
+    assert opened[0].closed
     assert record.pool is pool  # type: ignore[comparison-overlap]
     async with record.transaction() as tx:
         await tx.links()
@@ -868,7 +924,16 @@ async def test_connect_runs_the_stores_migrations(monkeypatch: pytest.MonkeyPatc
     pool.closed = False
     monkeypatch.setattr(database, 'migrate', migrate_fails)
     with pytest.raises(MigrationError, match=r'0005_linear\.sql'):
-        await postgres.PgLinearRecord.connect('postgresql://factory@postgres/factory', timeout_s=0.1)
+        await postgres.PgLinearRecord.connect(URL, timeout_s=0.1)
+    assert (pool.closed, opened[-1].closed) == (True, True)
+
+    async def refuse(url: str, **options: Any) -> OwnConnection:
+        raise ConnectionRefusedError(111, 'Connect call failed')
+
+    pool.closed = False
+    monkeypatch.setattr(database.asyncpg, 'connect', refuse)
+    with pytest.raises(ConnectionRefusedError):
+        await postgres.PgLinearRecord.connect(URL, timeout_s=0.1)
     assert pool.closed
     with pytest.raises(ValueError, match='a pool or a connection'):
         postgres.PgLinearRecord()

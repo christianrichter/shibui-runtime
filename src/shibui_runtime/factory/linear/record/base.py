@@ -6,7 +6,7 @@ and the foreign keys to `tasks` `0015_linear_no_task_keys.sql` drops (D31); the 
 the adapter
 reads or writes them, over a connection of its own, and the record has no operation that reads or writes any other
 table: everything about a task itself goes through the API (D14). No row is deleted (store R12), and every text and
-JSON value has its NULs replaced before it is written (store R12a).
+JSON value has its NULs and lone surrogates replaced before it is written (store R12a).
 
 The record has no error of its own for a database that doesn't answer: a caller tells a database failure (orchestrator
 D9) from any other error with the store's `is_db_failure` (`store/postgres.py`). The Postgres record raises asyncpg's

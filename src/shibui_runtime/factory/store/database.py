@@ -1,5 +1,5 @@
 """The bases of the store's backends and of the Linear adapter's record's (store D11, linear R38): one over Postgres
-(store D1, R4, R5) and one in memory, which behaves like Postgres wherever a caller can tell the difference (store
+(store D1, R4, R5, D19) and one in memory, which behaves like Postgres wherever a caller can tell the difference (store
 R26). In all four, an update of a row that isn't there raises `LookupError` (store R25), and a read-only transaction
 reads one snapshot (store R27)."""
 
@@ -24,6 +24,8 @@ from shibui_runtime.factory.store.migrate import wait_for
 
 # --- Postgres ---
 
+STATEMENT_TIMEOUT_S = 60.0  # store R5, D19: every statement on a pool's connection; a constant, no setting sets it
+
 
 async def init_connection(conn: asyncpg.Connection) -> None:
     """The JSON codec every connection of the store and of the record takes (the suites' own connection too)."""
@@ -31,7 +33,8 @@ async def init_connection(conn: asyncpg.Connection) -> None:
 
 
 def insert_sql(table: str, row: dict[str, Any]) -> tuple[str, list[Any]]:
-    """An insert of the row's columns, its values' NULs replaced (store R12a); the caller checked the table."""
+    """An insert of the row's columns, its values' NULs and lone surrogates replaced (store R12a); the caller checked
+    the table."""
     names = list(row)
     placeholders = ', '.join(f'${i + 1}' for i in range(len(names)))
     sql = f'INSERT INTO {table} ({", ".join(names)}) VALUES ({placeholders})'  # noqa: S608 (the names are the rows')
@@ -71,19 +74,28 @@ class PgDatabase[TxT]:
 
     @classmethod
     async def connect(cls, url: str, *, timeout_s: float = 60.0) -> Self:
-        """store R4, R5 (linear R2): a pool once the database answers (within `timeout_s`), then the migrations; a
-        failure closes the pool."""
+        """store R4, R5, D19 (linear R2): once the database answers (within `timeout_s`), a pool whose connections
+        limit every statement to `STATEMENT_TIMEOUT_S`, and a connection of its own without that limit, on which the
+        migrations run, the wait for their lock included, and which is closed then; a failure closes the pool."""
 
-        async def create() -> asyncpg.Pool:
-            return await asyncpg.create_pool(url, min_size=1, max_size=5, init=init_connection, timeout=10)
+        async def create() -> tuple[asyncpg.Pool, asyncpg.Connection]:
+            pool = await asyncpg.create_pool(
+                url, min_size=1, max_size=5, init=init_connection, timeout=10, command_timeout=STATEMENT_TIMEOUT_S
+            )
+            try:
+                return pool, await asyncpg.connect(url, timeout=10)
+            except BaseException:
+                await pool.close()
+                raise
 
-        pool = await wait_for(create, timeout_s)
+        pool, conn = await wait_for(create, timeout_s)
         try:
-            async with pool.acquire() as conn:
-                await migrate(conn)
+            await migrate(conn)
         except BaseException:
             await pool.close()
             raise
+        finally:
+            await conn.close()
         return cls(pool)
 
     @contextlib.asynccontextmanager
@@ -115,15 +127,22 @@ class PgDatabase[TxT]:
 # --- in memory ---
 
 
+def _jsonb_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """store R26: an object's keys in `jsonb`'s order, the shorter first by its length in UTF-8 bytes, then by its
+    bytes; of a key given twice, the last value."""
+    return dict(sorted(pairs, key=lambda pair: (len(pair[0].encode()), pair[0].encode())))
+
+
 def stored(values: Mapping[str, Any]) -> dict[str, Any]:
-    """store R26: the columns as Postgres holds them: every NUL replaced (R12a), and each JSON value (a dict or a list,
-    the rows' `jsonb` columns) through `json` as asyncpg's codec and `jsonb` take it: an integer key comes back as text
-    and a tuple as a list; a value json can't encode, NaN or ±Infinity raise a `ValueError` naming the column."""
+    """store R26: the columns as Postgres holds them: every NUL and lone surrogate replaced (R12a), and each JSON value
+    (a dict or a list, the rows' `jsonb` columns) through `json` as asyncpg's codec and `jsonb` take it: an integer key
+    comes back as text, a tuple as a list, and each object's keys in `jsonb`'s order, at every depth; a value json
+    can't encode, NaN or ±Infinity raise a `ValueError` naming the column."""
     out = {}
     for name, value in scrub(dict(values)).items():
         if isinstance(value, dict | list):
             try:
-                value = json.loads(json.dumps(value, allow_nan=False))
+                value = json.loads(json.dumps(value, allow_nan=False), object_pairs_hook=_jsonb_object)
             except (TypeError, ValueError) as e:
                 raise ValueError(f'{name}: a JSON value Postgres refuses: {e}') from None
         out[name] = value

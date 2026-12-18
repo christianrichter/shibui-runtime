@@ -4,13 +4,17 @@ of queries (A3) that runs against the in-memory store in CI and against Postgres
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import re
+import time
 from collections.abc import AsyncIterator
 from collections.abc import Awaitable
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.parse import urlunsplit
 from uuid import UUID
 from uuid import uuid4
 
@@ -882,6 +886,33 @@ async def test_nul_is_replaced_before_it_is_written(store: Store) -> None:
         assert (await tx.messages_of_task(task))[0].text == 'hi�'
 
 
+HIGH, LOW = chr(0xD83D), chr(0xDC00)  # each a lone surrogate, which neither UTF-8 nor Postgres takes
+OWL = '\U0001f989'  # a whole emoji, one character, as `json.loads` gives an escaped pair
+
+
+async def test_a_lone_surrogate_is_replaced_before_it_is_written(store: Store) -> None:
+    """store R12a: a lone surrogate in a text, a JSON value or a JSON key becomes U+FFFD, on insert and on update; two
+    next to each other in one text become two; a whole emoji is written as it is."""
+    task = await add_task(store, question=f'why{HIGH}', template={f'prompt{LOW}': f'a{HIGH}b', 'owl': OWL})
+    job = job_row(task, result={f'k{HIGH}': [f'v{LOW}', OWL]}, warnings=[f'w{HIGH}'])
+    async with store.transaction() as tx:
+        await tx.insert_job(job)
+        await tx.update_job(job.id, failure_reason='claude_error', failure_detail=f'late {HIGH}{LOW} {OWL}')
+        await tx.insert_message(message_row(task, text=f'hi{LOW}'))
+        await tx.update_task(task, question=f'still {LOW}')
+    async with store.transaction() as tx:
+        row = await tx.get_task(task)
+        assert row is not None
+        assert row.question == 'still �'
+        assert row.template == {'owl': OWL, 'prompt�': 'a�b'}
+        stored = await tx.get_job(job.id)
+        assert stored is not None
+        assert stored.failure_detail == f'late �� {OWL}'
+        assert stored.result == {'k�': ['v�', OWL]}
+        assert stored.warnings == ['w�']
+        assert (await tx.messages_of_task(task))[0].text == 'hi�'
+
+
 async def test_jobs_and_messages_in_order(store: Store) -> None:
     task = await add_task(store)
     other = await add_task(store)
@@ -1147,6 +1178,27 @@ async def test_a_json_column_reads_back_as_postgres_gives_it(store: Store) -> No
         assert (stored.result, stored.params) == ({'counts': {'7': 'seven'}}, {'pair': [1, 2]})
 
 
+async def test_a_json_objects_keys_come_back_in_jsonbs_order(store: Store) -> None:
+    """store R26: an object's keys come back as `jsonb` orders them, the shorter first by its length in UTF-8 bytes,
+    then by its bytes, at every depth, on insert and on update."""
+    nested = {'é': 1, 'zz': 2, 'y': 3}
+    value = {'ccc': nested, 'é': 4, 'zz': 5, 'bb': 6, 'ab': [{'b': 1, 'a': 2}], 'b': 7, 'a': 8}
+    task = await add_task(store)
+    job = job_row(task, result=value)
+    async with store.transaction() as tx:
+        await tx.insert_job(job)
+        await tx.update_job(job.id, params={'outer': value})
+    async with store.transaction() as tx:
+        stored = await tx.get_job(job.id)
+    assert stored is not None
+    assert stored.result is not None
+    for got in (stored.result, stored.params['outer']):
+        assert list(got) == ['a', 'b', 'ab', 'bb', 'zz', 'é', 'ccc']
+        assert list(got['ccc']) == ['y', 'zz', 'é']
+        assert list(got['ab'][0]) == ['a', 'b']
+    assert list(stored.params) == ['outer']
+
+
 async def test_a_message_or_a_job_naming_a_job_that_does_not_exist_is_refused(store: Store) -> None:
     """store R26: `messages.job_id` and `jobs.resumes_job_id` reference a job, on insert and on update, in both stores;
     nothing is written."""
@@ -1285,6 +1337,130 @@ async def test_a_read_only_transaction_on_a_pool_is_repeatable_read_and_refuses_
         assert (isolation, read_only) == ('repeatable read', 'on')
         with pytest.raises(asyncpg.ReadOnlySQLTransactionError):
             await write()
+    finally:
+        await store.close()
+
+
+class SilentProxy:
+    """A TCP proxy on 127.0.0.1 in front of the test database. `silence` makes the links open at that moment drop what
+    they get, both ways, without closing them, as a database's network that goes silent; a later link forwards. A
+    link whose one side closes closes the other, so that a backend ends with its client."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.target = (host, port)
+        self.links: list[dict[str, Any]] = []
+        self.server: asyncio.Server | None = None
+
+    async def start(self) -> int:
+        self.server = await asyncio.start_server(self._link, '127.0.0.1', 0)
+        return int(self.server.sockets[0].getsockname()[1])
+
+    async def _link(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_reader, up_writer = await asyncio.open_connection(*self.target)
+        link: dict[str, Any] = {'silent': False, 'writers': (writer, up_writer)}
+        self.links.append(link)
+        await asyncio.gather(
+            self._pipe(reader, up_writer, link), self._pipe(up_reader, writer, link), return_exceptions=True
+        )
+
+    @staticmethod
+    async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, link: dict[str, Any]) -> None:
+        try:
+            while data := await reader.read(65536):
+                if not link['silent']:
+                    writer.write(data)
+                    await writer.drain()
+        finally:
+            writer.close()
+
+    def silence(self) -> None:
+        for link in self.links:
+            link['silent'] = True
+
+    async def close(self) -> None:
+        for link in self.links:
+            for writer in link['writers']:
+                writer.close()
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+
+
+def through(url: str, port: int) -> str:
+    """`url` with 127.0.0.1:`port` as its host and port, its login kept."""
+    parts = urlsplit(url)
+    login = parts.netloc.rpartition('@')[0]
+    return urlunsplit(parts._replace(netloc=f'{login}@127.0.0.1:{port}' if login else f'127.0.0.1:{port}'))
+
+
+async def test_a_statement_without_an_answer_fails_and_the_next_transaction_gets_a_new_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """store R5, D19, orchestrator D9, I2: with the limit shortened, a transaction on a pool whose connection went
+    silent fails within a few limits with an error `is_db_failure` counts, and the next transaction works on another
+    connection. It commits nothing."""
+    from shibui_runtime.factory.store import database
+    from shibui_runtime.factory.store.postgres import PgStore
+    from shibui_runtime.factory.store.postgres import is_db_failure
+
+    url = await prepared_database_url()
+    parts = urlsplit(url)
+    proxy = SilentProxy(parts.hostname or 'localhost', parts.port or 5432)
+    port = await proxy.start()
+    monkeypatch.setattr(database, 'STATEMENT_TIMEOUT_S', 0.5)
+    store = None
+    try:
+        store = await PgStore.connect(through(url, port), timeout_s=10)
+        async with store.transaction() as tx:
+            before = await tx.conn.fetchval('SELECT pg_backend_pid()')
+        proxy.silence()
+        started = time.monotonic()
+        with pytest.raises(TimeoutError) as raised:
+            async with store.transaction() as tx:
+                await tx.get_task(uuid4())
+        assert time.monotonic() - started < 5  # the statement's limit, then the rollback's (D19)
+        assert is_db_failure(raised.value)
+        async with store.transaction() as tx:
+            assert await tx.conn.fetchval('SELECT pg_backend_pid()') != before
+            assert await tx.get_task(uuid4()) is None
+    finally:
+        await proxy.close()
+        if store is not None:
+            await store.close()
+
+
+async def test_the_migrations_and_the_wait_for_their_lock_have_no_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """store R2, R4, R5, D19: with the limit shortened, a start whose runner waits for the advisory lock longer than
+    the limit still succeeds, while a statement on the pool past the limit fails. It commits nothing."""
+    import asyncpg
+
+    from shibui_runtime.factory.store import database
+    from shibui_runtime.factory.store.postgres import PgStore
+    from shibui_runtime.factory.store.postgres import is_db_failure
+
+    url = await prepared_database_url()
+    monkeypatch.setattr(database, 'STATEMENT_TIMEOUT_S', 0.3)
+    holder = await asyncpg.connect(url)
+    try:
+        await holder.execute('SELECT pg_advisory_lock($1)', LOCK_KEY)
+
+        async def unlock() -> None:
+            await asyncio.sleep(1)
+            await holder.execute('SELECT pg_advisory_unlock($1)', LOCK_KEY)
+
+        started = time.monotonic()
+        unlocking = asyncio.create_task(unlock())
+        store = await PgStore.connect(url, timeout_s=10)
+        waited = time.monotonic() - started
+        await unlocking
+    finally:
+        await holder.close()
+    try:
+        assert waited >= 1
+        with pytest.raises(TimeoutError) as raised:
+            async with store.transaction() as tx:
+                await tx.conn.execute('SELECT pg_sleep(1)')
+        assert is_db_failure(raised.value)
     finally:
         await store.close()
 

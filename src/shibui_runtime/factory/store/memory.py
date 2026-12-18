@@ -1,10 +1,10 @@
 """The in-memory store (store A3, D11): the API's and the orchestrator's tests use it, and the store suite runs against
 it and against Postgres. On the memory base (`database.py`), it behaves like Postgres wherever a caller can tell: a
-missing row raises `LookupError` (R25); every JSON column goes through `json`, and the foreign keys to `tasks` and
-`jobs` are checked (R26), and an input's to its task and its message, with its key, one name per task (inputs R8), a
-status event's to its task, with its key, one `seq` per task (R34), and a playbook's current version to
-`playbook_versions`, on insert and on update, a none passing (R38); a version already in `playbook_versions` is left
-as it is (R37); a write in a read-only transaction is refused (R27)."""
+missing row raises `LookupError` (R25); every JSON column goes through `json`, its objects' keys in `jsonb`'s order,
+and the foreign keys to `tasks` and `jobs` are checked (R26), and an input's to its task and its message, with its
+key, one name per task (inputs R8), a status event's to its task, with its key, one `seq` per task (R34), and a
+playbook's current version to `playbook_versions`, on insert and on update, a none passing (R38); a version already in
+`playbook_versions` is left as it is (R37); a write in a read-only transaction is refused (R27)."""
 
 from __future__ import annotations
 
