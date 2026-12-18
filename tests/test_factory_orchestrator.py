@@ -857,9 +857,7 @@ NOT_RUNNING = ['cancelled', 'waiting', 'done', 'failed']
 
 
 async def leave_running(world: World, task_id: UUID, state: str) -> None:
-    """The task, whose job runs, leaves `running` for `state`: a cancel (R10), or the state set by hand, since the
-    orchestrator makes a task `waiting`, `done` or `failed` only while no job of it is queued or running (R7, R20, R21a,
-    R30, R34, R35, R38)."""
+    """The task, whose job runs, leaves `running` for `state`: a cancel (R10), or the state set by hand."""
     if state == 'cancelled':
         await world.cancel(task_id)
         return
