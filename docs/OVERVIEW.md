@@ -20,11 +20,14 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
                                      │
                       ┌──────────────┘
                       ▼
- you ── srt ────────► API (:8000) ──► orchestrator ──► router (Haiku) + guards
-                                          │    │
-                                          │    └── Postgres: tasks, jobs, messages, decisions, inputs
+ you ── srt ────────► API (:8000) ──► PlaybookRun, RunMessage (the task and your input)
+                                          │
                                           ▼
-                           operator ──► worker (at most 4 at once)
+                                        operator ──► orchestrator ──► router (Haiku) + guards
+                                          │              │
+                                          │              └── Postgres: tasks, jobs, messages, decisions, inputs
+                                          ▼
+                                        worker (at most 4 at once)
                                           │  a fresh clone of the repo, its context repos read-only beside it,
                                           │  the task's files in local_state/inputs/, `claude -p` with the job's prompt
                                           └─► S3: the session's transcript and the job's artifacts
@@ -32,16 +35,15 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 
 - **API:** what `srt` and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
   asks the router, applies the decision, and names a `FactoryJob` for each job. **Operator:** starts one worker
-  container per `FactoryJob`, and reports its end with its outcome and, from M8b, its result, which the worker's
-  sidecar wrote into the job's `JobResult`. **Worker:** runs one job and exits.
-- **From M9** a task is a `PlaybookRun` on the cluster, and each reply, approval or cancel a `RunMessage`: the API
-  creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates the
-  `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue went at M9's
-  cleanup (DESIGN.md "Runs and messages"), and from M11 a running job's live output is its pod's log ("Where to
-  look").
-- **From M10** a workspace's playbook is a `Playbook` on the cluster: the operator sends its files to the orchestrator,
-  which checks them and uses a valid version from the next decision, with no restart; `kubectl get pb` shows each one's
-  `Ready` and the version in use (DESIGN.md "Playbooks").
+  container per `FactoryJob`, and reports its end with its outcome and its result, which the worker's sidecar wrote
+  into the job's `JobResult`. **Worker:** runs one job and exits.
+- **Runs and messages:** a task is a `PlaybookRun` on the cluster, and each reply, approval or cancel a `RunMessage`:
+  the API creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates
+  the `FactoryJob`s it answers, and a cancel deletes them, which stops their workers (DESIGN.md "Runs and messages").
+  A running job's live output is its pod's log ("Where to look").
+- **Playbooks** are `Playbook`s on the cluster, the built-in ones the chart installs and a workspace's own: the
+  operator sends their files to the orchestrator, which checks them and uses a valid version from the next decision,
+  with no restart; `kubectl get pb` shows each one's `Ready` and the version in use (DESIGN.md "Playbooks").
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
@@ -133,9 +135,9 @@ stops and asks you when:
 - implement reported no MR, or the report didn't post its note;
 - the router's decisions broke the guards twice (orchestrator R35).
 
-Rarer stops come from the orchestrator itself when something underneath goes wrong (a job started twice, a decision that
-errors because its playbook is no longer loaded or its input can't be built, a first job that doesn't render); its
-question says what happened. A router call that fails counts as a broken decision.
+Rarer stops come from the orchestrator itself when something underneath goes wrong (a decision that errors because its
+playbook is no longer loaded or its input can't be built, a first job that doesn't render); its question says what
+happened. A router call that fails counts as a broken decision.
 
 A reply that only asks a question (about a result, the spec, the plan, a finding) gets an answer, from the record or
 from an `ask` job, and reruns nothing; a gate stays open while you ask.
@@ -160,7 +162,7 @@ Who runs what:
 `srt show <id>` (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt
 session pull <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's
 decisions made again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads
-them), and from M10 `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
+them), and `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
 
 `srt approve <id> [text]` approves the job the question names, and the text goes to the next job as notes; `srt reject
 <id> [text]` rejects it, and the same phase runs again with your reason; `srt cancel <id> [reason]` ends the task, and
@@ -233,8 +235,9 @@ How to write the issue's description: "Writing a task", above.
 | **Playbook**: `playbooks/<name>/playbook.md` | front matter the code enforces (templates, the first one, limits, approvals); prose the router follows | edit the folder; then the same merge |
 | **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same merge |
 
-The orchestrator's and the API's code name no playbook (the one name in the code is the default, `question`): a new
-kind of work (a backfill, a QA run) is a new folder, not new code.
+The orchestrator's and the API's code name no playbook but the default, `question`; of the clients, the Linear adapter
+starts `software-change`, and `srt submit --template` the `job` playbook. A new kind of work (a backfill, a QA run) is a
+new folder, not new code.
 
 ## Flexible
 
@@ -253,8 +256,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   commit's image, the operator on its own image of that commit, and the next workers run the merged commit's image,
   while running ones finish on theirs. Then
   every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
-  factory runs a build of that MR. From M10 a workspace's playbook changes without a build: its `Playbook`, once
-  applied and `Ready`, is used from every task's next decision.
+  factory runs a build of that MR. A workspace's playbook changes without a build: its `Playbook`, once applied and
+  `Ready`, is used from every task's next decision.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps
   only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
   `.mcp.json` (worker D37). Beside the clone, its repo's context repos (the workspace's `repos.toml`), at master and
@@ -264,9 +267,9 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's
-  token, Postgres's password, Linear's signature, and no ServiceAccount token in its container (from M8b its pod's
-  sidecar holds one, out of its reach, which may only patch `JobResult`s; k8s R17, D42). These are deferred with the
-  other security items.
+  token, Postgres's password, Linear's signature, and no ServiceAccount token in its container (its pod's sidecar holds
+  one, out of its reach, which may only patch `JobResult`s; k8s R17, D42). These are deferred with the other security
+  items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker
