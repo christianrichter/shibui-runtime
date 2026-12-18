@@ -38,7 +38,9 @@ From M10 a workspace's playbook is a `Playbook`, which a deployment applies with
 reconciles each one: it sends its files to the orchestrator through the playbook call, whose answer says whether they
 pass the playbook checks and which version is in use; it writes that into the `Playbook`'s `Ready` condition and
 status, and holds each `Playbook` with a finalizer until the orchestrator has recorded its deletion. The checks and
-the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the built-in playbooks stay in the image.
+the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the built-in playbooks stay in the image,
+and from the chart 0.9.0 the chart also installs `question`, `job` and `software-change` as `Playbook`s ([k8s](k8s.md)
+D51).
 
 ## Kubernetes, JOSDK and fabric8 as found
 
@@ -308,7 +310,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `Ready` false, not refused at its creation (Christian, Dec 15 2026). Why: the checks keep one home, in Python, where
   the loader, `srt conf check` and the playbooks' tests use them; the largest playbook folder is 76 KB (Dec 15 2026), a
   small object for the API server (as found: a merge patch of about 100 KB answered in 48 milliseconds). The built-in
-  playbooks stay in the image and are no `Playbook`s.
+  playbooks stay in the image; from the chart 0.9.0 the chart also installs `question`, `job` and `software-change` as
+  `Playbook`s, which the operator reconciles like any other (D33; [k8s](k8s.md) D51).
 - **D33** (M10) A third controller reconciles each `Playbook` (R33) and sends its files to the orchestrator through a
   call of its own, `POST /playbooks/<name>/sync` (R34; [orchestrator](orchestrator.md) R57), beside the per-job call
   and the run call; it writes the answer into the `Playbook`'s `Ready` condition and status (R35), and a call that

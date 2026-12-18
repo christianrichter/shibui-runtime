@@ -1674,6 +1674,18 @@ def test_without_the_playbooks_the_render_fails_naming_why(tmp_path: Path, case:
         assert text in done.stderr, done.stderr
 
 
+def test_a_dot_file_in_a_built_in_playbooks_folder_is_left_out(tmp_path: Path) -> None:
+    """k8s A9: D51: a file whose name starts with a dot is left out of the `Playbook`, as `srt playbook render` leaves it
+    out (playbooks D60); Helm's glob would take it."""
+    chart = tmp_path / 'factory'
+    shutil.copytree(CHART, chart)  # the link followed: a copy of the playbooks
+    folder = chart / 'playbooks' / 'job'
+    (folder / '.hidden.md').write_text('x\n')
+    files = by_kind(helm_template(CHART_VALUES, chart=chart), 'Playbook')['job']['spec']['files']
+    assert '.hidden.md' not in files
+    assert files == yaml.safe_load(render_playbooks([str(folder)]))['spec']['files']
+
+
 # --- A10: the operator's build (operator R21) and its definition (operator R22) ---
 
 OPERATOR = ROOT / 'operator'
