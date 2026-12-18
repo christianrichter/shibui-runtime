@@ -16,8 +16,8 @@ M10 (D31, R33): a task's playbook is the record's current version of its name, r
 which the API reads only `task_template`, from its `playbook.md`'s front matter (`playbooks/files.py`); a name without
 one is no playbook, whatever the name.
 
-M11 (D33, D34): no broker. `GET /health` checks Postgres alone (R3), a stream holds the task's `state` and its status
-events from the record alone (R15, R30), and there is no `GET /queues`."""
+M11 (D33, D34): `GET /health` checks Postgres alone (R3), and a stream holds the task's `state` and its status events
+from the record alone (R15, R30)."""
 
 from __future__ import annotations
 

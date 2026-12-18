@@ -68,7 +68,7 @@ class Trigger(BaseModel):
 
 class TaskRow(_Row):
     """store R6; from M3 (R18) its playbook, its spec and the decision due; from 0004 (R21) its
-    Linear issue, which the API writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
+    Linear issue, which the orchestrator writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
     and cost base (orchestrator R41); from 0013 (R35) its run's uid, and from 0014 (R39) its playbook's version, each
     written with the task and never changed."""
 
