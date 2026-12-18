@@ -57,7 +57,8 @@ delegated to the factory into a task.
 ```
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
-playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards (playbooks.md)
+playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards
+                             (playbooks.md); the chart installs question, job and software-change from it (k8s D51)
 examples/                    values.yaml, an example values file for the chart with a workspace, and its example
                              playbook, playbooks/summarize/ (worker D29, k8s D35); nothing reads them, and the image
                              doesn't copy them
@@ -70,7 +71,8 @@ operator/                    The operator (Java 25, Gradle, JOSDK on fabric8; do
                              gradle/verification-metadata.xml
 charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35); crds/, the
                              definitions of FactoryJob, JobResult, PlaybookRun, RunMessage and Playbook, generated from
-                             the operator's classes (`make operator-crd`)
+                             the operator's classes (`make operator-crd`); playbooks, a link to the repo's playbooks/,
+                             and .helmignore, which leaves out test-flow and test-guards (k8s D51)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config, and in

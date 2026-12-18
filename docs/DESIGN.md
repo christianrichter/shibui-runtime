@@ -400,7 +400,8 @@ fails too, the task waits for Christian.
 
 ### Playbooks
 
-Markdown in this repo (`playbooks/<name>/`), versioned and built into the factory's image:
+Markdown in this repo (`playbooks/<name>/`), versioned, built into the factory's image and, for `question`, `job` and
+`software-change`, installed by the chart as `Playbook`s ([specs/k8s.md](specs/k8s.md) D51):
 
 - `playbook.md`: the phases, the templates each phase uses, when to stop and when to ask, in prose for the router. Its
   front matter holds what the guards enforce: the templates the playbook allows and the limits per template.
@@ -534,7 +535,7 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
   as StatefulSets, so that two of one never run at once; Postgres as a StatefulSet with its volume; the
   operator creates a Job for each pod of a `FactoryJob`, labelled with its task's and job's IDs; the definitions of
   `FactoryJob`, `JobResult` (M8b), from M9 `PlaybookRun` and `RunMessage` and from M10 `Playbook` in the chart's
-  `crds/`, applied by hand ([specs/k8s.md](specs/k8s.md) D40, D45, D48); the Tailscale Kubernetes operator for the
+  `crds/`, applied before each upgrade ([specs/k8s.md](specs/k8s.md) R11); the Tailscale Kubernetes operator for the
   Funnel Ingress of `/hooks/linear` and the API's name on the tailnet; Secrets made from the env files on the host. The
   factory's Python services and its workers run one image, the operator one of its own; S3 is AWS's. CI pushes the
   images only from master and deploys every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). The
