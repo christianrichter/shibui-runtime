@@ -117,17 +117,17 @@ class RouterCall:
         self.stop_grace_s = stop_grace_s
 
     async def __call__(self, prompt: str, model: str) -> CallResult:
+        """R32: a folder that can't be made fails the call as any other `OSError` does, and a folder made is removed."""
         started = time.monotonic()
-        workdir = Path(tempfile.mkdtemp(prefix='factory-router-cwd-'))
-        home = Path(tempfile.mkdtemp(prefix='factory-router-home-'))
         try:
-            shutil.copyfile(self.onboarding, home / '.claude.json')
-            return await self._run(prompt, model, workdir, home, started)
+            with (
+                tempfile.TemporaryDirectory(prefix='factory-router-cwd-', ignore_cleanup_errors=True) as workdir,
+                tempfile.TemporaryDirectory(prefix='factory-router-home-', ignore_cleanup_errors=True) as home,
+            ):
+                shutil.copyfile(self.onboarding, Path(home) / '.claude.json')
+                return await self._run(prompt, model, Path(workdir), Path(home), started)
         except OSError as e:
             return CallResult(None, f'the call could not run: {self._redact(str(e))}', None, time.monotonic() - started)
-        finally:
-            shutil.rmtree(workdir, ignore_errors=True)
-            shutil.rmtree(home, ignore_errors=True)
 
     def _redact(self, text: str) -> str:
         return redact(text, (self.credential[1],))

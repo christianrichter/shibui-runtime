@@ -225,8 +225,7 @@ job's live output is its worker's log, which the API doesn't read (D33).
 - **R5** The checks of D7, each a 422 with its reason: the playbook is, from M10, one the record holds with a current
   version (R33; the reason names them; until Dec 18 2026 a built-in one too, D36); the repo is in the factory's map
   (`REPO_URLS`, worker R9). For a playbook with `task_template`: `tools` and `limits` hold no field that `ToolPolicy`
-  and `Limits` don't know, the reason naming each such field with its path (D35); the pool is `default`, the only one
-  before M6;
+  and `Limits` don't know, the reason naming each such field with its path (D35); the pool is `default`, the only one;
   `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and its JSON is at most
   256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a `linear_issue` matches
   `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or `null` means none). It
@@ -240,9 +239,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
   ([linear](linear.md) R40). It reads the tasks alone, none of their jobs (R8).
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
-  in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration and warnings,
-  its second worker
-  ([orchestrator](orchestrator.md) R13); its messages in order, each with the job it started and whether it was refused
+  in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration and warnings;
+  its messages in order, each with the job it started and whether it was refused
   ([orchestrator](orchestrator.md) R6a), and its inputs ([inputs](inputs.md) R7). M3: also the task's playbook and spec;
   each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each
   with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost, duration and
@@ -258,7 +256,12 @@ job's live output is its worker's log, which the API doesn't read (D33).
   again ([linear](linear.md) R8). Accepted the same way (Christian, Dec 18 2026): a job of this timeline no longer
   carries its artifact keys, which no client read ([contracts](contracts.md) D19); until the same rollout replaces
   it, a `linear` pod of the image before, whose `JobView` requires them, can't read a new `api` pod's timeline: its
-  reads fail for now and are tried again ([linear](linear.md) R8). (M9) A task Postgres doesn't hold yet: R29.
+  reads fail for now and are tried again ([linear](linear.md) R8). Accepted the same way (Christian, Dec 18 2026): a
+  job of this timeline no longer carries `published_at` and `second_worker`, which no client read ([store](store.md)
+  R7); until the same rollout replaces it, a `linear` pod of the image before, whose `JobView` requires them, can't
+  read a new `api` pod's timeline: its reads fail for now and are tried again ([linear](linear.md) R8), while a new
+  `linear` pod reads an old `api` pod's timeline, since `JobView` ignores a field it doesn't know. (M9) A task
+  Postgres doesn't hold yet: R29.
 
 ### Inputs
 

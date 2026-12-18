@@ -178,8 +178,8 @@ M3's decisions:
     ([playbooks](playbooks.md) D42). A stint's cost exists only where a limit is checked: guard 3, `left`, a job's
     budget and `srt replay`'s `left`;
   - a stint's jobs are those created at or after its start: R8 takes a message only while no job is queued or running,
-    so the start splits them; a cost that arrives later for an earlier job (a lost job's late result, R15) counts in the
-    stint in which it arrives, since the stint's cost is the total less the cost at its start.
+    so the start splits them, and every earlier job's cost has arrived by then (R44: a job that has ended, a lost one
+    included, takes no later outcome); the stint's cost is the total less the cost at its start.
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
@@ -371,8 +371,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   task's phase becomes the template's (playbooks R10); events: `TaskStatus` (`running`, the phase) and `JobStatus`
   (`queued`). A first job that doesn't render or validate: the task waits with the question "The first job of playbook
   `<name>` couldn't be rendered: `<error>`.", which a reply hands to the router (R8).
-- **R8** (M3) A reply (D12): a task in `done`, `failed` or `waiting`, with no job queued or running and no decision
-  due: the message is the trigger of a decision (R30). The unit marks the decision
+- **R8** (M3) A reply (D12): a task in `done`, `failed` or `waiting`, with no job queued or running (a task with a
+  decision due is `running`, R30): the message is the trigger of a decision (R30). The unit marks the decision
   due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
   `TaskStatus`; the decision follows (R30). The same unit starts a new stint for every reply it takes (R41, D32; an
   approval or a rejection, R9, starts none): the task's stint start becomes the time the message is marked taken, and
@@ -401,16 +401,15 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 - **R13** Removed (M8's cleanup): nothing flags a job started twice; `jobs.second_worker` keeps the earlier ones'
   ([store](store.md) R33).
 - **R14** Removed (M8's cleanup): no heartbeats; the alive file and its probe ([worker](worker.md) R37).
-- **R15** `finished`, a report's outcome (R44), of a job that hasn't ended or is `lost`: it becomes `finished`, with the
+- **R15** `finished`, a report's outcome (R44), of a job that hasn't ended: it becomes `finished`, with the
   result, the session ID, the cost, turns, duration and warnings, and its end; `JobStatus` (`finished`).
   From D55 the task's spec is the next decision's to take (R30), not the job's end: a result that gets no later
-  decision (a cancelled task's, or a lost job's late result on a task that is `done` or `failed`) sets the spec at the
-  task's next decision, if any. Then, when the job is the task's newest and the task is `running`, or `waiting` while
-  the job has no second worker (one started twice before M8's cleanup, [store](store.md) R33) (a lost job's late
-  result, after the router asked about the loss): the message is the trigger of a decision (R30), marked due in the
-  same unit, and the task is (or becomes) `running` with its question cleared. A `cancelled` task, a task waiting for a
-  job started twice, a job that isn't the newest, or a task that is `done` or `failed`: recorded only.
-- **R16** `failed`, a report's outcome (R44), of a job that hasn't ended or is `lost`: it becomes `failed`, with the
+  decision (a cancelled task's) sets the spec at the task's next decision, if any. Then, when the task is `running`:
+  the message is the trigger of a decision (R30), marked due in the same unit. A task in any other state
+  (`cancelled`, `waiting`, `done` or `failed`): recorded only, its cost included (R18). A job that hasn't ended is its
+  task's newest: a decision starts a job only when none is queued or running (R38), and R8 and R9 refuse a message
+  while one is (Christian, Dec 18 2026).
+- **R16** `failed`, a report's outcome (R44), of a job that hasn't ended: it becomes `failed`, with the
   reason and the detail, the session ID and the cost when given, and its end; `JobStatus` (`failed`).
   Then as R15, a decision due on the same conditions. A failure with the reason `cancelled` ([contracts](contracts.md)
   D7) is recorded like any other; its task is cancelled, so nothing follows.
@@ -502,7 +501,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   writes to: its row's `session_id`, the copy's for a fork); nothing else is added, removed or normalised, and nothing
   is validated, so that a stored spec that no longer validates is retried all the same, and the next run call fails it
   as R21a has it (R53); its row takes attempt 2, `queued`, the new spec and session (its playbook's version kept,
-  R63), and loses attempt 1's publication, start, end, worker, second worker and failure detail; `JobStatus`
+  R63), and loses attempt 1's start, end, worker and failure detail (from Dec 18 2026 its `published_at` and
+  `second_worker`, which nothing reads, keep what they held, [store](store.md) R7); `JobStatus`
   (`queued`, attempt 2); its `FactoryJob`, `<job id>-a2`, is named in the run call's next answer (R53, R56); the task
   stays as it was. A report of attempt 1 that arrives afterwards changes nothing (R44). Attempt 2 lost, or a template
   whose `retry` is `none`: the loss is the trigger of a decision (R44). (D55) The `retry` is read from the playbook the
@@ -520,7 +520,7 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   the task, the task's spec ([playbooks](playbooks.md) D5, R10): the value of the newest finished job, in the task's
   job order, whose template in the playbook the decision holds has a `spec_field` and whose result a value there (a job
   whose template that playbook doesn't have is skipped), written when it differs from the task's spec and never
-  cleared, with no `TaskStatus` (R22), so that a lost job's late result never puts back an older spec; then R31's input
+  cleared, with no `TaskStatus` (R22); then R31's input
   from a read of the store, with that spec, R32's call, R33's guards, then R34 or R35, every job the decision renders
   with that spec too. A call that fails or breaks a guard leaves the spec written. While a decision is due its task is
   `running` with no job queued or running, so a reply or an approval is refused (R8, R9; [api](api.md) R9, R10). The
@@ -681,13 +681,13 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   retry:
   - a name that doesn't parse, a job without a row, or an attempt that isn't the job's current one: no change,
     logged, and `recorded`, so the operator stops asking;
-  - a job that is `finished` or `failed`, or one that is `lost` and the report brings no outcome for: no change,
-    logged at INFO, and `recorded`;
+  - a job that has ended (`finished`, `failed` or `lost`), whatever the report brings, an outcome included: no change,
+    logged at INFO, and `recorded` (a lost job stays lost, Christian, Dec 18 2026);
   - the phase `Running`, the start report ([operator](operator.md) R17a): from M8's cleanup
     ([contracts](contracts.md) D20), a `queued` job becomes `running`, with the report's `pod` as
     its worker and its `started_at` as its start, and a `JobStatus` (`running`); when its task is `cancelled`, the
     unit changes nothing else (D48). Of any other job: no change;
-  - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check, then
+  - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended: R46's check, then
     R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code version; a
     `queued` job ends as a `running` one does. A report whose outcome isn't one by [contracts](contracts.md) D19 (a
     field its state's message requires is missing), which the operator doesn't send either, counts as one without an
@@ -702,7 +702,7 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   - any other end without an outcome (the worker crashed, or was ended by its liveness probe, the OOM killer or its
     deadline, or its Job went): from M8's cleanup, the job, `queued` or `running`, becomes `lost` and ends, with
     `<reason>, exit <code>: <message>` from the report as its `failure_detail` (without the exit code when there is
-    none), and a `JobStatus` (`lost`); then, unless its task is `cancelled` or `waiting`, attempt 1 of a template
+    none), and a `JobStatus` (`lost`); then, when its task is `running`, attempt 1 of a template
     whose `retry` is `fresh` or `resume` is retried (R29), and any other lost job is the trigger of a decision
     (R30), marked due in the same unit. Before any of it (D55), attempt 1 of a `running` task whose playbook is
     missing for now rolls the whole unit back, the pod and start recorded first included, and is answered 503 (R43).
@@ -782,16 +782,16 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
     `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none). Then a reply is
     taken as R8 takes a `message`, an approval as R9, a cancel as R10 with R55, each on the task as the unit has it at
     that point. One they refuse is marked refused (R6a), its verdict `refused` with a reason naming the condition it
-    failed (the task's state, a job queued or running, a decision due, a question that names no job); every other one
+    failed (the task's state, a job queued or running, a question that names no job); every other one
     is `accepted`. A reply's `inputs` rows ([inputs](inputs.md) R8) are written once R8 has taken it, in the same unit,
     and a reply R8 refuses gets none, so its names stay free and its files count towards no limit of the task
     ([inputs](inputs.md) D5, D7) (Christian, Dec 18 2026).
-- **R51** (D45) The `FactoryJob`s the call lists ([contracts](contracts.md) R22): a `queued` job of the task whose
-  current attempt's `FactoryJob`, `<job id>-a<attempt>`, is listed gets its publication (`published_at`,
-  [store](store.md) R7), once; one listed with `refused`, the API server's message for a create it refused
+- **R51** (D45) The `FactoryJob`s the call lists ([contracts](contracts.md) R22): one of a `queued` job's current
+  attempt of the task, `<job id>-a<attempt>`, listed with `refused`, the API server's message for a create it refused
   ([operator](operator.md) R28), fails as R20 fails a job on a 400 or 422, with that message as its `failure_detail`
-  and R20's question. A listed `phase` changes nothing: a job's start and end come from R43's reports alone (R44). A
-  name that doesn't parse, or names no `queued` job's current attempt of the task, changes nothing.
+  and R20's question. Any other listed one changes nothing (until Dec 18 2026 it set the job's `published_at`, which
+  nothing read, [store](store.md) R7), and neither does a listed `phase`: a job's start and end come from R43's reports
+  alone (R44). A name that doesn't parse, or names no `queued` job's current attempt of the task, changes nothing.
 - **R52** (D45) A call that says `deleted` ([operator](operator.md) R31): for a name that names no task, nothing is
   recorded (R48 doesn't apply), and the answer is `recorded`; for a run R49 refuses, nothing either; for the run's
   task (R49), after its messages, a task that hasn't ended (`running` or `waiting`) is cancelled as R10 cancels one,

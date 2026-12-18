@@ -154,8 +154,6 @@ def _job_lines(job: dict[str, Any]) -> list[str]:
         lines.append(f'  resumes job {job["resumes_job_id"]}')
     if job.get('worker'):
         lines.append(f'  worker {job["worker"]}, Claude Code {job.get("claude_version") or "-"}')
-    if job.get('second_worker'):
-        lines.append(f'  started twice: second worker {job["second_worker"]}')
     times = ', '.join(
         f'{name} {clock(job.get(key))}'
         for name, key in (('started', 'started_at'), ('ended', 'ended_at'))

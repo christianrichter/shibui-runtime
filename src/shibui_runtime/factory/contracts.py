@@ -28,7 +28,7 @@ CONTRACT_VERSION = 1
 
 # --- Shapes and limits the parts share ---
 
-DEFAULT_POOL = 'default'  # the pool a job runs in when its template names none, the only one before M6 (api R5)
+DEFAULT_POOL = 'default'  # the pool a job runs in when its template names none, the only one (api R5)
 NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # a repo's or a pool's name
 REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never starts with "-" (git would read an option)
 # where a task or a message came from (api R4, linear R40); `kubectl` (D26, M9): a run or a message made without one

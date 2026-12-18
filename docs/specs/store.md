@@ -145,12 +145,14 @@ M2's first migration creates them. Each holds at least:
   attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose session it
   resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker sends only
   when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
-  [orchestrator](orchestrator.md) R20), started and ended, the worker, its Claude Code version, its result (JSON), its
+  [orchestrator](orchestrator.md) R20; nothing writes it from Dec 18 2026, [orchestrator](orchestrator.md) R51),
+  started and ended, the worker, its Claude Code version, its result (JSON), its
   failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
   `session_cost_usd`, the running total it reported (D8), its turns and duration, its artifact keys (`[]`, the
   column's default, for a job that ends from Dec 18 2026, whose outcome no longer carries them,
-  [contracts](contracts.md) D19) and warnings, and the second worker of a job started twice before M8's cleanup (R33);
-  from 0014 the version of the playbook its spec was rendered from (R39).
+  [contracts](contracts.md) D19) and warnings, and the second worker of a job started twice before M8's cleanup (R33),
+  which nothing reads from Dec 18 2026 and the API no longer shows ([api](api.md) R8); from 0014 the version of the
+  playbook its spec was rendered from (R39).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (its `source`, or `factory` for a question), the job it started, whether the orchestrator refused it
@@ -213,7 +215,9 @@ M2's first migration creates them. Each holds at least:
   orchestrator), `approval` or `rejection` (orchestrator R9, by the message's `approved`), each with `message_id`
   (orchestrator R50); `result` (orchestrator R15, R16) with `job_id` and `attempt` (orchestrator R44); `lost`
   (orchestrator R44) with `job_id` and `attempt`. A trigger stored before M9's cleanup may also carry `received_id`,
-  the command or result message that brought it, which nothing writes any more ([contracts](contracts.md) D29).
+  the command or result message that brought it, which nothing writes any more ([contracts](contracts.md) D29); from
+  Dec 18 2026 the trigger's model has no such field, so such a trigger loads without it, and the API's answer about
+  its decision no longer shows it.
 - **R19** `messages` gains `taken_at`, when the orchestrator took a reply or an approval as a decision's trigger
   ([orchestrator](orchestrator.md) R8, R9), so a client can tell a taken reply from one not yet taken
   ([clients](clients.md) R2), and `approves_job_id`, the job a question asks Christian to approve, and that an approval

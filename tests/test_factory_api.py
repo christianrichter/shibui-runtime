@@ -352,6 +352,25 @@ async def test_a_reply_to_a_task_whose_stored_template_holds_unknown_fields_is_t
     assert response.status_code == 202, response.text
 
 
+async def test_a_reply_to_a_task_whose_stored_template_no_longer_validates_gets_422(api: Api) -> None:
+    """R9, R5: a task whose stored template no longer validates refuses a reply with 422, the reason naming the
+    validation's errors; no `RunMessage` is created."""
+    stored = {name: value for name, value in TEMPLATE.items() if name != 'result_schema'}
+    task_id = await api.task_with_run(state='done', template=stored)
+    response = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go on.'})
+    assert (response.status_code, response.json()['detail']) == (
+        422,
+        "the task's job template does not validate: result_schema: Field required",
+    )
+    assert api.cluster.objects[MESSAGES] == {}
+
+
+async def test_an_unknown_pool_is_refused_naming_it_and_the_one_that_exists(api: Api) -> None:
+    """R5."""
+    response = await api.client.post('/tasks', json=JOB | {'pool': 'remote'})
+    assert (response.status_code, response.json()['detail']) == (422, "pool 'remote': only 'default' exists")
+
+
 @pytest.mark.parametrize(
     'change',
     [{'tools': {'permission_mode': 'bypassPermissions'}}, {'ref': '--upload-pack=x'}, {'limits': {'timeout_s': 0}}],
@@ -380,7 +399,6 @@ async def test_a_timeout_of_three_hours_is_taken(api: Api) -> None:
         ('cancelled', [{'state': 'finished'}], 409),
         ('done', [{'state': 'finished'}, {'state': 'queued'}], 409),
         ('done', [{'state': 'finished'}, {'state': 'running'}], 409),  # A2, R9: a running job, as a queued one
-        ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], 202),  # orchestrator R13: a reply goes on
     ],
 )
 async def test_a_reply_for_each_task_and_job_state(
@@ -497,13 +515,15 @@ async def test_a_repeat_of_a_write_the_old_api_took_gets_its_first_answer(api: A
 
 
 async def test_the_task_list_and_the_timeline(api: Api) -> None:
-    """R7, R8: a job's row holding artifact keys from before they went (store R7) reads without them."""
+    """R7, R8: a job's row holding artifact keys, a publication and a second worker from before they went (store R7)
+    reads without them."""
     first = await api.task(id=UUID('abcd0000-0000-4000-8000-000000000001'), state='done', cost_usd=0.5)
     second = await api.task(id=UUID('abce0000-0000-4000-8000-000000000002'))
     keys = ['artifacts/x/y/result.json']
     await api.job(
-        first, state='finished', attempt=1, reported_session_id=uuid4(), result={'answer': '42'}, artifact_keys=keys
-    )
+        first, state='finished', attempt=1, reported_session_id=uuid4(), result={'answer': '42'}, artifact_keys=keys,
+        published_at=api.clock(), second_worker='w2',
+    )  # fmt: skip
     listed = (await api.client.get('/tasks')).json()
     assert [t['id'] for t in listed] == [str(second), str(first)]
     assert set(listed[1]) == {  # R7: the task's fields, without its latest job
@@ -521,8 +541,7 @@ async def test_the_task_list_and_the_timeline(api: Api) -> None:
     [job] = detail['jobs']
     assert job['result'] == {'answer': '42'}
     assert job['reported_session_id'] is not None
-    assert 'spec' not in job
-    assert 'artifact_keys' not in job
+    assert not {'spec', 'artifact_keys', 'published_at', 'second_worker'} & set(job)
     assert detail['messages'] == []
 
 

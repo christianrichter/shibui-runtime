@@ -163,7 +163,6 @@ class JobView(BaseModel):
     worker: str | None
     claude_version: str | None
     created_at: datetime
-    published_at: datetime | None
     started_at: datetime | None
     ended_at: datetime | None
     result: dict[str, Any] | None
@@ -173,7 +172,6 @@ class JobView(BaseModel):
     num_turns: int | None
     duration_s: float | None
     warnings: list[str]
-    second_worker: str | None
 
 
 class InputView(BaseModel):
