@@ -5,7 +5,7 @@ Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflow
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator
 D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
 M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
-ConfigMap (D49). Nothing reaches a cluster."""
+ConfigMap (D49); A15's chart without RabbitMQ (D50). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ PART_OF = 'app.kubernetes.io/part-of'
 RUNTIME_IMAGE = 'registry.example.com/example-org/runtime'
 DEPLOYED = f'{RUNTIME_IMAGE}:unset'  # the test values' tag (R5, D35)
 WORKER = 'factory-worker'
-WORKLOADS = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear', 'operator')
+WORKLOADS = ('postgres', 'api', 'orchestrator', 'linear', 'operator')
 SINGLETONS = ('orchestrator', 'linear')  # D23
 TINI = ['tini', '--']  # D18
 REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')  # k8s's $(X)
@@ -70,22 +70,23 @@ ACCOUNT_DIR = '/var/run/secrets/kubernetes.io/serviceaccount'  # R4: where the s
 # R3's table and A2
 KINDS = dict.fromkeys(WORKLOADS, 'StatefulSet') | {'api': 'Deployment', 'operator': 'Deployment'}
 RUNTIME = ('api', 'orchestrator', 'linear')  # on the runtime image, each its module's entrypoint (R5)
-IMAGES = {'rabbitmq': 'rabbitmq:4-management', 'postgres': 'postgres:16'}  # R5
-CLAIMED = {'rabbitmq': '/var/lib/rabbitmq', 'postgres': '/var/lib/postgresql/data'}  # D13, R3's table: the data's path
-SERVED = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear')  # a ClusterIP Service of the name
+IMAGES = {'postgres': 'postgres:16'}  # R5
+CLAIMED = {'postgres': '/var/lib/postgresql/data'}  # D13, R3's table: the data's path
+SERVED = ('postgres', 'api', 'orchestrator', 'linear')  # a ClusterIP Service of the name
 READY_ON_PORT = ('api', 'linear')  # D24
 READY_ON_FILE = {'orchestrator': orchestrator_main.READY_FILE}  # D29
 CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # D13
 DATA_NODE = {'kubernetes.io/hostname': 'node-a'}
 # worker R24, k8s R4, in this order; the commit identity from the test values' `git` (worker D40)
 WORKER_ENV = {
-    'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
     'AWS_REGION': 'eu-central-1',
     'FACTORY_RESULT_DIR': RESULT_DIR,
     'FACTORY_GIT_NAME': 'Factory Bot',
     'FACTORY_GIT_EMAIL': 'bot@example.com',
 }
 GIT_IDENTITY = ('FACTORY_GIT_NAME', 'FACTORY_GIT_EMAIL')  # only the workers' (worker D40)
+# D50: the broker's variables, which no pod gets (R10)
+BROKER_VARIABLES = ('AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL', 'FACTORY_RABBITMQ_PASSWORD')
 # D34, D35: where the code reads the workspace's files with FACTORY_CONF_DIR unset, and factory-conf's keys
 CONF = repos.DEFAULT_CONF_DIR.as_posix()
 CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')
@@ -112,9 +113,6 @@ OBJECTS = {
     ('StatefulSet', 'postgres'): 'postgres',
     ('Service', 'postgres'): 'postgres',
     ('Service', 'postgres-pods'): 'postgres',
-    ('StatefulSet', 'rabbitmq'): 'rabbitmq',
-    ('Service', 'rabbitmq'): 'rabbitmq',
-    ('Service', 'rabbitmq-pods'): 'rabbitmq',
     ('ServiceAccount', 'factory-worker'): WORKER,
     ('Role', 'factory-worker'): WORKER,
     ('RoleBinding', 'factory-worker'): WORKER,
@@ -125,7 +123,6 @@ OBJECTS = {
 }
 
 # R10
-RABBITMQ_PASSWORD = ('factory-env', 'FACTORY_RABBITMQ_PASSWORD')
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
 API_TOKEN = ('factory-env', 'FACTORY_API_TOKEN')
 OPERATOR_TOKEN = ('factory-env', 'FACTORY_OPERATOR_TOKEN')  # the sync call's (D40)
@@ -136,9 +133,8 @@ API_S3 = {('factory-env-docker', 'FACTORY_S3_BUCKET')} | {
     for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'FACTORY_AWS_ROLE_ARN')
 }
 SECRETS = {
-    'rabbitmq': {RABBITMQ_PASSWORD},
     'postgres': {POSTGRES_PASSWORD},
-    'api': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, API_TOKEN, *API_S3},
+    'api': {POSTGRES_PASSWORD, API_TOKEN, *API_S3},
     'orchestrator': {POSTGRES_PASSWORD, OPERATOR_TOKEN, ('factory-env-docker-file', MOUNTED)},  # no broker (D49)
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'operator': {OPERATOR_TOKEN},
@@ -336,12 +332,13 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; A14: D49: no `workspace.playbooks`
-    or `workspace.playbooksChecksum`, and D37: the chart's version."""
+    or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the chart's version."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.7.0'
+    assert 'rabbitmq' not in values
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.8.0'
 
 
 def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> None:
@@ -360,6 +357,21 @@ def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> 
         mounts = only_container(template)['volumeMounts']
         assert not [m for m in mounts if m['mountPath'].startswith(f'{CONF}/playbooks')], name
         assert 'checksum/playbooks' not in template['metadata']['annotations'], name
+
+
+def test_values_that_still_set_rabbitmq_render_the_same(tmp_path: Path) -> None:
+    """k8s A15, D50: a deployment's values that still set `rabbitmq` (its node and its resources) render as without
+    it: the chart has no values schema, and renders no object of RabbitMQ's."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    rabbitmq = {
+        'nodeSelector': DATA_NODE,
+        'resources': {'requests': {'cpu': '100m', 'memory': '256Mi'}, 'limits': {'memory': '1Gi'}},
+    }
+    without = helm_template(write_values(tmp_path, values))
+    with_rabbitmq = helm_template(write_values(tmp_path, values | {'rabbitmq': rabbitmq}))
+    assert with_rabbitmq == without
+    found = {(item['kind'], item['metadata']['name']) for item in with_rabbitmq}
+    assert not found & {('StatefulSet', 'rabbitmq'), ('Service', 'rabbitmq'), ('Service', 'rabbitmq-pods')}
 
 
 def test_values_that_still_set_api_runs_render_the_same(tmp_path: Path) -> None:
@@ -415,8 +427,8 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     assert workload['kind'] == KINDS[name]
     assert workload['spec']['replicas'] == 1
 
-    # the entrypoint: the module of the workload's name, `tini --` first on the long-running ones (D18); RabbitMQ,
-    # Postgres and the operator run their image's own command
+    # the entrypoint: the module of the workload's name, `tini --` first on the long-running ones (D18); Postgres and
+    # the operator run their image's own command
     if name in RUNTIME:
         module = ['python3', '-m', f'shibui_runtime.factory.{name}']
         assert container['command'] == (TINI if name in SINGLETONS else []) + module
@@ -425,8 +437,8 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     assert 'args' not in container
 
     # readiness: a port of the workload's own Service for api and linear (D24), the ready file for the orchestrator
-    # (D29), `GET /ready` on 8080 for the operator (operator R3), the image's check for RabbitMQ and Postgres; no
-    # liveness or startup probe
+    # (D29), `GET /ready` on 8080 for the operator (operator R3), the image's check for Postgres; no liveness or startup
+    # probe
     assert 'livenessProbe' not in container
     assert 'startupProbe' not in container
     probe = container['readinessProbe']
@@ -509,7 +521,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     if name == 'operator':
         assert 'ports' not in container
 
-    # RabbitMQ's node is rabbit@rabbitmq-0, the pod's name (R3); nothing published on a node (R8)
+    # no pod sets its hostname or subdomain (R3); nothing published on a node (R8)
     assert 'hostname' not in spec
     assert 'subdomain' not in spec
     assert not spec.get('hostNetwork')
@@ -524,12 +536,10 @@ def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
 
 
 def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, k8s D35, R10, orchestrator R23,
-    linear R45); the other variables' values go unchecked. A12: R10's `orchestrator`, without S3 or AWS
-    (orchestrator D44); A13: without the broker (orchestrator D49)."""
+    """k8s A2: the variables a requirement makes load-bearing, by name (k8s D35, R10, orchestrator R23, linear R45);
+    the other variables' values go unchecked. A12: R10's `orchestrator`, without S3 or AWS (orchestrator D44); A13:
+    without the broker (orchestrator D49); A15: no pod gets a broker variable, the workers included (R10, D50)."""
     env = {name: k8s_env(only_container(pod)) for name, pod in pods(rendered).items()}
-    for variable in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
-        assert env['rabbitmq'][variable].startswith('-setcookie $(FACTORY_RABBITMQ_PASSWORD)'), variable
     assert set(env['orchestrator']) == {  # orchestrator R23, R10's table: these and no other
         'FACTORY_POSTGRES_PASSWORD',
         'FACTORY_OPERATOR_TOKEN',
@@ -537,13 +547,13 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
         'FACTORY_ENV_FILE',
         'FACTORY_LINEAR_KEYS',
     }
-    assert not any('amqp' in value or 'rabbitmq' in value for value in env['orchestrator'].values())
-    assert 'AMQP_URL' not in env['linear']
-    assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
+    for name, variables in env.items():
+        for variable in BROKER_VARIABLES:
+            assert variable not in variables, (name, variable)
+        assert not any('amqp' in value or 'rabbitmq' in value for value in variables.values()), name
     assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
-    # A13: D46, api R1: no FACTORY_API_RUNS; api R31, R10: the workers' login as theirs
+    # A13: D46, api R1: no FACTORY_API_RUNS
     assert 'FACTORY_API_RUNS' not in env['api']
-    assert env['api']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
 
 
 def test_the_operators_environment(rendered: list[dict[str, Any]]) -> None:
@@ -765,9 +775,9 @@ def test_the_image_has_tini() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9; A9: D35: the three runtime workloads and the worker on the runtime image, RabbitMQ and Postgres
-    on theirs; the runtime image nowhere but as the three runtime workloads' image and the operator's workers' image
-    (operator D12); A10: the operator on its own image, by default the published one at the runtime image's tag."""
+    """k8s A4: R5, D9; A9: D35: the three runtime workloads and the worker on the runtime image, Postgres on its own;
+    the runtime image nowhere but as the three runtime workloads' image and the operator's workers' image (operator
+    D12); A10: the operator on its own image, by default the published one at the runtime image's tag."""
     assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME) + 1
     found = pods(rendered)
     assert set(found) == {*RUNTIME, *IMAGES, 'operator', WORKER}
@@ -1301,7 +1311,7 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
 def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
     """k8s A6: R10 (A12: `orchestrator` without `factory-env-docker`), the sync call's token by key and not optional
     (D40), and no Secret in the chart (R9, D35);
-    docker/.env, the admin password's file, stays out of the image (contracts R5a)."""
+    docker/.env, the file of `factory-env`'s passwords and tokens, stays out of the image (R9)."""
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name
     for path in CHART.rglob('*'):
@@ -1314,8 +1324,8 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
 
 
 def test_without_node_selectors_no_pod_names_a_node(tmp_path: Path) -> None:
-    """k8s A7: D13: rendered without `postgres.nodeSelector` and `rabbitmq.nodeSelector`, the chart sets no
-    nodeSelector on any pod; `linear.enabled` on, so the adapter's pod is among them (D36)."""
+    """k8s A7: D13: rendered without `postgres.nodeSelector`, the chart sets no nodeSelector on any pod;
+    `linear.enabled` on, so the adapter's pod is among them (D36)."""
     found = pods(helm_template(write_values(tmp_path, MINIMAL | LINEAR_ON)))
     assert set(found) == {*WORKLOADS, WORKER}
     for name, pod in found.items():
@@ -1395,11 +1405,6 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
             'selector': {'matchLabels': {NAME: 'postgres'}},
             'serviceName': 'postgres-pods',
             'volumeClaimTemplates': claims('postgres'),
-        },
-        'rabbitmq': {
-            'selector': {'matchLabels': {NAME: 'rabbitmq'}},
-            'serviceName': 'rabbitmq-pods',
-            'volumeClaimTemplates': claims('rabbitmq'),
         },
     }
     fields = ('selector', 'serviceName', 'volumeClaimTemplates')
