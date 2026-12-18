@@ -3537,9 +3537,8 @@ async def test_a_job_runs_reply_whose_job_fails_its_check_is_refused(world: Worl
 
 
 async def test_a_run_replys_trigger_has_its_message(world: World) -> None:
-    """A22: R50, R8, R34, R41, store R18 (decision 6): a run's reply with files is recorded with its files' rows under
-    its own ID, starts a stint and is the trigger of a decision that names its message; the job it leads to is
-    recorded on it."""
+    """A22: R50, R8, R34, R41, store R18: a run's reply with files is recorded with its files' rows under its own ID,
+    starts a stint and is the trigger of a decision that names its message; the job it leads to is recorded on it."""
     task_id, uid, _ = await done_run(world)
     name = uuid4()
     reply = run_message('reply', name=name, text='Look at this.', files=[run_file(task_id, name, 'log.txt')])

@@ -1843,7 +1843,7 @@ def run_definition(name: str, kind: str, plural: str, short: str) -> dict[str, A
     assert schema['x-kubernetes-validations'] == [NAME_RULE]
     assert schema['properties']['spec']['x-kubernetes-validations'] == [SPEC_RULE]
     status = schema['properties']['status']['properties']
-    assert status['phase'] == {'type': 'string'}  # decision 7: no enum on a status phase
+    assert status['phase'] == {'type': 'string'}  # no enum on a status phase
     return version
 
 

@@ -478,10 +478,9 @@ ROUTES_28 = {  # each route of R9 to R11 and a body it takes
 async def test_an_input_to_a_task_without_a_run_gets_409_and_writes_nothing(
     api: Api, route: str, request_id: bool
 ) -> None:
-    """R28, D24 (decision 7 of M9's cleanup): a reply, an approval or a cancel to a task Postgres holds without a
-    `run_uid`, one made before runs, in a state that would take it and with a reply's files, gets 409 saying so after
-    R25's lookup in Postgres, before R9 to R11's checks, any upload and any cluster call: no row, no file, no
-    resource."""
+    """R28, D24: a reply, an approval or a cancel to a task Postgres holds without a `run_uid`, one made before runs, in
+    a state that would take it and with a reply's files, gets 409 saying so after R25's lookup in Postgres, before R9 to
+    R11's checks, any upload and any cluster call: no row, no file, no resource."""
     task_id, _ = await waiting_on(api, id=uuid4(), run_uid=None)
     body = ROUTES_28[route] | ({'request_id': str(uuid4())} if request_id else {})
     if route == 'messages':
@@ -498,8 +497,8 @@ async def test_an_input_to_a_task_without_a_run_gets_409_and_writes_nothing(
 
 
 async def test_a_repeat_of_a_write_the_old_api_took_gets_its_first_answer(api: Api) -> None:
-    """R25 (decision 7 of M9's cleanup): a `request_id` that names a message the old API wrote for a task without a
-    run is a repeat, answered 202 with its ID and nothing written or created; one of another kind is a 422."""
+    """R25: a `request_id` that names a message the old API wrote for a task without a run is a repeat, answered 202
+    with its ID and nothing written or created; one of another kind is a 422."""
     task_id = await api.task(state='done')
     cancel = await api.message(task_id, kind='cancel', text='enough')
     before = await written(api)
@@ -1651,9 +1650,9 @@ async def test_the_cluster_client_creates_and_gets_in_its_namespace(tmp_path: Pa
 async def test_each_answer_of_the_api_server(
     tmp_path: Path, call: str, status: int | None, body: Any, outcome: Any
 ) -> None:
-    """R27, R29, R32 (decision 8 of the step's spec): a create's 200 or 201 is created and its 409 exists; its 400 or
-    422 a refusal with the `Status` object's `message`, or the body's text without one; a get's 200 is the object and
-    its 404 none; anything else fails, naming the call and the status, and never the token."""
+    """R27, R29, R32: a create's 200 or 201 is created and its 409 exists; its 400 or 422 a refusal with the `Status`
+    object's `message`, or the body's text without one; a get's 200 is the object and its 404 none; anything else fails,
+    naming the call and the status, and never the token."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if status is None:

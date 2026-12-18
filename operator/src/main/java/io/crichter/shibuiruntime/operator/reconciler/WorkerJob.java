@@ -32,8 +32,7 @@ import java.util.stream.Stream;
 
 /**
  * What a FactoryJob's pod is made of, its ConfigMap and its JobResult (operator R8, D24) and its Job (R9), and what the
- * worker container shows in its pod (R5, R12). The worker container is the template's first container (decision 6 of
- * the operator's second task).
+ * worker container shows in its pod (R5, R12). The worker container is the template's first container.
  */
 final class WorkerJob {
     static final String FACTORYJOB_LABEL = "shibui-runtime.crichter.io/factoryjob";
@@ -182,8 +181,7 @@ final class WorkerJob {
 
     /**
      * R5: when the worker container started, running or terminated after a start. A `startedAt` that is missing, empty
-     * or the zero time of 1970, which Kubernetes gives a container that terminated without starting, is no start
-     * (decision 7).
+     * or the zero time of 1970, which Kubernetes gives a container that terminated without starting, is no start.
      */
     static Optional<Instant> startedAt(ContainerStatus status) {
         ContainerState state = status.getState();

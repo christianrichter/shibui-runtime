@@ -196,7 +196,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
             run = finalizers(client, run, plus(run.getMetadata().getFinalizers(), RECORD));
             log.info("{}: the finalizer {} added", name, RECORD);
         }
-        // decision 6: Pending at the first reconcile, after the finalizer and before the first call
+        // R23: Pending at the first reconcile, after the finalizer and before the first call
         if (!deleted && phase(run) == null) {
             run = pending(client, run);
         }
@@ -334,7 +334,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                 .patch(PatchContext.of(PatchType.JSON), SERIALIZATION.asJson(operations));
     }
 
-    // decision 6, R29: a new run is Pending, with its event
+    // R23, R29: a new run is Pending, with its event
     private PlaybookRun pending(KubernetesClient client, PlaybookRun run) {
         PlaybookRunStatus status = Objects.requireNonNullElseGet(run.getStatus(), PlaybookRunStatus::new);
         status.setPhase(PENDING);
