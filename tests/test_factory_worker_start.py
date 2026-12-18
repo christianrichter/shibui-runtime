@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import socket
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -260,7 +261,7 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     s3, runner = FakeS3(), FakeRunner()
     from_env, check, read_job = Config.from_env, Storage.check, Worker.read_job
 
-    def configuring(env: Any = None) -> Config:
+    def configuring(env: Mapping[str, str] | None = None) -> Config:
         seen.append(('the configuration', alive_task_pending()))
         return from_env(env)
 
