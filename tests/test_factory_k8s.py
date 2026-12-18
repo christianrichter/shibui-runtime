@@ -731,8 +731,7 @@ def test_the_workers_probes(rendered: list[dict[str, Any]]) -> None:
 def test_the_liveness_probe_as_a_shell_command(
     rendered: list[dict[str, Any]], tmp_path: Path, age: int | None, healthy: bool
 ) -> None:
-    """k8s A11: R4's command run by `sh`, its files in `tmp_path`; D41: a missing alive file counts as fresh, one 300
-    seconds old fails the probe and writes the marker (operator D21)."""
+    """k8s A11, R4, D41 (operator D21): the rendered command run by `sh`, its files in `tmp_path`."""
     alive, termination = tmp_path / 'factory-alive', tmp_path / 'termination-log'
     command = only_container(pods(rendered)[WORKER])['livenessProbe']['exec']['command'][2]
     command = command.replace('/tmp/factory-alive', str(alive)).replace('/dev/termination-log', str(termination))

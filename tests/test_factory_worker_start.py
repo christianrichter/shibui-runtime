@@ -301,14 +301,14 @@ def test_the_redactor_is_built_once_from_the_three_tokens() -> None:
 
 
 def test_the_redactor_takes_every_credential_named_variable() -> None:
-    """R19, D33: the value of each variable whose name has one of the four endings and that has at least 8 characters,
-    each value once, the longest first; not a shorter one, nor another name's; none of them in the repr."""
+    """R19, D33: each ending, values at and below the length limit, a duplicate, another name; the repr."""
     given = {
         'X_BEARER_TOKEN': 'x-bearer-1',
         'X_CONSUMER_KEY': 'x-consumer-2',
         'X_CONSUMER_SECRET': 'x-consumer-secret-3',
         'MCP_EMAIL_SERVER_PASSWORD': 'mail-password-4',
         'OTHER_TOKEN': 'x-bearer-1',  # X_BEARER_TOKEN's value again
+        'EIGHT_PASSWORD': 'pw-eight',  # 8 characters
         'SHORT_TOKEN': 'seven77',  # 7 characters
         'X_TOKEN_ID': 'not-a-secret-5',  # another name
     }
@@ -321,6 +321,7 @@ def test_the_redactor_takes_every_credential_named_variable() -> None:
         'x-bearer-1',
         'gh-secret',
         'gl-secret',
+        'pw-eight',
     )
     assert not [value for value in given.values() if value in repr(cfg)]
 
