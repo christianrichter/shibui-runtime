@@ -145,7 +145,7 @@ class ToolPolicy(_Model):
     disallowed_tools: tuple[str, ...] = Field(default=(), description='Passed as --disallowedTools.')
     mcp_servers: tuple[str, ...] = Field(
         default=(),
-        description="MCP servers from the image's catalog the run may use; no others (--strict-mcp-config).",
+        description="MCP servers from the workspace's catalog the run may use; no others (--strict-mcp-config).",
     )
     credentials: bool = Field(
         default=True,
@@ -335,7 +335,9 @@ class JobObserved(_Message):
     exit_code: int | None = Field(default=None, description='None when the worker container left none.')
     reason: ObservedReason
     message: str = ''
-    restarts: int = Field(ge=0, description='The pods made again (operator R11, R12).')
+    restarts: int = Field(
+        ge=0, description='The pods made again (operator R11, R12) and the refused starts (operator R10).'
+    )
     pod: str | None = Field(default=None, description="The worker's pod (D22).")
     started_at: datetime | None = Field(default=None, description='When its worker container started (D22).')
     outcome: JobOutcome | None = Field(

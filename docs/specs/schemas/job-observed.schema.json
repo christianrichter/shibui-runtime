@@ -241,7 +241,7 @@
       "type": "string"
     },
     "restarts": {
-      "description": "The pods made again (operator R11, R12).",
+      "description": "The pods made again (operator R11, R12) and the refused starts (operator R10).",
       "minimum": 0,
       "title": "Restarts",
       "type": "integer"
