@@ -31,6 +31,7 @@ from shibui_runtime.factory.worker import live
 from shibui_runtime.factory.worker import main as main_module
 from shibui_runtime.factory.worker import process as process_module
 from shibui_runtime.factory.worker import stream as stream_module
+from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import ARTIFACTS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
@@ -218,17 +219,103 @@ async def test_finished_carries_the_runs_own_cost(tmp_path: Path) -> None:
     assert (finished.cost_usd, finished.own_cost_usd) == (pytest.approx(0.00369487), pytest.approx(0.00369487))
 
 
+def two_events() -> list[dict[str, Any]]:
+    """A real run's two result events, the second after a background command ended (R19)."""
+    return [json.loads(line) for line in (FIXTURES / 'result_own_cost_two_events.jsonl').read_text().splitlines()]
+
+
+def result_json(s3: FakeS3, spec: dict[str, Any]) -> bytes:
+    """The job's `result.json` in S3 (R20)."""
+    return s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'result.json')]
+
+
 async def test_failed_carries_the_own_cost_of_every_result_event(tmp_path: Path) -> None:
     """R19, A3: a real run with two result events and no `structured_output`: `failed` carries the costs since the
-    last event, both added, and the last event's total."""
-    events = [json.loads(line) for line in (FIXTURES / 'result_own_cost_two_events.jsonl').read_text().splitlines()]
+    last event, both added, and the last event's total; `result.json` is the last event (R20)."""
+    events = two_events()
     sid = events[0]['session_id']
     spec = job_spec(session={'mode': 'new', 'session_id': sid})
-    code, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *events])
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), *events])
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
     assert (failed.reason, failed.cost_usd) == ('no_structured_output', pytest.approx(0.00113194))
     assert failed.own_cost_usd == pytest.approx(0.00054662 + 0.00058532)
+    assert json.loads(result_json(s3, spec)) == events[-1]
+
+
+async def test_a_valid_success_then_a_turn_without_structured_output_finishes(tmp_path: Path) -> None:
+    """R19, R20, R36, A3: the real run, a valid `structured_output` added to its first event: `result.json`, its hash,
+    the turns and the duration are the first event's, the cost the last event's, the own cost both events'."""
+    first, second = two_events()
+    first['structured_output'] = {'code_word': 'heron'}
+    sid = first['session_id']
+    spec = job_spec(session={'mode': 'new', 'session_id': sid})
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), first, second])
+    assert code == EXIT_FINISHED
+    finished = outcome_of(tmp_path)
+    body = result_json(s3, spec)
+    assert json.loads(body) == first
+    assert finished.result_sha256 == hashlib.sha256(body).hexdigest()
+    assert (finished.num_turns, finished.duration_s) == (2, pytest.approx(3.382))
+    assert finished.cost_usd == pytest.approx(0.00113194)
+    assert finished.own_cost_usd == pytest.approx(0.00054662 + 0.00058532)
+
+
+@pytest.mark.parametrize(
+    ('subtype', 'fields'),
+    [
+        ('error_during_execution', {}),
+        ('error_max_turns', {}),
+        ('success', {'structured_output': {'code_word': 7}}),
+    ],
+    ids=['error-during-execution', 'max-turns', 'invalid-result'],
+)
+async def test_a_valid_success_then_a_later_failure_finishes(
+    tmp_path: Path, subtype: str, fields: dict[str, Any]
+) -> None:
+    """R19, R20, A3: a later `result` event that isn't a valid `success` leaves the outcome the valid one's."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    valid = result_event(sid, num_turns=2)
+    later = result_event(sid, subtype, num_turns=1, duration_ms=900, total_cost_usd=0.009, **fields)
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), valid, later])
+    assert code == EXIT_FINISHED
+    finished = outcome_of(tmp_path)
+    assert json.loads(result_json(s3, spec)) == valid
+    assert (finished.num_turns, finished.duration_s, finished.cost_usd) == (2, 4.2, 0.009)
+
+
+async def test_the_last_of_two_valid_successes_counts(tmp_path: Path) -> None:
+    """R19, R20, A3."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    first = result_event(sid, num_turns=2)
+    second = result_event(sid, structured_output={'code_word': 'osprey'}, num_turns=5)
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), first, second])
+    assert code == EXIT_FINISHED
+    assert result_of(s3, spec) == {'code_word': 'osprey'}
+    assert outcome_of(tmp_path).num_turns == 5
+
+
+@pytest.mark.parametrize(
+    ('events', 'reason'),
+    [
+        ([('success', {'structured_output': {'code_word': 7}}), ('error_max_turns', {})], 'max_turns'),
+        ([('error_max_turns', {}), ('success', {'structured_output': None})], 'no_structured_output'),
+    ],
+    ids=['invalid-then-max-turns', 'max-turns-then-no-structured-output'],
+)
+async def test_without_a_valid_success_the_last_result_event_counts(
+    tmp_path: Path, events: list[tuple[str, dict[str, Any]]], reason: str
+) -> None:
+    """R19, R20, A3: the last `result` event gives the reason, and is `result.json`."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    results = [result_event(sid, subtype, num_turns=i + 1, **fields) for i, (subtype, fields) in enumerate(events)]
+    code, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), *results])
+    assert code == EXIT_FAILED
+    assert outcome_of(tmp_path).reason == reason
+    assert json.loads(result_json(s3, spec)) == results[-1]
 
 
 async def test_a_failure_writes_failed_and_exits_1(tmp_path: Path) -> None:
@@ -1000,6 +1087,58 @@ async def test_the_api_key_is_redacted_as_the_tokens_are(
     for key in keys:
         assert API_KEY.encode() not in s3.objects[key], key
     assert s3.objects[c.session_key(UUID(sid))] == b'{"type":"user","text":"***"}\n'
+
+
+# R19: the environment's variables, by their names' endings (fakes); the masked ones, then the ones that stay
+NAMED_SECRETS = {
+    'X_BEARER_TOKEN': 'bearer-token-1',
+    'X_CONSUMER_KEY': 'consumer-key-2',
+    'X_CONSUMER_SECRET': 'consumer-secret-3',
+    'MCP_EMAIL_SERVER_PASSWORD': 'mail-password-4',
+    'LONGER_TOKEN': 'mail-password-4-and-more',  # holds MCP_EMAIL_SERVER_PASSWORD's value
+}
+NOT_SECRETS = {'SHORT_TOKEN': 'seven77', 'X_TOKEN_ID': 'not-a-secret'}  # 7 characters; another name
+NAMED_TEXT = ' '.join([*NAMED_SECRETS.values(), *NOT_SECRETS.values(), ALL_TOKENS])
+NAMED_MASKED = ' '.join(['***'] * len(NAMED_SECRETS) + [*NOT_SECRETS.values()] + ['***'] * 3)
+
+
+async def test_every_credential_named_variable_is_masked(tmp_path: Path, live_lines: Callable[[], list[str]]) -> None:
+    """R19, R20, D33, D34, R42 (A27): a value of each ending, one holding another, beside the three tokens, in a text
+    block, the result's text, stderr and the transcript: `***` in the live line, stream.jsonl, the uploaded session
+    and `detail`; a value of 7 characters and another name's value stay."""
+    cfg = config(env_secrets=Config.from_env({**ENV, **NAMED_SECRETS, **NOT_SECRETS}).env_secrets)
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    lines = [
+        init_event(sid),
+        {
+            'type': 'assistant',
+            'message': {'content': [{'type': 'text', 'text': NAMED_TEXT}]},
+            'parent_tool_use_id': None,
+        },
+        result_event(sid, 'error_during_execution', result=NAMED_TEXT),
+    ]
+    transcript = str(project_dir(paths(tmp_path)) / f'{sid}.jsonl')
+    code, s3, _ = await run(
+        tmp_path,
+        spec,
+        cfg=cfg,
+        lines=lines,
+        exit_code=1,
+        stderr=NAMED_TEXT,
+        write_files={transcript: f'{{"type":"user","text":"{NAMED_TEXT}"}}\n'},
+    )
+    assert code == EXIT_FAILED
+    assert live_lines() == [f'[text] {NAMED_MASKED}']
+    stream = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stream.jsonl')]
+    assert NAMED_MASKED.encode() in stream
+    assert s3.objects[c.session_key(UUID(sid))] == f'{{"type":"user","text":"{NAMED_MASKED}"}}\n'.encode()
+    failed = outcome_of(tmp_path)
+    assert f'result: {NAMED_MASKED}' in failed.detail
+    assert f'stderr: {NAMED_MASKED}' in failed.detail
+    for secret in (*NAMED_SECRETS.values(), *ALL_TOKENS.split()):
+        assert secret.encode() not in stream
+        assert secret not in failed.detail
 
 
 async def test_context_json_records_the_run(tmp_path: Path) -> None:

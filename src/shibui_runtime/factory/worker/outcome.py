@@ -1,6 +1,6 @@
-"""A run's outcome, from its last `result` event (worker R19), and from M8 the `JobOutcome` the worker writes as its
-termination message, cut to fit (R36, contracts D19); from M9 R19's valid `success`, which R41 looks for before a
-SIGTERM."""
+"""A run's outcome, from its last valid `success`, else its last `result` event (worker R19), and from M8 the
+`JobOutcome` the worker writes as its termination message, cut to fit (R36, contracts D19); from M9 R19's valid
+`success`, which R41 looks for before a SIGTERM."""
 
 from __future__ import annotations
 

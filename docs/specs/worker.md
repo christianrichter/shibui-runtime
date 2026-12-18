@@ -223,14 +223,18 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   read or write fails isn't uploaded (proposed in shaping): a failed redaction must not send a token to S3.
   - Only the job's own session: a fork's source is neither redacted nor uploaded. A later job that resumes the session
     restores the redacted copy, which resumes (`claude -p --resume`), and gets its tokens through its environment.
-  - Every artifact is redacted too (R20; Christian, Nov 15 2026). Only the result in `finished` isn't, so a
-    token the model writes into its structured output still reaches Postgres.
+  - Every artifact is redacted too (R20; Christian, Nov 15 2026). The structured output reaches Postgres from the
+    redacted `result.json` (D48).
+  - R19's list of secrets holds, besides the two tokens and Claude Code's credential, every credential-named variable
+    of the worker's environment (Christian, Dec 18 2026). Why: `.env.docker`'s other secrets reach every job (D22),
+    and went unmasked into the pod's log, the transcript and the artifacts, as when a job runs `env`.
 - **D34** Every live line is redacted before it is written (Christian, Nov 15 2026, for the job events; for the live
   lines, Christian, Dec 17 2026): a tool's output in a `tool_result`, from `env` or an error message, can hold a token,
   and the log is read by people and, in a failed worker's tail, by the record (D53).
-  - One place does it, the live log (`worker/live.py`, which takes R19's secrets): each secret becomes `***` in each
-    text of a block. Only then are a tool's input and result cut at 2,000 characters (`PREVIEW_CHARS`, R42), so a cut
-    never leaves part of a secret. The parser (R16) hands the live log whole blocks.
+  - One place does it, the live log (`worker/live.py`, which takes the worker's one redactor, of R19's list of
+    secrets): each secret becomes `***` in each text of a block. Only then are a tool's input and result cut at 2,000
+    characters (`PREVIEW_CHARS`, R42), so a cut never leaves part of a secret. The parser (R16) hands the live log
+    whole blocks.
   - (M11) A secret is redacted whole, since each block comes whole: the gap the job events accepted until M11, a
     secret that two consecutive deltas carried in pieces, went with the deltas. `stream.jsonl`'s redaction (R20) still
     handles that case there.
@@ -391,7 +395,7 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 - **D47** Replaced by D48 (M8b's cleanup, Dec 10 2026).
 - **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
-  sidecar's answer, at most 90 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
+  sidecar's answer, at most 630 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
   `result.json` above 512 KiB makes the job `failed` with the reason `upload` ([contracts](contracts.md) D21), its
   `detail` saying which (R39). It hands over only when its template gives it the shared directory
   (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4); a template without it gives `finished` jobs that end `result_mismatch`,
@@ -405,8 +409,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   microk8s uses, and its limit, not checked): the object holds the text as a JSON string, whose escapes of quotes,
   backslashes and line breaks at most double it, and with the object's other fields (about a kilobyte, not measured)
   only a text of which about a quarter or more are `<`, `>` or `&` could pass the limit, if the API server writes them
-  as six-byte escapes, as Go's JSON encoder does by default (not checked); the 90 seconds cover the sidecar's 60 of
-  retries and its last try's 10.
+  as six-byte escapes, as Go's JSON encoder does by default (not checked); the 630 seconds cover the sidecar's 600 of
+  tries (R40) and its last try's 10. Christian raised the wait from 90 and the sidecar's tries from 60 on Dec 18 2026:
+  against refused connections the last try started at 47 seconds, so a short outage of the API server failed a job
+  with `upload` after hours of work.
 - **D49** (M8b) The result sidecar: a native sidecar of the worker's pod ([k8s](k8s.md) D42), `python3 -m
   shibui_runtime.factory.sidecar` from the workers' image, the only container of the pod that mounts its
   ServiceAccount's token. It waits for the worker's `result.json` in the directory they share, writes it into the
@@ -596,7 +602,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 
 ### End
 
-- **R19** The outcome comes from the last `result` event, whatever the exit code:
+- **R19** The outcome comes from the run's last `result` event that is a `success` with a `structured_output` valid
+  against `result_schema`, whatever `result` events came after it (a background command's end starts another turn,
+  whose `result` event has none, [playbooks](playbooks.md) D20); without such an event, from the last `result` event;
+  whatever the exit code:
   - subtype `success` with a `structured_output` that is valid against `result_schema`: `finished`, even if it came
     after the limit;
   - otherwise, if the worker stopped the run at the limit (R18): `failed`, `timeout`;
@@ -610,36 +619,39 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text (its first 500 characters)
   whenever the job fails, a `success` included (the text says why there's no valid result, O1), and the last 2,000
   characters of stderr; a `failed` that R20 or R39 makes of a `finished` carries theirs instead. `finished`
-  carries the result event's `num_turns` and `duration_ms` (as seconds), and its
-  `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output` staying
-  in `result.json` (R20, D45); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when
-  its transcript exists. For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs
-  included. Both carry the run's own cost as `own_cost_usd` ([contracts](contracts.md) D14;
-  [orchestrator](orchestrator.md) R18, D30): the `costUSD` of each model in each `result` event's
+  carries the `num_turns` and `duration_ms` (as seconds) of the event its outcome comes from, and the last `result`
+  event's `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output`
+  staying in `result.json` (R20, D45); `failed` carries the last `result` event's `total_cost_usd` when there is one,
+  and the job's session ID when its transcript exists. For a resume or a fork, `total_cost_usd` is the session's
+  running total, its earlier runs included. Both carry the run's own cost as `own_cost_usd` ([contracts](contracts.md)
+  D14; [orchestrator](orchestrator.md) R18, D30): the `costUSD` of each model in each `result` event's
   `model_usage_since_last_result`, summed over every `result` event of the run (a run can have more than one, as when a
-  background command ends after the turn); none when no `result` event carried that field. The GitHub and GitLab tokens
-  and Claude Code's credential (the token or the API key, R1) are replaced by `***` in `detail`, the warnings, every
-  artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`, R20) and every live line (R42,
-  D34), before a text is cut, and in the uploaded session (R20, D33).
+  background command ends after the turn); none when no `result` event carried that field. The worker's secrets are
+  the GitHub and GitLab tokens and Claude Code's credential (the token or the API key, R1), whatever their length, and
+  the value of every variable of its environment at its start (the one R1's configuration is read from) whose name
+  ends in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD` and whose value has at least 8 characters. Each is replaced by
+  `***`, a value given twice once, and a longer one before a shorter one it contains, so that it is masked whole, in
+  `detail`, the warnings, every artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`,
+  R20) and every live line (R42, D34), before a text is cut, and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts `prompt.md`,
-  `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted (R19, D33):
-  `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is Claude Code's stdout as the
-  worker read it, line by line, each line redacted (R19), its newest whole lines within 5 MB; a line R16 skips as too
-  long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it passes 6 MB it is cut back to the
-  last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`, `STDERR_SLACK`). A token that a content
-  block's deltas carry in pieces, one per line, is redacted too: its piece in the first line becomes `***`, the others
-  are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and no
-  `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times. One
-  that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
-  a failed one, `result.json`'s included (D48). The worker writes the artifacts in one step: a write that fails leaves
-  the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the reason `upload`, its `detail`
-  `writing the artifacts: <error>` and then the warnings, with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it
-  is part of `detail`. Just before each
-  file of the session is uploaded (the transcript, then each file under its directory), the worker redacts it in place
-  (D33): R19's secrets become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back
-  only when it changed. A file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a
-  warning on `finished`, or part of `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
+  `context.json`, `result.json` (the `result` event R19's outcome comes from), `stderr.log` and `stream.jsonl`, each
+  redacted (R19, D33): `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is Claude
+  Code's stdout as the worker read it, line by line, each line redacted (R19), its newest whole lines within 5 MB; a
+  line R16 skips as too long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it passes 6 MB
+  it is cut back to the last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`, `STDERR_SLACK`). A
+  token that a content block's deltas carry in pieces, one per line, is redacted too: its piece in the first line
+  becomes `***`, the others are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no
+  partial deltas and no `result` event), so this is what a stream fixture or a debugging session needs. Each upload is
+  tried three times. One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't
+  turn a finished job into a failed one, `result.json`'s included (D48). The worker writes the artifacts in one step:
+  a write that fails leaves the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the
+  reason `upload`, its `detail` `writing the artifacts: <error>` and then the warnings, with or without
+  `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each file of the session is uploaded
+  (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets become
+  `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back only when it changed. A file
+  whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of
+  `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
 - **R21** Removed (M8's cleanup, [contracts](contracts.md) D20): no final message; the outcome (R36) is the job's end.
 - **R22** Exit codes:
 
@@ -785,10 +797,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
     `result.json is <n> bytes, above 524288`;
   - otherwise it writes them to `<dir>/result.json`, through a file of another name in the same directory and a rename,
     so that the sidecar never reads a part of it, and waits for `<dir>/ack` or `<dir>/error`, looking every 100
-    milliseconds, at most 90 seconds:
+    milliseconds, at most 630 seconds:
     - an `ack` that is a JSON object whose `sha256` is the SHA-256 of the bytes it wrote: the outcome stays the
       `finished`, with that `result_sha256` (R36);
-    - an `ack` with another `sha256` or none, an `error`, or neither within the 90 seconds: the outcome is `failed`,
+    - an `ack` with another `sha256` or none, an `error`, or neither within the 630 seconds: the outcome is `failed`,
       with the reason `upload` and a `detail` that names the cause, with the text of `error` when there is one.
 
   A `failed` it makes so carries the run's session ID, costs and warnings, as any `failed` after a run (R19). A write
@@ -806,9 +818,9 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
     `https://kubernetes.default.svc`, verified against the CA, with the token read from its file at each try,
     `Content-Type: application/merge-patch+json` and the body `{"spec": {"result": <the file's text>}}`;
   - tries again after a call that gets no answer (a connection that fails, or no answer within 10 seconds), a 429 or a
-    5xx, at growing intervals, for at most 60 seconds from its first try;
+    5xx, at growing intervals, no try starting more than 600 seconds after its first;
   - after a 2xx, writes `<dir>/ack`, a JSON object with `sha256`, the SHA-256 of the bytes it read; after any other
-    answer, after the 60 seconds, or for a file it doesn't take (above) or that isn't UTF-8, writes `<dir>/error`, a
+    answer, after the 600 seconds, or for a file it doesn't take (above) or that isn't UTF-8, writes `<dir>/error`, a
     JSON object with the answer's status and its body, or the error, cut at 2,000 characters; either through a file
     of another name and a rename;
   - then waits, and at any point exits 0 on SIGTERM.

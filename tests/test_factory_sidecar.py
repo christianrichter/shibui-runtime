@@ -207,6 +207,12 @@ def test_the_limit_is_the_workers() -> None:
     assert sidecar.MAX_BYTES == handover.RESULT_MAX_BYTES == 524_288
 
 
+def test_the_workers_wait_covers_the_tries() -> None:
+    """R39, R40, D48: the worker waits for the last try that starts within the window, and its call's timeout."""
+    assert (sidecar.RETRY_WINDOW_S, handover.WAIT_S) == (600, 630)
+    assert handover.WAIT_S >= sidecar.RETRY_WINDOW_S + sidecar.CALL_TIMEOUT_S
+
+
 def test_the_call(directory: Path, account: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A25, R40: the method, the URL with the account's namespace and FACTORY_RESULT_NAME, the headers, the body, the
     10 seconds, and the client's verification against the mounted CA."""
@@ -245,17 +251,17 @@ def test_the_token_is_read_at_each_try(directory: Path, account: Path) -> None:
     assert answered(directory) == {'ack': {'sha256': sha256(TEXT.encode())}}
 
 
-INSTANT = [0, 1, 3, 7, 15, 31, 47]  # the tries' starts when each fails at once; the next would start at 63
-PAUSES = [1, 2, 4, 8, 16, 16]
+INSTANT = [0, 1, 3, 7, *range(15, 592, 16)]  # the tries' starts when each fails at once; the next would start at 607
+PAUSES = [1, 2, 4, 8] + [16] * 36
 
 
 @pytest.mark.parametrize(
     ('failing', 'starts', 'pauses', 'last'),
     [
-        (  # each try ends at its 10 seconds; the next after the one at 55 would start at 81
+        (  # each try ends at its 10 seconds; the next after the one at 575 would start at 601
             no_answer(10, httpx.ReadTimeout, 'timed out'),
-            [0, 11, 23, 37, 55],
-            [1, 2, 4, 8],
+            [0, 11, 23, 37, *range(55, 576, 26)],
+            [1, 2, 4, 8] + [16] * 20,
             {'error': 'ReadTimeout: timed out'},
         ),
         (
@@ -269,7 +275,7 @@ PAUSES = [1, 2, 4, 8, 16, 16]
     ],
     ids=['no-answer', 'connection', '429', '503'],
 )
-def test_tries_again_until_60_seconds_then_error(
+def test_tries_again_until_600_seconds_then_error(
     directory: Path,
     account: Path,
     failing: Answer,
@@ -277,7 +283,7 @@ def test_tries_again_until_60_seconds_then_error(
     pauses: list[float],
     last: dict[str, Any],
 ) -> None:
-    """A25, R40, D48: at growing intervals; no try starts more than 60 seconds after the first; then `error` with the
+    """A25, R40, D48: at growing intervals; no try starts more than 600 seconds after the first; then `error` with the
     last try's answer."""
     (directory / 'result.json').write_text(TEXT)
     clock = Clock()
@@ -288,17 +294,17 @@ def test_tries_again_until_60_seconds_then_error(
     assert answered(directory) == {'error': last}
 
 
-def test_a_pause_that_overruns_starts_no_try_after_60_seconds(directory: Path, account: Path) -> None:
-    """A25, R40: each pause 2.5 seconds longer than asked; the try after the one at 43.5 would start at 62."""
+def test_a_pause_that_overruns_starts_no_try_after_600_seconds(directory: Path, account: Path) -> None:
+    """A25, R40: each pause 5 seconds longer than asked; the try after the one at 581 would start at 602."""
     (directory / 'result.json').write_text(TEXT)
 
     class Late(Clock):
         def sleep(self, seconds: float) -> None:
-            super().sleep(seconds + 2.5)
+            super().sleep(seconds + 5)
 
     api = Api(Late(), status(503))
     assert run(directory, account, api) == 0
-    assert [start - api.starts[0] for start in api.starts] == [0, 3.5, 8, 14.5, 25, 43.5]
+    assert [start - api.starts[0] for start in api.starts] == [0, 6, 13, 22, *range(35, 582, 21)]
     assert answered(directory) == {'error': {'status': 503, 'body': ''}}
 
 
@@ -326,7 +332,7 @@ def no_token(account: Path) -> None:
 def test_an_account_it_cannot_read_gives_error_and_no_call(
     directory: Path, account: Path, spoil: Callable[[Path], None], error: str
 ) -> None:
-    """A25, R40: the answer names the cause at once, rather than the worker's 90 seconds without one (R39)."""
+    """A25, R40: the answer names the cause at once, rather than the worker's 630 seconds without one (R39)."""
     (directory / 'result.json').write_text(TEXT)
     spoil(account)
     api = Api(Clock(), status(200))

@@ -100,10 +100,10 @@ WITHOUT_CREDENTIAL = {k: v for k, v in ENV.items() if k != 'CLAUDE_CODE_OAUTH_TO
     ],
 )
 def test_the_credential_is_the_one_variable_set(given: dict[str, str], credential: tuple[str, str]) -> None:
-    """R1, R2, R19: each credential alone, and each beside the other set empty."""
+    """R1, R2, R19: each credential alone, and each beside the other set empty; the secrets the longest first."""
     cfg = Config.from_env({**WITHOUT_CREDENTIAL, **given})
     assert cfg.credential == credential
-    assert cfg.redactor.secrets == ('gh-secret', 'gl-secret', credential[1])
+    assert cfg.redactor.secrets == (credential[1], 'gh-secret', 'gl-secret')
 
 
 @pytest.mark.parametrize(
@@ -294,10 +294,36 @@ def test_the_job_file() -> None:
 
 
 def test_the_redactor_is_built_once_from_the_three_tokens() -> None:
-    """R19."""
+    """R19: the longest first."""
     cfg = Config.from_env(ENV)
-    assert cfg.redactor.secrets == ('gh-secret', 'gl-secret', 'oauth-secret')
+    assert cfg.redactor.secrets == ('oauth-secret', 'gh-secret', 'gl-secret')
     assert cfg.redactor is cfg.redactor
+
+
+def test_the_redactor_takes_every_credential_named_variable() -> None:
+    """R19, D33: each ending, values at and below the shortest length R19 masks, a duplicate, another name; the repr."""
+    given = {
+        'X_BEARER_TOKEN': 'x-bearer-1',
+        'X_CONSUMER_KEY': 'x-consumer-2',
+        'X_CONSUMER_SECRET': 'x-consumer-secret-3',
+        'MCP_EMAIL_SERVER_PASSWORD': 'mail-password-4',
+        'OTHER_TOKEN': 'x-bearer-1',  # X_BEARER_TOKEN's value again
+        'EIGHT_PASSWORD': 'pw-eight',  # 8 characters
+        'SHORT_TOKEN': 'seven77',  # 7 characters
+        'X_TOKEN_ID': 'not-a-secret-5',  # another name
+    }
+    cfg = Config.from_env({**ENV, **given})
+    assert cfg.redactor.secrets == (
+        'x-consumer-secret-3',
+        'mail-password-4',
+        'oauth-secret',
+        'x-consumer-2',
+        'x-bearer-1',
+        'gh-secret',
+        'gl-secret',
+        'pw-eight',
+    )
+    assert not [value for value in given.values() if value in repr(cfg)]
 
 
 def test_defaults() -> None:

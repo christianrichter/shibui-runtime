@@ -340,15 +340,21 @@ async def sidecar(directory: Path, answer: Answer) -> bytes:
 
 
 async def handed_over(
-    tmp_path: Path, spec: dict[str, Any], answer: Answer, s3: FakeS3 | None = None, **scenario: Any
+    tmp_path: Path,
+    spec: dict[str, Any],
+    answer: Answer,
+    s3: FakeS3 | None = None,
+    lines: list[Any] | None = None,
+    **scenario: Any,
 ) -> tuple[int, FakeS3, bytes]:
     """A run that finishes, with FACTORY_RESULT_DIR `tmp_path/result`, beside the stand-in sidecar: its exit code, S3,
-    and the bytes the sidecar read. `scenario` goes to `run`."""
+    and the bytes the sidecar read. `lines` default to `finished_lines`; `scenario` goes to `run`."""
     directory = tmp_path / 'result'
     directory.mkdir()
     s3 = s3 or FakeS3()
+    lines = finished_lines(spec) if lines is None else lines
     (code, _, _), body = await asyncio.gather(
-        run(tmp_path, spec, s3=s3, lines=finished_lines(spec), cfg=config(result_dir=directory), **scenario),
+        run(tmp_path, spec, s3=s3, lines=lines, cfg=config(result_dir=directory), **scenario),
         sidecar(directory, answer),
     )
     return code, s3, body
@@ -485,7 +491,7 @@ async def test_an_error_fails_with_upload_and_its_text(tmp_path: Path) -> None:
 
 
 async def test_no_answer_fails_with_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A25, R39, R19: the 90 seconds shortened."""
+    """A25, R39, R19: the 630 seconds shortened."""
     monkeypatch.setattr(handover_module, 'WAIT_S', 0.3)
     directory = tmp_path / 'result'
     directory.mkdir()
@@ -629,6 +635,34 @@ async def test_a_sigterm_after_a_valid_success_finishes_as_usual(
     assert sorted(path.name for path in (tmp_path / 'result').iterdir()) == ['ack', 'result.json']
     assert 'stopping claude' not in caplog.text
     await until(lambda: again(caplog) == signals - 1)
+
+
+async def test_a_sigterm_between_a_valid_success_and_a_later_invalid_one_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A26: R41's case of a valid `success` before the SIGTERM, R19, R39, R36, R22: the SIGTERM handled after
+    the valid `success`, before a later `success` without `structured_output`: `finished`, with the handover of the
+    valid event and its turns."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    valid = result_event(sid, num_turns=2)
+    later = result_event(sid, structured_output=None, num_turns=1)
+    on_line = job_module.JobRun.on_line
+
+    async def reading(self: job_module.JobRun, line: Any, control: Any) -> None:
+        await on_line(self, line, control)
+        if isinstance(line, bytes) and b'"heron"' in line and not self.sigterm.is_set():
+            sigterm()
+            await until(self.sigterm.is_set)  # the handler's, before the next line is read
+
+    monkeypatch.setattr(job_module.JobRun, 'on_line', reading)
+    code, _, body = await handed_over(tmp_path, spec, ack, lines=[init_event(sid), valid, later], start=True)
+    assert code == EXIT_FINISHED
+    finished = outcome_of(tmp_path)
+    assert (finished.state, finished.result_sha256, finished.num_turns) == ('finished', sha256(body), 2)
+    assert json.loads(body) == valid
+    assert 'SIGTERM received' in caplog.text
+    assert 'stopping claude' not in caplog.text
 
 
 @pytest.mark.parametrize('signals', [1, 2])

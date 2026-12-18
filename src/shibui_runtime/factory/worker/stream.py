@@ -155,7 +155,8 @@ class StreamLog:
             pieces.pop(0)
 
     def _mask(self, pieces: list[_Piece]) -> list[_Piece]:
-        """Replaces each token in the pieces' joined text, left to right; returns the pieces it changed."""
+        """Replaces each token in the pieces' joined text, left to right, the longer one first where two start at one
+        position (R19); returns the pieces it changed."""
         changed: list[_Piece] = []
         start_at = 0
         while True:
@@ -163,7 +164,7 @@ class StreamLog:
             hits = [(at, secret) for secret in self.redactor.secrets if (at := joined.find(secret, start_at)) != -1]
             if not hits:
                 return changed
-            start, secret = min(hits)
+            start, secret = min(hits, key=lambda hit: (hit[0], -len(hit[1])))
             end = start + len(secret)
             offset, first = 0, True
             for piece in pieces:
@@ -189,7 +190,8 @@ class StreamState:
 
     init_session_id: UUID | None = None
     session_mismatch: str | None = None  # R17: set when the init event carries an unexpected ID
-    result: dict[str, Any] | None = None  # the last `result` event
+    # the last `result` event: the costs' (R19), and the outcome's only when no valid `success` came (JobRun)
+    result: dict[str, Any] | None = None
     own_cost_usd: float | None = None  # R19: the run's own cost, none until a `result` event carries it
     warnings: list[str] = field(default_factory=list)
 

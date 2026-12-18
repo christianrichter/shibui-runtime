@@ -338,7 +338,7 @@ def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.8.0'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.8.1'
 
 
 def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> None:
@@ -698,8 +698,8 @@ def test_the_workers_result_sidecar(rendered: list[dict[str, Any]]) -> None:
 
 # --- A11: R4's probes, D41 ---
 
-LIVENESS = (  # R4, D41: the alive file older than 300 seconds or missing writes the marker (operator D21)
-    '[ $(( $(date +%s) - $(stat -c %Y /tmp/factory-alive 2>/dev/null || echo 0) )) -lt 300 ] '
+LIVENESS = (  # R4, D41: the alive file 300 seconds old writes the marker (operator D21); a missing one is fresh
+    '[ $(( $(date +%s) - $(stat -c %Y /tmp/factory-alive 2>/dev/null || date +%s) )) -lt 300 ] '
     '|| { printf %s \'{"reason":"Hung"}\' > /dev/termination-log; exit 1; }'
 )
 
@@ -725,6 +725,24 @@ def test_the_workers_probes(rendered: list[dict[str, Any]]) -> None:
         '/tmp/factory-ready',
         '/dev/termination-log',
     )
+
+
+@pytest.mark.parametrize(('age', 'healthy'), [(None, True), (0, True), (300, False)], ids=['missing', 'fresh', 'old'])
+def test_the_liveness_probe_as_a_shell_command(
+    rendered: list[dict[str, Any]], tmp_path: Path, age: int | None, healthy: bool
+) -> None:
+    """k8s A11, R4, D41 (operator D21): the rendered command run by `sh`, its files in `tmp_path`."""
+    alive, termination = tmp_path / 'factory-alive', tmp_path / 'termination-log'
+    command = only_container(pods(rendered)[WORKER])['livenessProbe']['exec']['command'][2]
+    command = command.replace('/tmp/factory-alive', str(alive)).replace('/dev/termination-log', str(termination))
+    if age is not None:
+        alive.touch()
+        then = alive.stat().st_mtime - age
+        os.utime(alive, (then, then))
+    done = subprocess.run(['sh', '-c', command], check=False)  # noqa: S603, S607 (the chart's command, sh from PATH)
+    assert done.returncode == (0 if healthy else 1)
+    marker = termination.read_text() if termination.exists() else None
+    assert marker == (None if healthy else '{"reason":"Hung"}')
 
 
 # --- A2, A3: R3, R4, D34; A9: D35 ---
