@@ -41,6 +41,7 @@ from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.testing import RESTATED
 from shibui_runtime.factory.testing import TEMPLATE
+from shibui_runtime.factory.testing import Story
 from shibui_runtime.factory.testing import Clock
 from shibui_runtime.factory.testing import allows
 from shibui_runtime.factory.testing import flat
@@ -2077,6 +2078,33 @@ def test_a_resumed_plan_after_a_failed_one_names_its_reason_and_holds_the_spec_a
 
 
 # --- A5: the version (R6) ---
+
+SAMPLE = WORKSPACE / 'sample'
+# R6, R7, D61: the fixture's `sample`, its files as they are and with each `\n` written `\r\n`: their versions, and the
+# prompt its `note` renders from either, as master's folder loader gave them on Dec 18 2026, before the loader took a
+# playbook's names and texts
+SAMPLE_VERSION = '95416a58fad4a36c177c62091275d7c30cf531b3ccb625a1b9272d6986b97e7d'
+SAMPLE_CRLF_VERSION = '18332ddde39c1e62b1a20a615b7f326f1d9a7ce53e045a383e66d50877550855'
+NOTE_PROMPT = 'Return a one-line `note` about alpha right away, without using a tool.\n'
+
+
+def crlf_copy(folder: Path, root: Path) -> Path:
+    """`folder` copied into `root`, each `\\n` of its files written `\\r\\n`."""
+    copied = root / folder.name
+    shutil.copytree(folder, copied)
+    for path in copied.iterdir():
+        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+    return copied
+
+
+def test_samples_version_and_prompt_are_pinned(tmp_path: Path) -> None:
+    """R6, R7, D61: the same files give the same version and the same prompt, with Windows line ends too."""
+    crlf = crlf_copy(SAMPLE, tmp_path)
+    for folder, version in ((SAMPLE, SAMPLE_VERSION), (crlf, SAMPLE_CRLF_VERSION)):
+        assert version_of(folder) == version, f'{folder}: {version_of(folder)}'
+        book = load_playbook(folder)
+        assert book.version == version, folder
+        assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, folder
 
 
 def test_the_version_follows_the_files(tmp_path: Path) -> None:
