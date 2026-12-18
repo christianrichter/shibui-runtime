@@ -404,7 +404,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
         'AWS_WEB_IDENTITY_TOKEN_FILE': '/var/run/secrets/eks.amazonaws.com/serviceaccount/token',
         'AWS_CONTAINER_CREDENTIALS_FULL_URI': 'http://169.254.170.23/v1/credentials',
         'AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE': '/var/run/secrets/pods.eks.amazonaws.com/serviceaccount/eks-pod-identity-token',
-        'FACTORY_HEARTBEAT_S': '60',
+        'FACTORY_STOP_GRACE_S': '30',
         'FACTORY_RESULT_DIR': '/opt/factory/result',  # worker R39, D18: the worker's, never the job's
         'HOME': '/home/factory',
         'PATH': '/usr/bin',
@@ -431,7 +431,7 @@ def test_claude_env_with_the_api_key() -> None:
         'AWS_ACCESS_KEY_ID': 'a',
         'AWS_SECRET_ACCESS_KEY': 'b',
         'AWS_REGION': 'eu-central-1',
-        'FACTORY_HEARTBEAT_S': '60',
+        'FACTORY_STOP_GRACE_S': '30',
         'HOME': '/home/factory',
         'PATH': '/usr/bin',
     }

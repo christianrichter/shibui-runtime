@@ -78,7 +78,7 @@ class Config:
             gitlab_token=env['GITLAB_TOKEN'],
             credential=credential,
             stop_grace_s=_positive_int(env, 'FACTORY_STOP_GRACE_S', 30),
-            worker_name=socket.gethostname(),  # R1: FACTORY_WORKER_NAME, still set or not, is ignored
+            worker_name=socket.gethostname(),  # R1: the host name, whatever the environment holds
             # R1, D40: the defaults' one home; unset or empty takes them
             git_name=env.get('FACTORY_GIT_NAME') or 'Claude',
             git_email=env.get('FACTORY_GIT_EMAIL') or 'claude@localhost',
