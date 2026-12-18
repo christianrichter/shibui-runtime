@@ -95,16 +95,13 @@ def on_sigterm(sigterm: asyncio.Event) -> None:
 
 async def check_configuration(
     env: Mapping[str, str],
-    alive: AliveFile,
     storage_factory: StorageFactory,
     runner: Runner,
     claude_bin: str,
 ) -> tuple[Config, Storage, str] | int:
-    """R2: every check; a failure gives 3. From M11 no broker is checked (D52). R37: the alive file is touched every
-    60 seconds from right after the configuration is read (which does no I/O)."""
+    """R2: every check; a failure gives 3. From M11 no broker is checked (D52)."""
     try:
         config = Config.from_env(env)
-        alive.start(ALIVE_INTERVAL_S)
         storage = storage_factory(config)
         await storage.check()
         version = await claude_version(runner, claude_bin)
@@ -124,18 +121,19 @@ async def run_worker(
     claude_bin: str = 'claude',
 ) -> int:
     """R2: every check passes before the job is read (R5, D42); a failure exits with 3. R37: the alive file is touched
-    from the start, before R2's check, until the worker exits, whatever its exit code. R41, D50: SIGTERM is handled from
-    the start; one during the check abandons it (a command that runs is killed with its process group) and exits with
-    143, without an outcome, the termination file untouched and nothing uploaded."""
+    from the start, before R2's check, and then every 60 seconds, until the worker exits, whatever its exit code. R41,
+    D50: SIGTERM is handled from the start; one during the check abandons it (a command that runs is killed with its
+    process group) and exits with 143, without an outcome, the termination file untouched and nothing uploaded."""
     sigterm = asyncio.Event()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, on_sigterm, sigterm)
     paths = paths or Paths()
     alive = AliveFile(paths.alive_file)
     alive.touch()
+    alive.start(ALIVE_INTERVAL_S)
     try:
         env = os.environ if env is None else env
         runner = runner or Runner()
-        checking = asyncio.create_task(check_configuration(env, alive, storage_factory, runner, claude_bin))
+        checking = asyncio.create_task(check_configuration(env, storage_factory, runner, claude_bin))
         terminated = asyncio.create_task(sigterm.wait())
         try:
             await asyncio.wait({checking, terminated}, return_when=asyncio.FIRST_COMPLETED)
