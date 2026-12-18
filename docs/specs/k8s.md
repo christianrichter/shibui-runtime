@@ -828,10 +828,10 @@ chart's tests fail, naming it.
   the required values; D36: the render with `linear.enabled` off (none of the adapter's objects, no
   `factory-env-linear`, every other object as with it on) and the failure of an enabled `ingress.hooks` without it;
   `helm lint`; `examples/values.yaml`'s render; D51: exactly the three built-in `Playbook`s, each as
-  `srt playbook render` prints its folder, a dot file in it left out, in the release's namespace with R1's labels and
-  no annotation, each one's version as the orchestrator takes it ([orchestrator](orchestrator.md) R58) equal to its
-  folder's, the packaged chart's render equal to the folder's, and the render's failure, naming why, without the
-  chart's `playbooks` or with it empty; offline.
+  `srt playbook render` prints its folder, in the release's namespace with R1's labels and no annotation, each one's
+  version as the orchestrator takes it ([orchestrator](orchestrator.md) R58) equal to its folder's, a dot file in a
+  playbook's folder left out, the packaged chart's render equal to the folder's, and the render's failure, naming why,
+  without the chart's `playbooks` or with it empty; offline.
 - **A10** `tests/test_factory_k8s.py`: D40, R2's Roles, R3's `operator` and the Service `orchestrator`, the
   definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, the operator's rendered environment and
   image ([operator](operator.md) R20, R21), and R21's `distributionSha256Sum` in

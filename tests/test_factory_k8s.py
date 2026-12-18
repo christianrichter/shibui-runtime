@@ -1675,8 +1675,8 @@ def test_without_the_playbooks_the_render_fails_naming_why(tmp_path: Path, case:
 
 
 def test_a_dot_file_in_a_built_in_playbooks_folder_is_left_out(tmp_path: Path) -> None:
-    """k8s A9: D51: a file whose name starts with a dot is left out of the `Playbook`, as `srt playbook render` leaves it
-    out (playbooks D60); Helm's glob would take it."""
+    """k8s A9: D51, playbooks D60: a dot file in the `job` folder of a copy of the chart, which Helm's glob would
+    take."""
     chart = tmp_path / 'factory'
     shutil.copytree(CHART, chart)  # the link followed: a copy of the playbooks
     folder = chart / 'playbooks' / 'job'
