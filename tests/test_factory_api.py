@@ -88,7 +88,7 @@ START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bu
     'FACTORY_API_TOKEN': API_TOKEN,
     'FACTORY_S3_BUCKET': 'factory-test',
 }
-BROKER_ENV = {  # R1 (M11, D33): what the chart still sets until M11's cleanup, which the API ignores
+BROKER_ENV = {  # R1 (M11, D33): the broker's variables an older chart set, which the API ignores
     'AMQP_URL': 'amqp://admin:amqp-pw@x/',
     'RABBITMQ_MANAGEMENT_URL': 'http://admin:mgmt-pw@x:15672',
     'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:worker-pw@x/',
@@ -1680,7 +1680,7 @@ async def test_the_start_reaches_no_broker(monkeypatch: pytest.MonkeyPatch, env:
 
 
 def test_the_variables_of_an_older_chart_are_ignored() -> None:
-    """A12: R1, D30, D33: FACTORY_API_RUNS and the broker's variables, which a chart still sets, are read no more: any
+    """A12: R1, D30, D33: FACTORY_API_RUNS and the broker's variables, which an older chart set, are read no more: any
     value, or none, gives the same settings, and no password of theirs is in the repr."""
     from shibui_runtime.factory.api.main import Config
 

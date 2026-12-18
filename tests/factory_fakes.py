@@ -121,8 +121,6 @@ def config(**overrides: Any) -> Config:
 
 
 ENV = {
-    # worker R1: ignored, as the chart still sets it until M11's cleanup; D18 keeps it from a job
-    'AMQP_URL': 'amqp://test/',
     'FACTORY_JOB_FILE': JOB_FILE,
     'FACTORY_S3_BUCKET': 'factory-test',
     'GITHUB_TOKEN': 'gh-secret',

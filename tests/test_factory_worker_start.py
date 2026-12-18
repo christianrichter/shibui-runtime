@@ -173,7 +173,7 @@ async def test_the_worker_starts_without_a_broker(
     monkeypatch.setattr(socket.socket, 'connect', connect)
     path = tmp_path / 'job.json'
     path.write_text('not json')
-    env = {k: v for k, v in ENV.items() if k != 'AMQP_URL'} | {'FACTORY_JOB_FILE': str(path)}
+    env = {**ENV, 'FACTORY_JOB_FILE': str(path)}
     if amqp_url is not None:
         env['AMQP_URL'] = amqp_url
     assert await Start(tmp_path)(env) == EXIT_INVALID
