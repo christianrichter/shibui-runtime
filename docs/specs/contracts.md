@@ -302,7 +302,9 @@ when they are acknowledged, how they may change.
   `workspace.playbooks` and `workspace.playbooksChecksum`, the mounts of the playbooks' ConfigMaps and the annotation
   `checksum/playbooks` of `api` and `orchestrator` ([k8s](k8s.md) D49); the workspace's playbook directory in the
   orchestrator's and the API's start, which then load the built-in playbooks from the image and a workspace's from the
-  record alone ([playbooks](playbooks.md) R1, D61; [orchestrator](orchestrator.md) D54; [api](api.md) D31);
+  record alone ([playbooks](playbooks.md) R1, D61; [orchestrator](orchestrator.md) D54; [api](api.md) D31), until the
+  image's playbooks went too, on Dec 18 2026, and every playbook came from the record ([orchestrator](orchestrator.md)
+  D55, [api](api.md) D36);
   `srt conf check --values`' check of `workspace.playbooks` ([clients](clients.md) R2); and every item these specs,
   DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M10's cleanup. No contract changes: `PlaybookObserved`
   and `PlaybookAnswer` stay as they are. Why: from the switch every workspace playbook is a `Playbook` (D31), and a
@@ -457,9 +459,9 @@ when they are acknowledged, how they may change.
   - `PlaybookAnswer`, which the orchestrator gives once the call's unit has committed, so it carries no `recorded`:
     `ready`, true when the files passed the checks ([orchestrator](orchestrator.md) R58), false otherwise and in the
     answer to a call that says `deleted`; `playbook_version`, the version of the playbook ([playbooks](playbooks.md)
-    R6) the orchestrator decides with for its name after the unit, none when none, and for a built-in's name the
-    record's current version when it loads, else the image's copy's ([orchestrator](orchestrator.md) R59 to R61, D55);
-    and `message`, the failed check's text, none when `ready` is true.
+    R6) the orchestrator decides with for its name after the unit, none when none, whatever the name
+    ([orchestrator](orchestrator.md) R59 to R61, D55); and `message`, the failed check's text, none when `ready` is
+    true.
     As every call shape, it carries the contract's `version`, 1.
 
   `PlaybookObserved`'s fields have plain JSON types, as `RunObserved`'s (R22), and none of the playbooks' rules: no

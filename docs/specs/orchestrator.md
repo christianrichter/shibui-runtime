@@ -40,8 +40,8 @@ without a run, takes no input (D49).
 From M10 a workspace's playbooks are `Playbook` resources: the operator posts each one's files through the playbook
 call, and the orchestrator checks them with the playbooks' loader, records each valid version, and decides with the
 current one from the next decision on, with no restart; each task and each job records its playbook's version (D51 to
-D53, R57 to R63). A playbook whose recorded version a start skipped is waited for, for 15 minutes, and a `Playbook` may
-take a built-in playbook's place (D55).
+D53, R57 to R63). A playbook whose recorded version a start skipped is waited for, for 15 minutes, and the record's
+playbooks, the chart's built-in ones among them, are the only ones it knows, whatever their names (D55).
 
 ## Decisions
 
@@ -281,8 +281,9 @@ M10's decisions:
 - **D51** (M10) The playbook call: the [operator](operator.md) calls `POST /playbooks/<name>/sync` for each `Playbook`
   ([operator](operator.md) D33, [operator](operator.md) R34) with its files, and a workspace's playbooks reach the
   orchestrator only so, beside the built-in ones from the image ([playbooks](playbooks.md) D61); from D55 one with a
-  built-in's name takes the built-in's place. The orchestrator checks the files with the playbooks' loader, unchanged,
-  on a folder it writes them into ([playbooks](playbooks.md) R5, R6); a valid version is recorded with its files
+  built-in's name takes the built-in's place, and from Dec 18 2026 every playbook reaches it so, the chart's built-in
+  ones too, the image holding none (D55). The orchestrator checks the files with the playbooks' loader, unchanged,
+  on their names and texts ([playbooks](playbooks.md) R5, R6, D61); a valid version is recorded with its files
   ([store](store.md) R37, R38), becomes the playbook's current one and is used from the next unit on; nothing is
   pinned, as before: a task's next decision and job use the version current then (Christian, Dec 15 2026). It
   replaces the playbooks once mounted from ConfigMaps ([k8s](k8s.md) D49), which only a restart brought in. Why: a new
@@ -292,9 +293,10 @@ M10's decisions:
 - **D52** (M10) A version that fails the checks changes nothing: the version before it stays in use, and the answer says
   why, which the operator shows as the `Playbook`'s `Ready` false ([operator](operator.md) R35). At the start, a
   recorded current version that now fails a check (one a new image adds) is skipped and logged, and the start goes on,
-  the playbook missing for now, or for a built-in's name the image's copy in use (D55); a broken built-in still stops
-  it (R1, R62) (Christian, Dec 15 2026; the stop for a recorded current version whose name a new image gives a
-  built-in went with D55, Dec 18 2026). It replaces, for the record's playbooks, [playbooks](playbooks.md) R5's
+  the playbook missing for now, whatever its name (D55) (Christian, Dec 15 2026; the stop for a recorded current
+  version whose name a new image gives a built-in went with D55, and the image's copy of a built-in in a skipped
+  one's place, with the stop for a broken built-in, went with the image's copies, Dec 18 2026). It replaces, for the
+  record's playbooks, [playbooks](playbooks.md) R5's
   all-or-nothing start. Why: one workspace playbook stops no task of another, neither by a bad change nor at a restart,
   and the operator's resync ([operator](operator.md) D35) brings a skipped one's `Ready` false within minutes.
 - **D53** (M10) Each task records the version its playbook had when the task was recorded, and each job the version
@@ -302,8 +304,8 @@ M10's decisions:
   version (R26), so a task's first job, rendered without a decision (R7), and a retry (R29) named none; and once a
   playbook changes without a restart, the image no longer tells which version a job ran.
 - **D54** Removed (M10's cleanup, [contracts](contracts.md) D32): no workspace playbook is mounted as a folder
-  ([k8s](k8s.md) D49); the orchestrator decides with the built-in playbooks and the record's current versions alone
-  (D51, R57, R62).
+  ([k8s](k8s.md) D49); the orchestrator decides with the record's current versions alone (D51, R57, R62; until Dec 18
+  2026 beside the image's built-in playbooks, D55).
 - **D55** A playbook whose recorded version the orchestrator doesn't hold waits, a decision takes the task's spec, and
   a `Playbook` may take a built-in playbook's place (Christian, Dec 18 2026). A name's row of `playbooks`
   ([store](store.md) R38) says what a playbook the orchestrator doesn't hold means: with a current version, it is
@@ -315,30 +317,32 @@ M10's decisions:
   every other call goes through. From then on, and at once for a deleted or unknown playbook, the run is refused, the
   job is lost without a retry, and the decision asks R30's question, as before. Each decision takes the task's spec
   before the router's call (R30; [playbooks](playbooks.md) D5, R10), no longer a job's end (R15). A `Playbook` with a
-  built-in playbook's name is checked, recorded and used like any other, its version in place of the image's copy, which
-  is used whenever the record has no version of the name that loads: no row, a deleted `Playbook`, or a version the
-  image refuses (R57, R58, R60 to R62); a deployment copies a built-in playbook under a new name instead
-  ([RUNTIME.md](../RUNTIME.md)), and `srt conf check` still refuses a workspace folder of a built-in's name
-  ([clients](clients.md) R2). It replaces R58's refusal of a built-in's name ([playbooks](playbooks.md) R5) and D52's
-  stopped start. Why: a playbook goes missing only at a start that skips its recorded version, and the operator sends
-  every `Playbook` again within 10 minutes ([operator](operator.md) D35), while a refused run, a lost job without its
-  retry, a spec never taken and a decision turned into a question are lost for good; and with the record's version
-  first, a later release can install the built-in playbooks as `Playbook`s and still be rolled back to this one.
+  built-in playbook's name is checked, recorded and used like any other (R57, R58, R60 to R62); a deployment copies a
+  built-in playbook under a new name instead ([RUNTIME.md](../RUNTIME.md)). It replaces R58's refusal of a built-in's
+  name ([playbooks](playbooks.md) R5) and D52's stopped start. Why: a playbook goes missing only at a start that skips
+  its recorded version, and the operator sends every `Playbook` again within 10 minutes ([operator](operator.md) D35),
+  while a refused run, a lost job without its retry, a spec never taken and a decision turned into a question are lost
+  for good; and with the record's version first, a later release can install the built-in playbooks as `Playbook`s and
+  still be rolled back to this one. Until the third of those releases, the image's copy of a built-in was used
+  whenever the record had no version of its name that loaded. From the chart 0.10.0 the image holds no playbooks
+  (Christian, Dec 18 2026; [k8s](k8s.md) D51): no name is special, and the rules above hold for every name, `question`,
+  `job` and `software-change` too, whose `Playbook`s the chart installs. The orchestrator starts with the record's
+  current versions alone, and with none when the record has none; a deleted built-in playbook is out of use like any
+  other, until the next upgrade with Helm makes its `Playbook` again.
 
 ## Requirements
 
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.orchestrator`, configured by `DATABASE_URL`, `FACTORY_ENV_FILE` (R40) and
-  `FACTORY_OPERATOR_TOKEN` (R43), these three required; also `FACTORY_SWEEP_S` (default 30), `FACTORY_PLAYBOOKS_DIR`
-  (the built-in playbooks, loaded and checked before anything else, [playbooks](playbooks.md) R1, R5),
-  `FACTORY_LINEAR_KEYS` (R36, no default, D34) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60). `AMQP_URL`,
-  `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` aren't read, and one still set is ignored (D49). A built-in
-  playbook that fails its checks, a credential missing or doubled (R40), or a required variable missing or empty exits
-  non-zero; from M10 a playbook of the record that fails a check is skipped (R62), and from D55 one whose name is a
-  built-in's is loaded as any other. At start: the playbooks, the credential, the store's migrations
-  ([store](store.md) R4), from M10 the playbooks' versions and the record's playbooks (R62), then the sync calls'
-  server (R43, R47, from M10 R57), then its ready file (R42), then the decisions due (R38, D29).
+  `FACTORY_OPERATOR_TOKEN` (R43), these three required; also `FACTORY_SWEEP_S` (default 30), `FACTORY_LINEAR_KEYS`
+  (R36, no default, D34) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60). `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and
+  `FACTORY_WORKER_AMQP_URL` aren't read, and one still set is ignored (D49); nor are, from Dec 18 2026,
+  `FACTORY_PLAYBOOKS_DIR`, the directory of the image's playbooks an older orchestrator loaded first, and
+  `FACTORY_DEFAULT_PLAYBOOK` (D55). A credential missing or doubled (R40), or a required variable missing or empty
+  exits non-zero; from M10 a playbook of the record that fails a check is skipped (R62), whatever its name (D55). At
+  start: the credential, the store's migrations ([store](store.md) R4), from M10 the record's playbooks (R62), then
+  the sync calls' server (R43, R47, from M10 R57), then its ready file (R42), then the decisions due (R38, D29).
 - **R2** One change at a time (D1). A sync call (R43, from M9 R47, from M10 R57) or a decision is one unit: its
   transaction, with its status events (R54), then the call's answer. The next unit starts after it.
 
@@ -823,29 +827,24 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   lock: for a call that doesn't say `deleted`, R58's check, then R59 or R60; for one that does, R61; its reads and
   writes in one transaction, R60's too, which writes nothing but reads the name's row. Once that transaction has
   committed, and only then, the playbook the orchestrator decides with under the name is the record's current version
-  of it, loaded as R62 loads one; without one, or when that load fails, the image's copy for a built-in's name (D55),
-  and none for any other; then the answer, 200 with the contracts' `PlaybookAnswer`. So at the end of every playbook
+  of it, loaded as R62 loads one; without one, or when that load fails, none, whatever the name (D55); then the
+  answer, 200 with the contracts' `PlaybookAnswer`. So at the end of every playbook
   unit answered 200, memory follows the record for its name, also after an earlier unit whose commit a lost connection
   answered 503. A database failure (D9) is answered 503, changes nothing in memory, and the operator asks again
   ([operator](operator.md) R34).
 - **R58** (D51) The check of a call's files, in this order, the first failure its text, a built-in playbook's name
   checked as any other (D55, which replaces its refusal): a name that isn't R1's pattern (lower case letters, digits
-  and `-`) fails with the loader's own text for that check, naming the playbook, and nothing is written, so that a
-  name such as `.` or `..` never puts the files into the temporary folder's parent, which removing the folder would
-  then remove (Christian, Dec 16 2026); a key that can't be a name in a folder (empty, `.`, `..`, or holding a `/` or
-  a NUL) fails, its text naming the key as no file name; then a key that starts with a dot is left out, neither
-  written nor recorded, as the loader leaves such an entry out ([playbooks](playbooks.md) D60); a file of the rest
-  whose text holds a NUL fails, its text naming the key, since the record's text can't hold one ([store](store.md)
-  R12a) and the recorded files would then give another version. Then each key is written as a file of that name, its
-  text in UTF-8 with no newline translation, into a temporary folder named after the playbook; a key the file system
-  refuses as a name (`ENAMETOOLONG`, as for one longer than 255 bytes, `EINVAL` or `EILSEQ`) fails, its text naming
-  the key, rather than failing the call, which the operator would retry for good ([operator](operator.md) R34); any
-  other error of the write, such as a full disk or a refused permission, fails the call, answered 500 and logged, not
-  503, since the database didn't fail (D9) (Christian, Dec 16 2026), and so does any error of the file system while
-  the folder is made, read by the loader or removed. Then the playbooks' loader runs on that folder unchanged,
-  `load_playbook` with its checks and `version_of` ([playbooks](playbooks.md) R5, R6), its first failure the text, its
-  file named by its key in `files` (a failure of the folder itself by the playbook's name), never by the temporary
-  folder's path; then the folder is removed, also after a failure.
+  and `-`) fails with the loader's own text for that check, naming the playbook (Christian, Dec 16 2026); a key that
+  can't be a file's name (empty, `.`, `..`, or holding a `/` or a NUL) fails, its text naming the key as no file name;
+  then a key that starts with a dot is left out, neither checked nor recorded, as the loader leaves such an entry out
+  ([playbooks](playbooks.md) D60); a file of the rest whose text holds a NUL fails, its text naming the key, since the
+  record's text can't hold one ([store](store.md) R12a) and the recorded files would then give another version. Then
+  the playbooks' loader runs on the names and texts, unchanged, with the checks and the version it gives a folder
+  ([playbooks](playbooks.md) R5, R6, D61), its first failure the text, its file named by its key in `files` (a failure
+  of the playbook itself by the playbook's name). Nothing is written to a file system (Christian, Dec 18 2026): until
+  then the files were written into a temporary folder for the loader, a key the file system refused as a name
+  (`ENAMETOOLONG`, `EINVAL` or `EILSEQ`) failed the check, and any other error of that file system failed the call
+  with a 500; a key longer than 255 bytes is now a name like any other.
 - **R59** (D51) A version that passes R58: in the call's transaction its files are recorded under its name and version
   in `playbook_versions` when that pair isn't there yet ([store](store.md) R37), and when it isn't the name's current
   version, the name's row of `playbooks` gets it as current, `changed_at` now ([store](store.md) R38); once that has
@@ -855,30 +854,25 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   nothing. The answer: `ready` true, `playbook_version` the version, no `message`.
 - **R60** (D52) A version that fails R58: nothing is written, so the version before it stays in use (R57). The answer:
   `ready` false, `message` the check's text, and `playbook_version` the version the orchestrator decides with under
-  that name after the unit, none when it has none; for a built-in's name, the record's version it holds, or else the
-  image's copy's (D55).
+  that name after the unit, none when it has none, whatever the name (D55).
 - **R61** (D51) A call that says `deleted` ([operator](operator.md) R36): in its transaction the name's row of
   `playbooks` loses its current version, the row and the name's versions staying ([store](store.md) R12, R38); once that
-  has committed, the name leaves the playbooks the orchestrator decides with (R57), and for a built-in's name the
-  image's copy takes its place (D55). A name without a row or without a current version writes nothing. From then on a
-  run naming it is refused (R48: the playbook isn't loaded), and a task of it waits at its next decision with R30's
-  question; a job already queued or running goes on, its spec rendered, and if it is lost it isn't retried, since its
-  template's `retry` is read from the playbook (R29), and its loss is a decision's trigger that waits as above; a
-  built-in's name's runs and tasks go on with the image's copy instead. The answer: `ready` false, no `message`,
-  `playbook_version` none, or for a built-in's name the image's copy's (D55).
-- **R62** (D52) The start (R1), in this order: the built-in playbooks of `FACTORY_PLAYBOOKS_DIR`, loaded and checked as
-  before, one that fails stopping the start ([playbooks](playbooks.md) R5); the credential (R40); the migrations
-  ([store](store.md) R4); in one transaction, each built-in playbook recorded under its name and version in
-  `playbook_versions` when that pair isn't there yet ([store](store.md) R37), its files as the folder holds them, each
-  file's bytes decoded as UTF-8 with no newline translation, so that, written as R58 writes them, they give its version
-  again ([playbooks](playbooks.md) R6) (Christian, Dec 16 2026), but the entries R58 leaves out, so that from M10 every
-  version a task, a job or a decision names has its files in the record; then each row of `playbooks` with a current
-  version, a built-in's name included (D55), its files read from `playbook_versions` and checked and loaded as R58
-  checks a call's, held under its name, for a built-in's name in place of the image's copy. One that fails a check is
-  skipped, logged as a WARNING naming the playbook, its version and the check, and the start goes on without it (D52):
-  a built-in's name keeps the image's copy, and any other name is missing for now (D55). A log line names the
-  playbooks it then decides with, each with where it came from: the image or the record, judged per playbook. Then the
-  sync calls' server (R43, R47, R57), the ready file (R42) and the decisions due (R38). It doesn't wait
+  has committed, the name leaves the playbooks the orchestrator decides with (R57), whatever the name (D55). A name
+  without a row or without a current version writes nothing. From then on a run naming it is refused (R48: the
+  playbook isn't loaded), and a task of it waits at its next decision with R30's question; a job already queued or
+  running goes on, its spec rendered, and if it is lost it isn't retried, since its template's `retry` is read from
+  the playbook (R29), and its loss is a decision's trigger that waits as above. The answer: `ready` false, no
+  `message`, `playbook_version` none.
+- **R62** (D52) The start (R1), in this order: the credential (R40); the migrations ([store](store.md) R4); in one
+  read-only transaction, each row of `playbooks` with a current version, whatever its name (D55), its files read from
+  `playbook_versions`, each checked and loaded as R58 checks a call's and held under its name. Nothing is recorded:
+  every version a `Playbook` brings is recorded with its files at its call (R59), and until Dec 18 2026 each start
+  recorded the image's built-in playbooks, so that from M10 every version a task, a job or a decision names has its
+  files in the record. One that fails a check is skipped, logged as a WARNING naming the playbook, its version and
+  the check, and the start goes on without it (D52): it is missing for now (D55). A log line names the playbooks it
+  then decides with, `deciding with the playbooks <name>, …`, or says `deciding with no playbook` when it holds none,
+  as on a fresh install until the operator has delivered the chart's `Playbook`s. Then the sync calls' server (R43,
+  R47, R57), the ready file (R42) and the decisions due (R38). It doesn't wait
   for the operator: the record holds every `Playbook`'s current version, since the operator asks again until a call is
   answered and holds a deleted `Playbook` until its delete is ([operator](operator.md) R34, [operator](operator.md)
   R36).
@@ -958,7 +952,9 @@ M7's:
   of a running task offline and on Postgres in CI.
 - **A23** (M10) `tests/test_factory_orchestrator.py`: R57 to R63, D51 to D53 and D55, with R1's, R2's, R7's, R15's,
   R29's, R30's, R34's, R42's, R43's, R44's, R47's and R48's changes, offline; a playbook call, and a run on the version
-  it brought, offline and on Postgres in CI.
+  it brought, offline and on Postgres in CI. From Dec 18 2026 (D55): a start with an empty record decides with no
+  playbook until a call brings one, a recorded `software-change` the loader refuses is missing for now after a start,
+  and a deleted `question` is out of use, offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
@@ -981,7 +977,13 @@ Integration runs with Haiku, with `srt` ([clients](clients.md)):
   session; a reply starts a `new` session (D10).
 - **I10** Removed (M8's cleanup): see [operator](operator.md) I8 to I13.
 
-M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) R13, R14):
+M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) R13, R14). The image holds no
+playbooks and the chart installs neither test playbook (D55, [k8s](k8s.md) D51): whoever runs these applies them from
+a checkout first (Christian, Dec 18 2026):
+
+```bash
+srt playbook render playbooks/test-flow playbooks/test-guards | kubectl -n <namespace> apply --server-side -f -
+```
 
 - **I11** (O1, O2, O3) `test-flow` to `done`: `count`, the router asks for the approval of its count, `srt approve`,
   `confirm`, `complete`. Each decision recorded (action, reason, verdict `ok`, cost, duration); each job's template and
@@ -1005,8 +1007,8 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
   k8s restarts the container in the same pod. Not a forced delete of the pod: it removes the pod's object at once,
   while its container may still run, so the StatefulSet would start a new pod beside it, which [k8s](k8s.md) D23's
   StatefulSet is there to prevent. Restarted, it takes the decision due up, and one decision is applied.
-- **I18** Replay: `srt replay` of I11's task with the image's playbooks gives the same actions; with `test-flow`'s prose
-  changed in a worktree ("complete after count"), the decision after `count` differs.
+- **I18** Replay: `srt replay` of I11's task with the checkout's playbooks gives the same actions; with `test-flow`'s
+  prose changed in a worktree ("complete after count"), the decision after `count` differs.
 - **I19** Removed (Nov 18 2026) with the workspace pin (D20); the workspace file's run is [worker](worker.md) I9.
 - **I20** The small playbooks: `srt submit runtime '<a question>'` answers on Sonnet 5.5 and the task is `done`; `srt
   reply` resumes it; `srt submit --template` with M1's I1 job, without its `session` (I1), runs it through `job` to

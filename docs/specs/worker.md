@@ -679,9 +679,9 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   holds Ruby 3.4 from `ppa:mubiinc/ruby`, the package `ruby3.4` with bundler and Ruby's headers in it, and no gems
   (D39). It holds a JDK 25, Eclipse Temurin's release tarball, pinned by its version and SHA-256 in build arguments and
   checked against the SHA-256, at `/opt/java/openjdk` with `JAVA_HOME` set and `java` on `PATH` (D44). The image's
-  entrypoint is the factory worker (D11); it holds no clone of a target repo. M3: it also holds the built-in playbooks
-  at `/opt/factory/playbooks/` ([playbooks](playbooks.md) R1) and the factory's workspace file
-  (`docker/workspace.md`) at `/opt/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist. The
+  entrypoint is the factory worker (D11); it holds no clone of a target repo. M3: it also holds the factory's workspace
+  file (`docker/workspace.md`) at `/opt/factory/workspace.md` (R31), which is in `.dockerignore`'s allowlist; from
+  Dec 18 2026 it holds no playbooks, which reach a deployment as `Playbook`s ([playbooks](playbooks.md) R1). The
   image's user `factory` has `/bin/bash` as login shell, so a job's Bash tool runs bash, and the image installs no zsh
   (Christian, Nov 16 2026): zsh's defaults broke commands the model writes as bash, with zsh errors in 31 of
   328 jobs (Nov 16 2026).
