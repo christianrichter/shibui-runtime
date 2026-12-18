@@ -9,7 +9,6 @@ ConfigMap (D49); A15's chart without RabbitMQ (D50). Nothing reaches a cluster."
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import os
@@ -1311,23 +1310,17 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
 
 def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
     """k8s A6: R10 (A12: `orchestrator` without `factory-env-docker`), the sync call's token by key and not optional
-    (D40), no Secret in the chart (R9, D35), and R9's `docker/.env`, as `.dockerignore`'s patterns decide."""
+    (D40), no Secret in the chart (R9, D35), and R9's `docker/.env`, by `.dockerignore`'s exclusion and its place."""
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name
     for path in CHART.rglob('*'):
         if path.is_file():
             assert not re.search(r'^\s*kind:\s*Secret\s*$', path.read_text(), re.MULTILINE), path
-    # Docker takes the last pattern that matches a path or one of its parents, and a `!` one admits it again
+    # the exclusion after `!docker`, which admits the folder again, and no `!` line naming docker after it
     lines = (ROOT / '.dockerignore').read_text().splitlines()
-    matching = [
-        line
-        for line in lines
-        if line
-        and not line.startswith('#')
-        and any(fnmatch.fnmatchcase(path, line.removeprefix('!')) for path in ('docker', 'docker/.env'))
-    ]
-    assert matching
-    assert not matching[-1].startswith('!'), matching
+    excluded = lines.index('docker/.env*')
+    assert lines.index('!docker') < excluded
+    assert not [line for line in lines[excluded + 1 :] if line.lstrip().startswith('!') and 'docker' in line]
 
 
 # --- A7: D13 ---
