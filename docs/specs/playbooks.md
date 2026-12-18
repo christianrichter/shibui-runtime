@@ -632,7 +632,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   `task_template`, from its `playbook.md`'s front matter ([api](api.md) R33). The orchestrator and the API read no conf
   directory's `playbooks/` ([contracts](contracts.md) D32) (Christian, Dec 15 2026). Why: one loader and one home for
   the checks, and the same version for the same content, so a playbook moved from a folder to a `Playbook` keeps its
-  version and its tests.
+  version and its tests. The built-in `question`, `job` and `software-change` are also `Playbook`s, which the chart
+  installs from runtime's `playbooks/` with their folders' files ([k8s](k8s.md) D51; Christian, Dec 18 2026).
 
 ## Requirements
 
@@ -643,7 +644,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   name starts with a dot (D60), in one of two directories:
   - the built-in playbooks, runtime's `playbooks/`. The image holds them at `/opt/factory/playbooks/`
     ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
-    path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
+    path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`). From the chart 0.9.0
+    the chart installs `question`, `job` and `software-change` as `Playbook`s ([k8s](k8s.md) D51), which take the
+    image's copies' place as any `Playbook` of a built-in's name does ([orchestrator](orchestrator.md) D55); the image
+    keeps its copies as the fallback until a later release removes them;
   - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29), which `srt replay` reads
     as `$FACTORY_CONF_DIR/playbooks` when that variable is set, else none ([clients](clients.md) R12), and
     `srt conf check` as `<dir>/playbooks/` ([clients](clients.md) R2). The directory is optional: without it, the
@@ -743,7 +747,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - `params`: what the decision filled, valid against the template's `params`.
 
   The values are JSON's (IDs and times as text, so a template compares a job's ID with a result's), and they are
-  inserted as they are: a message's text is never rendered as a template. A rendering error (an
+  inserted as they are: a message's text is never rendered as a template. What a template can read here only grows: a
+  key or a value is added in one merge and used by a playbook in a later one, and it is removed only once no current
+  version uses it (Christian, Dec 18 2026). Why: a playbook and the image that renders it can now differ for a moment,
+  since the built-in playbooks reach a deployment as the chart's `Playbook`s ([k8s](k8s.md) D51). A rendering error (an
   undefined variable, an exception, a sandbox refusal, a repo or a host without a forge, D32) is the decision's verdict,
   and it goes back to the router
   ([orchestrator](orchestrator.md) R33).

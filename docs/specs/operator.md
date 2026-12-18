@@ -177,8 +177,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   for the orchestrator's lock, held by a decision for about two minutes at most ([orchestrator](orchestrator.md) D13),
   so its timeout allows for that (Christian, Dec 7 2026).
 - **D15** The definition is generated from the Java classes, committed in the chart's `crds/`, and checked for
-  staleness in CI; a new or changed definition is applied by hand, since Helm installs `crds/` only with a release's
-  first install and never upgrades it (Christian, Dec 6 2026).
+  staleness in CI; the chart's definitions are applied before each upgrade, as [RUNTIME.md](../RUNTIME.md) ("The
+  chart's definitions") and [k8s](k8s.md) R11 say, since Helm installs `crds/` only with a release's first install and
+  never upgrades it (Christian, Dec 6 2026).
   Installing it needs rights on the whole cluster, not only on the release's namespace; [k8s](k8s.md) D1 counts it as
   no change to the cluster's configuration. Since it is applied before the deploy that needs it, while the
   orchestrator and the operator of the deploy before still run, a changed definition keeps that orchestrator's
@@ -249,7 +250,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   text, which the worker's sidecar writes ([worker](worker.md) D49). The operator creates it empty before a
   `FactoryJob`'s first Job, named after the `FactoryJob` and owned by it (R8), reads it at the end and sends its text in
   the end report (R17; [contracts](contracts.md) D23), and leaves its check against the outcome's hash to the
-  orchestrator ([orchestrator](orchestrator.md) R46). Its definition is generated, committed and applied by hand as
+  orchestrator ([orchestrator](orchestrator.md) R46). Its definition is generated, committed and applied as
   `FactoryJob`'s (D15) (Christian, Dec 9 and 10 2026). Why: the orchestrator decides without S3 (DESIGN.md "A job's
   start, liveness and end"); the operator, not the sidecar, creates it, so that it outlives the worker's Job, which
   goes an hour after its end (D8); and a kind of its own, not a ConfigMap, so that the workers' Role may patch results

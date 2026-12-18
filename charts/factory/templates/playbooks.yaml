@@ -1,0 +1,26 @@
+{{/* The built-in playbooks, each a `Playbook` (operator R32) of its folder's files unchanged, from the chart's link
+`playbooks` to runtime's playbooks/, whose test-flow and test-guards .helmignore leaves out (k8s D51). A file whose name
+starts with a dot is left out, as `srt playbook render` leaves it out (playbooks D60). Helm doesn't evaluate what it
+reads through .Files, so the playbooks' Jinja braces stay as they are. */}}
+{{- $found := .Files.Glob "playbooks/*/playbook.md" }}
+{{- if not $found }}
+{{- fail "no built-in playbook was found under playbooks/ (k8s D51): the chart's link playbooks, to the repo's playbooks/, is missing or empty, or the clone was made without symlinks; an upgrade would delete every built-in Playbook" }}
+{{- end }}
+{{- range $path, $_ := $found }}
+{{- $folder := dir $path }}
+---
+apiVersion: shibui-runtime.crichter.io/v1alpha1
+kind: Playbook
+metadata:
+  name: {{ base $folder }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "factory" | nindent 4 }}
+spec:
+  files:
+    {{- range $file, $_ := $.Files.Glob (printf "%s/*" $folder) }}
+    {{- if not (hasPrefix "." (base $file)) }}
+    {{ base $file | toJson }}: {{ $.Files.Get $file | toJson }}
+    {{- end }}
+    {{- end }}
+{{- end }}
