@@ -151,11 +151,25 @@ async def test_the_readers_take_the_apis_shapes(world: World) -> None:
         api_answer(503, 'down'),
         api_answer(404, 'no such task'),
         api_text(404, 'Not Found'),
+        api_text(404, '[]'),
+        api_text(404, '"not found"'),
+        api_text(404, '{"detail": ["not found"]}'),
+        api_text(503, '[]'),
     ],
-    ids=['refused', 'timeout', '5xx', '4xx', '404-text'],
+    ids=[
+        'refused',
+        'timeout',
+        '5xx',
+        '4xx',
+        '404-text',
+        '404-json-array',
+        '404-json-string',
+        '404-detail-list',
+        '5xx-json-array',
+    ],
 )
 async def test_every_read_failure_is_r8s(world: World, operation: str, failure: Any) -> None:
-    """R8, R30: a read that fails is R8's, a 404 too that isn't the API's own (D31)."""
+    """R8, R30: a read that fails is R8's, a 404 too that isn't the API's own (D31), whatever JSON its body holds."""
     task_id = world.task('done')
     world.api.fail(operation, failure)
     api = world.api_client()

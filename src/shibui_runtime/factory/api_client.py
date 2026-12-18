@@ -59,23 +59,19 @@ class ResolveError(Exception):
     """An ID prefix that matches no task, or several (clients R3)."""
 
 
-def _detail(response: httpx.Response) -> str:
-    try:
-        detail = response.json().get('detail', response.text)
-    except ValueError:
-        return response.text
-    if isinstance(detail, list):  # FastAPI's validation errors
-        return '; '.join(f'{".".join(str(p) for p in e.get("loc", []))}: {e.get("msg")}' for e in detail)
-    return str(detail)
-
-
-def _json_detail(response: httpx.Response) -> bool:
-    """linear D31: whether the body is JSON with a string `detail`."""
+def _detail(response: httpx.Response) -> tuple[str, bool]:
+    """The answer's reason, and whether it is the string `detail` of a JSON object (linear D31); the body's text when
+    the body isn't a JSON object with a `detail`, whatever JSON it holds."""
     try:
         body = response.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and isinstance(body.get('detail'), str)
+        return response.text, False
+    if not isinstance(body, dict) or 'detail' not in body:
+        return response.text, False
+    detail = body['detail']
+    if isinstance(detail, list) and all(isinstance(e, dict) for e in detail):  # FastAPI's validation errors
+        return '; '.join(f'{".".join(str(p) for p in e.get("loc", []))}: {e.get("msg")}' for e in detail), False
+    return str(detail), isinstance(detail, str)
 
 
 async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str, str]]:
@@ -125,11 +121,12 @@ class ApiClient:
         except httpx.TransportError as e:
             raise ApiUnavailableError(f'the API at {self.url} does not answer: {e!r}') from e
         if response.status_code >= 500:
-            raise ApiUnavailableError(f'the API answered {response.status_code}: {_detail(response)}')
+            raise ApiUnavailableError(f'the API answered {response.status_code}: {_detail(response)[0]}')
         if response.status_code == 401:  # clients R13, linear R48: the token, before anything else
             raise ApiTokenError()
         if response.status_code >= 400:
-            raise ApiError(response.status_code, _detail(response), from_json=_json_detail(response))
+            detail, from_json = _detail(response)
+            raise ApiError(response.status_code, detail, from_json=from_json)
         return response
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
@@ -222,13 +219,13 @@ class ApiClient:
             async with self.http.stream('GET', f'/tasks/{task_id}/events', timeout=timeout) as r:
                 if r.status_code >= 500:
                     await r.aread()
-                    raise ApiUnavailableError(f'the API answered {r.status_code}: {_detail(r)}')
+                    raise ApiUnavailableError(f'the API answered {r.status_code}: {_detail(r)[0]}')
                 if r.status_code == 401:
                     await r.aread()
                     raise ApiTokenError()
                 if r.status_code >= 400:
                     await r.aread()
-                    raise ApiError(r.status_code, _detail(r))
+                    raise ApiError(r.status_code, _detail(r)[0])
                 async for item in parse_sse(r.aiter_lines()):
                     yield item
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:

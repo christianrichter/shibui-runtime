@@ -1666,12 +1666,16 @@ async def test_d31_a_404_task_is_left_out_of_the_prompts_rules(world: World) -> 
     assert world.posts() == [f'response: {NOTHING_RUNNING}']
 
 
-@pytest.mark.parametrize('failure', [api_answer(404, 'Not Found'), api_text(404, 'Not Found')], ids=['json', 'text'])
+@pytest.mark.parametrize(
+    'failure',
+    [api_answer(404, 'Not Found'), api_text(404, 'Not Found'), api_text(404, '[]'), api_text(404, '"not found"')],
+    ids=['json', 'text', 'json-array', 'json-string'],
+)
 @pytest.mark.parametrize('case', ['read', 'cancel', 'lost-start-cancel'])
 async def test_d31_another_404_fails_for_now_and_posts_nothing(world: World, case: str, failure: Any) -> None:
-    """D31, R8, R16: a 404 that isn't the API's own, with JSON or without, to a reply's read of its task, a stop's
-    cancel of a live task, or of a lost start's task (past a start Linear holds up, R8): the prompt stays unhandled,
-    and nothing is posted, no notice either."""
+    """D31, R8, R16: a 404 that isn't the API's own, with a JSON object, other JSON or none, to a reply's read of its
+    task, a stop's cancel of a live task, or of a lost start's task (past a start Linear holds up, R8): the prompt
+    stays unhandled, fails for now and isn't counted as a bug (D26), and nothing is posted, no notice either."""
     worker = await world.started()
     if case == 'read':
         asked(world)
@@ -1689,6 +1693,7 @@ async def test_d31_another_404_fails_for_now_and_posts_nothing(world: World, cas
         prompt = world.prompt('stop', signal='stop')
     await worker.round()
     assert world.outcome(prompt.id) is None
+    assert worker._bugs == {}
     assert world.posts() == []
     assert world.api.ops()[-1].startswith('read' if case == 'read' else 'cancel')
 
@@ -1776,21 +1781,40 @@ async def test_d31_a_stop_cancels_at_once_after_a_reply(world: World, state: str
 
 
 async def test_d31_the_wait_ends_after_10_minutes(world: World) -> None:
-    """D31, R10: a reply never recorded holds an approval back for 10 minutes after the reply was handled, and no
-    longer."""
+    """D31, R10: a reply never recorded holds an approval back while the adapter's clock is earlier than the reply's
+    handling time plus 10 minutes, and no longer: at that time exactly, the approval is sent."""
     worker = await world.started()
     await replied_with_lag(world, worker)
+    [reply] = [row for row in world.record.tables.prompts.values() if row.outcome == 'forwarded']
+    assert reply.handled_at is not None
     approval = world.prompt('/approve')
     await worker.round()
     assert world.outcome(approval.id) is None
-    world.clock.advance(WAIT_LIMIT.total_seconds() - 1)
+    end = reply.handled_at + WAIT_LIMIT
+    worker.prompts.now = lambda: end - timedelta(microseconds=1)
     await worker.tick()
     assert world.outcome(approval.id) is None
     assert 'approve t1' not in world.api.ops()
-    world.clock.advance(1)
+    worker.prompts.now = lambda: end
     await worker.tick()
     assert world.outcome(approval.id) == 'forwarded'
     assert world.api.ops().count('approve t1') == 1
+
+
+@pytest.mark.parametrize('fields', [{'body': 'stop', 'signal': 'stop'}, {'body': '/stop'}], ids=['signal', 'typed'])
+async def test_d31_a_forwarded_stop_is_not_waited_for(world: World, fields: dict[str, Any]) -> None:
+    """D31, R10: the prompt a reply waits for is the session's newest forwarded one that isn't a stop. After a stop
+    whose cancel the API took, a reply doesn't wait for a message of the stop's ID, which no timeline holds, and is
+    judged by the task's state at once."""
+    worker = await world.started()
+    world.task('running')
+    stop = world.prompt(**fields)
+    await worker.round()
+    assert world.outcome(stop.id) == 'forwarded'
+    reply = world.prompt('one more thing')
+    await worker.round()
+    assert world.outcome(reply.id) == 'noted'
+    assert world.posts() == [f'thought: {JOB_RUNNING}']
 
 
 @pytest.mark.parametrize(
