@@ -35,6 +35,7 @@ from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.client import cli
 from shibui_runtime.factory.client.follow import EXIT_BY_STATE
 from shibui_runtime.factory.client.follow import Notice
+from shibui_runtime.factory.client.follow import event_line
 from shibui_runtime.factory.client.follow import stream
 from shibui_runtime.factory.client.show import age_str
 from shibui_runtime.factory.client.show import clock
@@ -55,18 +56,6 @@ JOB = UUID('1234abcd-0000-4000-8000-000000000002')
 SESSION = UUID('5e551011-0000-4000-8000-000000000003')
 COMMAND_TIMEOUT_S = 10.0
 ROOT = Path(__file__).resolve().parents[1]  # the checkout, whose playbooks/ `srt replay` reads by default (R12)
-QUEUES = {
-    'queues': [
-        {'name': 'jobs.default', 'exists': True, 'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
-        {
-            'name': c.DEAD_LETTER_QUEUE,
-            'exists': False,
-            'messages_ready': 0,
-            'messages_unacknowledged': 0,
-            'consumers': 0,
-        },
-    ]
-}
 
 
 def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
@@ -151,9 +140,19 @@ def status(state: str, seq: int, **fields: Any) -> tuple[str, str]:
     return 'task_status', event.model_dump_json()
 
 
-def delta(text: str, seq: int, kind: str = 'text') -> tuple[str, str]:
-    model = c.TextDelta if kind == 'text' else c.ThinkingDelta
-    return kind, model(task_id=TASK, job_id=JOB, attempt=1, seq=seq, sent_at=NOW, text=text).model_dump_json()
+# a job's `text` event as an API before M11 sent it: no `Event` from M11 on (contracts D33)
+OLD_TEXT = json.dumps(
+    {
+        'version': 1,
+        'task_id': str(TASK),
+        'seq': 0,
+        'sent_at': NOW.isoformat(),
+        'job_id': str(JOB),
+        'attempt': 1,
+        'kind': 'text',
+        'text': 'Hello',
+    }
+)
 
 
 async def srt(
@@ -188,10 +187,9 @@ async def srt(
 
 @pytest.fixture
 def fake(fake_api: FakeApi) -> FakeApi:
-    """The shared fake API (its teardown checks every write's body), with srt's task, its timeline and the queues."""
+    """The shared fake API (its teardown checks every write's body), with srt's task and its timeline."""
     fake_api.tasks = [task()]
     fake_api.details[TASK] = task()
-    fake_api.queues = QUEUES
     fake_api.created = TASK
     return fake_api
 
@@ -517,12 +515,6 @@ async def test_show_lists_each_messages_inputs(fake: FakeApi) -> None:
     assert lines[start + 4].startswith('reply from api')
 
 
-async def test_queues(fake: FakeApi) -> None:
-    code, out, _ = await srt(fake, 'queues')
-    assert code == 0
-    assert out == f'jobs.default: 2 ready, 0 unacknowledged, 0 consumer(s)\n{c.DEAD_LETTER_QUEUE}: does not exist\n'
-
-
 async def test_an_api_that_does_not_answer_exits_3(fake: FakeApi) -> None:
     fake.down = True
     code, _, err = await srt(fake, 'tasks')
@@ -536,8 +528,8 @@ async def test_an_api_that_fails_exits_3(fake: FakeApi) -> None:
     code, _, err = await srt(fake, 'show', str(TASK))
     assert code == 3
     assert 'the API answered 500: Internal Server Error' in err
-    fake.refuse = {('GET', '/queues'): (503, 'the management API does not answer')}
-    assert (await srt(fake, 'queues'))[0] == 3
+    fake.refuse = {('GET', '/tasks'): (503, 'the database does not answer')}
+    assert (await srt(fake, 'tasks'))[0] == 3
 
 
 # --- linear R10, the Linear spec's MR 3: the client's timeout, and the two kinds of an API that doesn't answer ---
@@ -877,78 +869,46 @@ async def test_session_pull_writes_only_the_sessions_own_files(
 
 @pytest.mark.parametrize(('state', 'code'), [('done', 0), ('failed', 5), ('cancelled', 6), ('waiting', 7)])
 async def test_follow_ends_with_the_code_of_the_final_state(fake: FakeApi, state: str, code: int) -> None:
-    fake.events[TASK] = [
-        sse(
-            ('state', task()),
-            delta('Hel', 0),
-            delta('lo', 1),
-            status(state, 2, question='?' if state == 'waiting' else None),
-        )
-    ]
+    fake.events[TASK] = [sse(('state', task()), status(state, 2, question='?' if state == 'waiting' else None))]
     result, out, _ = await srt(fake, 'follow', 'abcd')
     assert result == code
     assert '[state] task abcd1234 running (runtime@master), $0.0123, next status #2' in out
-    assert '[text] Hello\n' in out
     assert f'[task_status #2] {state}' in out
 
 
-async def test_follow_prints_a_tool_result_on_one_line(fake: FakeApi) -> None:
-    """Clients D16, R2."""
-    result = c.ToolResult(
-        task_id=TASK,
-        job_id=JOB,
-        attempt=1,
-        seq=0,
-        sent_at=NOW,
-        name='Bash',
-        is_error=True,
-        preview='a\nb\n' + 'x' * 400,
-    )
-    fake.events[TASK] = [sse(('state', task()), ('tool_result', result.model_dump_json()), status('done', 2))]
-    code, out, _ = await srt(fake, 'follow', 'abcd')
-    assert code == 0
-    assert '[tool_result #0] Bash a\\nb\\n' + 'x' * 296 in out.splitlines()
-
-
 def every_item(task_id: UUID = TASK) -> list[Script]:
-    """Successive connections of a task's stream that bring every kind of item (clients R2): a `state` with a
-    running job; thinking and text deltas, a `tool_use`, a `tool_result`, a result delta; a status event the `state`
-    holds; a status gap and a job gap; an invalid event; `overflow`, after which the stream ends. Then a connection
-    that drops mid-stream, the two broken `state`s (not JSON, no `state`), and last a `state` and the task's
-    `waiting`, held open after it."""
-    common = {'task_id': task_id, 'job_id': JOB, 'attempt': 1, 'sent_at': NOW}
+    """Successive connections of a task's stream that bring every kind of item (clients R2): a `state` with a running
+    job; a status event the `state` holds; a job's status with its template; the task's with its phase; a status gap;
+    a job event from an API before M11, invalid (contracts D33); the stream's end. Then a connection that drops
+    mid-stream, the two broken `state`s (not JSON, no `state`), and last a `state` and the task's `waiting`, with its
+    phase and its question, held open after it."""
 
-    def text(seq: int, value: str, kind: str = 'text') -> tuple[str, Any]:
-        model = c.TextDelta if kind == 'text' else c.ThinkingDelta
-        return kind, model(seq=seq, text=value, **common)
+    def status(seq: int, state: str, phase: str | None = None, question: str | None = None) -> tuple[str, Any]:
+        event = c.TaskStatus(task_id=task_id, seq=seq, sent_at=NOW, state=state, phase=phase, question=question)  # type: ignore[arg-type]
+        return 'task_status', event
 
-    def status(seq: int, state: str, question: str | None = None) -> tuple[str, Any]:
-        return 'task_status', c.TaskStatus(task_id=task_id, seq=seq, sent_at=NOW, state=state, question=question)  # type: ignore[arg-type]
+    def job_status(seq: int, state: str) -> tuple[str, Any]:
+        event = c.JobStatus(
+            task_id=task_id, seq=seq, sent_at=NOW, job_id=JOB, attempt=1, state=state, template='implement'
+        )  # type: ignore[arg-type]
+        return 'job_status', event
 
     first = sse(
         ('state', task(id=str(task_id), jobs=[job()])),
-        text(0, 'Let me ', 'thinking'),
-        text(1, 'look.', 'thinking'),
-        text(2, 'Found it'),
-        ('tool_use', c.ToolUse(seq=3, name='Read', input_preview='{"file": "a"}', **common)),
-        ('tool_result', c.ToolResult(seq=4, name='Read', is_error=False, preview='1\tx\n2\ty', **common)),
-        ('result_delta', c.ResultDelta(seq=5, partial_json='{"answer": ', **common)),
-        ('result_delta', c.ResultDelta(seq=6, partial_json='"x"}', **common)),
         status(1, 'running'),  # the state holds it (status_seq 2)
-        ('job_status', c.JobStatus(task_id=task_id, seq=3, sent_at=NOW, job_id=JOB, attempt=1, state='finished')),
-        text(9, 'after a gap'),
-        ('text', 'not an event'),
-        ('overflow', '{"reason": "10000 events behind"}'),
-        text(10, 'not shown'),
+        job_status(2, 'running'),
+        status(3, 'running', 'implement'),
+        job_status(5, 'finished'),
+        ('text', OLD_TEXT),
     )
 
     async def held_open() -> AsyncIterator[bytes]:
-        yield sse(('state', task(id=str(task_id), status_seq=4)), status(4, 'waiting', 'Which branch?'))
+        yield sse(('state', task(id=str(task_id), status_seq=6)), status(6, 'waiting', 'review', 'Which branch?'))
         await asyncio.Event().wait()
 
     return [
         first,
-        (sse(('state', task(id=str(task_id), status_seq=4)), text(0, 'again')), httpx.ReadError('reset')),
+        (sse(('state', task(id=str(task_id), status_seq=6))), httpx.ReadError('reset')),
         sse(('state', 'not json')),
         sse(('state', json.dumps({k: v for k, v in task(id=str(task_id)).items() if k != 'state'}))),
         held_open,
@@ -956,33 +916,58 @@ def every_item(task_id: UUID = TASK) -> list[Script]:
 
 
 async def test_follow_prints_every_kind_of_item(fake: FakeApi) -> None:
-    """R2, A2: `srt follow`'s whole output, exactly, for every kind of item a stream brings."""
+    """A2: R2, D22; contracts D33: `srt follow`'s whole output, exactly, for every kind of item a stream brings."""
     fake.events[TASK] = every_item()
     code, out, err = await srt(fake, 'follow', 'abcd')
     assert (code, err) == (7, '')
     assert out.splitlines() == [
         '[state] task abcd1234 running (runtime@master), $0.0123, next status #2',
         '  job 1234abcd attempt 1 running, worker w1',
-        '[thinking] Let me look.',
-        '[text] Found it',
-        '[tool_use #3] Read {"file": "a"}',
-        '[tool_result #4] Read 1\tx\\n2\ty',
-        '[result_delta] {"answer": "x"}',
+        '[job_status #2] job 1234abcd implement attempt 1: running',
+        '[task_status #3] running (implement)',
         '[gap] 1 status event(s) of task abcd1234 missed',
-        '[job_status #3] job 1234abcd attempt 1: finished',
-        '[gap] 2 event(s) of job 1234abcd attempt 1 missed',
-        '[text] after a gap',
-        '[invalid event] text: not an event',
-        '[overflow] the stream fell too far behind and was closed',
+        '[job_status #5] job 1234abcd implement attempt 1: finished',
+        f'[invalid event] text: {OLD_TEXT[:200]}',
         '[the stream ended] again in 0 s',
-        '[state] task abcd1234 running (runtime@master), $0.0123, next status #4',
-        '[text] again',
+        '[state] task abcd1234 running (runtime@master), $0.0123, next status #6',
         f"[disconnected] the stream of task {TASK} dropped: ReadError('reset'); again in 0 s",
         "[error] JSONDecodeError('Expecting value: line 1 column 1 (char 0)'); again in 0 s",
         "[error] KeyError('state'); again in 0 s",
-        '[state] task abcd1234 running (runtime@master), $0.0123, next status #4',
-        '[task_status #4] waiting: Which branch?',
+        '[state] task abcd1234 running (runtime@master), $0.0123, next status #6',
+        '[task_status #6] waiting (review): Which branch?',
     ]
+
+
+@pytest.mark.parametrize(
+    ('event', 'line'),
+    [
+        (c.TaskStatus(task_id=TASK, seq=3, sent_at=NOW, state='running'), '[task_status #3] running'),
+        (
+            c.TaskStatus(task_id=TASK, seq=3, sent_at=NOW, state='running', phase='implement'),
+            '[task_status #3] running (implement)',
+        ),
+        (
+            c.TaskStatus(task_id=TASK, seq=3, sent_at=NOW, state='waiting', question='Which branch?'),
+            '[task_status #3] waiting: Which branch?',
+        ),
+        (
+            c.TaskStatus(task_id=TASK, seq=3, sent_at=NOW, state='waiting', phase='plan', question='Approve it?'),
+            '[task_status #3] waiting (plan): Approve it?',
+        ),
+        (
+            c.JobStatus(task_id=TASK, seq=4, sent_at=NOW, job_id=JOB, attempt=2, state='running'),
+            '[job_status #4] job 1234abcd attempt 2: running',
+        ),
+        (
+            c.JobStatus(task_id=TASK, seq=4, sent_at=NOW, job_id=JOB, attempt=2, state='failed', template='review'),
+            '[job_status #4] job 1234abcd review attempt 2: failed',
+        ),
+    ],
+    ids=['task', 'task-phase', 'task-question', 'task-phase-question', 'job', 'job-template'],
+)
+def test_a_status_events_line(event: c.JobStatus | c.TaskStatus, line: str) -> None:
+    """A2: R2, D22."""
+    assert event_line(event) == line
 
 
 async def test_follow_ends_at_once_on_a_state_that_is_not_running(fake: FakeApi) -> None:
@@ -995,8 +980,6 @@ async def test_follow_names_a_gap_and_passes_over_what_the_state_holds(fake: Fak
         sse(
             ('state', task()),
             status('running', 1),  # in the state already (status_seq 2)
-            delta('a', 0),
-            delta('b', 3),
             (
                 'job_status',
                 c.JobStatus(
@@ -1009,14 +992,13 @@ async def test_follow_names_a_gap_and_passes_over_what_the_state_holds(fake: Fak
     code, out, _ = await srt(fake, 'follow', 'abcd')
     assert code == 0
     assert '[task_status #1]' not in out
-    assert '[gap] 2 event(s) of job 1234abcd attempt 1 missed' in out
     assert '[gap] 2 status event(s) of task abcd1234 missed' in out
     assert '[job_status #4] job 1234abcd attempt 1: finished' in out
 
 
 async def test_follow_reconnects_and_prints_the_new_state(fake: FakeApi) -> None:
     fake.events[TASK] = [
-        sse(('state', task()), delta('one', 0)),  # the API closes the stream
+        sse(('state', task())),  # the API closes the stream
         httpx.ReadError('reset'),  # type: ignore[list-item]
         sse(('state', task('done', status_seq=5))),
     ]
@@ -1084,30 +1066,17 @@ def job_status_event(seq: int) -> tuple[str, Any]:
     ('scripts', 'expected'),
     [
         pytest.param(
-            [sse(('state', task()), status('running', 1), delta('a', 0), delta('b', 3), job_status_event(3))],
+            [sse(('state', task()), status('running', 1), job_status_event(3))],
             [
                 ('state', 2),  # status #1 is in the state already: passed over
-                ('text', 0),
-                ('gap', '[gap] 2 event(s) of job 1234abcd attempt 1 missed'),
-                ('text', 3),
                 ('gap', '[gap] 1 status event(s) of task abcd1234 missed'),
                 ('job_status', 3),
             ],
             id='gap',
         ),
-        pytest.param(
-            [sse(('state', task()), ('overflow', '{}'), delta('not read', 0)), sse(('state', task(status_seq=5)))],
-            [
-                ('state', 2),
-                ('overflow', '[overflow] the stream fell too far behind and was closed'),
-                ('ended', '[the stream ended] again in 0 s'),
-                ('state', 5),
-            ],
-            id='overflow',
-        ),
-        pytest.param(
-            [sse(('state', task()), ('text', '{"kind": "text"}'), delta('a', 0))],
-            [('state', 2), ('invalid', '[invalid event] text: {"kind": "text"}'), ('text', 0)],
+        pytest.param(  # contracts D33: a job event from an API before M11
+            [sse(('state', task()), ('text', OLD_TEXT), status('running', 2))],
+            [('state', 2), ('invalid', f'[invalid event] text: {OLD_TEXT[:200]}'), ('task_status', 2)],
             id='invalid',
         ),
         pytest.param(
@@ -1128,8 +1097,8 @@ def job_status_event(seq: int) -> tuple[str, Any]:
     ],
 )
 async def test_the_stream_names(fake: FakeApi, scripts: list[Script], expected: list[Any]) -> None:
-    """R2: a gap, a status event the state holds passed over, an invalid event, `overflow` (the stream opened again), a
-    stream that ended, and a drop mid-stream or an answer of 500 or above once it had opened."""
+    """R2: a gap, a status event the state holds passed over, an invalid event (contracts D33), a stream that ended,
+    and a drop mid-stream or an answer of 500 or above once it had opened."""
     fake.events[TASK] = scripts
     assert await stream_items(fake, len(expected)) == expected
 
@@ -1158,7 +1127,7 @@ def with_a_job_without_its_attempt() -> str:
 )
 async def test_a_broken_state_ends_the_read_and_the_stream_opens_again(fake: FakeApi, data: str, error: str) -> None:
     """R2: `srt follow`'s rule; nothing of the broken `state` is yielded."""
-    fake.events[TASK] = [sse(('state', data), delta('not read', 0)), sse(('state', task(status_seq=5)))]
+    fake.events[TASK] = [sse(('state', data), status('running', 2)), sse(('state', task(status_seq=5)))]
     assert await stream_items(fake, 2) == [('error', f'[error] {error}; again in 0 s'), ('state', 5)]
 
 
@@ -1210,17 +1179,15 @@ class ClosedConnections:
 
 @pytest.mark.parametrize(
     'first',
-    [('state', 'not json'), ('overflow', '{}'), ('state', json.dumps(task()))],
-    ids=['broken-state', 'overflow', 'consumer-leaves'],
+    [('state', 'not json'), ('state', json.dumps(task()))],
+    ids=['broken-state', 'consumer-leaves'],
 )
 async def test_each_connection_is_closed_when_its_read_ends(first: tuple[str, str]) -> None:
     """R2, A2."""
-    api = ClosedConnections(first, ('text', 'not read'))
+    api = ClosedConnections(first, status('running', 2))
     items = stream(api, TASK, reconnect_s=0)  # type: ignore[arg-type]
     async with contextlib.aclosing(items):
         item = await anext(items)
-        if first[0] == 'overflow':
-            item = await anext(items)  # after the overflow's own line
         assert api.closed == (0 if isinstance(item, dict) else 1)
     assert api.closed == 1
 
@@ -1247,7 +1214,7 @@ async def test_follow_opens_a_stream_again_after_a_drop_or_a_5xx(fake: FakeApi) 
     """R2: once a stream was open, a drop mid-stream, a failed reconnect and an answer of 500 or above are opened
     again; the new `state` is printed."""
     fake.events[TASK] = [
-        (sse(('state', task()), delta('one', 0)), httpx.ReadError('reset')),  # dropped mid-stream
+        (sse(('state', task()), status('running', 2)), httpx.ReadError('reset')),  # dropped mid-stream
         503,
         httpx.ReadError('refused'),  # type: ignore[list-item]
         sse(('state', task('done', status_seq=5))),
@@ -1255,7 +1222,7 @@ async def test_follow_opens_a_stream_again_after_a_drop_or_a_5xx(fake: FakeApi) 
     code, out, _ = await srt(fake, 'follow', str(TASK))
     assert code == 0
     assert out.count('[state]') == 2
-    assert 'one' in out
+    assert '[task_status #2] running' in out
     assert out.count('[disconnected]') == 3
     assert 'the API answered 503' in out
 
@@ -1309,11 +1276,11 @@ async def test_reply_follow_waits_until_its_reply_is_taken_and_ignores_the_first
         reply_detail(message_id, job_id=str(JOB)),
         reply_detail(message_id, taken_at=taken),
     ]
-    fake.events[TASK] = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
+    fake.events[TASK] = [sse(('state', task('running')), status('done', 2))]
     code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow')
     assert code == 0
     assert f'the reply was taken at {taken}' in out
-    assert '[text] again' in out
+    assert '[task_status #2] done' in out
     assert sum(1 for method, path, _ in fake.requests if method == 'GET' and path == f'/tasks/{TASK}') == 3
 
 
@@ -1356,7 +1323,7 @@ async def test_reply_follow_asks_again_when_the_api_does_not_answer_while_it_wai
 
     taken = taken_at(reply_detail(message_id, taken_at=NOW.isoformat()))
     fake.details[TASK] = [reply_detail(message_id, taken_at=taken)]
-    fake.events[TASK] = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
+    fake.events[TASK] = [sse(('state', task('running')), status('done', 2))]
     slept: list[float] = []
 
     async def sleep(seconds: float) -> None:
@@ -1369,7 +1336,7 @@ async def test_reply_follow_asks_again_when_the_api_does_not_answer_while_it_wai
     assert 'again in 3 s' in out
     assert slept == [3]  # the pause it names, not the wait's 1 second
     assert f'the reply was taken at {taken}' in out
-    assert '[text] again' in out
+    assert '[task_status #2] done' in out
 
 
 def test_reply_follow_waits_180_seconds() -> None:
@@ -1972,7 +1939,6 @@ API_COMMANDS = [  # every command that calls the API (R13), `replay` included
     ('approve', 'abcd'),
     ('reject', 'abcd'),
     ('cancel', 'abcd'),
-    ('queues',),
     ('replay', 'abcd'),
 ]
 
@@ -2048,7 +2014,7 @@ async def test_every_request_goes_to_the_api_url_with_the_token_and_every_write_
         )
         assert code == 0, (argv, err)
     paths = {path.split('?')[0] for _, path, _ in fake.requests}
-    assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions', '/queues'} <= paths
+    assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions'} <= paths
     assert fake.authorizations
     assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
     assert set(urls) == {'http://api.test:9000'}
@@ -2103,22 +2069,23 @@ async def test_session_pull_needs_the_token(fake: FakeApi, monkeypatch: pytest.M
     assert fake.authorizations == [f'Bearer {OTHER_TOKEN}', f'Bearer {API_TOKEN}', f'Bearer {API_TOKEN}']
 
 
-async def test_srt_tui_is_a_usage_error_and_help_does_not_list_it(
-    fake: FakeApi, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize('command', ['tui', 'queues'])
+async def test_a_removed_command_is_a_usage_error_and_help_does_not_list_it(
+    fake: FakeApi, tmp_path: Any, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
-    """A2, D21, R4: `srt tui` is argparse's usage error (2), with a token set, so the exit is argparse's and not the
-    token lookup's, and nothing reaches the API; `srt --help` doesn't list it."""
+    """A2, D21, R2, R4; api D34: `srt tui` and `srt queues` are argparse's usage error (2), with a token set, so the
+    exit is argparse's and not the token lookup's, and nothing reaches the API; `srt --help` lists neither."""
     env = {'FACTORY_API_TOKEN': API_TOKEN}
-    assert await srt_looking_up(fake, 'tui', env=env, checkout=tmp_path) == (2, '', '')
+    assert await srt_looking_up(fake, command, env=env, checkout=tmp_path) == (2, '', '')
     err = capsys.readouterr().err
     assert err.startswith('usage: srt')
-    assert "invalid choice: 'tui'" in err
+    assert f"invalid choice: '{command}'" in err
     assert fake.requests == []
     code, _, _ = await srt_looking_up(fake, '--help', env=env, checkout=tmp_path)
     assert code == 0
     out = capsys.readouterr().out
     assert out.startswith('usage: srt')
-    assert 'tui' not in out
+    assert command not in out
     assert fake.requests == []
 
 
@@ -2148,7 +2115,7 @@ async def test_follow_ends_at_a_401_after_its_stream_had_opened(fake: FakeApi) -
     """A7, R13: once the stream had opened, a 401 at its reconnect ends the command with exit 1 and doesn't open it
     again, unlike a drop or a 5xx (R2)."""
     fake.events[TASK] = [
-        (sse(('state', task()), delta('one', 0)), httpx.ReadError('reset')),  # dropped mid-stream
+        (sse(('state', task())), httpx.ReadError('reset')),  # dropped mid-stream
         503,
         401,
         sse(('state', task('done'))),

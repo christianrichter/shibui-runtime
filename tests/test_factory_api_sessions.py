@@ -1,6 +1,6 @@
 """A session's files through the API (docs/specs/api.md A11: R26, D21), with the API's harness
-(`tests/test_factory_api.py`): the in-memory store, a fake broker and a stubbed S3 client (`FakeS3`). The token on
-both routes is A9's (`ROUTES`)."""
+(`tests/test_factory_api.py`): the in-memory store and a stubbed S3 client (`FakeS3`). The token on both routes is
+A9's (`ROUTES`)."""
 
 from __future__ import annotations
 

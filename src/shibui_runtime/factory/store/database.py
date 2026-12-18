@@ -147,7 +147,7 @@ def updated[R: BaseModel](table: str, rows: Mapping[Any, R], key: Any, fields: d
 class MemoryDatabase[TablesT, TxT]:
     """One transaction at a time, on a copy of the tables that replaces them when it commits. `unavailable` makes
     every transaction fail as a database outage would (orchestrator D9) and `ping` raise `StoreUnavailableError`;
-    `log` records each commit, so a test can order it against a broker's actions. A subclass gives its transaction's
+    `log` records each commit, so a test can order it against its other steps. A subclass gives its transaction's
     operations (`_tx`)."""
 
     def __init__(self, tables: TablesT) -> None:

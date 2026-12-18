@@ -1,9 +1,9 @@
-"""The factory's contracts: the events (a job's, which its worker publishes, and a task's status events, which the
-orchestrator writes into the record, D27), the job spec, the shapes of the operator's small sync call with the
-orchestrator (contracts R19, D17), from M9 of its run call (R22, D25) and from M10 of its playbook call (R23, D30), a
-job's outcome, its worker's termination message (D19), and the names they use.
+"""The factory's contracts: the events (a task's status events, which the orchestrator writes into the record, D27; from
+M11 no other, D33), the job spec, the shapes of the operator's small sync call with the orchestrator (contracts R19,
+D17), from M9 of its run call (R22, D25) and from M10 of its playbook call (R23, D30), a job's outcome, its worker's
+termination message (D19), and the names they use.
 
-docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
+docs/specs/contracts.md holds the rules (ordering, versions, how a consumer takes a message); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
 """
 
@@ -18,7 +18,6 @@ from typing import Literal
 from typing import Self
 from uuid import UUID
 
-import aio_pika
 from pydantic import AfterValidator
 from pydantic import BaseModel
 from pydantic import ConfigDict
@@ -27,32 +26,9 @@ from pydantic import model_validator
 
 CONTRACT_VERSION = 1
 
-# --- Broker names. The `factory.` prefix (contracts D4) kept the factory apart from the old pipeline's names. ---
-
-EVENTS_EXCHANGE = 'factory.events'
-DEAD_LETTER_EXCHANGE = 'factory.dlx'
-DEAD_LETTER_QUEUE = 'factory.dead-letters'
-DEFAULT_POOL = 'default'
-
-# The arguments of every durable queue but the dead-letter queue itself (contracts.md R2): classic queues that
-# dead-letter to factory.dlx, with no TTL and no length limit.
-DURABLE_QUEUE_ARGUMENTS: dict[str, str] = {
-    'x-queue-type': 'classic',
-    'x-dead-letter-exchange': DEAD_LETTER_EXCHANGE,
-}
-
-# The worker's account on the broker (contracts R5a, D29): the patterns RabbitMQ matches against a resource's name, and
-# on the events exchange against a routing key. It keeps its write of `factory.events` and its topic write of R4's job
-# event keys; a right withheld is `^$`, which matches no name. `amq.default`, RabbitMQ's name for the default exchange
-# in its checks, matches none of them, since a write there reaches every queue.
-WORKER_CONFIGURE = r'^$'
-WORKER_WRITE = r'^factory\.events$'
-WORKER_READ = r'^$'
-WORKER_TOPIC_WRITE = r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$'
-WORKER_TOPIC_READ = r'^$'
-
 # --- Shapes and limits the parts share ---
 
+DEFAULT_POOL = 'default'  # the pool a job runs in when its template names none, the only one before M6 (api R5)
 NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # a repo's or a pool's name
 REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never starts with "-" (git would read an option)
 # where a task or a message came from (api R4, linear R40); `kubectl` (D26, M9): a run or a message made without one
@@ -77,17 +53,6 @@ def check_input_name(name: str) -> str:
 
 
 InputName = Annotated[str, Field(pattern=INPUT_NAME_PATTERN.pattern), AfterValidator(check_input_name)]
-
-
-def job_event_key(task_id: UUID, job_id: UUID, kind: str) -> str:
-    """Routing key of a job's event on the events exchange."""
-    return f'task.{task_id}.job.{job_id}.{kind}'
-
-
-def events_key(task_id: UUID) -> str:
-    """contracts R4: what the API binds for a followed task from M9's step 3, its job events alone; the status events
-    come from the record (api R30)."""
-    return f'task.{task_id}.job.#'
 
 
 # --- S3 keys, in the bucket named by FACTORY_S3_BUCKET (contracts R5; inputs R6). ---
@@ -311,59 +276,17 @@ def has_state_fields(outcome: JobOutcome) -> bool:
     return outcome.session_id is not None and outcome.num_turns is not None and outcome.duration_s is not None
 
 
-# --- events: a job's live stream (workers -> exchange factory.events until M11's step 1, worker D52), never stored,
-# and a task's status events (orchestrator -> the record, D27) ---
+# --- events: a task's status events (orchestrator -> the record, D27; the API streams them, api R30); from M11 no other
+# stream (D33) ---
 
 
 class _Event(_Message):
     task_id: UUID
     seq: int = Field(
         ge=0,
-        description="Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a "
-        "task's status events from the orchestrator.",
+        description="Starts at 0 and grows by one within the task's status events, which the orchestrator writes.",
     )
     sent_at: datetime
-
-
-class _JobEvent(_Event):
-    """From the worker running the job: routing key task.<task>.job.<job>.<kind>."""
-
-    job_id: UUID
-    attempt: int = Field(ge=1)
-
-
-class ThinkingDelta(_JobEvent):
-    kind: Literal['thinking'] = 'thinking'
-    text: str
-
-
-class TextDelta(_JobEvent):
-    kind: Literal['text'] = 'text'
-    text: str
-
-
-class ToolUse(_JobEvent):
-    kind: Literal['tool_use'] = 'tool_use'
-    name: str
-    # contracts R18: the cut the worker made after its redaction until M11 (PREVIEW_CHARS, now worker/live.py's, R42)
-    input_preview: str = Field(max_length=2000, description="The tool's input as JSON, cut at 2,000 characters.")
-
-
-class ToolResult(_JobEvent):
-    """What a tool returned (contracts D13): the text of a `tool_result` block, its tool's name and its error flag."""
-
-    kind: Literal['tool_result'] = 'tool_result'
-    name: str = Field(description="The tool's name, from its tool use; `?` for a tool use the worker never saw.")
-    is_error: bool
-    # contracts R18: the cut the worker made after its redaction until M11 (PREVIEW_CHARS, now worker/live.py's, R42)
-    preview: str = Field(max_length=2000, description="The tool's result as text, cut at 2,000 characters.")
-
-
-class ResultDelta(_JobEvent):
-    """A piece of the structured result as it is written (the StructuredOutput tool's input)."""
-
-    kind: Literal['result_delta'] = 'result_delta'
-    partial_json: str
 
 
 JobState = Literal['queued', 'running', 'finished', 'failed', 'lost']
@@ -389,10 +312,7 @@ class TaskStatus(_Event):
     question: str | None = Field(default=None, description='When waiting: what the factory asks.')
 
 
-Event = Annotated[
-    ThinkingDelta | TextDelta | ToolUse | ToolResult | ResultDelta | JobStatus | TaskStatus,
-    Field(discriminator='kind'),
-]
+Event = Annotated[JobStatus | TaskStatus, Field(discriminator='kind')]
 
 
 # --- the sync call: a FactoryJob's start and end (operator -> orchestrator, POST /jobs/<name>/observed; contracts R19,
@@ -558,30 +478,3 @@ class PlaybookAnswer(_Message):
         "unit; none when none and for a built-in's name.",
     )
     message: str | None = Field(default=None, description="The failed check's text; none when `ready` is true.")
-
-
-# --- AMQP properties (contracts.md R6) ---
-
-
-def amqp_properties(message: BaseModel) -> dict[str, str]:
-    """The AMQP `type` and `message_id` of a message; `content_type` is always application/json."""
-    props = {'content_type': 'application/json'}
-    if isinstance(message, ClaudeJob):
-        props |= {'type': message.kind, 'message_id': f'{message.job_id}:{message.attempt}'}
-    elif isinstance(message, _Event):
-        props |= {'type': message.kind}  # type: ignore[attr-defined]
-    else:
-        raise TypeError(f'not a factory message: {type(message).__name__}')
-    return props
-
-
-def amqp_message(message: BaseModel, *, persistent: bool) -> aio_pika.Message:
-    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`."""
-    props = amqp_properties(message)
-    return aio_pika.Message(
-        body=message.model_dump_json().encode(),
-        content_type=props['content_type'],
-        type=props.get('type'),
-        message_id=props.get('message_id'),
-        delivery_mode=aio_pika.DeliveryMode.PERSISTENT if persistent else aio_pika.DeliveryMode.NOT_PERSISTENT,
-    )

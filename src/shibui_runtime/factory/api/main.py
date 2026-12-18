@@ -1,11 +1,11 @@
-"""The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker's declarations, then
-(M9, R31) the workers' broker account, then its own queue, then it serves. M5: before all of them, the token's check
-(api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the bucket is required too (a task's inputs,
-and the sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or the role
-FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9:
-FACTORY_WORKER_AMQP_URL (R31) is read with the rest; the Kubernetes client (R32) is made without a call, and a missing
-token file fails its calls, not the start. M10 (R2, D31, D32): the start loads the image's playbooks alone, and reads
-none of the record's, which `POST /tasks` reads (R33)."""
+"""The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then it serves. M5: before all of
+them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the bucket is required
+too (a task's inputs, and the sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or
+the role FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9: the
+Kubernetes client (R32) is made without a call, and a missing token file fails its calls, not the start. M10 (R2, D31,
+D32): the start loads the image's playbooks alone, and reads none of the record's, which `POST /tasks` reads (R33). M11
+(R1, R2, D33): no broker; AMQP_URL, RABBITMQ_MANAGEMENT_URL and FACTORY_WORKER_AMQP_URL, which the chart sets until
+M11's cleanup, aren't read."""
 
 from __future__ import annotations
 
@@ -25,13 +25,7 @@ import uvicorn
 
 from shibui_runtime.factory.api.app import Deps
 from shibui_runtime.factory.api.app import create_app
-from shibui_runtime.factory.api.broker import AmqpApiBroker
-from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.k8s import K8sCluster
-from shibui_runtime.factory.management import ManagementClient
-from shibui_runtime.factory.management import ManagementUnavailableError
-from shibui_runtime.factory.management import split_credentials
-from shibui_runtime.factory.management import worker_login
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
@@ -40,21 +34,11 @@ from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import s3_client
 
-log = logging.getLogger(__name__)
-
 SHUTDOWN_S = 3
 TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name, R1, R24)
-WORKER_URL_VARIABLE = 'FACTORY_WORKER_AMQP_URL'  # R31
 MIN_TOKEN_LENGTH = 32  # R24
 DEFAULT_REGION = 'eu-central-1'
-REQUIRED = (
-    'DATABASE_URL',
-    'AMQP_URL',
-    'RABBITMQ_MANAGEMENT_URL',
-    TOKEN_VARIABLE,
-    'FACTORY_S3_BUCKET',
-    WORKER_URL_VARIABLE,
-)
+REQUIRED = ('DATABASE_URL', TOKEN_VARIABLE, 'FACTORY_S3_BUCKET')
 
 
 def now() -> datetime:
@@ -63,14 +47,12 @@ def now() -> datetime:
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the API's settings, from its environment. The token and the URLs, which hold the passwords, stay out of
-    its repr. A variable it doesn't read, such as the switch an older chart set (D30), is ignored."""
+    """R1: the API's settings, from its environment. The token and the database's URL, which holds its password, stay
+    out of its repr. A variable it doesn't read, such as the switch an older chart set (D30) or (M11, D33) the broker's
+    variables the chart sets until M11's cleanup, is ignored."""
 
     database_url: str = field(repr=False)
-    amqp_url: str = field(repr=False)
-    management_url: str = field(repr=False)
     token: str = field(repr=False)  # R24 (M5)
-    worker_amqp_url: str = field(repr=False)  # R31 (M9)
     bucket: str  # inputs R2
     port: int = 8000
     playbooks_dir: Path = PLAYBOOKS_DIR  # R2 (M3)
@@ -80,8 +62,8 @@ class Config:
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
         """R1; R24: a missing, empty or short FACTORY_API_TOKEN stops the start, named and never shown; inputs R2: so
-        does a missing bucket, named, and (M9) a missing FACTORY_WORKER_AMQP_URL. The AWS credentials aren't read
-        here: s3_client's chain reads them (worker D41)."""
+        does a missing bucket, named. The AWS credentials aren't read here: s3_client's chain reads them (worker
+        D41)."""
         missing = [name for name in REQUIRED if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
@@ -89,10 +71,7 @@ class Config:
             raise SystemExit(f'{TOKEN_VARIABLE} must be at least {MIN_TOKEN_LENGTH} characters')
         return cls(
             database_url=env['DATABASE_URL'],
-            amqp_url=env['AMQP_URL'],
-            management_url=env['RABBITMQ_MANAGEMENT_URL'],
             token=env[TOKEN_VARIABLE],
-            worker_amqp_url=env[WORKER_URL_VARIABLE],
             bucket=env['FACTORY_S3_BUCKET'],
             port=int(env.get('FACTORY_API_PORT') or 8000),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
@@ -116,40 +95,17 @@ def playbooks_of(config: Config) -> dict[str, Playbook]:
     return playbooks
 
 
-async def workers_account(config: Config, management: ManagementClient) -> None:
-    """R31 (D28): the workers' broker account (contracts R5a), after the declarations: FACTORY_WORKER_AMQP_URL names a
-    user and a password, and a user other than AMQP_URL's and the management API's, whose rights the `PUT`s would
-    overwrite; then the three idempotent `PUT`s. Each failure stops the start, with a message that names no
-    password."""
-    logins = (split_credentials(config.amqp_url)[1], split_credentials(config.management_url)[1])
-    user, password = worker_login(config.worker_amqp_url, {login[0] for login in logins if login is not None})
-    try:
-        await management.ensure_worker_user(user, password)
-    except ManagementUnavailableError as e:
-        raise SystemExit(f"the workers' broker account (R31) could not be made: {e}") from None
-    log.info("the workers' broker account %s is made", user)
-
-
 async def run(env: Mapping[str, str] | None = None) -> None:
+    """R2 (D33): the store and its migrations, the playbooks, then it serves; no broker."""
     from shibui_runtime.factory.store.postgres import PgStore
 
     config = Config.from_env(os.environ if env is None else env)  # R24: before the store is reached
     storage = Storage(s3_client(config.region), config.bucket)  # inputs R2: a client, no call to S3
     store = await PgStore.connect(config.database_url)  # store R4
-    management = ManagementClient(config.management_url)
     try:
-        builtins = playbooks_of(config)  # R2: before the broker
-        broker = await AmqpApiBroker.connect(config.amqp_url)  # R2: the declarations
-        await workers_account(config, management)  # R31: after the declarations
-        hub = EventHub(broker.bind, broker.unbind)
-        broker.on_event = hub.dispatch
-        broker.on_restored = hub.restored
-        await broker.listen()  # R2: the API's own queue, no bindings yet
+        builtins = playbooks_of(config)  # R2
         deps = Deps(
             store,
-            broker,
-            hub,
-            management,
             now,
             builtins,
             config.default_playbook,
@@ -158,7 +114,6 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         )
         await server(create_app(deps, token=config.token), config.port).serve()
     finally:
-        await management.close()
         await store.close()
 
 
@@ -181,8 +136,6 @@ def server(app: Any, port: int, host: str = '0.0.0.0') -> uvicorn.Server:  # noq
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-    for name in ('aiormq', 'aio_pika'):
-        logging.getLogger(name).setLevel(logging.WARNING)
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(run())
     return 1

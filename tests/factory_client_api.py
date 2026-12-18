@@ -12,7 +12,7 @@ built through the API's response models, so they keep the API's shape.
 - `tasks`: GET /tasks, with `id_prefix`, `state` and `limit` honoured.
 - `details`: GET /tasks/{id} by task ID: an answer, or a list of successive answers whose last one repeats; 404 for
   another task.
-- `decisions`: GET /tasks/{id}/decisions by task ID (none for a task without them); `queues`: GET /queues.
+- `decisions`: GET /tasks/{id}/decisions by task ID (none for a task without them).
 - `sessions`: a session's files by session ID, each path's bytes: GET /sessions/{id} lists them in the dict's order
   (api R26), GET /sessions/{id}/files/{path} answers one; 404 for another session or another path.
 - `events`: GET /tasks/{id}/events by task ID: a script, or a list of scripts for successive connections whose last
@@ -45,7 +45,6 @@ from shibui_runtime.factory.api_models import NewApproval
 from shibui_runtime.factory.api_models import NewCancel
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
-from shibui_runtime.factory.api_models import Queues
 from shibui_runtime.factory.api_models import SessionFile
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
@@ -68,7 +67,7 @@ type Script = Body | Callable[[], AsyncIterator[bytes]] | BaseException | int | 
 def sse(*items: tuple[str, Any]) -> bytes:
     """A `text/event-stream` body, with a keep-alive comment first (api R18). A `state` given as a dict goes through
     `TaskDetail`, so it keeps the API's shape; a model is written as its JSON; a str is written as it is (a broken
-    `state`, an `overflow`); anything else as JSON."""
+    `state`, an older API's job event); anything else as JSON."""
     parts = [': keep-alive\n\n']
     for name, data in items:
         if isinstance(data, BaseModel):
@@ -102,7 +101,6 @@ class FakeApi:
         self.tasks: list[dict[str, Any]] = []
         self.details: dict[UUID, dict[str, Any] | list[dict[str, Any]]] = {}
         self.decisions: dict[UUID, list[dict[str, Any]]] = {}
-        self.queues: dict[str, Any] = {'queues': []}
         self.events: dict[UUID, Script | list[Script]] = {}
         self.sessions: dict[UUID, dict[str, bytes]] = {}
         self.created = CREATED
@@ -132,8 +130,6 @@ class FakeApi:
         if (method, path) in self.refuse:
             status, detail = self.refuse[method, path]
             return httpx.Response(status, json={'detail': detail})
-        if path == '/queues':
-            return httpx.Response(200, json=_dumped(Queues, self.queues))
         if (session := _SESSION_PATH.fullmatch(path)) is not None:
             return self._session(UUID(session.group(1)), session.group(2))
         if path == '/tasks':

@@ -645,23 +645,6 @@ async def add_task(store: Store, at: datetime = T0, **fields: Any) -> UUID:
     return row.id
 
 
-async def test_the_queued_count(store: Store) -> None:
-    """api R14, D23: the jobs recorded `queued`."""
-    task = await add_task(store)
-    queued = [job_row(task, later(i)) for i in range(3)]
-    running = job_row(task, later(3), state='running')
-    finished = job_row(task, later(4), state='finished')
-    async with store.transaction() as tx:
-        assert await tx.count_queued_jobs() == 0
-        for job in (*queued, running, finished):
-            await tx.insert_job(job)
-    async with store.transaction() as tx:
-        assert await tx.count_queued_jobs() == 3
-        await tx.update_job(queued[0].id, state='running')
-    async with store.transaction(read_only=True) as tx:
-        assert await tx.count_queued_jobs() == 2
-
-
 async def test_a_tasks_run_uid_is_written_with_it_and_no_update_takes_it(store: Store) -> None:
     """store A16, R35: written with the task, read back by every read, never taken by an update; a task without one
     reads empty."""

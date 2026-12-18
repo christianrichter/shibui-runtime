@@ -255,15 +255,3 @@ class SessionFile(BaseModel):
 
     path: str
     bytes: int
-
-
-class QueueView(BaseModel):
-    name: str
-    exists: bool
-    messages_ready: int
-    messages_unacknowledged: int
-    consumers: int
-
-
-class Queues(BaseModel):
-    queues: list[QueueView]

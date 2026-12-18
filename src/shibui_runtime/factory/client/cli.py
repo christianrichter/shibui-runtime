@@ -6,7 +6,6 @@
     srt follow <id> [--forever]
     srt reply <id> <text> [--attach <file>]... [--follow]          (`-` reads the text from stdin)
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
-    srt queues
     srt session pull <session id> <repo>
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
     srt conf check <dir> [--values <file>] [--playbooks <dir>]
@@ -250,17 +249,6 @@ class Cli:
         self.say(f'cancel {message_id}')
         return EXIT_OK
 
-    async def queues(self, args: argparse.Namespace) -> int:
-        for queue in (await self.api.queues())['queues']:
-            if not queue['exists']:
-                self.say(f'{queue["name"]}: does not exist')
-                continue
-            self.say(
-                f'{queue["name"]}: {queue["messages_ready"]} ready, {queue["messages_unacknowledged"]} unacknowledged, '
-                f'{queue["consumers"]} consumer(s)'
-            )
-        return EXIT_OK
-
     async def replay(self, args: argparse.Namespace) -> int:
         """R12: the stored decisions made again on the host with a checkout's playbooks; writes nothing."""
         try:
@@ -431,8 +419,6 @@ def parser() -> argparse.ArgumentParser:
     cancel.add_argument('id')
     cancel.add_argument('reason', nargs='?')
 
-    sub.add_parser('queues', help='the queue depths')
-
     session = sub.add_parser('session', help="a job's sessions, through the API")
     session_sub = session.add_subparsers(dest='session_command', required=True)
     pull = session_sub.add_parser('pull', help='download a session through the API, so `claude -r <id>` opens it')
@@ -518,7 +504,6 @@ async def run(
         'approve': cli.approve,
         'reject': cli.approve,
         'cancel': cli.cancel,
-        'queues': cli.queues,
         'session': cli.session_pull,
         'replay': cli.replay,
         'conf': cli.conf_check,

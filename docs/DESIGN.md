@@ -65,10 +65,11 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
   to Postgres and published a command to `commands`. Its checks stay, a first answer
   that the orchestrator checks again ([specs/api.md](specs/api.md) D24).
 - It reads tasks, jobs and results from Postgres for the clients.
-- Each API instance binds its own queue to the `events` exchange and fans the events out to its SSE clients, filtered
-  by task. Every client gets every event of the tasks it follows, independent of the other clients. A task's status
-  events come from a table the orchestrator writes in Postgres, and the queue carried the workers' live output, which
-  from M11's step 1 no worker publishes ([specs/api.md](specs/api.md) D27, [specs/worker.md](specs/worker.md) D52).
+- Each SSE stream sends its task's state, then the task's status events from a table the orchestrator writes in
+  Postgres, read once a second. Every client gets every status event of the tasks it follows, independent of the other
+  clients. Until M11's step 3 the API also bound a queue of its own to the `events` exchange for the workers' live
+  output, which from M11's step 1 no worker publishes: a job's live output is its pod's log
+  ([specs/api.md](specs/api.md) D27, D33, [specs/worker.md](specs/worker.md) D52).
 
 ### RabbitMQ
 
@@ -313,10 +314,9 @@ no input.
 - `GET /tasks`: each task's status and phase, and the question when it waits for Christian.
 - `GET /tasks/{id}`: the task's timeline: its jobs (status, result, cost), the
   router's decisions with their reasons, and the messages.
-- `GET /tasks/{id}/events`: the live stream.
+- `GET /tasks/{id}/events`: the task's state, then its status events as they are recorded.
 - `srt tasks` and `srt show <id>` read these endpoints.
-- The jobs waiting to start: the jobs recorded `queued`, through the API (`GET /queues`), and `kubectl get fj` on the
-  cluster.
+- The jobs waiting to start: `kubectl get fj` on the cluster.
 - From M9 the tasks on the cluster: `kubectl get pbr` (each run's state, phase and cost) and `kubectl get rmsg`.
 - A job's full record is its transcript in S3: `srt session pull <session id> <repo>` puts it where
   `claude -r <session id>` finds it on the host.

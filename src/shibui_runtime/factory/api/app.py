@@ -10,11 +10,14 @@ listed and read from S3 one by one, for `srt session pull`.
 M9 (D24 to D29, R25, R27 to R30): a new task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage`,
 which the API creates through its Kubernetes client (`k8s.py`); it writes no row. A task made before runs takes no
 input (R28's 409). R25's lookup reads Postgres, then the cluster. A task Postgres doesn't hold is answered from its run
-(R29). A stream reads its task's status events from Postgres itself (R30); its job events come from the broker.
+(R29). A stream reads its task's status events from Postgres itself (R30).
 
 M10 (D31, R33): a task's playbook is a built-in one, loaded at start, or else the record's current version of its name,
 read from Postgres and loaded with the playbooks' loader once per version (`playbooks/files.py`, orchestrator R58); a
-name without one is no playbook."""
+name without one is no playbook.
+
+M11 (D33, D34): no broker. `GET /health` checks Postgres alone (R3), a stream holds the task's `state` and its status
+events from the record alone (R15, R30), and there is no `GET /queues`."""
 
 from __future__ import annotations
 
@@ -34,7 +37,6 @@ from dataclasses import field
 from datetime import datetime
 from typing import Annotated
 from typing import Any
-from typing import Protocol
 from uuid import UUID
 from uuid import uuid4
 
@@ -52,10 +54,6 @@ from starlette.datastructures import Secret
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.api import events as ev
 from shibui_runtime.factory.api.auth import TokenMiddleware
-from shibui_runtime.factory.api.events import OVERFLOW
-from shibui_runtime.factory.api.events import STATE
-from shibui_runtime.factory.api.events import EventHub
-from shibui_runtime.factory.api.events import Item
 from shibui_runtime.factory.api.events import status_item
 from shibui_runtime.factory.api.k8s import MESSAGES
 from shibui_runtime.factory.api.k8s import RUNS
@@ -78,8 +76,6 @@ from shibui_runtime.factory.api_models import NewCancel
 from shibui_runtime.factory.api_models import NewFile
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
-from shibui_runtime.factory.api_models import Queues
-from shibui_runtime.factory.api_models import QueueView
 from shibui_runtime.factory.api_models import SessionFile
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
@@ -89,8 +85,6 @@ from shibui_runtime.factory.checks import check_reply
 from shibui_runtime.factory.checks import check_task
 from shibui_runtime.factory.checks import check_text
 from shibui_runtime.factory.checks import run_task
-from shibui_runtime.factory.management import ManagementClient
-from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import validation_errors
@@ -110,24 +104,10 @@ from shibui_runtime.factory.store import newest_question
 
 log = logging.getLogger(__name__)
 
-QUEUES = (c.DEAD_LETTER_QUEUE,)  # R14: from the management API
-
-
-class ApiBroker(Protocol):
-    @property
-    def connected(self) -> bool: ...
-
-    async def bind(self, task_id: UUID) -> None: ...
-
-    async def unbind(self, task_id: UUID) -> None: ...
-
 
 @dataclass
 class Deps:
     store: Store
-    broker: ApiBroker
-    hub: EventHub
-    management: ManagementClient
     now: Callable[[], datetime]
     builtins: Mapping[str, Playbook] = field(default_factory=dict)  # R2 (M3): the image's, loaded at start
     default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
@@ -487,17 +467,12 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
 
     @app.get('/health')
     async def health() -> JSONResponse:
-        """R3."""
-        down = []
+        """R3 (M11, D33): Postgres alone."""
         try:
             await asyncio.wait_for(deps.store.ping(), 5)
         except Exception as e:
             log.warning('health: the database does not answer: %r', e)
-            down.append('postgres')
-        if not deps.broker.connected:
-            down.append('rabbitmq')
-        if down:
-            return JSONResponse({'status': 'unavailable', 'down': down}, status_code=503)
+            return JSONResponse({'status': 'unavailable', 'down': ['postgres']}, status_code=503)
         return JSONResponse({'status': 'ok', 'down': []})
 
     @app.post('/tasks', status_code=201)
@@ -624,31 +599,6 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             return []
         return [decision_detail(row) for row in rows]
 
-    @app.get('/queues')
-    async def queues() -> Queues:
-        """R14: first the jobs waiting to start, the jobs recorded `queued` in Postgres (D23); then the dead letters,
-        from the management API."""
-        async with deps.store.transaction(read_only=True) as tx:
-            queued = await tx.count_queued_jobs()
-        views = [  # R14: the name `jobs.default`
-            QueueView(name='jobs.default', exists=True, messages_ready=queued, messages_unacknowledged=0, consumers=0)
-        ]
-        try:
-            for name in QUEUES:
-                info = await deps.management.queue(name)
-                views.append(
-                    QueueView(
-                        name=name,
-                        exists=info is not None,
-                        messages_ready=info.messages_ready if info else 0,
-                        messages_unacknowledged=info.messages_unacknowledged if info else 0,
-                        consumers=info.consumers if info else 0,
-                    )
-                )
-        except ManagementUnavailableError as e:
-            raise HTTPException(503, str(e)) from e
-        return Queues(queues=views)
-
     @app.get('/sessions/{session_id}')
     async def session_files(session_id: UUID) -> list[SessionFile]:
         """R26 (D21): the session's files, the transcript first, each with its path and its size."""
@@ -671,12 +621,12 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             await unrecorded(task_id)
         return task_id
 
-    async def status_items(task_id: UUID, cursor: Cursor) -> list[Item] | None:
+    async def status_items(task_id: UUID, cursor: Cursor) -> list[ServerSentEvent] | None:
         """R30: one read of a followed task's rows of `status_events` from the cursor's `seq` on, each a valid event
         once (R20), and while Postgres doesn't hold the task one `get` of its run; None once the run is refused or
         gone, which ends the stream. A read that fails is logged, and the next one tries again; a read of the rows that
         fails gets no run (R30)."""
-        items: list[Item] = []
+        items: list[ServerSentEvent] = []
         try:
             async with deps.store.transaction(read_only=True) as tx:
                 cursor.recorded = cursor.recorded or await tx.get_task(task_id) is not None
@@ -705,41 +655,27 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
     async def events(
         task_id: UUID = Depends(followed),  # noqa: B008 (a closure: an Annotated string wouldn't resolve)
     ) -> AsyncIterator[ServerSentEvent]:
-        """R15 to R20: bound first, then `state`, then the task's job events as they arrive; no replay, no `id:`.
-        FastAPI sends a comment every 15 seconds on an idle stream (R18). M9 (R30): beside them, the task's status
-        events from Postgres, from the `state`'s `status_seq` on, in `seq` order and each once, read at least once a
-        second; a new `state` (R19) moves the stream on to its `status_seq`. A task not yet recorded is answered from
-        its run, and its stream ends once the run is refused or gone."""
+        """R15, R16, R30 (D33): the `state`, then the task's status events from Postgres, from the `state`'s
+        `status_seq` on, in `seq` order and each once, read at least once a second; no replay, no `id:`. FastAPI sends
+        a comment every 15 seconds on an idle stream (R18). A task not yet recorded is answered from its run, and its
+        stream ends once the run is refused or gone (R29, R30)."""
         loop = asyncio.get_running_loop()
-        stream = await deps.hub.open(task_id)
         try:
-            cursor, due = Cursor(), loop.time()
-            item: Item | None = STATE
-            while True:
-                if item is OVERFLOW:
-                    yield ServerSentEvent(event='overflow', raw_data='{"reason": "10000 events behind"}')
-                    return
-                if item is STATE:
-                    try:
-                        state = await current(task_id)
-                    except HTTPException as e:
-                        if e.status_code != 404:
-                            raise
-                        log.info('the run of task %s is refused or gone: its stream ends', task_id)
-                        return
-                    cursor.next_seq = state.status_seq
-                    yield ServerSentEvent(event='state', raw_data=state.model_dump_json())
-                elif item is not None:
-                    yield ServerSentEvent(event=item.kind, raw_data=item.data)
-                if loop.time() >= due:
-                    due = loop.time() + ev.STATUS_POLL_S
-                    items = await status_items(task_id, cursor)
-                    for status in items or ():
-                        yield ServerSentEvent(event=status.kind, raw_data=status.data)
-                    if items is None:
-                        return
-                item = await stream.next(due - loop.time())
-        finally:
-            deps.hub.close(stream)
+            state = await current(task_id)
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
+            log.info('the run of task %s is refused or gone: its stream ends', task_id)
+            return
+        yield ServerSentEvent(event='state', raw_data=state.model_dump_json())
+        cursor = Cursor(next_seq=state.status_seq)
+        while True:
+            due = loop.time() + ev.STATUS_POLL_S
+            items = await status_items(task_id, cursor)
+            if items is None:
+                return
+            for item in items:
+                yield item
+            await asyncio.sleep(due - loop.time())
 
     return app
