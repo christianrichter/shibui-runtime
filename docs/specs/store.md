@@ -362,9 +362,10 @@ M2's first migration creates them. Each holds at least:
   since [orchestrator](orchestrator.md) R58 refuses one, so its recorded files give its version again; a built-in's file
   with one would be recorded with U+FFFD in its place (R12a), its recorded files then giving another version; no
   built-in playbook holds one.
-- **R38** (D17) `0014_playbooks.sql` creates `playbooks`: a workspace playbook's `name`, its primary key; its current
+- **R38** (D17) `0014_playbooks.sql` creates `playbooks`: a `Playbook`'s `name`, its primary key; its current
   `version`, empty once its `Playbook` was deleted, `name` and `version` a foreign key to `playbook_versions`; and
-  `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, never a built-in's. The
+  `changed_at`. It holds one row per name a `Playbook` ever brought a valid version for, from
+  [orchestrator](orchestrator.md) D55 a built-in playbook's name too, whose `Playbook` takes the built-in's place. The
   orchestrator inserts the row or sets its `version` when a valid version isn't the current one
   ([orchestrator](orchestrator.md) R59), and empties `version` for a deleted `Playbook` ([orchestrator](orchestrator.md)
   R61); nothing deletes the row (R12). The memory store behaves as Postgres does (D11): it checks the foreign key on

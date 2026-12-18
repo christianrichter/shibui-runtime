@@ -457,8 +457,9 @@ when they are acknowledged, how they may change.
   - `PlaybookAnswer`, which the orchestrator gives once the call's unit has committed, so it carries no `recorded`:
     `ready`, true when the files passed the checks ([orchestrator](orchestrator.md) R58), false otherwise and in the
     answer to a call that says `deleted`; `playbook_version`, the version of the playbook ([playbooks](playbooks.md)
-    R6) the orchestrator decides with for its name after the unit, none when none and none for a built-in's name
-    ([orchestrator](orchestrator.md) R59 to R61); and `message`, the failed check's text, none when `ready` is true.
+    R6) the orchestrator decides with for its name after the unit, none when none, and for a built-in's name the
+    record's current version when it loads, else the image's copy's ([orchestrator](orchestrator.md) R59 to R61, D55);
+    and `message`, the failed check's text, none when `ready` is true.
     As every call shape, it carries the contract's `version`, 1.
 
   `PlaybookObserved`'s fields have plain JSON types, as `RunObserved`'s (R22), and none of the playbooks' rules: no
