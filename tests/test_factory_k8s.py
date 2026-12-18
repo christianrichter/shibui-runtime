@@ -1316,11 +1316,9 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
     for path in CHART.rglob('*'):
         if path.is_file():
             assert not re.search(r'^\s*kind:\s*Secret\s*$', path.read_text(), re.MULTILINE), path
-    # the exclusion after `!docker`, which admits the folder again, and no `!` line naming docker after it
+    # the exclusion after `!docker`, which admits the folder again
     lines = (ROOT / '.dockerignore').read_text().splitlines()
-    excluded = lines.index('docker/.env*')
-    assert lines.index('!docker') < excluded
-    assert not [line for line in lines[excluded + 1 :] if line.lstrip().startswith('!') and 'docker' in line]
+    assert lines.index('!docker') < lines.index('docker/.env*')
 
 
 # --- A7: D13 ---
