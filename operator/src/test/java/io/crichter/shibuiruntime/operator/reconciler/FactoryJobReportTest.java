@@ -247,11 +247,13 @@ class FactoryJobReportTest {
             Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             Pod pod = cluster.pod(job, running(startedAt));
             cluster.awaitPhase(name, FactoryJobPhase.Running);
+            Instant before = cluster.clock.instant().truncatedTo(ChronoUnit.SECONDS);
             cluster.state(pod, terminated(1, "Error", "Traceback: boom", startedAt.toString()));
             cluster.condition(job, "Failed", "BackoffLimitExceeded");
             cluster.awaitPhase(name, FactoryJobPhase.Failed);
 
             FactoryJob reported = cluster.awaitReported(name);
+            Instant after = cluster.clock.instant();
             List<StubOrchestrator.Request> requests = cluster.orchestrator.requests();
             assertEquals(1, requests.size());
             StubOrchestrator.Request request = requests.getFirst();
@@ -269,7 +271,8 @@ class FactoryJobReportTest {
             Condition condition = reportedCondition(reported);
             assertEquals("True", condition.getStatus());
             assertEquals("Recorded", condition.getReason());
-            assertNotNull(Instant.parse(condition.getLastTransitionTime()));
+            assertEquals("the orchestrator recorded the end", condition.getMessage());
+            assertWrittenBetween(before, after, condition);
             assertEquals(reported.getMetadata().getGeneration(), condition.getObservedGeneration());
             assertEquals(FactoryJobPhase.Failed, reported.getStatus().getPhase());
 
@@ -279,6 +282,14 @@ class FactoryJobReportTest {
     }
 
     private static final String UNAVAILABLE = "{\"detail\": \"database unavailable\"}";
+
+    /** Operator R17, R17a: a condition's `lastTransitionTime`, to the second, between `before` and `after`. */
+    private static void assertWrittenBetween(Instant before, Instant after, Condition condition) {
+        Instant at = Instant.parse(condition.getLastTransitionTime());
+        assertEquals(at.truncatedTo(ChronoUnit.SECONDS), at);
+        assertFalse(at.isBefore(before), at + " before " + before);
+        assertFalse(at.isAfter(after), at + " after " + after);
+    }
 
     private static Condition startReportedCondition(FactoryJob factoryJob) {
         return factoryJob.getStatus().getConditions().stream()
@@ -303,6 +314,7 @@ class FactoryJobReportTest {
             assertEquals(List.of(), cluster.orchestrator.requests());
 
             cluster.orchestrator.answer(Answer.of(503, UNAVAILABLE));
+            Instant before = cluster.clock.instant().truncatedTo(ChronoUnit.SECONDS);
             cluster.state(pod, running(startedAt), true);
             FactoryJob started = MockCluster.await(
                     name + " " + FactoryJobReconciler.START_REPORTED,
@@ -310,6 +322,7 @@ class FactoryJobReportTest {
                     () -> cluster.read(name),
                     fj -> FactoryJobReconciler.trueSince(fj, FactoryJobReconciler.START_REPORTED)
                             .isPresent());
+            Instant after = cluster.clock.instant();
             List<StubOrchestrator.Request> requests = cluster.orchestrator.requests();
             assertEquals(2, requests.size());
             assertEquals(
@@ -323,6 +336,8 @@ class FactoryJobReportTest {
             Condition condition = startReportedCondition(started);
             assertEquals("True", condition.getStatus());
             assertEquals("Recorded", condition.getReason());
+            assertEquals("the orchestrator recorded the start", condition.getMessage());
+            assertWrittenBetween(before, after, condition);
             assertEquals(started.getMetadata().getGeneration(), condition.getObservedGeneration());
             assertTrue(FactoryJobReconciler.reported(started).isEmpty());
 

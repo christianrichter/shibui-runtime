@@ -1,7 +1,7 @@
-"""Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A23: the job
-file's variable, and a job file that can't be read (R5, D42). A13 and R23: the image's files, no plugin (D26, D27),
-the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44). A24: the alive file from the start (R37, D46), and
-R2's cap on the heartbeat. A27: no broker (R1, R2, D52)."""
+"""Worker A7: the configuration check exits with 3 before the job is read (R1, R2), `FACTORY_RESULT_DIR` among the
+required variables, and the variables that went ignored; R3's environment. A23: the job file's variable, and a job file
+that can't be read (R5, D42). A13 and R23: the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby
+3.4 (D39), the JDK 25 (D44). A24: the alive file from the start (R37, D46). A27: no broker (R1, R2, D52)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import socket
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -69,18 +70,27 @@ async def test_an_s3_client_that_cannot_be_made_exits_3(tmp_path: Path, monkeypa
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
 @pytest.mark.parametrize(
     'name',
-    ['FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+    [
+        'FACTORY_JOB_FILE',
+        'FACTORY_S3_BUCKET',
+        'GITHUB_TOKEN',
+        'GITLAB_TOKEN',
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'FACTORY_RESULT_DIR',
+    ],
 )
 async def test_a_missing_variable_exits_3_before_the_job_is_read(
     tmp_path: Path, name: str, value: str | None, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R1, R2, R5, D42: a required variable missing or empty, FACTORY_JOB_FILE among them."""
+    """R1, R2, R5, D42: a required variable missing or empty, FACTORY_JOB_FILE and FACTORY_RESULT_DIR among them: no
+    S3 call, so the check stopped before the job file."""
     start = Start(tmp_path)
     env = {k: v for k, v in ENV.items() if k != name} | ({} if value is None else {name: value})
     assert await start(env) == EXIT_CONFIG
     assert start.s3.calls == []
+    assert 'the job file' not in caplog.text
     if name != 'CLAUDE_CODE_OAUTH_TOKEN':  # the credential has its own message (R2)
-        assert f'missing environment variables: {name}' in caplog.text
+        assert f'configuration check failed: missing environment variables: {name}' in caplog.text
 
 
 KEY = 'sk-ant-secret'  # a fake API key
@@ -193,19 +203,38 @@ async def test_a_job_file_that_cannot_be_read_exits_3(
     assert 'configuration check failed: the job file' in caplog.text
 
 
-@pytest.mark.parametrize(('value', 'code'), [('121', EXIT_CONFIG), ('120', EXIT_INVALID)])
-async def test_the_heartbeat_is_at_most_120(
-    tmp_path: Path, value: str, code: int, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    'given',
+    [
+        {'FACTORY_HEARTBEAT_S': 'often'},
+        {'FACTORY_HEARTBEAT_S': '0'},
+        {'FACTORY_HEARTBEAT_S': '121'},
+        {'FACTORY_HEARTBEAT_S': '15'},
+        {'FACTORY_WORKER_NAME': 'w1'},
+        {'FACTORY_WORKER_NAME': ''},
+    ],
+)
+async def test_the_heartbeat_and_the_worker_name_are_ignored(
+    tmp_path: Path, given: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A24, R1, R2: above 120 the check fails, and no job is read; 120 passes every check, and the job file is read,
-    here one that doesn't validate."""
+    """R1, R2, R37: either variable still set, whatever it holds, changes nothing: every check passes and the job file
+    is read (here one that doesn't validate), the alive file is touched every 60 seconds, and the worker's name is the
+    host name."""
+    intervals: list[float] = []
+    start_alive = AliveFile.start
+
+    def starting(self: AliveFile, interval_s: float) -> None:
+        intervals.append(interval_s)
+        start_alive(self, interval_s)
+
+    monkeypatch.setattr(AliveFile, 'start', starting)
     path = tmp_path / 'job.json'
     path.write_text('not json')
-    start = Start(tmp_path)
-    assert await start({**ENV, 'FACTORY_JOB_FILE': str(path), 'FACTORY_HEARTBEAT_S': value}) == code
-    if code == EXIT_CONFIG:
-        assert start.s3.calls == []
-        assert 'configuration check failed: FACTORY_HEARTBEAT_S must be at most 120: 121' in caplog.text
+    env = {**ENV, 'FACTORY_JOB_FILE': str(path)}
+    assert await Start(tmp_path)(env | given) == EXIT_INVALID
+    assert intervals == [60]
+    assert Config.from_env(env | given) == Config.from_env(env)
+    assert Config.from_env(env | given).worker_name == socket.gethostname()
 
 
 async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> None:
@@ -226,10 +255,15 @@ def alive_task_pending() -> bool:
 
 
 async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A24, R37, R2, R5: at each step of the start, through the job file's read (here one that doesn't validate)."""
+    """A24, R37, R2, R5: at each step of the start, from the configuration's read through the job file's (here one
+    that doesn't validate)."""
     seen: list[tuple[str, bool]] = []
     s3, runner = FakeS3(), FakeRunner()
-    check, read_job = Storage.check, Worker.read_job
+    from_env, check, read_job = Config.from_env, Storage.check, Worker.read_job
+
+    def configuring(env: Mapping[str, str] | None = None) -> Config:
+        seen.append(('the configuration', alive_task_pending()))
+        return from_env(env)
 
     def storage(cfg: Config) -> Storage:
         seen.append(('the S3 client', alive_task_pending()))
@@ -247,6 +281,7 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
         seen.append(('the job file', alive_task_pending()))
         return read_job(self, path)
 
+    monkeypatch.setattr(Config, 'from_env', configuring)
     monkeypatch.setattr(Storage, 'check', checked)
     monkeypatch.setattr(Worker, 'read_job', reading)
     job_file = tmp_path / 'job.json'
@@ -254,7 +289,7 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     env = {**ENV, 'FACTORY_JOB_FILE': str(job_file)}
     code = await run_worker(env, storage_factory=storage, runner=run, paths=paths(tmp_path))  # type: ignore[arg-type]
     assert code == EXIT_INVALID
-    steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the job file']
+    steps = ['the configuration', 'the S3 client', 'the bucket check', 'claude --version', 'git config', 'the job file']
     assert list(dict.fromkeys(step for step, _ in seen)) == steps
     assert all(pending for _, pending in seen), seen
     assert not alive_task_pending()
@@ -327,11 +362,10 @@ def test_the_redactor_takes_every_credential_named_variable() -> None:
 
 
 def test_defaults() -> None:
+    """R1: the defaults; the worker's name is the host name, the result directory as given."""
     cfg = Config.from_env(ENV)
-    assert (cfg.region, cfg.heartbeat_s, cfg.stop_grace_s) == ('eu-central-1', 60, 30)
-    assert cfg.worker_name
-    cfg = Config.from_env({**ENV, 'FACTORY_HEARTBEAT_S': '15', 'FACTORY_WORKER_NAME': 'w1'})
-    assert (cfg.heartbeat_s, cfg.worker_name) == (15, 'w1')
+    assert (cfg.region, cfg.stop_grace_s, cfg.worker_name) == ('eu-central-1', 30, socket.gethostname())
+    assert cfg.result_dir == Path(ENV['FACTORY_RESULT_DIR'])
 
 
 @pytest.mark.parametrize(
@@ -355,7 +389,7 @@ def test_the_commit_identity(given: dict[str, str], identity: tuple[str, str]) -
 
 @pytest.mark.parametrize(
     'override',
-    [{'FACTORY_HEARTBEAT_S': 'often'}, {'FACTORY_STOP_GRACE_S': '0'}],
+    [{'FACTORY_STOP_GRACE_S': 'often'}, {'FACTORY_STOP_GRACE_S': '0'}],
 )
 def test_invalid_values(override: dict[str, str]) -> None:
     with pytest.raises(ConfigError):
@@ -377,7 +411,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
         'AWS_WEB_IDENTITY_TOKEN_FILE': '/var/run/secrets/eks.amazonaws.com/serviceaccount/token',
         'AWS_CONTAINER_CREDENTIALS_FULL_URI': 'http://169.254.170.23/v1/credentials',
         'AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE': '/var/run/secrets/pods.eks.amazonaws.com/serviceaccount/eks-pod-identity-token',
-        'FACTORY_HEARTBEAT_S': '60',
+        'FACTORY_STOP_GRACE_S': '30',
         'FACTORY_RESULT_DIR': '/opt/factory/result',  # worker R39, D18: the worker's, never the job's
         'HOME': '/home/factory',
         'PATH': '/usr/bin',
@@ -404,7 +438,7 @@ def test_claude_env_with_the_api_key() -> None:
         'AWS_ACCESS_KEY_ID': 'a',
         'AWS_SECRET_ACCESS_KEY': 'b',
         'AWS_REGION': 'eu-central-1',
-        'FACTORY_HEARTBEAT_S': '60',
+        'FACTORY_STOP_GRACE_S': '30',
         'HOME': '/home/factory',
         'PATH': '/usr/bin',
     }

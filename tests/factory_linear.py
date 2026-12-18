@@ -596,7 +596,6 @@ def job_view(template: str, state: str = 'finished', result: dict[str, Any] | No
         'cost_usd': None,
         'num_turns': None,
         'duration_s': None,
-        'artifact_keys': [],
         'warnings': [],
         'second_worker': None,
     }

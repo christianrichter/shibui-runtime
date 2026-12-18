@@ -16,13 +16,12 @@ class TerminationMessageTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     static final String FAILED = """
             {"version":1,"state":"failed","reason":"claude_error","detail":"exit 1","session_id":null,\
-            "cost_usd":null,"own_cost_usd":null,"num_turns":null,"duration_s":null,"artifact_keys":[],"warnings":[],\
+            "cost_usd":null,"own_cost_usd":null,"num_turns":null,"duration_s":null,"warnings":[],\
             "claude_version":"2.1.3","result_sha256":null}""";
     static final String FINISHED = """
             {"version":1,"state":"finished","reason":null,"detail":null,\
             "session_id":"5f0c1c3e-9a4b-4c1e-8d2f-0a1b2c3d4e5f","cost_usd":0.25,"own_cost_usd":0.25,"num_turns":3,\
-            "duration_s":12.5,"artifact_keys":["artifacts/t/j/result.json"],"warnings":[],"claude_version":"2.1.3",\
-            "result_sha256":"%s"}""".formatted("a".repeat(64));
+            "duration_s":12.5,"warnings":[],"claude_version":"2.1.3","result_sha256":"%s"}""".formatted("a".repeat(64));
 
     private static ObjectNode json(String text) {
         return SERIALIZATION.unmarshal(text, ObjectNode.class);
@@ -34,6 +33,18 @@ class TerminationMessageTest {
         assertEquals(Optional.of(json(FAILED)), TerminationMessage.outcome(FAILED));
         assertEquals(Optional.of(json(FINISHED)), TerminationMessage.outcome(FINISHED));
         assertEquals(Optional.of(json(FAILED)), TerminationMessage.outcome(" " + FAILED + "\n"));
+    }
+
+    /**
+     * Operator D21, contracts D19 and R9: the outcome of a worker from before `artifact_keys` went, which still holds
+     * them, is one, as the worker wrote it.
+     */
+    @Test
+    void anOlderWorkersOutcomeWithArtifactKeysIsOne() {
+        String older = FINISHED.replace(
+                "\"warnings\":[]", "\"artifact_keys\":[\"artifacts/t/j/result.json\"],\"warnings\":[]");
+        assertTrue(older.contains("artifact_keys"));
+        assertEquals(Optional.of(json(older)), TerminationMessage.outcome(older));
     }
 
     /** Operator D21: an outcome whose `reason` the operator doesn't know, and one whose cost is negative. */

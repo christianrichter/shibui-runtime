@@ -92,48 +92,79 @@ class FactoryJobFinalizerTest {
         return status;
     }
 
-    /** Operator R17b and R8: a new FactoryJob that waits for the one slot. */
+    /**
+     * Operator R17b and D23: a FactoryJob made without the finalizer, as by hand, runs to its end and is reported; the
+     * operator never adds the finalizer: it writes the FactoryJob's status alone, never the object.
+     */
     @Test
-    void theFinalizerIsOnAWaitingFactoryJobBeforeItsConfigMap() {
-        try (MockCluster cluster = MockCluster.started(1)) {
-            String first = cluster.create(1).getMetadata().getName();
-            cluster.awaitJob("factory-worker-" + first + "-0");
-            assertTrue(cluster.read(first).hasFinalizer(FactoryJobReconciler.FINALIZER));
-            String waiting = cluster.create(2).getMetadata().getName();
-            FactoryJob pending = cluster.awaitPhase(waiting, FactoryJobPhase.Pending);
-            assertTrue(pending.hasFinalizer(FactoryJobReconciler.FINALIZER));
+    void aFactoryJobWithoutTheFinalizerRunsToItsEndAndGetsNone() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.client
+                    .resource(MockCluster.factoryJob(1))
+                    .create()
+                    .getMetadata()
+                    .getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            Pod pod = cluster.pod(job, running(startedAt));
+            FactoryJob started = cluster.awaitPhase(name, FactoryJobPhase.Running);
+            assertFalse(started.hasFinalizer(FactoryJobReconciler.FINALIZER));
+            cluster.state(pod, terminated(0, "Completed", TerminationMessageTest.FINISHED, startedAt.toString()));
+            cluster.condition(job, "Complete", "");
+
+            FactoryJob reported = cluster.awaitReported(name);
+            assertEquals(List.of(), reported.getMetadata().getFinalizers());
+            JsonNode report = reports(cluster, name).getLast();
+            assertEquals("Succeeded", report.get("phase").asString());
+            assertEquals(
+                    SERIALIZATION.unmarshal(TerminationMessageTest.FINISHED, JsonNode.class), report.get("outcome"));
             afterARecheck();
-            assertNull(cluster.configMap(waiting));
-            assertNotNull(cluster.configMap(first));
+            assertTrue(cluster.read(name).getMetadata().getFinalizers().isEmpty());
+            String path = MockCluster.FACTORYJOBS + "/" + name;
+            assertFalse(cluster.received("PUT").contains(path));
+            assertFalse(cluster.received("PATCH").contains(path));
         }
     }
 
     /**
-     * Operator R17b: FactoryJobs an earlier operator left: one without a status, one ended and not Reported, one
-     * Reported with the finalizer and another one, and one Reported without it.
+     * Operator R17 and R17b: a FactoryJob created with the finalizer keeps it until its end is reported, here after a
+     * first report the orchestrator didn't record.
      */
     @Test
-    void theFinalizerIsAddedToOneFoundWithoutItAndRemovedFromOneReported() {
+    void aFactoryJobWithTheFinalizerKeepsItUntilItsEndIsReported() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            assertTrue(cluster.read(worker.name()).hasFinalizer(FactoryJobReconciler.FINALIZER));
+            cluster.orchestrator.answer(Answer.of(503, UNAVAILABLE));
+            cluster.state(
+                    worker.pod(),
+                    terminated(1, "Error", "boom", worker.startedAt().toString()));
+            cluster.condition(worker.job(), "Failed", "BackoffLimitExceeded");
+            cluster.awaitEvents(worker.name(), "ReportFailed");
+            FactoryJob held = cluster.read(worker.name());
+            assertEquals(FactoryJobPhase.Failed, held.getStatus().getPhase());
+            assertTrue(held.hasFinalizer(FactoryJobReconciler.FINALIZER));
+            assertTrue(FactoryJobReconciler.reported(held).isEmpty());
+
+            cluster.awaitReported(worker.name());
+            assertEquals(2, reports(cluster, worker.name()).size());
+        }
+    }
+
+    /**
+     * Operator R17 and R17b: FactoryJobs an earlier operator left: one ended and not Reported, without the finalizer,
+     * which is reported and gets none; one Reported with the finalizer and another one, which loses the report's alone;
+     * and one Reported without it, which is neither written nor reported.
+     */
+    @Test
+    void theReportsFinalizerAloneIsRemovedFromOneReported() {
         try (MockCluster cluster = MockCluster.stopped(4)) {
-            String fresh = found(cluster, 1, null);
             String endedNotReported = found(cluster, 2, ended(false));
             String reportedHeld = found(cluster, 3, ended(true), FactoryJobReconciler.FINALIZER, OTHER_FINALIZER);
             String reportedFree = found(cluster, 4, ended(true));
             FactoryJob free = cluster.read(reportedFree);
-            cluster.orchestrator.answer(Answer.of(503, UNAVAILABLE));
             cluster.start();
 
-            MockCluster.await(
-                    fresh + " held",
-                    MockCluster.WAIT,
-                    () -> cluster.read(fresh),
-                    fj -> fj.hasFinalizer(FactoryJobReconciler.FINALIZER));
-            MockCluster.await(
-                    endedNotReported + " held, not Reported",
-                    MockCluster.WAIT,
-                    () -> cluster.read(endedNotReported),
-                    fj -> fj.hasFinalizer(FactoryJobReconciler.FINALIZER)
-                            && FactoryJobReconciler.reported(fj).isEmpty());
             cluster.awaitReported(endedNotReported);
             MockCluster.await(
                     reportedHeld + " without the report's finalizer",
@@ -142,6 +173,7 @@ class FactoryJobFinalizerTest {
                     fj -> fj.getMetadata().getFinalizers().equals(List.of(OTHER_FINALIZER)));
 
             afterARecheck();
+            assertFalse(cluster.received("PUT").contains(MockCluster.FACTORYJOBS + "/" + endedNotReported));
             FactoryJob after = cluster.read(reportedFree);
             assertFalse(after.hasFinalizer(FactoryJobReconciler.FINALIZER));
             assertEquals(

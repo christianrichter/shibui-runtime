@@ -139,7 +139,6 @@ class JobRun:
         self.repo_path = repo_dir(job.repo, paths.work_root)
         self.context_repos: tuple[str, ...] = ()  # R33: read in `prepare`, with the repo maps (D29)
         self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
-        self.prompt: str | None = job.prompt
         self.context: dict[str, Any] = {
             'repo': job.repo,
             'ref': job.ref,
@@ -205,12 +204,6 @@ class JobRun:
         )
         check_no_workspace_rules(path, allowed=rules)  # R10
         await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), redactor=self.redactor)
-        if self.prompt is None:
-            assert self.job.prompt_key is not None
-            try:
-                self.prompt = await self.storage.read_text(self.job.prompt_key)
-            except StorageError as e:
-                raise SetupError(f'the prompt: {e}') from e
         mcp_config = None
         if self.job.tools.mcp_servers:
             mcp_config = self.scratch / 'mcp-config.json'
@@ -295,13 +288,12 @@ class JobRun:
         return self.valid_result if self.valid_result is not None else self.parser.state.result
 
     async def run(self, mcp_config: Path | None) -> Outcome:
-        assert self.prompt is not None
         context_dirs = [repo_dir(name, self.paths.work_root) for name in self.context_repos]  # R33
         cmd = build_command(self.job, mcp_config=mcp_config, claude_bin=self.claude_bin, context_dirs=context_dirs)
         log.info('running claude in %s: %s', self.repo_path, ' '.join(cmd))  # R14: no secret, no prompt
         result = await run_claude(
             cmd,
-            prompt=self.prompt,
+            prompt=self.job.prompt,
             cwd=self.repo_path,
             env=claude_env(self.config, self.env, credentials=self.credentials),
             timeout_s=self.job.limits.timeout_s,
@@ -343,9 +335,8 @@ class JobRun:
         out.mkdir(parents=True, exist_ok=True)
         files = []
         result = None
-        if self.prompt is not None:
-            files.append(out / 'prompt.md')
-            files[-1].write_text(self.redactor.text(self.prompt))
+        files.append(out / 'prompt.md')
+        files[-1].write_text(self.redactor.text(self.job.prompt))
         files.append(out / 'context.json')
         files[-1].write_text(self.redactor.text(json.dumps(self.context, indent=2) + '\n'))
         if (event := self.outcome_event()) is not None:  # R20: the event R19's outcome comes from
@@ -363,11 +354,11 @@ class JobRun:
             self.result_sha256 = hashlib.sha256(result).hexdigest()
         return files
 
-    async def upload(self) -> tuple[list[str], list[str]]:
+    async def upload(self) -> list[str]:
         """R20: the artifacts and the job's own session, its files redacted (D33), never the source of a fork. Returns
-        (keys, problems), a failed write of the artifacts the first problem; `result.json`'s hash is the write's, whether
-        or not its upload succeeds (R36, D48)."""
-        keys, problems = [], []
+        the problems, a failed write of the artifacts the first; `result.json`'s hash is the write's, whether or not its
+        upload succeeds (R36, D48)."""
+        problems = []
         try:
             files = self.write_artifacts()
         except OSError as e:
@@ -378,12 +369,10 @@ class JobRun:
             problem = await self.storage.upload(path, key)
             if problem:
                 problems.append(problem)
-            else:
-                keys.append(key)
         session_id = self.own_session_id()
         if session_id is not None:
             problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
-        return keys, problems
+        return problems
 
     async def prepare_unless_terminated(self) -> Path | None:
         """R41: a SIGTERM during the preparation kills the setup command that runs (the runner kills its process group),
@@ -426,7 +415,7 @@ class JobRun:
         return preparing.result()
 
     async def execute(self) -> c.JobOutcome | None:
-        """R19's outcome after R20's uploads and, with `FACTORY_RESULT_DIR`, R39's handover, as the `JobOutcome` R36
+        """R19's outcome after R20's uploads and, for a `finished`, R39's handover, as the `JobOutcome` R36
         writes (contracts D19): a `finished` with the SHA-256 of `result.json` as the worker wrote it, a `failed` with
         the session only when its transcript exists. None after R41's SIGTERM came before the preparation had ended in a
         failure (also after it succeeded, before claude starts), or in the run before a valid result: R20's uploads as
@@ -447,12 +436,12 @@ class JobRun:
             log.exception('the job crashed in %s', stage)
             outcome = Outcome('setup' if stage == 'setup' else 'claude_error', f'{stage} crashed: {e!r}')
 
-        keys, problems = await self.upload()
+        problems = await self.upload()
         if outcome is None:  # R41, D50: no handover (R39) and no outcome
             return None
         if outcome.finished and self.result_bytes is None:  # R20, D48: artifacts not written fail a `finished`
             outcome = Outcome('upload', problems.pop(0))  # the write's problem, the first (`upload`)
-        if outcome.finished and self.config.result_dir is not None:  # R39, D48: after the uploads
+        if outcome.finished:  # R39, D48: after the uploads
             assert self.result_bytes is not None  # R20: a `finished` whose artifacts weren't written failed above
             problem = await hand_over(self.config.result_dir, self.result_bytes)
             if problem is not None:
@@ -475,7 +464,6 @@ class JobRun:
                 own_cost_usd=own_cost,
                 num_turns=max(0, int(result_event.get('num_turns') or 0)),
                 duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
-                artifact_keys=tuple(keys),
                 warnings=tuple(warnings),
                 claude_version=self.claude_version,
                 result_sha256=self.result_sha256,  # R36, D48: of `result.json` as the worker wrote it
@@ -491,7 +479,6 @@ class JobRun:
             session_id=session_id if transcript_exists else None,
             cost_usd=cost,
             own_cost_usd=own_cost,
-            artifact_keys=tuple(keys),
             claude_version=self.claude_version,
         )
 

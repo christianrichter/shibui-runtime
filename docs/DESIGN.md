@@ -212,10 +212,9 @@ round, and it would hand every job everything earlier jobs produced.
    "result_schema": {"…": "…"}, "tools": {"…": "…"}, "limits": {"max_turns": 200, "timeout_s": 3600}}
   ```
 
-  The prompt holds whatever history the template takes from earlier results. A job spec above 256 KiB is refused; a
-  prompt in S3 (the spec's `prompt_key`, which the worker reads) comes later ([specs/api.md](specs/api.md) D5, D22). The
-  files attached to the task travel through S3, and the spec lists them (`inputs`, [specs/inputs.md](specs/inputs.md)
-  R9, R10).
+  The prompt holds whatever history the template takes from earlier results. A job spec above 256 KiB is refused
+  ([specs/api.md](specs/api.md) D5, D22). The files attached to the task travel through S3, and the spec lists them
+  (`inputs`, [specs/inputs.md](specs/inputs.md) R9, R10).
 - **The outcome** (M8): the worker's termination message, finished or failed, the reason, the cost, the session ID
   and the SHA-256 of `result.json`, which holds the structured result ([specs/contracts.md](specs/contracts.md)
   D19).
@@ -255,8 +254,8 @@ outputs the same way, through a `WorkflowTaskResult` its executor writes.
 An end without an outcome (a crash, the liveness probe, the OOM killer, the deadline, a Job deleted) makes a job that
 may have run lost at once. It is retried once if its template allows a retry, resuming its session or starting fresh as
 the template declares (an `implement` job may already have pushed); otherwise it goes to the router as failed. A
-`FactoryJob` keeps a finalizer until its end is reported, so that one deleted by hand still reaches the record; its job
-fails, without a retry ([specs/operator.md](specs/operator.md) D23).
+`FactoryJob` the operator creates keeps a finalizer until its end is reported, so that one deleted by hand still reaches
+the record; its job fails, without a retry ([specs/operator.md](specs/operator.md) D23).
 
 Until M7 the job was a message, acknowledged once `started` was confirmed: a message held unacknowledged for a whole
 run is requeued once RabbitMQ's delivery acknowledgement timeout passes, and a second worker would run the same job.

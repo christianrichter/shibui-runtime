@@ -1,5 +1,5 @@
-"""The worker's configuration, from the environment (worker R1), with from M8 R2's cap on `FACTORY_HEARTBEAT_S` and
-from M8b `FACTORY_RESULT_DIR` (R39), and from M11 no broker (R1, D52); and the environment Claude Code runs in (R3,
+"""The worker's configuration, from the environment (worker R1), with from M8b `FACTORY_RESULT_DIR` (R39), required
+from the cleanup of Dec 18 2026 (R2), and from M11 no broker (R1, D52); and the environment Claude Code runs in (R3,
 R15)."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.redact import Redactor
 
 # and exactly one of Claude Code's credentials, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (R1, R2)
-REQUIRED = ('FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN')
+REQUIRED = ('FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'FACTORY_RESULT_DIR')
 
 # Variables the worker needs and the job's commands don't (worker D18): kept out of their environment, so nothing in a
 # job picks them up by itself; a tool that reads the worker's /proc/<pid>/environ still gets them (D18's accepted
@@ -27,8 +27,6 @@ WORKER_ONLY = ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 # What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
 GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
-# R2: the alive file (R37) is touched well inside the liveness probe's 300 seconds (k8s R4)
-MAX_HEARTBEAT_S = 120
 # R19: the environment's variables whose values the worker redacts, by their names' ending, and their shortest value
 SECRET_SUFFIXES = ('_TOKEN', '_KEY', '_SECRET', '_PASSWORD')
 MIN_SECRET_CHARS = 8
@@ -46,12 +44,11 @@ class Config:
     github_token: str
     gitlab_token: str
     credential: tuple[str, str]  # Claude Code's: the name of the variable given and its value (R1, R3)
-    heartbeat_s: int
     stop_grace_s: int
-    worker_name: str
+    worker_name: str  # R1, R13: the host name, on k8s the pod's
     git_name: str  # the commit identity git's global config gets (R4, D40)
     git_email: str
-    result_dir: Path | None  # R1, R39: the directory shared with the result sidecar; None: no handover (D48)
+    result_dir: Path  # R1, R39: the directory shared with the result sidecar (D48)
     # R19: the values of the environment's credential-named variables (SECRET_SUFFIXES, MIN_SECRET_CHARS); not in repr
     env_secrets: tuple[str, ...] = field(repr=False)
 
@@ -80,14 +77,13 @@ class Config:
             github_token=env['GITHUB_TOKEN'],
             gitlab_token=env['GITLAB_TOKEN'],
             credential=credential,
-            heartbeat_s=_positive_int(env, 'FACTORY_HEARTBEAT_S', 60, maximum=MAX_HEARTBEAT_S),
             stop_grace_s=_positive_int(env, 'FACTORY_STOP_GRACE_S', 30),
-            worker_name=env.get('FACTORY_WORKER_NAME') or socket.gethostname(),
+            worker_name=socket.gethostname(),  # R1: the host name, whatever the environment holds
             # R1, D40: the defaults' one home; unset or empty takes them
             git_name=env.get('FACTORY_GIT_NAME') or 'Claude',
             git_email=env.get('FACTORY_GIT_EMAIL') or 'claude@localhost',
-            # R1: optional, an empty value counting as unset; R2 doesn't check the directory (R39 fails the job)
-            result_dir=Path(env['FACTORY_RESULT_DIR']) if env.get('FACTORY_RESULT_DIR') else None,
+            # R1, R2: required; R2 doesn't check the directory (R39 fails the job)
+            result_dir=Path(env['FACTORY_RESULT_DIR']),
             env_secrets=tuple(
                 value
                 for name, value in env.items()
@@ -96,7 +92,7 @@ class Config:
         )
 
 
-def _positive_int(env: Mapping[str, str], name: str, default: int, *, maximum: int | None = None) -> int:
+def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     raw = env.get(name)
     if not raw:
         return default
@@ -106,8 +102,6 @@ def _positive_int(env: Mapping[str, str], name: str, default: int, *, maximum: i
         raise ConfigError(f'{name} is not an integer: {raw!r}') from None
     if value <= 0:
         raise ConfigError(f'{name} must be positive: {value}')
-    if maximum is not None and value > maximum:
-        raise ConfigError(f'{name} must be at most {maximum}: {value}')
     return value
 
 

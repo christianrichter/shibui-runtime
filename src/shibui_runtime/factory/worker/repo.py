@@ -54,7 +54,7 @@ SPARSE_PATTERNS = (
 
 
 class SetupError(Exception):
-    """The repo, the prompt or the environment couldn't be prepared: `failed` with reason `setup`."""
+    """The repo or the environment couldn't be prepared: `failed` with reason `setup`."""
 
 
 def describe_failure(args: Sequence[str], result: CmdResult, redactor: Redactor) -> str:

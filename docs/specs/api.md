@@ -37,10 +37,9 @@ job's live output is its worker's log, which the API doesn't read (D33).
   the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
 - **D4** Removed (M9's cleanup, [contracts](contracts.md) D29): the API publishes no command; a task and its inputs
   are resources (D24).
-- **D5** The API refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`) (Christian, Nov 2
-  2026); the limit is 256 KiB since M7 (D22). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's
-  inputs, which the API puts into S3 with the workers' identity, and by D21 for sessions, which it reads with the same
-  identity.
+- **D5** The API refuses a job spec above 1 MiB instead of storing its prompt in S3 (Christian, Nov 2 2026); the limit
+  is 256 KiB since M7 (D22). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's inputs, which
+  the API puts into S3 with the workers' identity, and by D21 for sessions, which it reads with the same identity.
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
   state; no replay (proposed with this spec; Christian, Nov 2 2026). From M9 the binding carries the job events
   alone, and the status events come from the record (D27). From M11 there is no queue and no binding: a stream opens
@@ -236,8 +235,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
   ([linear](linear.md) R40). It reads the tasks alone, none of their jobs (R8).
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
-  in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration, artifact keys
-  and warnings, its second worker
+  in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration and warnings,
+  its second worker
   ([orchestrator](orchestrator.md) R13); its messages in order, each with the job it started and whether it was refused
   ([orchestrator](orchestrator.md) R6a), and its inputs ([inputs](inputs.md) R7). M3: also the task's playbook and spec;
   each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each
@@ -251,7 +250,10 @@ job's live output is its worker's log, which the API doesn't read (D33).
   2026): R7's tasks and this timeline no longer carry the task's latest job, which no client read, with no field kept
   in its place; until the same rollout replaces it, a `linear` pod of the image before, whose `TaskSummary` and
   `TaskDetail` require it, can't read a new `api` pod's task list or timeline: its reads fail for now and are tried
-  again ([linear](linear.md) R8). (M9) A task Postgres doesn't hold yet: R29.
+  again ([linear](linear.md) R8). Accepted the same way (Christian, Dec 18 2026): a job of this timeline no longer
+  carries its artifact keys, which no client read ([contracts](contracts.md) D19); until the same rollout replaces
+  it, a `linear` pod of the image before, whose `JobView` requires them, can't read a new `api` pod's timeline: its
+  reads fail for now and are tried again ([linear](linear.md) R8). (M9) A task Postgres doesn't hold yet: R29.
 
 ### Inputs
 
@@ -440,7 +442,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
 ## Not in scope
 
 - Users, scopes or a token per client (D16); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
-- S3 beyond a task's inputs ([inputs](inputs.md)) and R26's reads of sessions, and `prompt_key` (D5); deleting tasks.
+- S3 beyond a task's inputs ([inputs](inputs.md)) and R26's reads of sessions, and a prompt in S3 (D5); deleting
+  tasks.
 - (M9) A timeline that shows messages not yet recorded, and `GET /tasks` listing tasks not yet recorded (D26); a watch
   on the resources (D27); a task's run made again from the record for a task whose run is gone (R28's 409).
 - (M10) Reading a `Playbook` resource, or any Kubernetes right on `playbooks` ([k8s](k8s.md) D47): the API reads the

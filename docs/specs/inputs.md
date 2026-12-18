@@ -254,7 +254,7 @@ R18, R20 and R22 rest on, which a job can't look up.
 
 ### The worker
 
-- **R13** For a spec with inputs, as the preparation's last step, after [worker](worker.md) R9's step 9 (the session
+- **R13** For a spec with inputs, as the preparation's last step, after [worker](worker.md) R9's step 8 (the session
   restore): `local_state` is checked by `lstat`, since `make init` ran the repo's code after [worker](worker.md) R9
   made it; not a directory (a symlink included), or a `local_state/inputs` already there: `failed` with `setup`. Then
   `local_state/inputs/` is created, and each input downloaded to `local_state/inputs/<name>`, stopped past its

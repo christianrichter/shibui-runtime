@@ -258,30 +258,9 @@
       "type": "string"
     },
     "prompt": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
       "description": "The rendered prompt, sent on stdin.",
-      "title": "Prompt"
-    },
-    "prompt_key": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "S3 key of the prompt, instead of prompt when it is large.",
-      "title": "Prompt Key"
+      "title": "Prompt",
+      "type": "string"
     },
     "ref": {
       "description": "The branch, tag or commit the repo is checked out at; never starts with \"-\" (git would read an option).",
@@ -334,6 +313,7 @@
     "repo",
     "ref",
     "session",
+    "prompt",
     "result_schema",
     "limits",
     "created_at"

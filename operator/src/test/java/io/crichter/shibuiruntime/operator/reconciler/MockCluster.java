@@ -544,8 +544,11 @@ public final class MockCluster implements AutoCloseable {
         return factoryJob;
     }
 
+    /** A FactoryJob created with the report's finalizer, as the operator creates a run's (R28, R17b). */
     public FactoryJob create(int number) {
-        return client.resource(factoryJob(number)).create();
+        FactoryJob factoryJob = factoryJob(number);
+        factoryJob.addFinalizer(FactoryJobReconciler.FINALIZER);
+        return client.resource(factoryJob).create();
     }
 
     /** A status the operator finds when it starts, as an earlier operator left it. */

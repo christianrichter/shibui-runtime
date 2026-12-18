@@ -1,5 +1,5 @@
-"""S3: the bucket check (worker R2), the prompt (R11), the session restore (R12) and the uploads (R20), with the
-session's files redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
+"""S3: the bucket check (worker R2), the session restore (R12) and the uploads (R20), with the session's files
+redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
 (inputs R13); a session's files, listed and read for the API (api R26).
 
 boto3 is synchronous; every call runs in a thread, so the alive file, the stream and the API's other requests go on
@@ -47,11 +47,7 @@ class InputMismatchError(StorageError):
 
 
 class RestoreError(StorageError):
-    """R12: the restore failed on S3 or on the disk; `written` are the files it wrote before, left in place."""
-
-    def __init__(self, message: str, written: list[Path]) -> None:
-        super().__init__(message)
-        self.written = written
+    """R12: the restore failed on S3 or on the disk; the files it wrote before stay in place."""
 
 
 class SessionObject(NamedTuple):
@@ -139,21 +135,6 @@ class Storage:
         except Exception as e:
             raise StorageError(f'bucket {self.bucket} does not answer: {e}') from e
 
-    async def read_text(self, key: str) -> str:
-        """R11: the prompt at `prompt_key`."""
-        return (await self.read_bytes(key)).decode()
-
-    async def read_bytes(self, key: str) -> bytes:
-        """One object (R11's prompt). A missing one raises MissingObjectError, any other failure StorageError."""
-        try:
-            response = await asyncio.to_thread(self.client.get_object, Bucket=self.bucket, Key=key)
-            body = await asyncio.to_thread(response['Body'].read)
-        except Exception as e:
-            if _is_missing(e):
-                raise MissingObjectError(f's3://{self.bucket}/{key} does not exist') from e
-            raise StorageError(f'reading s3://{self.bucket}/{key}: {e}') from e
-        return bytes(body)
-
     async def _objects(self, prefix: str) -> list[tuple[str, int]]:
         """Each object under `prefix`, its key and its size, in the listing's order, page after page."""
         objects: list[tuple[str, int]] = []
@@ -175,12 +156,11 @@ class Storage:
         path.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(self.client.download_file, self.bucket, key, str(path))
 
-    async def restore_session(self, session_id: UUID, project_dir: Path) -> list[Path]:
+    async def restore_session(self, session_id: UUID, project_dir: Path) -> None:
         """R12: the transcript and every object under the session's directory, into `project_dir`.
 
         A missing transcript raises MissingObjectError (`session_restore`). Any other failure of S3, AWS or the disk
-        raises RestoreError with the files written before it; anything else, a bug, is not wrapped. Returns the files
-        written.
+        raises RestoreError; anything else, a bug, is not wrapped.
         """
         errors = _s3_errors()
         transcript = project_dir / f'{session_id}.jsonl'
@@ -189,14 +169,13 @@ class Storage:
         except errors as e:
             if _is_missing(e):
                 raise MissingObjectError(f's3://{self.bucket}/{session_key(session_id)} does not exist') from e
-            raise RestoreError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}', []) from e
-        written = [transcript]
+            raise RestoreError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}') from e
         prefix = session_dir_prefix(session_id)
         session_dir = (project_dir / str(session_id)).resolve()
         try:
             keys = await self._list(prefix)
         except errors as e:
-            raise RestoreError(f'listing s3://{self.bucket}/{prefix}: {e}', list(written)) from e
+            raise RestoreError(f'listing s3://{self.bucket}/{prefix}: {e}') from e
         for key in keys:
             relative = key[len(prefix) :]
             path = (session_dir / relative).resolve()
@@ -206,9 +185,7 @@ class Storage:
             try:
                 await self._download(key, path)
             except errors as e:
-                raise RestoreError(f'downloading s3://{self.bucket}/{key}: {e}', list(written)) from e
-            written.append(path)
-        return written
+                raise RestoreError(f'downloading s3://{self.bucket}/{key}: {e}') from e
 
     async def session_files(self, session_id: UUID) -> list[SessionObject]:
         """api R26: the session's files as R12 restores them, from one listing: the transcript first, as

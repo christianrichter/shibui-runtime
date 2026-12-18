@@ -398,7 +398,7 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   ([store](store.md) R33).
 - **R14** Removed (M8's cleanup): no heartbeats; the alive file and its probe ([worker](worker.md) R37).
 - **R15** `finished`, a report's outcome (R44), of a job that hasn't ended or is `lost`: it becomes `finished`, with the
-  result, the session ID, the cost, turns, duration, artifact keys and warnings, and its end; `JobStatus` (`finished`).
+  result, the session ID, the cost, turns, duration and warnings, and its end; `JobStatus` (`finished`).
   From D55 the task's spec is the next decision's to take (R30), not the job's end: a result that gets no later
   decision (a cancelled task's, or a lost job's late result on a task that is `done` or `failed`) sets the spec at the
   task's next decision, if any. Then, when the job is the task's newest and the task is `running`, or `waiting` while
@@ -407,7 +407,7 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   same unit, and the task is (or becomes) `running` with its question cleared. A `cancelled` task, a task waiting for a
   job started twice, a job that isn't the newest, or a task that is `done` or `failed`: recorded only.
 - **R16** `failed`, a report's outcome (R44), of a job that hasn't ended or is `lost`: it becomes `failed`, with the
-  reason and the detail, the session ID and the cost when given, the artifact keys, and its end; `JobStatus` (`failed`).
+  reason and the detail, the session ID and the cost when given, and its end; `JobStatus` (`failed`).
   Then as R15, a decision due on the same conditions. A failure with the reason `cancelled` ([contracts](contracts.md)
   D7) is recorded like any other; its task is cancelled, so nothing follows.
 - **R17** Removed (M8's cleanup): a report of a job that ended changes nothing (R44).
