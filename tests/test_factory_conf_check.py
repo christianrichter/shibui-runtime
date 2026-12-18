@@ -4,7 +4,9 @@ without the API's token."""
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -201,6 +203,25 @@ async def test_a_workspace_playbook_named_question_passes(tmp_path: Path) -> Non
     conf = copy(tmp_path)
     (conf / 'playbooks' / 'sample').rename(conf / 'playbooks' / 'question')
     assert await conf_check(tmp_path, str(conf)) == (0, f'{conf}: every check passed\n', '')
+
+
+async def test_an_unreadable_file_of_a_playbook_is_a_failure_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2, R4, playbooks R1, R5: a workspace playbook's file that can't be read, a stray one as a template's, is its
+    folder's one failure, named under `<dir>`, and the other checks still run; not a traceback."""
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == 'notes.txt':
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real(self)
+
+    conf = copy(tmp_path)
+    (conf / 'playbooks' / 'sample' / 'notes.txt').write_text('x')
+    monkeypatch.setattr(Path, 'read_bytes', read_bytes)
+    line = f'playbooks/sample/notes.txt: unreadable: {os.strerror(errno.EACCES)}\n'
+    assert await conf_check(tmp_path, str(conf)) == (11, line, '')
 
 
 # --- `--values`: a values file for the chart, its playbooks' folders in <dir>/playbooks/ (k8s D35) ---

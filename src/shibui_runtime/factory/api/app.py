@@ -1,11 +1,11 @@
 """The API's endpoints (docs/specs/api.md R3 to R20; M3: R4 to R10 with playbooks, R23). The API names no playbook
 (DESIGN.md principle 7): the default, `question` (D36), is the playbooks package's, and a playbook's front matter says
-whether its tasks carry a job template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for the token, in a middleware ahead
-of the routing (api R24, `auth.py`). R25 (D19): the four writes take a client-chosen `request_id`, the new row's own
-ID; a request whose `request_id` names a row that exists is a repeat, answered as the first was, with nothing
-written. inputs R1 to R7: a new task and a reply take files, which the API puts into S3 before the transaction that
-writes their message and their rows; a request's body is at most 28 MiB (`limits.py`). R26 (D21): a session's files,
-listed and read from S3 one by one, for `srt session pull`.
+whether its tasks carry a job template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for
+the token, in a middleware ahead of the routing (api R24, `auth.py`). R25 (D19): the four writes take a client-chosen
+`request_id`, the new row's own ID; a request whose `request_id` names a row that exists is a repeat, answered as the
+first was, with nothing written. inputs R1 to R7: a new task and a reply take files, which the API puts into S3 before
+the transaction that writes their message and their rows; a request's body is at most 28 MiB (`limits.py`). R26 (D21):
+a session's files, listed and read from S3 one by one, for `srt session pull`.
 
 M9 (D24 to D29, R25, R27 to R30): a new task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage`,
 which the API creates through its Kubernetes client (`k8s.py`); it writes no row. A task made before runs takes no

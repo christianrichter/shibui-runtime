@@ -2130,12 +2130,12 @@ SAMPLE_CRLF_VERSION = '18332ddde39c1e62b1a20a615b7f326f1d9a7ce53e045a383e66d5087
 NOTE_PROMPT = 'Return a one-line `note` about alpha right away, without using a tool.\n'
 
 
-def crlf_copy(folder: Path, root: Path) -> Path:
-    """`folder` copied into `root`, each `\\n` of its files written `\\r\\n`."""
+def crlf_copy(folder: Path, root: Path, end: bytes = b'\r\n') -> Path:
+    """`folder` copied into `root`, each `\\n` of its files written `end`, `\\r\\n` by default."""
     copied = root / folder.name
     shutil.copytree(folder, copied)
     for path in copied.iterdir():
-        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+        path.write_bytes(path.read_bytes().replace(b'\n', end))
     return copied
 
 
@@ -2215,6 +2215,21 @@ def test_a_folders_names_and_texts_give_its_playbook_and_version(tmp_path: Path,
             assert parts(written) == parts(loaded), folder
     assert read_folder(crlf)['playbook.md'].endswith('\r\n')
     assert '..data' not in read_folder(mounted)
+
+
+def test_a_lone_cr_is_a_line_break_to_the_loader_and_not_to_the_version(tmp_path: Path) -> None:
+    """R6, D61: a lone `\\r`, as `\\r\\n`, is a line break to the loader, as a file read in text mode gives it, so the
+    fixture workspace's `sample` with either line end loads as with `\\n` and renders the same prompt; its version is
+    that of its texts as they are."""
+    plain = load_playbook(SAMPLE)
+    for label, end in (('cr', b'\r'), ('crlf', b'\r\n')):
+        folder = crlf_copy(SAMPLE, tmp_path / label, end)
+        files = read_folder(folder)
+        assert files['playbook.md'].endswith(end.decode()), label
+        for book in (load_playbook(folder), load_files('sample', files)):
+            assert (book.front, book.prose, parts(book)) == (plain.front, plain.prose, parts(plain)), label
+            assert book.version == files_version(files) != plain.version, label
+            assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, label
 
 
 # --- principle 7: the code names no playbook and no template ---

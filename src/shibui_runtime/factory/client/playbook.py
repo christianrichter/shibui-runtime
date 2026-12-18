@@ -55,10 +55,10 @@ def manifest(given: str) -> dict[str, Any]:
     if not folder.is_dir():
         raise FolderError(f'{given} is not a directory')
     files: dict[str, str] = {}
-    for entry, data in folder_entries(folder):
-        if data is not None:
+    for entry in folder_entries(folder):
+        if entry.is_file():
             try:
-                files[entry.name] = data.decode('utf-8')
+                files[entry.name] = entry.read_bytes().decode('utf-8')
             except UnicodeDecodeError as e:
                 raise FolderError(f'{entry} is not UTF-8: {e}') from None
         elif entry.is_dir():

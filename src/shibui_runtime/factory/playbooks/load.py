@@ -253,37 +253,39 @@ def kept(name: str) -> bool:
     return not name.startswith('.')
 
 
-def folder_entries(folder: Path) -> Iterator[tuple[Path, bytes | None]]:
-    """R1, D60: each entry of `folder` that `kept` keeps, in the order of the names, with its bytes when it is a regular
-    file, a link to one followed, and None for any other entry (a subdirectory, a broken link, a socket); a path that
-    isn't a directory has none."""
+def folder_entries(folder: Path) -> Iterator[Path]:
+    """R1, D60: each entry of `folder` that `kept` keeps, in the order of the names; a path that isn't a directory has
+    none. Whether an entry is a file, a link to one followed, is its reader's to ask."""
     if not folder.is_dir():
         return
     for entry in sorted(folder.iterdir()):
         if kept(entry.name):
-            yield entry, entry.read_bytes() if entry.is_file() else None
+            yield entry
 
 
 def read_folder(folder: Path) -> dict[str, str]:
     """R1, R5 (D61): a folder's files as names and texts, for `load_files`: each of `folder_entries`, its bytes read as
     UTF-8 with no newline translation, so that the texts give the folder's version (R6). An entry that isn't a regular
-    file raises PlaybookError naming it (R1), and so does a file that isn't UTF-8."""
+    file raises PlaybookError naming it (R1), and so does a file that can't be read or isn't UTF-8."""
     files: dict[str, str] = {}
-    for path, data in folder_entries(folder):
-        if data is None:
+    for path in folder_entries(folder):
+        if not path.is_file():
             raise PlaybookError(path, NEITHER)
         try:
-            files[path.name] = data.decode()
+            files[path.name] = path.read_bytes().decode()
         except UnicodeDecodeError as e:
             raise PlaybookError(path, f'not UTF-8: {e}') from None
+        except OSError as e:
+            raise PlaybookError(path, f'unreadable: {e.strerror}') from None
     return files
 
 
 def files_version(files: Mapping[str, str]) -> str:
     """R6 (D61): the SHA-256 of the playbook's files in the order of their names, each its name, a NUL, the length of
-    its text in UTF-8 bytes, a NUL and those bytes, the names `kept` leaves out left out (D60)."""
+    its text in UTF-8 bytes, a NUL and those bytes. Its callers give it the files `kept` keeps (D60): a folder's as
+    `read_folder` reads them, or a `Playbook`'s as R58 keeps them (`load_files`)."""
     digest = hashlib.sha256()
-    for name in sorted(n for n in files if kept(n)):
+    for name in sorted(files):
         data = files[name].encode()
         digest.update(f'{name}\0{len(data)}\0'.encode())
         digest.update(data)
@@ -343,12 +345,13 @@ def _load_template(env: SandboxedEnvironment, texts: Mapping[str, str], name: st
 
 
 def load_files(name: str, files: Mapping[str, str]) -> Playbook:
-    """D61: the playbook `name` from its files, each name with its text, those `kept` leaves out left out, checked as
-    R5 says; each text parsed as `_parsed` gives it, its version the texts' as they are (R6). A failure raises
-    PlaybookError naming the file by its name, relative, or the playbook itself by `Path()`, and the check."""
+    """D61: the playbook `name` from its files, each name with its text, those `kept` leaves out left out already (D60:
+    `read_folder` reads none, and R58 leaves them out first, `check_playbook_files`), checked as R5 says; each text
+    parsed as `_parsed` gives it, its version the texts' as they are (R6). A failure raises PlaybookError naming the
+    file by its name, relative, or the playbook itself by `Path()`, and the check."""
     if not _NAME.match(name):
         raise PlaybookError(Path(), NAME_CHECK)
-    texts = {key: _parsed(text) for key, text in files.items() if kept(key)}
+    texts = {key: _parsed(text) for key, text in files.items()}
     path = Path('playbook.md')
     if path.name not in texts:
         raise PlaybookError(path, 'missing')
