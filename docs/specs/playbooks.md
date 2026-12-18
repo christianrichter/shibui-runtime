@@ -35,8 +35,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   can't change a template's mode or tools (DESIGN.md "Guards") (proposed with this spec; Christian, Nov 3 2026). A
   `resume` resumes on every decision (D18).
 - **D4** A template declares its retry of a lost job: `none`, `fresh` (a new session) or `resume` (the session the
-  lost attempt wrote to). A killed container has usually uploaded nothing, so a `resume` retry then fails with
-  `session_restore` and goes to the router (proposed with this spec; Christian, Nov 3 2026).
+  lost attempt wrote to). A killed container has usually uploaded nothing, so a `resume` retry of a job whose session
+  was new then fails with `session_restore` and goes to the router; one whose session resumed an earlier job's, as
+  `implement`'s and `fix`'s do, keeps that session's ID, so it starts again from the copy the earlier job left in S3
+  (proposed with this spec; Christian, Nov 3 2026).
 - **D5** A task's phase is its newest job's template's `phase`; its spec is the newest value of the result field a
   template names as `spec_field`, and its first message until there is one (proposed with this spec; Christian, Nov 3
   2026). From [orchestrator](orchestrator.md) D55 each decision takes the spec before the router's call, not a job's
@@ -688,8 +690,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - `retry`: `none`, `fresh` or `resume` (D4);
   - `ref`: a Jinja2 template for the job's ref, rendered as the prompt is, default the task's ref (`review` and `fix`
     run at the MR branch's head);
-  - `model`, `effort`, `tools` (the fields of the contracts' `ToolPolicy`), `limits` (of `Limits`; `timeout_s` at most
-    10,800);
+  - `model`, `effort`, `tools` (the fields of the contracts' `ToolPolicy`), `limits` (of `Limits`; required, with its
+    `timeout_s`, at most 10,800);
   - `params`: the JSON Schema of the object the router fills for this template, default an object without properties;
   - `router_fields`: the result's top-level fields the router sees of this job once a later job exists, and sees first
     in its whole result while it is the newest ([orchestrator](orchestrator.md) D33);
@@ -724,7 +726,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     describe an object; `params` the same;
   - `router_fields`, `user_field`, `mr_fields` or `spec_field` naming a field the schema's `properties` don't have;
   - a prompt or `ref` that doesn't compile as Jinja2;
-  - `tools` or `limits` that the contracts' `ToolPolicy` or `Limits` refuse, or `timeout_s` above 10,800;
+  - a template without `limits`, but a `task_template` playbook's (R4), or `tools` or `limits` that the contracts'
+    `ToolPolicy` or `Limits` refuse (a `limits` without `timeout_s` among them), or `timeout_s` above 10,800;
   - a `task_template` playbook with more than one template, a schema file, or a field R4 leaves out;
   - `templates` naming a template twice, a `per_template` limit that isn't positive, a `tools` or `limits` field the
     contracts' models don't know, and a file in the folder that is neither `playbook.md` nor a template's `<name>.md`

@@ -77,10 +77,11 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   `ANTHROPIC_API_KEY`, with credentials and without, while Claude Code gets the one given (R3, R15) (Christian, Nov 15
   2026; the API key: Christian, Dec 1 2026).
 - **D19** Each setup command (`git`, `make init`) has a limit of 15 minutes; a hanging one would keep its job alive on
-  its alive file forever (R37). At the limit it is killed with what it started (it runs in its own process group), and
-  the job fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
-  killed with the group after 10 seconds, and the output is read for up to 10 seconds more; one that left the group is
-  left behind (taken while implementing, by the implementing session, Nov 2 2026).
+  its alive file (R37) until its Job's deadline ([operator](operator.md) D9). At the limit it is killed with what it
+  started (it runs in its own process group), and the job fails with `setup`. A command's exit ends it even while a
+  process it started holds its output; that process is killed with the group after 10 seconds, and the output is read
+  for up to 10 seconds more; one that left the group is left behind (taken while implementing, by the implementing
+  session, Nov 2 2026).
 - **D20** Replaced by D50 (M9's cleanup, D51): a cancel reaches the worker as SIGTERM, which stops the job without an
   outcome; the worker listens for no status event.
 - **D21** (M3) The workspace rules reach a job as a file the worker writes above the repo,

@@ -54,13 +54,13 @@ Christian's, Nov 9 2026, final:
 
 Proposed with this spec:
 
-- **D8** No ServiceAccount token in any pod of the factory but the operator's and the orchestrator's
-  (`automountServiceAccountToken: false`, also on the namespace's `default` ServiceAccount and in the workers' Job
-  template). On a cluster whose authorization allows everything, a token is the whole cluster, every Secret included.
-  The operator's token is its means to start workers ([operator](operator.md) D3), the orchestrator's its means to
-  create the `FactoryJob`s ([orchestrator](orchestrator.md) D39), and each is root over everything they run on (M7,
-  Christian, Dec 6 2026: they replace the starter's token, the only one before). The workers still get none; from M8b
-  each worker's pod gets one in its sidecar alone, with `patch` on `jobresults` and nothing else (D42). From M9 the
+- **D8** No ServiceAccount token in any pod of the factory but the operator's, a worker's sidecar's and the API's
+  (below; `automountServiceAccountToken: false`, also on the namespace's `default` ServiceAccount and in the workers'
+  Job template). On a cluster whose authorization allows everything, a token is the whole cluster, every Secret
+  included. The operator's token is its means to start workers ([operator](operator.md) D3), the orchestrator's its
+  means to create the `FactoryJob`s ([orchestrator](orchestrator.md) D39), and each is root over everything they run on
+  (M7, Christian, Dec 6 2026: they replace the starter's token, the only one before). The workers still get none; from
+  M8b each worker's pod gets one in its sidecar alone, with `patch` on `jobresults` and nothing else (D42). From M9 the
   API's pod mounts its token, to create runs and messages (D43), and since M9's cleanup the orchestrator's mounts none:
   it creates no `FactoryJob` ([orchestrator](orchestrator.md) D49).
 - **D9** The image is CI's build of a master commit, `ghcr.io/christianrichter/shibui-runtime:<commit hash>`,
@@ -442,9 +442,10 @@ Christian's, Dec 17 and 18 2026:
     at the folder's top level by name, its text written with `toJson`; a file whose name starts with a dot is left out,
     as `srt playbook render` leaves it out ([playbooks](playbooks.md) D60). Helm doesn't evaluate the text it reads
     through `.Files`, so the playbooks' Jinja braces are safe, and `helm package` writes the files themselves into the
-    chart. Christian tried it on Dec 18 2026 with helm 3.22.2: `helm template` rendered the three with the files
-    `srt playbook render` gives, the packaged chart rendered the same, and `helm lint` passed. Helm prints one line on
-    stderr about the link, which is expected and no error. Why: one copy, so the chart's and the image's can't differ.
+    chart. The session that wrote the task tried it on Dec 18 2026 with helm 3.22.2: `helm template` rendered the three
+    with the files `srt playbook render` gives, the packaged chart rendered the same, and `helm lint` passed. Helm
+    prints one line on stderr about the link, which is expected and no error. Why: one copy, so the chart's and the
+    image's can't differ.
   - The render fails when the glob finds no `playbook.md`, with a message saying that no built-in playbook was found
     under `playbooks/` and that an upgrade would delete them all: a missing link, an empty folder, a clone made without
     symlinks. The template doesn't name the three; the test that pins exactly `job`, `question` and `software-change`
@@ -644,9 +645,10 @@ Christian's, Dec 17 and 18 2026:
   the release's namespace, under the names the chart's `secrets` values give (D35), by default `factory-env`,
   `factory-env-docker`, `factory-env-docker-file` and `factory-env-linear`. The deployment makes them, with
   `docs/RUNTIME.md`'s commands ("The Secrets") or a secret manager; neither the chart nor this repo holds one:
-  - `factory-env` holds exactly `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23), `FACTORY_API_TOKEN`
+  - `factory-env` holds `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23), `FACTORY_API_TOKEN`
     ([api](api.md) R24) and from M7 `FACTORY_OPERATOR_TOKEN` (the sync call's, D40), the three variables of
-    `docker/.env`, which never enters the image's build context;
+    `docker/.env`, which never enters the image's build context; and, when the host's `docker/.env` holds it,
+    `srt session pull`'s `FACTORY_WORK_ROOT` ([clients](clients.md) R2), which no pod reads;
   - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, of
     whose keys `api` reads the bucket's and, when the Secret holds them, the workers' AWS keys and their role
     ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s keys;
