@@ -1,8 +1,8 @@
-"""The orchestrator's tests' world (orchestrator A1 to A23): the in-memory store, the operator's run call (R47) that
-brings each task as a run and each reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's
-result in them (R46), from M10 its playbook call (R57), the stub `claude` behind the real router call (R32), the
-checkout's playbooks as the built-in ones, and a clock the tests move. The status events are read from `status_events`
-(R54)."""
+"""The orchestrator's tests' world (orchestrator A1 to A23): the in-memory store, or a `PgStore` on the suites' Postgres
+for the scenarios that run on both (store I2), the operator's run call (R47) that brings each task as a run and each
+reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's result in them (R46), from M10 its
+playbook call (R57), the stub `claude` behind the real router call (R32), the checkout's playbooks as the built-in
+ones, and a clock the tests move. The status events are read from `status_events` (R54)."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import MessageRow
+from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.testing import TEMPLATE
@@ -98,16 +99,19 @@ def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: A
 
 
 class World:
-    """The in-memory store, the stub `claude` behind the real call (orchestrator R32), the checkout's playbooks as the
-    built-in ones.
+    """The store, in memory unless `store` gives one (a `PgStore` on the suites' Postgres, store I2), the stub `claude`
+    behind the real call (orchestrator R32), the checkout's playbooks as the built-in ones.
     `call_takes` moves the test's clock during each call (the lock's hold, D13). A task comes as a run, and each input
     as a `RunMessage`, through the operator's run call (R47 to R53); a test that wants the status events since a point
-    calls `clear_events` there, as a follower would start following then."""
+    calls `clear_events` there, as a follower would start following then. `log` and the status events since that point
+    (`clear_events`, `events`, `rows`, `task_statuses`, `status_events`) read the memory store; on Postgres a test reads
+    through the store (`recorded_events`)."""
 
-    def __init__(self, tmp_path: Path, **orchestrator: Any) -> None:
+    def __init__(self, tmp_path: Path, *, store: Store | None = None, **orchestrator: Any) -> None:
         self.log: list[str] = []
-        self.store = MemoryStore()
-        self.store.log = self.log
+        self.store: Any = MemoryStore() if store is None else store
+        if isinstance(self.store, MemoryStore):
+            self.store.log = self.log
         self.clock = Clock()
         self.router = RouterStub(tmp_path)
         self.call_takes = 0.0

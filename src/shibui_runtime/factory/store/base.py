@@ -28,6 +28,7 @@ MessageKind = Literal['prompt', 'reply', 'approval', 'cancel', 'question']  # st
 ACTIVE_JOB_STATES: tuple[JobState, ...] = ('queued', 'running')
 
 _PREFIX = re.compile(r'^[0-9a-f-]{1,36}$')
+_UNWRITABLE = re.compile(r'[\x00\ud800-\udfff]')  # R12a: what Postgres refuses in a text and in `jsonb`
 
 
 class StoreUnavailableError(Exception):
@@ -238,9 +239,10 @@ DECISION_COLUMNS = frozenset(DecisionRow.model_fields)
 
 
 def scrub(value: Any) -> Any:
-    """store R12a: every NUL in a text, a JSON value or a JSON key becomes U+FFFD before it is written."""
+    """store R12a: every NUL and every lone surrogate (a code point from U+D800 to U+DFFF) in a text, a JSON value or a
+    JSON key becomes U+FFFD before it is written."""
     if isinstance(value, str):
-        return value.replace('\x00', '�')
+        return _UNWRITABLE.sub('�', value)
     if isinstance(value, dict):
         return {scrub(k): scrub(v) for k, v in value.items()}
     if isinstance(value, list | tuple):

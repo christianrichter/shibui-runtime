@@ -1,4 +1,5 @@
-"""The Postgres side of the record's suites: the store's (store A3, I2) and the Linear adapter's (linear A9, I1).
+"""The Postgres side of the record's suites: the store's (store A3, I2) and the Linear adapter's (linear A9, I1), and
+of the orchestrator's main scenarios (orchestrator's acceptance, `ON_BOTH_STORES`).
 
 A database of their own, `factory_test`, which the first test to need it drops and creates once per run and migrates
 with the runner, named by `FACTORY_TEST_DATABASE_URL`: on CI's `postgres:16` service, or by hand on a deployment's
