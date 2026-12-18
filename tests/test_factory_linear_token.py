@@ -5,7 +5,8 @@ token than the adapter's (`world.api.token`), or answers one call 401 (`api_toke
 
 The API's 401 is a call that fails for now (R8), never a refusal: the prompt stays unhandled, nothing ends `refused`
 or `noted`, the call is sent again with the same ID (R10), a stop's cancel too, and the line that says so is an ERROR
-naming FACTORY_API_TOKEN, never its value. Linear R1's required variable is test_factory_linear_webhook.py's."""
+naming FACTORY_API_TOKEN, never its value. A prompt gets R21's notice once, as for a 5xx (D31); the pass posts
+nothing. Linear R1's required variable is test_factory_linear_webhook.py's."""
 
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from tests.factory_linear import prompt_pages
 
 OTHER_TOKEN = 'other-token-' + 'y' * 32  # the tests' own
 GOT_IT = 'ephemeral thought: Got it.'
+NOTICE = f'thought: {API_DOWN}'  # R21, D31
 
 
 def waiting(w: World) -> UUID:
@@ -76,19 +78,19 @@ async def test_the_fake_api_refuses_a_call_without_the_token(world: World) -> No
 @pytest.mark.parametrize(('body', 'operation'), [('a reply', 'reply'), ('/approve', 'approve')])
 async def test_a_reply_and_an_approval_answered_401_stay_unhandled(world: World, body: str, operation: str) -> None:
     """A11, R48, R10: the API's 401 fails for now: the prompt stays unhandled, with no note (neither `refused` nor
-    `noted`), and the next tick sends it again with the same ID."""
+    `noted`) but R21's notice once (D31), and the next tick sends it again with the same ID."""
     worker = await world.started()
     waiting(world)
     world.api.fail(operation, api_token_refused())
     prompt = world.prompt(body)
     await worker.round()
     assert world.outcome(prompt.id) is None
-    assert world.posts() == []
+    assert world.posts() == [NOTICE]
     await worker.tick()
     assert world.outcome(prompt.id) == 'forwarded'
     assert world.api.ops()[:4] == ['read t1', f'{operation} t1', 'read t1', f'{operation} t1']
     one_id(world, operation)
-    assert world.posts() == [GOT_IT]
+    assert world.posts() == [NOTICE, GOT_IT]
     nothing_ended(world)
 
 
@@ -114,23 +116,26 @@ async def test_a_new_tasks_401_posts_r21s_notice_once_and_starts_once_it_passes(
 
 
 async def test_a_read_answered_401_fails_for_now(world: World) -> None:
-    """A11, R48, R8: a prompt's read answered 401 leaves it unhandled, with nothing posted; the next tick handles it."""
+    """A11, R48, R8: a prompt's read answered 401 leaves it unhandled, with nothing posted but R21's notice once
+    (D31); the next tick handles it."""
     worker = await world.started()
     waiting(world)
     world.api.fail('read', api_token_refused())
     prompt = world.prompt('a reply')
     await worker.round()
     assert world.outcome(prompt.id) is None
-    assert world.posts() == []
+    assert world.posts() == [NOTICE]
     await worker.tick()
     assert world.outcome(prompt.id) == 'forwarded'
+    assert world.posts() == [NOTICE, GOT_IT]
 
 
 async def test_a_stops_cancel_answered_401_is_sent_again_and_answered_once(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A11, R48, R10, R16: a stop's cancel answered 401 isn't answered: the stop stays unhandled and the cancel goes
-    again at each tick, with the same ID, until it passes; then `forwarded`, and the pass posts the end once."""
+    """A11, R48, R10, R16: a stop's cancel answered 401 isn't answered but by R21's notice once (D31): the stop stays
+    unhandled and the cancel goes again at each tick, with the same ID, until it passes; then `forwarded`, and the
+    pass posts the end once."""
     worker = await world.started()
     task_id = world.task('running')
     world.api.fail('cancel', api_token_refused(), times=2)
@@ -147,7 +152,7 @@ async def test_a_stops_cancel_answered_401_is_sent_again_and_answered_once(
     world.update(task_id, state='cancelled')
     await worker.tick()
     await worker.tick()
-    assert [post for post in world.posts() if not post.startswith('ephemeral')] == [f'response: {STOPPED}']
+    assert [post for post in world.posts() if not post.startswith('ephemeral')] == [NOTICE, f'response: {STOPPED}']
 
 
 async def test_the_pass_answered_401_posts_nothing_and_keeps_seen_seq(world: World) -> None:

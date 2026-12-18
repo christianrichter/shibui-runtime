@@ -41,6 +41,7 @@ from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
 from shibui_runtime.factory.linear.prompts import OPTIONS_AGAIN_POST
 from shibui_runtime.factory.linear.prompts import OWNER_ONLY
 from shibui_runtime.factory.linear.prompts import READ_FAILED
+from shibui_runtime.factory.linear.prompts import WAIT_LIMIT
 from shibui_runtime.factory.linear.prompts import WHICH_REPO
 from shibui_runtime.factory.linear.prompts import is_stop
 from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
@@ -70,6 +71,8 @@ from tests.factory_linear import api_dropped
 from tests.factory_linear import api_lost
 from tests.factory_linear import api_read_timeout
 from tests.factory_linear import api_refused
+from tests.factory_linear import api_text
+from tests.factory_linear import api_token_refused
 from tests.factory_linear import graphql_error
 from tests.factory_linear import issue_node
 from tests.factory_linear import job_view
@@ -224,6 +227,45 @@ def approval(approved: bool, text: str) -> Callable[[World], None]:
     return check
 
 
+def cancelled_after_the_read(w: World) -> None:
+    """A running task, cancelled from elsewhere once the stop read it, so the API answers the stop's cancel 409 (D31)."""
+    task_id = w.task('running')
+    done: list[bool] = []
+
+    def after(operation: str) -> None:
+        if operation == 'read' and not done:
+            done.append(True)
+            w.update(task_id, state='cancelled')
+
+    w.api.after = after
+
+
+def run_gone(w: World) -> None:
+    """A running task whose cancel the API answers 409 because its run is gone (api R28)."""
+    task_id = w.task('running')
+    w.api.fail('cancel', api_answer(409, f'the run of task {task_id} is gone'))
+
+
+def gone_after_a_409(w: World) -> None:
+    """A running task whose cancel the API answers 409, and whose run is gone by the stop's fresh read (D31)."""
+    task_id = w.task('running')
+    w.api.fail('cancel', api_answer(409, f'task {task_id} is cancelled already'))
+    done: list[bool] = []
+
+    def after(operation: str) -> None:
+        if operation == 'read' and not done:
+            done.append(True)
+            w.api.fail('read', api_answer(404, f'no task {task_id}'))
+
+    w.api.after = after
+
+
+def gone_at_the_cancel(w: World) -> None:
+    """A running task, not yet recorded, whose run is gone by its cancel: the API's own 404 (api R29, D31)."""
+    task_id = w.task('running')
+    w.api.fail('cancel', api_answer(404, f'no task {task_id}'))
+
+
 BUTTONS = f'elicitation[select]: {APPROVE_IT}'  # linear D27: R28 item 4's options post, after a note
 # inputs R22: 21 uploads, one more than a request takes, each served
 UPLOAD_URLS = [f'{UPLOADS}{ORGANIZATION}/{UUID(int=n)}/{UUID(int=1000 + n)}' for n in range(1, 22)]
@@ -293,11 +335,11 @@ CASES = [
         prompt=other_user(),
     ),
     # R15: the first thought before any API call
-    Case(
+    Case(  # D31: the read of the issue's task fails for now, the API away, so R21's notice follows
         'r15-the-api-down',
         lambda w: (w.task('done', session=OTHER_SESSION), setattr(w.api, 'down', True)),
         None,
-        [RECEIVED],
+        [RECEIVED, f'thought: {API_DOWN}'],
         ['read t1'],
         check=first_api_call_after_the_thought,
     ),
@@ -361,11 +403,38 @@ CASES = [
         prompt=stop(),
         check=cancelled('t1', 't2'),
     ),
-    Case(
+    Case(  # D31: the API's 409, and a fresh read says `cancelled`
         'r16-stop-a-409',
-        lambda w: (w.task('running'), w.api.fail('cancel', api_answer(409, 'cancelled already'))),
+        cancelled_after_the_read,
         'forwarded',
         [],
+        ['read t1', 'cancel t1', 'read t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(  # D31: a 409 whose task reads another state is a refusal
+        'r16-stop-a-409-run-gone',
+        run_gone,
+        'refused',
+        ['response: The factory refused it: the run of task {t1id} is gone'],
+        ['read t1', 'cancel t1', 'read t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(  # D31: a 409, and the fresh read gets the API's own 404: nothing to cancel
+        'r16-stop-a-409-then-the-run-is-gone',
+        gone_after_a_409,
+        'noted',
+        [f'response: {NOTHING_RUNNING}'],
+        ['read t1', 'cancel t1', 'read t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(  # D31: the API's own 404 to the cancel: nothing to cancel
+        'r16-stop-a-task-whose-run-is-gone',
+        gone_at_the_cancel,
+        'noted',
+        [f'response: {NOTHING_RUNNING}'],
         ['read t1', 'cancel t1'],
         body='stop',
         prompt=stop(),
@@ -1173,7 +1242,7 @@ async def test_d25_a_reply_and_an_approval_on_the_timeline_are_forwarded_with_no
     """R10, D25: a reply or an approval that landed on a try whose answer was lost (the API acted, then the answer was
     lost) is found by its ID on the task's timeline at the next try, after a restart here: `forwarded`, with "Got
     it.", and no second call, before R18a's check and R19's state rules, so also once the task runs, or waits on a
-    newer question not yet posted."""
+    newer question not yet posted. The lost answer got R21's notice once (D31)."""
     worker = await world.started()
     task_id = asked(world)
     operation = 'approve' if body == '/approve' else 'reply'
@@ -1189,7 +1258,7 @@ async def test_d25_a_reply_and_an_approval_on_the_timeline_are_forwarded_with_no
     restarted = await world.started()
     await restarted.round()
     assert world.outcome(prompt.id) == 'forwarded'
-    assert world.posts() == [GOT_IT]
+    assert world.posts() == [f'thought: {API_DOWN}', GOT_IT]
     assert world.api.ops().count(f'{operation} t1') == 1
 
 
@@ -1556,33 +1625,225 @@ async def test_d27_linears_error_on_the_options_is_logged(
     assert len(buttons_calls(world)) == 1
 
 
-async def test_d30_a_start_whose_link_is_refused_fails_for_now_and_links_once_recorded(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    """D30, R8, R21, A4: a start whose link the record refuses, its task not yet recorded: the transaction rolls back,
-    the prompt stays unhandled and uncounted, R8 logs it at INFO; each next try sends the same request with the same ID,
-    the third sets nothing aside, and once the task is recorded the link holds and the prompt is `started`."""
-    caplog.set_level(logging.INFO)
+async def test_d31_a_start_whose_task_is_not_recorded_links_at_once(world: World) -> None:
+    """D31, R21, A4: the API's 201 for a task the orchestrator hasn't recorded yet (api R29): one round links it, with
+    `seen_seq` -1, and ends the prompt `started`; one `POST /tasks` and one download of its upload."""
     worker = await world.started()
     world.session()
-    world.record.tables.tasks = set()  # the store's tasks: none yet
-    start = world.prompt('Fix it')
+    world.api.lag = True
+    world.linear.uploads[UPLOAD_URLS[0]] = Served(b'x')
+    start = world.prompt(f'Fix it: [f1.txt]({UPLOAD_URLS[0]})')
     await worker.round()
-    for _ in range(3):
-        await worker.tick()
-    assert world.outcome(start.id) is None
-    [task_id] = world.api.tasks
-    assert world.record.tables.links == {}
-    assert worker._bugs == {}
-    assert not [post for post in world.posts() if post.startswith('error:')]
-    first, *others = world.api.bodies('submit')
-    assert len(others) == 3
-    assert all(body == first for body in others)  # the same request, with the same ID (R10)
-    waits = [r for r in caplog.records if f'task {task_id} is not recorded yet' in r.getMessage()]
-    assert waits
-    assert {r.levelno for r in waits} == {logging.INFO}
-    world.record.tables.tasks.add(task_id)  # the orchestrator recorded the run
-    await worker.tick()
     assert world.outcome(start.id) == 'started'
-    assert world.record.tables.links[task_id].session_id == SESSION
+    [task_id] = world.api.tasks
+    assert task_id in world.api.runs  # not recorded, so not listed (api R29)
+    assert world.api.ops() == ['submit']
+    assert world.linear.upload_requests() == [UPLOAD_URLS[0]]
+    link = world.record.tables.links[task_id]
+    assert (link.session_id, link.issue_id, link.seen_seq) == (SESSION, ISSUE, -1)
     assert world.stored(start.id).task_id == task_id
+    assert world.posts() == []
+
+
+# --- linear D31: a task the API answers 404, the wait for the message before, and R21's notice for every prompt ---
+
+
+async def test_d31_a_404_task_is_left_out_of_the_prompts_rules(world: World) -> None:
+    """D31, R16, R20, R21, R23: the session's only task and the issue's running task in another session read the API's
+    own 404, each text once. A stop finds nothing to cancel; a reply passes R20 and starts a first task, its repo from
+    the labels and no follow-up. Nothing is posted about the 404s."""
+    worker = await world.started()
+    mine = world.task('running', repo='delta')
+    theirs = world.task('running', session=OTHER_SESSION, repo='gamma')
+    world.api.gone[mine] = f'task {mine}: its run is refused: no playbook named software-change'
+    world.api.gone[theirs] = f'no task {theirs}'
+    stop = world.prompt('stop', signal='stop')
+    reply = world.prompt('Fix it')
+    await worker.round()
+    assert (world.outcome(stop.id), world.outcome(reply.id)) == ('noted', 'started')
+    assert world.api.ops() == ['read t1', 'read t1', 'read t2', 'submit']
+    submitted(world, 'alpha', '\nFix it\n', absent=('It follows',))
+    assert world.posts() == [f'response: {NOTHING_RUNNING}']
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [api_answer(404, 'Not Found'), api_text(404, 'Not Found'), api_text(404, '[]'), api_text(404, '"not found"')],
+    ids=['json', 'text', 'json-array', 'json-string'],
+)
+@pytest.mark.parametrize('case', ['read', 'cancel', 'lost-start-cancel'])
+async def test_d31_another_404_fails_for_now_and_posts_nothing(world: World, case: str, failure: Any) -> None:
+    """D31, R8, R16: a 404 that isn't the API's own, with a JSON object, other JSON or none, to a reply's read of its
+    task, a stop's cancel of a live task, or of a lost start's task (past a start Linear holds up, R8): the prompt
+    stays unhandled, fails for now and isn't counted as a bug (D26), and nothing is posted, no notice either."""
+    worker = await world.started()
+    if case == 'read':
+        asked(world)
+        world.api.fail('read', failure)
+        prompt = world.prompt('a reply')
+    elif case == 'cancel':
+        world.task('running')
+        world.api.fail('cancel', failure)
+        prompt = world.prompt('stop', signal='stop')
+    else:
+        world.session()
+        world.linear.fail('Issue', too_many())
+        world.prompt('Fix it')
+        world.api.fail('cancel', failure)
+        prompt = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert world.outcome(prompt.id) is None
+    assert worker._bugs == {}
+    assert world.posts() == []
+    assert world.api.ops()[-1].startswith('read' if case == 'read' else 'cancel')
+
+
+async def replied_with_lag(w: World, worker: Worker) -> UUID:
+    """A task waiting on a question, and a reply the API takes while the orchestrator hasn't recorded it yet, so its
+    message isn't on the timeline (api D26)."""
+    task_id = asked(w)
+    w.api.lag = True
+    reply = w.prompt('looks good, but add a test')
+    await worker.round()
+    assert w.outcome(reply.id) == 'forwarded'
+    return task_id
+
+
+@pytest.mark.parametrize(
+    ('body', 'note'),
+    [
+        ('/approve', 'The factory refused it: task {t1id} is running: an approval answers a question it waits on'),
+        ('one more thing', JOB_RUNNING),
+        ('/new x', ALREADY_RUNNING.format(url=THIS_URL, task='{t1}')),
+    ],
+    ids=['approval', 'reply', 'new'],
+)
+async def test_d31_a_prompt_waits_for_the_reply_before_it(
+    world: World, caplog: pytest.LogCaptureFixture, body: str, note: str
+) -> None:
+    """D31, R10, R8: right after a reply the API took, an approval, a second reply and `/new` wait while the task's
+    timeline lacks the reply: no call, nothing posted (no notice), a line at INFO, no bug counted. Once the reply is
+    recorded and the task runs, the next tick judges the prompt by that state."""
+    caplog.set_level(logging.INFO)
+    worker = await world.started()
+    task_id = await replied_with_lag(world, worker)
+    second = world.prompt(body)
+    await worker.round()
+    assert world.outcome(second.id) is None
+    assert world.api.ops() == ['read t1', 'reply t1', 'read t1']
+    assert world.posts() == [GOT_IT]
+    waits = [r for r in caplog.records if second.id in r.getMessage() and 'waits until the message' in r.getMessage()]
+    assert {r.levelno for r in waits} == {logging.INFO}
+    assert worker._bugs == {}
+    world.api.record(task_id)
+    world.update(task_id, state='running')
+    await worker.tick()
+    assert world.outcome(second.id) == 'noted'
+    names = world.shorts() | {f'{name}id': str(task_id) for task_id, name in world.api.names.items()}
+    assert f'thought: {note.format(**names)}' in world.posts()
+    assert world.api.ops().count('reply t1') == 1
+    assert 'submit' not in world.api.ops()
+
+
+async def test_d31_a_stop_after_a_reply_to_a_done_task_cancels_it_once_it_runs(world: World) -> None:
+    """D31, R16: a reply to a `done` task, its issue open (D24), then at once a stop: with no task to cancel yet, the
+    stop waits for the reply instead of answering "Nothing is running here."; once the reply is recorded and the task
+    runs, the stop cancels it."""
+    worker = await world.started()
+    task_id = ended(world)
+    world.api.lag = True
+    reply = world.prompt('one more thing')
+    await worker.round()
+    assert world.outcome(reply.id) == 'forwarded'
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert world.outcome(stop.id) is None
+    assert 'cancel t1' not in world.api.ops()
+    world.api.record(task_id)
+    world.update(task_id, state='running')
+    await worker.tick()
+    assert world.outcome(stop.id) == 'forwarded'
+    assert world.api.ops().count('cancel t1') == 1
+    assert f'response: {NOTHING_RUNNING}' not in world.posts()
+
+
+@pytest.mark.parametrize('state', ['waiting', 'running'])
+async def test_d31_a_stop_cancels_at_once_after_a_reply(world: World, state: str) -> None:
+    """D31, R16: a stop with a task to cancel doesn't wait, also right after a reply not yet on the timeline."""
+    worker = await world.started()
+    task_id = await replied_with_lag(world, worker)
+    if state == 'running':
+        world.update(task_id, state='running')
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert world.outcome(stop.id) == 'forwarded'
+    assert world.api.ops()[-1] == 'cancel t1'
+
+
+async def test_d31_the_wait_ends_after_10_minutes(world: World) -> None:
+    """linear R10, D31 (the wait's end): a reply never recorded, and an approval after it, a microsecond before the
+    reply's handling time plus 10 minutes and at that time exactly."""
+    worker = await world.started()
+    await replied_with_lag(world, worker)
+    [reply] = [row for row in world.record.tables.prompts.values() if row.outcome == 'forwarded']
+    assert reply.handled_at is not None
+    approval = world.prompt('/approve')
+    await worker.round()
+    assert world.outcome(approval.id) is None
+    end = reply.handled_at + WAIT_LIMIT
+    worker.prompts.now = lambda: end - timedelta(microseconds=1)
+    await worker.tick()
+    assert world.outcome(approval.id) is None
+    assert 'approve t1' not in world.api.ops()
+    worker.prompts.now = lambda: end
+    await worker.tick()
+    assert world.outcome(approval.id) == 'forwarded'
+    assert world.api.ops().count('approve t1') == 1
+
+
+@pytest.mark.parametrize('fields', [{'body': 'stop', 'signal': 'stop'}, {'body': '/stop'}], ids=['signal', 'typed'])
+async def test_d31_a_forwarded_stop_is_not_waited_for(world: World, fields: dict[str, Any]) -> None:
+    """linear R10, D31 (the prompt waited for): a reply after a stop whose cancel the API took, the signal's and a
+    typed `/stop`."""
+    worker = await world.started()
+    world.task('running')
+    stop = world.prompt(**fields)
+    await worker.round()
+    assert world.outcome(stop.id) == 'forwarded'
+    reply = world.prompt('one more thing')
+    await worker.round()
+    assert world.outcome(reply.id) == 'noted'
+    assert world.posts() == [f'thought: {JOB_RUNNING}']
+
+
+@pytest.mark.parametrize(
+    'failure', [api_refused(), api_answer(503, 'the database does not answer'), api_token_refused()],
+    ids=['no-answer', '5xx', '401'],
+)  # fmt: skip
+@pytest.mark.parametrize('case', ['reply', 'approval', 'stop', 'start'])
+async def test_d31_the_api_away_gets_one_notice_per_prompt(world: World, case: str, failure: Any) -> None:
+    """D31, R21, R8, R48: a prompt that can't go on because the API doesn't answer, answers 5xx or refuses the token
+    gets R21's notice once, over two failing tries, and is handled once the API answers: a reply's and an approval's
+    write, a stop's cancel, and a start in a new session whose read of the issue's task fails."""
+    worker = await world.started()
+    if case in ('reply', 'approval'):
+        asked(world)
+        world.api.fail('reply' if case == 'reply' else 'approve', failure, times=2)
+        prompt = world.prompt('a reply' if case == 'reply' else '/approve')
+        expected = 'forwarded'
+    elif case == 'stop':
+        world.task('running')
+        world.api.fail('cancel', failure, times=2)
+        prompt = world.prompt('stop', signal='stop')
+        expected = 'forwarded'
+    else:
+        world.task('done', session=OTHER_SESSION)
+        world.api.fail('read', failure, times=2)
+        prompt = world.prompt('Fix it')
+        expected = 'started'
+    await worker.round()
+    await worker.tick()
+    assert world.outcome(prompt.id) is None
+    await worker.tick()
+    assert world.outcome(prompt.id) == expected
+    assert world.posts().count(f'thought: {API_DOWN}') == 1

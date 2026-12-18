@@ -221,8 +221,8 @@ async def test_a_call_to_linear_that_hangs_times_out(world: World) -> None:
 
 
 async def test_a_call_to_the_api_that_hangs_times_out(world: World) -> None:
-    """R7, R10: a read that hangs and a `POST /tasks` that hangs both fail for now (R8), the start with R21's
-    notice; neither prompt is handled."""
+    """R7, R10: a read that hangs and a `POST /tasks` that hangs both fail for now (R8), each with R21's notice (D31);
+    neither prompt is handled."""
     world.issues['issue-2'] = issue_node('issue-2', 'ENG-2')
     async with hanging_server() as port:
         api = world.api_client(f'http://127.0.0.1:{port}', transport=None, timeout=HUNG_S)
@@ -234,7 +234,7 @@ async def test_a_call_to_the_api_that_hangs_times_out(world: World) -> None:
         await worker.round()
         assert time.monotonic() - started < 5
     assert (world.outcome(read.id), world.outcome(submit.id)) == (None, None)
-    assert world.posts() == ['thought: Received, looking at ENG-2.', f'thought: {API_DOWN}']
+    assert world.posts() == [f'thought: {API_DOWN}', 'thought: Received, looking at ENG-2.', f'thought: {API_DOWN}']
 
 
 # --- R8 ---
@@ -554,30 +554,38 @@ async def test_r10_a_crash_after_the_api_acted_ends_as_if_answered(world: World,
 
 
 async def test_a_stops_cancel_that_timed_out_is_sent_again_with_its_id_and_takes_a_409(world: World) -> None:
-    """R10, R16: a stop's cancel that timed out fails for now; the next tick reads the session's tasks again and
-    cancels the one still running with the same ID; a 409 means the task is cancelled already. One answer:
-    `forwarded`, no post of its own (the pass posts the end, A3). The fake task still runs, so the tick's pass reads
-    it and posts its running line (R34)."""
+    """R10, R16: a stop's cancel that timed out fails for now, with R21's notice (D31); the next tick reads the
+    session's tasks again and cancels the one still running with the same ID. The task was cancelled meanwhile, so the
+    API answers 409, and a fresh read of the task says `cancelled`: it counts as stopped (D31). One answer:
+    `forwarded`, no post of its own; the tick's pass posts the end (A3)."""
     worker = await world.started()
-    world.task('running')
+    task_id = world.task('running')
     world.api.fail('cancel', api_read_timeout())
-    world.api.fail('cancel', api_answer(409, 'cancelled already'))
     stop = world.prompt('stop', signal='stop')
     await worker.round()
     assert world.outcome(stop.id) is None
+    cancelled: list[bool] = []
+
+    def cancel_after_the_read(operation: str) -> None:  # the task is cancelled from elsewhere once the stop read it
+        if operation == 'read' and not cancelled:
+            cancelled.append(True)
+            world.update(task_id, state='cancelled')
+
+    world.api.after = cancel_after_the_read
     await worker.tick()
     assert world.outcome(stop.id) == 'forwarded'
-    assert world.api.ops() == ['read t1', 'cancel t1', 'read t1', 'cancel t1', 'list', 'read t1']
+    assert world.api.ops() == ['read t1', 'cancel t1', 'read t1', 'cancel t1', 'read t1', 'list', 'read t1']
     first, second = request_ids(world, 'cancel')
     assert first == second
-    assert world.posts() == [f'ephemeral thought: {DECIDING}']
+    assert world.posts() == [f'thought: {API_DOWN}', f'response: {STOPPED}']
 
 
 @pytest.mark.parametrize('how', ['answer-lost', 'crash'])
 async def test_r16_a_stop_whose_cancel_landed_ends_forwarded_with_no_note(world: World, how: str) -> None:
     """R16, R10 (Nov 16 2026): a stop whose cancel landed, its answer lost or the record failing after it,
     finds its own cancel on the timeline of the task, which the orchestrator has cancelled meanwhile: no second
-    cancel, `forwarded` with no note, and the pass posts only the task's end, "Stopped."."""
+    cancel, `forwarded` with no note, and the pass posts only the task's end, "Stopped.". A lost answer got R21's
+    notice once (D31)."""
     worker = await world.started()
     task_id = world.task('running')
     if how == 'answer-lost':
@@ -593,12 +601,13 @@ async def test_r16_a_stop_whose_cancel_landed_ends_forwarded_with_no_note(world:
     await worker.tick()
     assert world.outcome(stop.id) == 'forwarded'
     assert world.api.ops().count('cancel t1') == 1
-    assert [post for post in world.posts() if not post.startswith('ephemeral')] == [f'response: {STOPPED}']
+    notice = [f'thought: {API_DOWN}'] if how == 'answer-lost' else []
+    assert [post for post in world.posts() if not post.startswith('ephemeral')] == [*notice, f'response: {STOPPED}']
 
 
 async def test_r16_a_stop_sends_the_cancels_left_after_one_landed(world: World) -> None:
     """R16, R10: of two tasks, the first's cancel landed and its answer was lost; the next try finds it on the
-    first's timeline and cancels the second, still running, with its own ID."""
+    first's timeline and cancels the second, still running, with its own ID. The lost answer got R21's notice (D31)."""
     worker = await world.started()
     first = world.task('running')
     second = world.task('running')
@@ -615,7 +624,7 @@ async def test_r16_a_stop_sends_the_cancels_left_after_one_landed(world: World) 
         str(post_id(f'api-cancel:{stop.id}:{first}')),
         str(post_id(f'api-cancel:{stop.id}:{second}')),
     ]
-    assert world.posts() == []
+    assert world.posts() == [f'thought: {API_DOWN}']
 
 
 @pytest.mark.parametrize('first_cancel', ['answered', 'timed-out'])
@@ -756,31 +765,23 @@ async def test_a_sweep_that_linear_refuses_is_a_warning_and_the_loop_goes_on(
     assert 'the sweep fails for now' in record.getMessage()
 
 
-async def test_d30_a_stops_link_of_a_lost_start_fails_for_now_until_recorded(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    """R16, D30, R8: a stop's link of a lost start's task that the record refuses, its task not yet recorded, fails
-    for now, its line at INFO: nothing of its transaction is written (no link, the older prompt not ended) and nothing
-    is counted; once the task is recorded, a tick links it, and the stop is forwarded."""
-    caplog.set_level(logging.INFO)
+async def test_d31_a_stops_link_of_a_lost_start_holds_before_its_record(world: World) -> None:
+    """R16, D31, A2: a stop before the retry of a start whose answer was lost, its task not yet recorded (api R29): the
+    cancel's 202 links the task to the session in the same round, the start ends `ignored` and the stop `forwarded`,
+    and nothing is counted as a bug; the start's lost answer got R21's notice once."""
     worker = await world.started()
     world.session()
-    world.record.tables.tasks = set()
+    world.api.lag = True
     world.api.fail('submit', api_lost())
     start = world.prompt('Fix it')
     await worker.round()
     [task_id] = world.api.tasks
+    assert task_id in world.api.runs
     stop = world.prompt('stop', signal='stop')
     await worker.round()
-    assert (world.outcome(start.id), world.outcome(stop.id)) == (None, None)
-    assert world.record.tables.links == {}
+    assert (world.outcome(start.id), world.outcome(stop.id)) == ('ignored', 'forwarded')
+    link = world.record.tables.links[task_id]
+    assert (link.session_id, link.issue_id, link.seen_seq) == (SESSION, ISSUE, -1)
+    assert world.api.ops() == ['submit', 'cancel t1']
     assert worker._bugs == {}
-    waits = [r for r in caplog.records if 'not recorded yet' in r.getMessage()]
-    assert waits
-    assert {r.levelno for r in waits} == {logging.INFO}
-    world.record.tables.tasks.add(task_id)
-    await worker.tick()
-    assert world.outcome(stop.id) == 'forwarded'
-    assert world.outcome(start.id) in ('started', 'ignored')
-    assert world.record.tables.links[task_id].session_id == SESSION
-    assert worker._bugs == {}
+    assert world.posts() == [f'thought: {API_DOWN}']

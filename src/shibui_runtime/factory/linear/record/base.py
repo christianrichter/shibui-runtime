@@ -1,8 +1,9 @@
 """The Linear adapter's record (docs/specs/linear.md R38, D14): its rows and its interface, shared by the Postgres record
 and the in-memory one.
 
-The tables' one home is the store's migration `0005_linear.sql`, less the column `0007_linear_no_sending.sql` drops;
-the rows here hold the same columns. Only the adapter
+The tables' one home is the store's migration `0005_linear.sql`, less the column `0007_linear_no_sending.sql` drops
+and the foreign keys to `tasks` `0015_linear_no_task_keys.sql` drops (D31); the rows here hold the same columns. Only
+the adapter
 reads or writes them, over a connection of its own, and the record has no operation that reads or writes any other
 table: everything about a task itself goes through the API (D14). No row is deleted (store R12), and every text and
 JSON value has its NULs replaced before it is written (store R12a).
@@ -30,11 +31,6 @@ from pydantic import ConfigDict
 
 CameBy = Literal['webhook', 'sweep']  # R38: how a prompt came (R6, R35)
 Outcome = Literal['started', 'forwarded', 'noted', 'refused', 'ignored']  # R9
-
-
-class TaskNotRecordedError(Exception):
-    """D30, R8: a link refused because the store's `tasks` doesn't hold its task yet (its run is recorded at the
-    operator's next call, api D26); it fails for now, and a link refused for any other reason stays a bug's error."""
 
 
 class _Row(BaseModel):
@@ -161,6 +157,10 @@ class LinearTx(Protocol):
         self, prompt_id: str, outcome: Outcome, handled_at: datetime, task_id: UUID | None = None
     ) -> None: ...
 
+    async def forwarded_prompts(self, session_id: str) -> list[LinearPromptRow]:
+        """R10, D31: the session's prompts that ended `forwarded`, newest first by `(handled_at, created_at, id)`."""
+        ...
+
     # sessions (R15, R17, R22)
     async def insert_session(self, row: LinearSessionRow) -> bool:
         """Does nothing on a conflict; False when the session was there already."""
@@ -171,7 +171,7 @@ class LinearTx(Protocol):
 
     # links (R21, R30)
     async def link_task(self, row: LinearLinkRow) -> None:
-        """Raises `TaskNotRecordedError` for a task the store's `tasks` doesn't hold yet (D30)."""
+        """A link's session must be recorded (store R26); its task needn't be (D31)."""
         ...
 
     async def get_link(self, task_id: UUID) -> LinearLinkRow | None: ...
@@ -193,6 +193,10 @@ class LinearTx(Protocol):
     async def get_post(self, key: str) -> LinearPostRow | None: ...
     async def record_post(self, row: LinearPostRow) -> bool:
         """Does nothing on a conflict; False when the key was there already."""
+        ...
+
+    async def task_posted(self, task_id: UUID) -> bool:
+        """R30, D31: whether any post with the task's ID is recorded."""
         ...
 
 

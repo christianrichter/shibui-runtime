@@ -5,7 +5,8 @@
   password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease); M8 (migration
   0012, the lease's columns go at M8's cleanup); M9 (migration 0013: the status events and a task's run; the API writes
   no row of a task with a run, D16); M10 (migration 0014: the playbooks' versions and a workspace's current ones, the
-  version on each task and job, D17).
+  version on each task and job, D17); M9's follow-up (migration 0015: the Linear adapter's foreign keys to `tasks`
+  dropped, D18).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -89,6 +90,10 @@ express.
   playbook's current version is the record's, which the orchestrator loads at its start ([orchestrator](orchestrator.md)
   R62) and the API reads ([api](api.md) D31), so neither needs a ConfigMap. Not taken: one table of the current versions
   alone, updated in place, which leaves an older version's files to Git.
+- **D18** Migration `0015_linear_no_task_keys.sql` drops the Linear adapter's three foreign keys to `tasks` (R41)
+  (Christian, Dec 18 2026, [linear](linear.md) D31). Why: the adapter links a task at the API's 201, before the
+  orchestrator records it ([api](api.md) D26), and a run the orchestrator refuses is never recorded, so a key to
+  `tasks` refused the link. It amends R22 and R26 on the record's keys.
 
 ## Requirements
 
@@ -206,7 +211,7 @@ M2's first migration creates them. Each holds at least:
 ### M4: migration 0005
 
 - **R22** `0005_linear.sql` creates the Linear adapter's tables, the `linear_*` ones; their content's one home is
-  [linear](linear.md) R38.
+  [linear](linear.md) R38. 0015 drops their foreign keys to `tasks` (R41).
 
 ### M5: the password
 
@@ -241,9 +246,9 @@ M2's first migration creates them. Each holds at least:
   asyncpg or Postgres refuses it. The memory store checks the foreign keys: a row's task (R11, R17) and a decision's
   job and message on insert, and `messages.job_id`, R19's `approves_job_id` and `jobs.resumes_job_id` on insert and on
   update; an input's task and message, and its name once per task, on insert ([inputs](inputs.md) R8). The memory
-  record checks a link's session (`linear_tasks.session_id`); it holds no tasks, so the foreign keys to `tasks` are
-  Postgres's alone. The rows of the store and of the record hold the columns the migrations create and add, less those
-  they drop.
+  record checks a link's session (`linear_tasks.session_id`); from 0015 no column of the record refers to `tasks`
+  (R41), so it holds no tasks. The rows of the store and of the record hold the columns the migrations create and add,
+  less those they drop.
 - **R27** (D13) A transaction is read-only with `read_only=True`, on both bases. On a pool it is `REPEATABLE READ` and
   read-only: it reads one snapshot, and Postgres refuses a write in it. On the suites' one connection (I2) it is a
   savepoint, as every transaction there is: a savepoint can't set its own isolation, and one connection sees nothing
@@ -382,6 +387,15 @@ M2's first migration creates them. Each holds at least:
 - **R40** (D17) Who writes from M10: the orchestrator writes `playbook_versions`, `playbooks` and the two columns
   (R37 to R39); the API reads `playbooks` and `playbook_versions` ([api](api.md) R33) and writes no row (R13).
 
+### Migration 0015: the Linear adapter's keys to `tasks` dropped
+
+- **R41** (D18) `0015_linear_no_task_keys.sql` drops `linear_tasks_task_id_fkey`, `linear_prompts_task_id_fkey` and
+  `linear_posts_task_id_fkey`, 0005's foreign keys to `tasks` under Postgres's default names, one `ALTER TABLE … DROP
+  CONSTRAINT` each, and nothing else: no row changes, and no column, row or constraint of `tasks`. Dropping a key also
+  drops Postgres's internal triggers on `tasks`, and its lock lasts a moment. The key from `linear_tasks.session_id` to
+  `linear_sessions` stays ([linear](linear.md) R38). Accepted, as with every migration: a pod of an image before it
+  doesn't start on the migrated database (R3, [k8s](k8s.md) D9).
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now, later the deployment's infrastructure's.
@@ -414,6 +428,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A15** (M8's cleanup) `tests/test_factory_store.py`: R26 and R33, offline and on Postgres in CI.
 - **A16** (M9) `tests/test_factory_store.py`: R26, R34 to R36 and D16, offline and on Postgres in CI.
 - **A17** (M10) `tests/test_factory_store.py`: R26, R37 to R40 and D17, offline and on Postgres in CI.
+- **A18** `tests/test_factory_linear_record.py`: R26, R41 and D18, offline and on Postgres in CI.
 
 Integration runs:
 

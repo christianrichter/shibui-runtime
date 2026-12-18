@@ -1,9 +1,7 @@
 """The in-memory Linear record (linear A9, R38): the record's suite runs against it and against Postgres, and the
 adapter's tests use it. On the store's memory base (store D11), it behaves like Postgres wherever a caller can tell: a
-missing row raises `LookupError` (store R25), and a link's session must be recorded (store R26). It holds no tasks, so
-the foreign keys to `tasks` are Postgres's, which the suite's Postgres side enforces; a test that gives it the tasks
-`tasks` holds (`tables.tasks`, none by default) gets a link to any other task refused as Postgres refuses it, with
-`TaskNotRecordedError` (D30, A4)."""
+missing row raises `LookupError` (store R25), and a link's session must be recorded (store R26). No column of the
+record refers to `tasks` (store R41, linear D31), so it holds no tasks."""
 
 from __future__ import annotations
 
@@ -19,7 +17,6 @@ from shibui_runtime.factory.linear.record.base import LinearPromptRow
 from shibui_runtime.factory.linear.record.base import LinearSessionRow
 from shibui_runtime.factory.linear.record.base import LinearStateRow
 from shibui_runtime.factory.linear.record.base import Outcome
-from shibui_runtime.factory.linear.record.base import TaskNotRecordedError
 from shibui_runtime.factory.linear.record.base import check_update
 from shibui_runtime.factory.store.database import MemoryDatabase
 from shibui_runtime.factory.store.database import stored_row
@@ -33,7 +30,6 @@ class _Tables:
     links: dict[UUID, LinearLinkRow] = field(default_factory=dict)
     prompts: dict[str, LinearPromptRow] = field(default_factory=dict)
     posts: dict[str, LinearPostRow] = field(default_factory=dict)
-    tasks: set[UUID] | None = None  # D30: the store's tasks, for a test; None checks no link's task
 
 
 def _link_order(row: LinearLinkRow) -> tuple[datetime, UUID]:
@@ -103,6 +99,12 @@ class MemoryLinearTx:
             'linear_prompts', prompt_id, {'outcome': outcome, 'handled_at': handled_at, 'task_id': task_id}
         )
 
+    async def forwarded_prompts(self, session_id: str) -> list[LinearPromptRow]:
+        rows = [r for r in self.t.prompts.values() if r.session_id == session_id and r.outcome == 'forwarded']
+        # a forwarded prompt is handled, so `handled_at` is set; IDs by code point, as Postgres's COLLATE "C"
+        rows.sort(key=lambda r: (r.handled_at or r.created_at, r.created_at, r.id), reverse=True)
+        return [r.model_copy(deep=True) for r in rows]
+
     # --- sessions ---
 
     async def insert_session(self, row: LinearSessionRow) -> bool:
@@ -124,8 +126,6 @@ class MemoryLinearTx:
     async def link_task(self, row: LinearLinkRow) -> None:
         if row.task_id in self.t.links:
             raise ValueError(f'task {row.task_id} is linked already')  # the primary key
-        if self.t.tasks is not None and row.task_id not in self.t.tasks:
-            raise TaskNotRecordedError(f'task {row.task_id} is not recorded yet')  # the foreign key to `tasks` (D30)
         clean = stored_row(row)
         if clean.session_id not in self.t.sessions:
             raise ValueError(f'session {clean.session_id} does not exist')  # the foreign key (store R26)
@@ -162,6 +162,9 @@ class MemoryLinearTx:
             return False
         self.t.posts[clean.key] = clean
         return True
+
+    async def task_posted(self, task_id: UUID) -> bool:
+        return any(row.task_id == task_id for row in self.t.posts.values())
 
 
 class MemoryLinearRecord(MemoryDatabase[_Tables, MemoryLinearTx]):
