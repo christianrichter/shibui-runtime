@@ -178,8 +178,9 @@ M3's decisions:
     ([playbooks](playbooks.md) D42). A stint's cost exists only where a limit is checked: guard 3, `left`, a job's
     budget and `srt replay`'s `left`;
   - a stint's jobs are those created at or after its start: R8 takes a message only while no job is queued or running,
-    so the start splits them, and every earlier job's cost has arrived by then (R44: a job that has ended, a lost one
-    included, takes no later outcome); the stint's cost is the total less the cost at its start.
+    so the start splits them, and no cost of an earlier job arrives after it: each has ended by then, and an ended job
+    takes no later outcome (R44), so a lost job's cost, which no outcome brought, is in no stint and not in the task's
+    total (R18); the stint's cost is the total less the cost at its start.
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).

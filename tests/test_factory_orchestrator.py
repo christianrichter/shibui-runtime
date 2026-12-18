@@ -853,15 +853,30 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
     assert (await world.task(other)).state == 'failed'
 
 
+NOT_RUNNING = ['cancelled', 'waiting', 'done', 'failed']
+
+
+async def leave_running(world: World, task_id: UUID, state: str) -> None:
+    """The task, whose job runs, leaves `running` for `state`: a cancel (R10), or the state set by hand, since no path
+    of the orchestrator's puts a task with a job queued or running into `waiting`, `done` or `failed`."""
+    if state == 'cancelled':
+        await world.cancel(task_id)
+        return
+    fields: dict[str, Any] = {'question': 'Which one?'} if state == 'waiting' else {'ended_at': world.clock()}
+    async with world.store.transaction() as tx:
+        await tx.update_task(task_id, state=state, **fields)
+
+
+@pytest.mark.parametrize('state', NOT_RUNNING)
 @pytest.mark.parametrize('end', ['finished', 'failed'])
-async def test_an_end_in_a_cancelled_task_is_recorded_with_its_cost_and_marks_no_decision(
-    world: World, end: str
+async def test_an_end_in_a_task_that_isnt_running_is_recorded_with_its_cost_and_marks_no_decision(
+    world: World, end: str, state: str
 ) -> None:
-    """R15, R16, R18, R30, store R6: a job's end in a `cancelled` task is recorded, its own cost added to the task's (a
-    cost alone is a change of the task), and marks no decision due."""
+    """R15, R16, R18, R30, store R6: a job's end in a task that isn't `running` is recorded, its own cost added to the
+    task's (a cost alone is a change of the task), and marks no decision due; the task keeps its state and question."""
     task_id, job = await world.submit()
     await world.started(job)
-    await world.cancel(task_id)
+    await leave_running(world, task_id, state)
     before = await world.task(task_id)
     calls = len(world.router.calls())
     world.clock.advance(5)
@@ -873,7 +888,12 @@ async def test_an_end_in_a_cancelled_task_is_recorded_with_its_cost_and_marks_no
     row = await world.job(job.id)
     assert (row.state, row.cost_usd) == (end, 0.2)
     task = await world.task(task_id)
-    assert (task.state, task.decision_due_at, task.decision_trigger) == ('cancelled', None, None)
+    assert (task.state, task.question, task.decision_due_at, task.decision_trigger) == (
+        state,
+        before.question,
+        None,
+        None,
+    )
     assert task.cost_usd == pytest.approx(before.cost_usd + 0.2)
     assert task.updated_at > before.updated_at
     assert len(world.router.calls()) == calls
@@ -999,12 +1019,13 @@ async def test_a_question_with_a_nul_gives_a_status_event_with_u_fffd(world: Wor
 # --- lost jobs and retries (R29, R44; A10, A17) ---
 
 
-async def test_a_lost_job_of_a_cancelled_task_is_neither_retried_nor_decided(world: World) -> None:
-    """A17, R44, R29, R30: a lost job of a `retry: fresh` template (question's `answer`) whose task is `cancelled` is
+@pytest.mark.parametrize('state', NOT_RUNNING)
+async def test_a_lost_job_of_a_task_that_isnt_running_is_neither_retried_nor_decided(world: World, state: str) -> None:
+    """A17, R44, R29, R30: a lost job of a `retry: fresh` template (question's `answer`) whose task isn't `running` is
     neither retried nor the trigger of a decision; the task stays as it was."""
     task_id, job = await world.submit('question')
     await world.started(job)
-    await world.cancel(task_id)
+    await leave_running(world, task_id, state)
     before = await world.task(task_id)
     calls = len(world.router.calls())
     await world.lost(job, 'OOMKilled', exit_code=137)
