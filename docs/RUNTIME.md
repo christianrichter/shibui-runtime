@@ -11,8 +11,8 @@ run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type".
 
 ## Environment variables
 
-Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AWS_REGION` (and, until M11's
-cleanup, `AMQP_URL`, which the worker ignores), and from the operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`,
+Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AWS_REGION`, and from the
+operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when the file has them, to put a task's files and read the sessions
 ([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26); the orchestrator gets none of its variables
 ([specs/orchestrator.md](specs/orchestrator.md) D44), but the file mounted (it reads Claude Code's credential,
@@ -41,11 +41,11 @@ subscription plan credentials, or 3P inference provider credential" and that cus
 restrict any authentication method built into it": the image's Claude Code takes either credential.
 
 A deployment's `.env.docker` may hold other credentials of its own, which reach every job too (worker D22); nothing in
-this repo reads them. The worker keeps its own credentials (the AWS keys, the `FACTORY_*` variables, and `AMQP_URL`,
-which the chart sets until M11's cleanup and the worker ignores) out of the environment of a job's commands; that is no
-boundary, since a job's tool can read them from the worker's process (worker D18, an accepted risk).
+this repo reads them. The worker keeps its own credentials (the AWS keys and the `FACTORY_*` variables) out of the
+environment of a job's commands; that is no boundary, since a job's tool can read them from the worker's process
+(worker D18, an accepted risk).
 
-`docker/.env` (not committed, mode 600) holds four variables. The deployment makes the Secret `factory-env` from
+`docker/.env` (not committed, mode 600) holds three variables. The deployment makes the Secret `factory-env` from
 them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)
 R9, R10); the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and `.dockerignore`
 keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL has to be
@@ -58,20 +58,19 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq` and `api` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` on the host reads it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 | `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
 
-To make the file, when there is none: the command makes the four values first and writes nothing when one fails
+To make the file, when there is none: the command makes the three values first and writes nothing when one fails
 (`set -e`, so a missing `openssl` leaves no file of empty values behind), and `noclobber` makes it refuse an existing
-file, whose broker's password the broker's volume already holds:
+file, whose Postgres password the database's volume already holds:
 
 ```bash
-(set -e; umask 077; r=$(openssl rand -hex 32); p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); o=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_RABBITMQ_PASSWORD=%s\nFACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\nFACTORY_OPERATOR_TOKEN=%s\n' "$r" "$p" "$t" "$o" > docker/.env)
+(set -e; umask 077; p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); o=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\nFACTORY_OPERATOR_TOKEN=%s\n' "$p" "$t" "$o" > docker/.env)
 ```
 
-A deployment from before M7 has a file of three: this command adds `FACTORY_OPERATOR_TOKEN` alone to it. It refuses a
+A deployment from before M7 has a file without `FACTORY_OPERATOR_TOKEN`: this command adds it alone to it. It refuses a
 file that holds the key already, and writes nothing when `openssl` fails; the blank line it writes first keeps a last
 line without a line break whole:
 
@@ -80,17 +79,6 @@ line without a line break whole:
 ```
 
 No command here prints a value or reads one back to check it.
-
-RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
-start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the API's, which
-makes it at its start ([specs/api.md](specs/api.md) R31, D28). So after RabbitMQ's volume is replaced, restart the API:
-
-```bash
-kubectl -n factory rollout restart deployment/api
-```
-
-Removing the volume loses only the messages in `factory.dead-letters`: the jobs waiting to start are `FactoryJob`s,
-and a task's state is Postgres's ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
 
 ## The S3 bucket and the workers' identity
 
@@ -309,7 +297,7 @@ defaults:
 
 | Secret (its value) | Keys | Who reads it |
 |---|---|---|
-| `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`, `FACTORY_OPERATOR_TOKEN`: `docker/.env`'s four | each workload its own keys ("Environment variables", above) |
+| `factory-env` (`secrets.env`) | `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`, `FACTORY_OPERATOR_TOKEN`: `docker/.env`'s three | each workload its own keys ("Environment variables", above) |
 | `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
 | `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
 | `factory-env-linear` (`secrets.envLinear`), only with `linear.enabled` | a key per variable of `.env.linear` | `linear`, all of it |
@@ -370,17 +358,15 @@ kubectl -n factory rollout restart deployment/api statefulset/orchestrator deplo
 
 With `linear.enabled` on, add `statefulset/linear` to this restart and to the one below (k8s R9).
 
-A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
-empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
-make the Secrets, then restart, `rabbitmq` and `postgres` too, one right after the other (between the first step and
-the restarts a new connection with the old password fails); `printf` is a shell builtin, so the Postgres password is
-on no command line:
+A new `FACTORY_POSTGRES_PASSWORD` takes effect in the database only on an empty volume (k8s R9). So, with the new
+value in `docker/.env`, set it in the running database first, then make the Secrets, then restart, `postgres` too, one
+right after the other (between the first step and the restarts a new connection with the old password fails);
+`printf` is a shell builtin, so the password is on no command line:
 
 ```bash
-(. docker/.env; kubectl -n factory exec rabbitmq-0 -- rabbitmqctl change_password admin "$FACTORY_RABBITMQ_PASSWORD")
 (. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -q -v ON_ERROR_STOP=1)
 kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
-kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator deployment/operator
+kubectl -n factory rollout restart statefulset/postgres deployment/api statefulset/orchestrator deployment/operator
 ```
 
 A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `srt` reads the API's token from
@@ -464,44 +450,8 @@ After it, the operator's pod is ready:
 kubectl -n factory rollout status deployment/operator
 ```
 
-Once, after the deploy of M7's cleanup, which removes the starter and the jobs queue: delete the queue
-`factory.jobs.default`, which nothing uses any more. `--if-empty` deletes it only if it is empty (checked on the
-deployment's RabbitMQ 4):
-
-```bash
-kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.jobs.default --if-empty
-```
-
-and remove `orchestrator.jobDelivery` and `starter` from the deployment's values, which the chart no longer reads.
-
-Once, after the deploy of M8's cleanup, which removes the workers' results (`started`, heartbeats, `finished` and
-`failed`; [specs/contracts.md](specs/contracts.md) D20): delete the queue `factory.results` and the exchange
-`factory.results-in`, which nothing uses any more. The chart's tag `rabbitmq:4-management` floats; on Dec 9 2026 it
-was RabbitMQ 4.4.0, with `rabbitmqctl` and `rabbitmqadmin` 2.35.0, the CLI on the HTTP API, and no curl or wget; the
-pod's environment has `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS`. The queue, deleted only if it is empty:
-
-```bash
-kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results --if-empty
-```
-
-The exchange, its login read from the pod's environment so that no password is on a command line:
-
-```bash
-kubectl -n factory exec rabbitmq-0 -- sh -c 'RABBITMQADMIN_USERNAME="$RABBITMQ_DEFAULT_USER" RABBITMQADMIN_PASSWORD="$RABBITMQ_DEFAULT_PASS" rabbitmqadmin --non-interactive delete exchange --name factory.results-in'
-```
-
-When `--if-empty` refuses, look at the queue first:
-
-```bash
-kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
-```
-
-What is left are results from workers of the image before the cleanup, which nothing consumes. Then delete the queue
-with the same `delete_queue` command without `--if-empty`:
-
-```bash
-kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results
-```
+Once, after the deploy of M7's cleanup, which removes the starter: remove `orchestrator.jobDelivery` and `starter` from
+the deployment's values, which the chart no longer reads.
 
 After the deploy of M8b's cleanup ([specs/contracts.md](specs/contracts.md) D24), the orchestrator uses no AWS
 identity: on EKS, IRSA's trust policy may drop `factory-orchestrator`, and Pod Identity's association with it may be
@@ -529,27 +479,22 @@ A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case)
 
 Before M9's cleanup is merged, and again after its deploy, no task without a run is `running` or `waiting` and no
 job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): both queries print no row (a task
-with a run has its `run_uid`, which exists from M9's step 2), and `factory.commands` is empty:
+with a run has its `run_uid`, which exists from M9's step 2):
 
 ```bash
 kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT id, state FROM tasks WHERE run_uid IS NULL AND state IN ('running', 'waiting')"
 kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT j.task_id, j.id, j.state FROM jobs j JOIN tasks t ON t.id = j.task_id WHERE t.run_uid IS NULL AND j.state IN ('queued', 'running')"
-kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
 ```
 
 Don't reply to a task from before M9 between the cleanup's merge and the end of its deploy: the old API still takes
 the reply, and its task's next job may never start. A `FactoryJob` of a task without a run that still runs after the
 deploy is stopped by deleting it (`kubectl -n factory delete fj NAME`).
 
-Once, after the deploy of M9's cleanup: delete the queue `factory.commands`, which nothing uses any more, and remove
-`api.runs` from the deployment's values, which the chart no longer reads:
+Once, after the deploy of M9's cleanup: remove `api.runs` from the deployment's values, which the chart no longer
+reads.
 
-```bash
-kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.commands --if-empty
-```
-
-From then on the orchestrator's pod holds no ServiceAccount token and no broker password, and a task from before M9
-takes no reply, approval or cancel (the API answers 409; [specs/api.md](specs/api.md) R28).
+From then on the orchestrator's pod holds no ServiceAccount token, and a task from before M9 takes no reply, approval
+or cancel (the API answers 409; [specs/api.md](specs/api.md) R28).
 
 ## A workspace's playbooks
 
@@ -605,6 +550,73 @@ deployment's values (the chart no longer reads them) and delete the playbooks' C
 ```bash
 kubectl -n factory delete configmap factory-playbook-<name>
 ```
+
+## Without a broker (M11)
+
+From M11 the factory runs no broker ([specs/contracts.md](specs/contracts.md) D33, D34): a running job's live output
+is its pod's log, and the API streams a task's status from Postgres. The chart 0.8.0 has no RabbitMQ: no StatefulSet
+`rabbitmq`, no Services `rabbitmq` and `rabbitmq-pods`, and no value `rabbitmq`; values that still set it render as
+without it ([specs/k8s.md](specs/k8s.md) D50).
+
+A deployment that upgrades to it keeps two things of the broker: the claim `data-rabbitmq-0`, which Kubernetes leaves
+when Helm deletes the StatefulSet, and `factory-env`'s key `FACTORY_RABBITMQ_PASSWORD`. Both go by hand, and the key
+only after the deploy: the chart before it names the key, and its `api` and `rabbitmq` don't start without it. Once
+the deploy has passed, in this order:
+
+1. No `rabbitmq` StatefulSet or pod is left: the command answers `No resources found`.
+
+   ```bash
+   kubectl -n factory get statefulsets,pods -l app.kubernetes.io/name=rabbitmq
+   ```
+
+2. Delete the claim, with RabbitMQ's data; the queues and the exchange on it go with it.
+
+   ```bash
+   kubectl -n factory delete pvc data-rabbitmq-0
+   ```
+
+3. Remove the key's line from `docker/.env`, the file staying mode 600:
+
+   ```bash
+   (set -e; umask 077; grep -v '^FACTORY_RABBITMQ_PASSWORD=' docker/.env > docker/.env.new; mv docker/.env.new docker/.env)
+   ```
+
+4. Make `factory-env` again from the file ("The Secrets", above), and check its keys: `FACTORY_POSTGRES_PASSWORD`,
+   `FACTORY_API_TOKEN` and `FACTORY_OPERATOR_TOKEN`, and no `FACTORY_RABBITMQ_PASSWORD`.
+
+   ```bash
+   kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
+   kubectl -n factory describe secret factory-env
+   ```
+
+A pod reads the Secret only when it is recreated ("The Secrets", above); no workload reads the key any more, so none
+needs a restart for it. Remove `rabbitmq` from the deployment's values too: the chart no longer reads it.
+
+To go back to a release before this one, which runs RabbitMQ again: the published chart 0.7.0 runs, by default, the
+image of the commit that published it (M10's cleanup); to run a later commit before this step, set `image.tag` to it.
+
+1. First, if step 3 above removed it, put `FACTORY_RABBITMQ_PASSWORD` back into `docker/.env`, and make `factory-env`
+   again with step 4's first line: that release's `api` and `rabbitmq` take the key by a reference that isn't
+   optional, and neither starts without it. The command refuses a file that holds the key already. A new value is
+   right here: step 2 deleted the claim before step 3 removed the key, so RabbitMQ starts on a new claim and takes it
+   at its first start.
+
+   ```bash
+   (set -e; test -f docker/.env || { echo 'there is no docker/.env' >&2; exit 1; }; if grep -q '^FACTORY_RABBITMQ_PASSWORD=' docker/.env; then echo 'docker/.env holds FACTORY_RABBITMQ_PASSWORD already' >&2; exit 1; fi; r=$(openssl rand -hex 32); printf '\nFACTORY_RABBITMQ_PASSWORD=%s\n' "$r" >> docker/.env)
+   ```
+
+2. If the deployment removed `rabbitmq` from its values, put back the settings it wants, its `nodeSelector` for one:
+   the chart 0.7.0's default names no node.
+
+3. Deploy it, for example:
+
+   ```bash
+   helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version 0.7.0 -n factory -f values.yaml
+   ```
+
+Its RabbitMQ starts on a new claim when the old one was deleted. An API from before M11's step 3, such as the image
+0.7.0 runs by default, makes the exchange, the dead letters and the workers' account again at its start; from step 3
+on, the API uses none of them.
 
 ## Build
 
