@@ -183,8 +183,7 @@ job's live output is its worker's log, which the API doesn't read (D33).
   outside the cluster only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8). From M9 also its pod's
   ServiceAccount token, CA and namespace, read as R32 says; `FACTORY_API_RUNS`, which an older chart set, isn't read,
   and any value of it is ignored ([contracts](contracts.md) D29). (M11) `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and
-  `FACTORY_WORKER_AMQP_URL` aren't read either, and a value still set is ignored: the chart sets them until M11's
-  cleanup (D33; [contracts](contracts.md) D34).
+  `FACTORY_WORKER_AMQP_URL` aren't read either, and a value still set is ignored (D33).
 - **R2** At start: the store's migrations ([store](store.md) R4); then it serves. A failure exits non-zero. M3: before
   it serves, the playbooks from `FACTORY_PLAYBOOKS_DIR` and the workspace's ([playbooks](playbooks.md) R1, R5); a
   playbook that fails its checks, or a `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero. (M10) The
@@ -290,9 +289,7 @@ job's live output is its worker's log, which the API doesn't read (D33).
   `FACTORY_API_TOKEN` (R24), the password and the token from the Secret `factory-env` ([k8s](k8s.md) R10), ready once
   its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of its variables by key from
   `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2), for a task's inputs and the sessions (R26). (M9) Its
-  pod runs as the ServiceAccount `factory-api` and mounts its token ([k8s](k8s.md) D43, R2). (M11) Until M11's
-  cleanup it still gets `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`, `FACTORY_WORKER_AMQP_URL` and the broker's password,
-  which it ignores (R1).
+  pod runs as the ServiceAccount `factory-api` and mounts its token ([k8s](k8s.md) D43, R2).
 - **R22** Removed (Nov 15 2026); the ports and the names are [k8s](k8s.md) R3's and R8's.
 
 ### Decisions (M3)
@@ -392,8 +389,7 @@ job's live output is its worker's log, which the API doesn't read (D33).
   `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it again gets R29's 404 (`srt submit
   --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged and tried again a second later,
   and the streams stay open. (M11) No job events beside the rows, and no binding (D33).
-- **R31** Removed (M11, [contracts](contracts.md) D33): from M11's step 3 the API makes no workers' broker account;
-  until M11's cleanup the account it made stays on the broker, as [k8s](k8s.md) R17 says.
+- **R31** Removed (M11, [contracts](contracts.md) D33): the API makes no workers' broker account.
 - **R32** (M9, D29) The Kubernetes client: httpx to the API server that k8s's `KUBERNETES_SERVICE_HOST` and
   `KUBERNETES_SERVICE_PORT` name ([k8s](k8s.md) R3), with the pod's ServiceAccount token, read from
   `/var/run/secrets/kubernetes.io/serviceaccount/token` for each call, and the cluster's CA and the namespace from the
