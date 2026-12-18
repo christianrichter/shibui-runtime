@@ -1,10 +1,12 @@
 """A task as the Linear adapter reads it (docs/specs/linear.md R16 to R23, R28 to R34, D15): `GET /tasks/{id}`, over HTTP
 like `srt show`, one task at a time; the adapter reads the session's linked tasks and the issue's, which are few. The pass
 (R30) also lists the newest tasks (`GET /tasks?limit=500`) and reads a `done` task's decisions (`GET
-/tasks/{id}/decisions`, api R23) for the summary of its end (R29). Any read that fails, however it fails, is R8's
-(`FailsForNowError`, `for_now.py`): the prompt that needed it stays unhandled and is tried again at the next tick, and
-the pass that needed it ends. M5 (R48): the API's 401 is kept as the `FailsForNowError`'s cause, so that `log_for_now`
-logs it at ERROR.
+/tasks/{id}/decisions`, api R23) for the summary of its end (R29). A read that fails is R8's (`FailsForNowError`,
+`for_now.py`): the prompt that needed it stays unhandled and is tried again at the next tick, and the pass that needed
+it ends. D31: a task's read answered with the API's own 404 (`own_404`: its JSON `detail` `no task <id>` or `task <id>:
+…`, api R29) is `TaskGoneError` instead, a task that has ended: its run was refused or is gone. Any other 404 is R8's.
+M5 (R48), D31: a read's `FailsForNowError` keeps an `ApiUnavailableError` as its cause (the API's 401 among them), so
+that `log_for_now` logs a 401 at ERROR and a prompt posts R21's notice (`for_now.api_away`).
 
 The API's answers are read through the API's own models (`api_models`, api R7, R8, R23): an answer they refuse is R8's
 too."""
@@ -18,7 +20,6 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiError
-from shibui_runtime.factory.api_client import ApiTokenError
 from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import MessageView
@@ -31,10 +32,28 @@ ENDED = ('done', 'failed', 'cancelled')
 LIST_LIMIT = 500  # R30, D15: only the 500 newest tasks are looked at
 
 
-def _cause(error: ApiError | ApiUnavailableError) -> ApiTokenError | None:
-    """R48: a read's FailsForNowError keeps the API's 401 as its cause (log_for_now), and no other error, whose text
-    may come from the API's answer."""
-    return error if isinstance(error, ApiTokenError) else None
+def _cause(error: ApiError | ApiUnavailableError) -> ApiUnavailableError | None:
+    """R48, D31: a read's FailsForNowError keeps the API not answering, answering 5xx or 401 as its cause (log_for_now,
+    R21's notice), and no refusal."""
+    return error if isinstance(error, ApiUnavailableError) else None
+
+
+class TaskGoneError(Exception):
+    """D31: the API answered a task's read with its own 404: the task's run was refused or is gone, so the task has
+    ended. Not R8's: a prompt leaves the task out, and the pass posts the API's `detail` once."""
+
+    def __init__(self, task_id: UUID, detail: str) -> None:
+        super().__init__(f'task {task_id}: the API answers 404: {detail}')
+        self.task_id = task_id
+        self.detail = detail
+
+
+def own_404(error: ApiError, task_id: UUID) -> bool:
+    """D31: the API's own 404 for the task: a JSON body whose string `detail` is `no task <id>`, or starts with `task
+    <id>: `, the task's full ID (api R29's two texts). Any other 404, of another text or without JSON, isn't."""
+    if error.status != 404 or not error.from_json:
+        return False
+    return error.detail == f'no task {task_id}' or error.detail.startswith(f'task {task_id}: ')
 
 
 def short(id: UUID) -> str:
@@ -70,10 +89,15 @@ _DECISIONS = TypeAdapter(list[DecisionDetail])  # R29 reads a `complete`'s summa
 
 
 async def read_task(api: ApiClient, task_id: UUID) -> TaskView:
-    """A linked task's timeline; any failure is R8's (`FailsForNowError`), with no text of the answer in it."""
+    """A linked task's timeline; the API's own 404 is `TaskGoneError` (D31), any other failure R8's
+    (`FailsForNowError`), with no text of a timeline's answer in it."""
     try:
         data = await api.task(task_id)
-    except (ApiError, ApiUnavailableError) as e:
+    except ApiError as e:
+        if own_404(e, task_id):
+            raise TaskGoneError(task_id, e.detail) from None
+        raise FailsForNowError(f'reading task {task_id} failed: {e}') from None
+    except ApiUnavailableError as e:
         raise FailsForNowError(f'reading task {task_id} failed: {e}') from _cause(e)
     try:
         return TaskView.model_validate(data)

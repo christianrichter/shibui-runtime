@@ -91,6 +91,12 @@ def options_key(message_id: UUID) -> str:
     return f'options:{message_id}'
 
 
+def gone_key(task_id: UUID) -> str:
+    """R30 (D31): the `error` activity of a linked task the API answers with its own 404, its run refused or gone,
+    `gone:<the task's UUID>`."""
+    return f'gone:{task_id}'
+
+
 def end_key(task_id: UUID, ended_at: datetime) -> str:
     """R28 item 5, read by R18a: a task's end, `end:<the task's UUID>:<ended_at>`, the timeline's `ended_at` in UTC as
     `isoformat()`, so that a task that ends again after a reply says so again."""

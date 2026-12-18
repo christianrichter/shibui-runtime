@@ -19,7 +19,8 @@ prompt and a pass never race for a session.
 - **Failures**: a database failure (the store's `is_db_failure`, orchestrator D9) is logged, the loop waits 5 seconds
   and goes on; any other exception while handling a prompt is logged with its traceback, and the prompt counts as
   failed for now, so that a bug can't stop the loop. M5 (R48): the API's 401 fails for now like a 5xx, and its line
-  is an ERROR that names FACTORY_API_TOKEN (`log_for_now`); R8's other failures are warnings.
+  is an ERROR that names FACTORY_API_TOKEN (`log_for_now`); D31: a prompt that waits for the message before it
+  (`WaitingError`) fails for now too, at INFO, and isn't counted; R8's other failures are warnings.
 - **A prompt that keeps failing** (R8, D26): the worker counts, per prompt and in memory since the start, how often its
   handling raised a bug's exception, anything but R8's and a database failure, which neither count nor reset the
   count. On the third (`BUG_TRIES`) it doesn't try a fourth time: the prompt is set aside (`Prompts.set_aside`), its

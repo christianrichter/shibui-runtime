@@ -1,12 +1,19 @@
 """The pass (docs/specs/linear.md R30 to R32, D15) and the running line (R34, D17): what the adapter posts about the
 tasks it follows, from their timelines and the record, each tick.
 
-**The pass** (R30): the links, oldest first; with any, `GET /tasks?limit=500`. A linked task the list leaves out is
-ignored (D15). A listed one is read (`GET /tasks/{id}`) when its `status_seq` isn't its link's `seen_seq`, and so is a
-running one whose session's last activity is unknown or 10 minutes old, for R34. Its posts are R28's (`render.plan`),
-made in order through the worker's poster, which skips what the record holds (R25); a `done` task's decisions are read
-for its end's summary only while that end isn't recorded (R29). The worker's checkpoint runs before every call to the
-API or Linear (R7), so that a prompt doesn't wait for a long catch-up.
+**The pass** (R30): the links, oldest first; with any, `GET /tasks?limit=500`. A listed task is read (`GET
+/tasks/{id}`) when its `status_seq` isn't its link's `seen_seq`, and so is a running one whose session's last activity
+is unknown or 10 minutes old, for R34. A linked task the list leaves out is read while its link's `seen_seq` is -1 and
+the record holds no post with its ID, since a task not yet recorded, or whose run was refused, is never listed (D31);
+any other is ignored (D15). Its posts are R28's (`render.plan`), made in order through the worker's poster, which skips
+what the record holds (R25); a `done` task's decisions are read for its end's summary only while that end isn't
+recorded (R29). A timeline with `status_seq` 0, a task not yet recorded (api R29), gets only R34's running line: no
+keyed post and no `seen_seq` (D31). The worker's checkpoint runs before every call to the API or Linear (R7), so that a
+prompt doesn't wait for a long catch-up.
+
+**A task the API answers 404** (D31, `timeline.TaskGoneError`): its run was refused or is gone. One `error` activity
+with the API's `detail`, keyed `gone:<task>` and recorded with the task's ID, so once, also after a restart; R26's
+error holds it for 5 minutes as any of R28's posts. The pass goes on with the next task, and `seen_seq` stays.
 
 **Left for later** (R26, R31): a post the poster answers `held`, one Linear answers with R26's error (the poster holds
 it), or one whose required key isn't recorded when the pass reaches it (`Activity.requires`). The task's later posts go
@@ -51,6 +58,8 @@ from shibui_runtime.factory.linear.for_now import FOR_NOW
 from shibui_runtime.factory.linear.for_now import log_for_now
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import PostOutcome
+from shibui_runtime.factory.linear.posts import gone_key
+from shibui_runtime.factory.linear.prompts import TASK_REFUSED
 from shibui_runtime.factory.linear.record import LinearLinkRow
 from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.render import Activity
@@ -61,6 +70,7 @@ from shibui_runtime.factory.linear.render import Post
 from shibui_runtime.factory.linear.render import current_end_key
 from shibui_runtime.factory.linear.render import done_summary
 from shibui_runtime.factory.linear.render import plan
+from shibui_runtime.factory.linear.timeline import TaskGoneError
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
@@ -141,7 +151,10 @@ class Follow:
             listed = {task.id: task for task in await read_tasks(self.api)}
             for link in links:
                 task = listed.get(link.task_id)
-                if task is not None and self._due(link, task):
+                if task is None:
+                    if link.seen_seq == -1 and not await self._posted(link.task_id):  # D31
+                        await self._turn(link)
+                elif self._due(link, task):
                     await self._turn(link)
         except FOR_NOW as e:  # R8: what ends the pass, to be tried again at the next one; R48: a 401 at ERROR
             log_for_now(log, e, 'the pass ends here, again at the next tick: %s', e)
@@ -175,9 +188,17 @@ class Follow:
         if link is None:
             return
         seen = link.seen_seq
-        task = await read_task(self.api, task_id)
+        try:
+            task = await read_task(self.api, task_id)
+        except TaskGoneError as e:
+            await self._gone(link, e.detail, rounds)
+            return
         if task.state != 'running':  # R34: forgotten before the posts, so that one left for later can't keep it
             self._shown.pop(task.id, None)
+        if task.status_seq == 0:  # D31: not yet recorded, so nothing keyed and no seen_seq
+            if task.state == 'running':
+                await self._running_line(task, link.session_id, rounds)
+            return
         end = current_end_key(task)
         end_recorded = end is not None and await self._recorded(end)
         summary = None
@@ -217,6 +238,27 @@ class Follow:
     async def _recorded(self, key: str) -> bool:
         async with self.record.transaction() as tx:
             return await tx.get_post(key) is not None
+
+    async def _posted(self, task_id: UUID) -> bool:
+        """D31: whether the record holds any post with the task's ID."""
+        async with self.record.transaction() as tx:
+            return await tx.task_posted(task_id)
+
+    async def _gone(self, link: LinearLinkRow, detail: str, rounds: int) -> None:
+        """D31: the API's own 404 for a linked task, its run refused or gone: one `error` activity with its detail,
+        keyed `gone:<task>`, with the task's ID; R26's error is held (the poster logged it), and the pass goes on;
+        `seen_seq` stays."""
+        await self.checkpoint()
+        if self._round_ran(link.task_id, rounds):
+            return
+        text = TASK_REFUSED.format(detail=detail)
+        key = gone_key(link.task_id)
+        try:
+            outcome = await self.poster.activity(key, link.session_id, 'error', text, task_id=link.task_id)
+        except LinearGraphQLError:
+            return
+        if outcome == 'posted':
+            log.info('task %s: the API answers 404, its run refused or gone; posted %s (D31)', link.task_id, key)
 
     async def _send(self, post: Post, link: LinearLinkRow, task: TaskView) -> PostOutcome:
         session, poster = link.session_id, self.poster

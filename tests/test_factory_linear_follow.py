@@ -36,6 +36,7 @@ from shibui_runtime.factory.linear.render import DONE_LINE
 from shibui_runtime.factory.linear.render import FAILED_LINE
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.render import job_line
+from shibui_runtime.factory.linear.timeline import TaskGoneError
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
@@ -49,11 +50,13 @@ from tests.factory_linear import World
 from tests.factory_linear import api_answer
 from tests.factory_linear import api_read_timeout
 from tests.factory_linear import api_refused
+from tests.factory_linear import api_text
 from tests.factory_linear import decision_detail
 from tests.factory_linear import decision_view
 from tests.factory_linear import graphql_error
 from tests.factory_linear import job_view
 from tests.factory_linear import message_view
+from tests.factory_linear import post_row
 from tests.factory_linear import timeline
 from tests.factory_linear import too_many
 from tests.factory_samples import sample
@@ -142,11 +145,17 @@ async def test_the_readers_take_the_apis_shapes(world: World) -> None:
 @pytest.mark.parametrize('operation', ['list', 'read', 'decisions'])
 @pytest.mark.parametrize(
     'failure',
-    [api_refused(), api_read_timeout(), api_answer(503, 'down'), api_answer(404, 'no such task')],
-    ids=['refused', 'timeout', '5xx', '4xx'],
+    [
+        api_refused(),
+        api_read_timeout(),
+        api_answer(503, 'down'),
+        api_answer(404, 'no such task'),
+        api_text(404, 'Not Found'),
+    ],
+    ids=['refused', 'timeout', '5xx', '4xx', '404-text'],
 )
 async def test_every_read_failure_is_r8s(world: World, operation: str, failure: Any) -> None:
-    """R8, R30: a read that fails, however it fails, is R8's."""
+    """R8, R30: a read that fails is R8's, a 404 too that isn't the API's own (D31)."""
     task_id = world.task('done')
     world.api.fail(operation, failure)
     api = world.api_client()
@@ -154,6 +163,34 @@ async def test_every_read_failure_is_r8s(world: World, operation: str, failure: 
     read = reads.get(operation, lambda: read_decisions(api, task_id))
     with pytest.raises(FailsForNowError):
         await read()
+
+
+async def test_d31_the_apis_own_404_is_told_by_its_text(world: World) -> None:
+    """D31, api R29: a task's read answered 404 with a JSON `detail` of `no task <id>`, or starting with `task <id>: `,
+    its full ID, is `TaskGoneError` with that detail; any other 404 is R8's: another text, another task's ID, or the
+    same text without JSON."""
+    task_id = world.task('done')
+    other = uuid4()
+    api = world.api_client()
+    gone = [f'no task {task_id}', f'task {task_id}: its run is refused: no playbook named software-change']
+    for detail in gone:
+        world.api.fail('read', api_answer(404, detail))
+        with pytest.raises(TaskGoneError) as caught:
+            await read_task(api, task_id)
+        assert (caught.value.task_id, caught.value.detail) == (task_id, detail)
+    for failure in (
+        api_answer(404, 'Not Found'),
+        api_answer(404, f'no task {other}'),
+        api_answer(404, f'task {other}: its run is refused: no playbook named software-change'),
+        api_answer(404, f'no task {task_id}.'),
+        api_answer(404, f'task {task_id}:its run is refused'),
+        api_answer(404, f'no task {str(task_id)[:8]}'),
+        api_text(404, f'no task {task_id}'),
+        api_answer(410, f'no task {task_id}'),
+    ):
+        world.api.fail('read', failure)
+        with pytest.raises(FailsForNowError):
+            await read_task(api, task_id)
 
 
 async def test_an_answer_that_is_not_a_list_or_a_timeline_is_r8s() -> None:
@@ -197,15 +234,19 @@ async def test_an_unchanged_status_seq_reads_no_timeline(world: World) -> None:
 
 
 async def test_a_linked_task_beyond_the_500_newest_is_not_read(world: World) -> None:
-    """R30, D15: only the 500 newest tasks are looked at; a linked task the list leaves out is ignored."""
+    """R30, D15, D31: only the 500 newest tasks are looked at; a linked task the list leaves out is ignored once it was
+    worked through (`seen_seq` isn't -1), or once something of it was posted, also when R18a reset its `seen_seq` to
+    -1."""
     worker = await world.started()
-    linked = world.task('done', seen=-1)
+    worked = world.task('done')
+    reset = world.task('done', seen=-1)
+    world.record.tables.posts[f'started:{reset}'] = post_row(f'started:{reset}', SESSION, START, task_id=reset)
     for n in range(500):
         world.api.add(timeline(at=START + timedelta(seconds=n)))
     await worker.tick()
     assert world.api.ops() == ['list']
     assert world.api.limits == [500]
-    assert seen(world, linked) == -1
+    assert (seen(world, worked), seen(world, reset)) == (3, -1)
 
 
 async def test_a_read_that_fails_ends_the_pass(world: World) -> None:
@@ -221,6 +262,102 @@ async def test_a_read_that_fails_ends_the_pass(world: World) -> None:
     assert world.api.ops()[2:] == ['list', 'read t1', 'decisions t1', 'read t2', 'decisions t2']
     assert (seen(world, first), seen(world, second)) == (3, 3)
     assert world.posts() == [DONE_END, DONE_END]
+
+
+# --- D31: a task not yet recorded, a task the API answers 404 ---
+
+
+async def test_d31_a_task_not_yet_recorded_posts_nothing_keyed(world: World) -> None:
+    """D31, R30, R34: a task linked at the API's 201, not yet recorded (api R29: not listed, `status_seq` 0): the pass
+    reads it and posts its running line, and nothing keyed, no issue move, no `seen_seq`. Once it is recorded, the
+    next pass moves the issue and writes `seen_seq`."""
+    worker = await world.started()
+    world.session()
+    world.api.lag = True
+    start = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(start.id) == 'started'
+    [task_id] = world.api.tasks
+    await worker.tick()
+    assert world.api.ops() == ['submit', 'list', 'read t1']
+    assert world.posts() == [f'ephemeral thought: {DECIDING}']
+    assert (world.linear.reads('IssueState'), world.linear.calls('IssueUpdate')) == ([], [])
+    assert world.record.tables.posts == {}
+    assert seen(world, task_id) == -1
+    world.api.record(task_id)
+    await worker.tick()
+    assert list(world.record.tables.posts) == [f'started:{task_id}']
+    assert len(world.linear.calls('IssueUpdate')) == 1
+    assert seen(world, task_id) == 1
+
+
+@pytest.mark.parametrize(
+    'text',
+    ['task {id}: its run is refused: no playbook named software-change', 'no task {id}'],
+    ids=['refused', 'gone'],
+)
+async def test_d31_a_refused_run_is_posted_once(world: World, text: str) -> None:
+    """D31, R30, R25: a task linked at the 201 whose run is refused, or gone, before its record: the pass posts the
+    API's reason once, an `error` activity keyed `gone:<task>` with the task's ID, and goes on with the next link;
+    `seen_seq` stays. The next pass, and one after a restart, don't read it again. The next start on the issue, in a
+    new session, goes through (R20)."""
+    worker = await world.started()
+    world.session()
+    world.api.lag = True
+    start = world.prompt('Fix it')
+    await worker.round()
+    [task_id] = world.api.tasks
+    detail = text.format(id=task_id)
+    world.api.gone[task_id] = detail
+    other = world.task('done', seen=-1)
+    await worker.tick()
+    error = f'error: The factory refused the task: {detail}'
+    assert keyed(world) == [error, DONE_END]
+    assert world.record.tables.posts[f'gone:{task_id}'].task_id == task_id
+    assert (seen(world, task_id), seen(world, other)) == (-1, 3)
+    asked = len(world.api.requests)
+    await worker.tick()
+    restarted = await world.started()
+    await restarted.tick()
+    assert world.api.ops()[asked:] == ['list', 'list']
+    assert keyed(world) == [error, DONE_END]
+    assert world.outcome(start.id) == 'started'
+    again = world.prompt('Fix it again', session_id='session-3')
+    await restarted.round()
+    assert world.outcome(again.id) == 'started'
+    no_doubles(world)
+
+
+async def test_d31_linears_error_on_the_refused_runs_post_is_tried_again_after_5_minutes(world: World) -> None:
+    """D31, R30, R26: Linear's error on the `gone:` post holds it for 5 minutes, as any of R28's posts; the pass goes
+    on with the next task meanwhile, and posts it after the hold."""
+    worker = await world.started()
+    task_id = world.task('running', seen=-1)
+    world.api.gone[task_id] = f'no task {task_id}'
+    other = world.task('done', seen=-1)
+    world.linear.fail('AgentActivityCreate', graphql_error('Something broke', 'INTERNAL_ERROR'))
+    await worker.tick()
+    assert keyed(world) == [DONE_END]
+    assert f'gone:{task_id}' not in world.record.tables.posts
+    assert seen(world, other) == 3
+    await worker.tick()
+    assert keyed(world) == [DONE_END]
+    world.clock.advance(HOLD_S)
+    await worker.tick()
+    assert keyed(world) == [DONE_END, f'error: The factory refused the task: no task {task_id}']
+    assert seen(world, task_id) == -1
+
+
+@pytest.mark.parametrize('failure', [api_answer(404, 'Not Found'), api_text(404, 'Not Found')], ids=['json', 'text'])
+async def test_d31_another_404_in_the_pass_fails_for_now(world: World, failure: Any) -> None:
+    """D31, R30, R8: a 404 that isn't the API's own ends the pass, with nothing posted and `seen_seq` unchanged."""
+    worker = await world.started()
+    first, second = world.task('done', seen=-1), world.task('done', seen=-1)
+    world.api.fail('read', failure)
+    await worker.tick()
+    assert world.api.ops() == ['list', 'read t1']
+    assert (world.linear.requests, world.posts()) == ([], [])
+    assert (seen(world, first), seen(world, second)) == (-1, -1)
 
 
 # --- R31, R26: left for later ---

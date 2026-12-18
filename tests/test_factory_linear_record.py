@@ -1,7 +1,8 @@
-"""The Linear adapter's record (docs/specs/linear.md R38, D14; A9): migration 0005's text and 0007's (store A10), and one
-suite of the record's
+"""The Linear adapter's record (docs/specs/linear.md R38, D14; A9): migration 0005's text, 0007's (store A10) and 0015's
+(store A18), and one suite of the record's
 operations that runs against the in-memory record in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I1, as
-store I2), where the store inserts the tasks the links name over the same connection."""
+store I2), where the store inserts the tasks some links name over the same connection; from 0015 a link needn't name a
+task `tasks` holds (linear D31)."""
 
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import LinearStateRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
-from shibui_runtime.factory.linear.record.base import TaskNotRecordedError
 from shibui_runtime.factory.linear.record.base import check_update
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import Store
@@ -153,6 +153,24 @@ def test_migration_0007_drops_sending_and_changes_no_row() -> None:
     body = statements(migration.sql)
     assert [line for line in body.splitlines() if line.strip()] == ['ALTER TABLE linear_prompts DROP COLUMN sending;']
     assert not re.search(r'\b(UPDATE|INSERT|DELETE)\b|BEGIN;|COMMIT', body)
+
+
+def test_migration_0015_drops_the_three_keys_to_tasks() -> None:
+    """store A18, R41, D18; linear D31, R38: exactly the three foreign keys to `tasks`, by Postgres's default names, one
+    statement each; no row, column or other constraint changes, and no transaction of its own (the runner's, store
+    R1)."""
+    migration = package_migrations()[14]
+    assert migration.filename == '0015_linear_no_task_keys.sql'
+    header = ' '.join(line for line in migration.sql.splitlines() if line.startswith('--'))
+    assert 'store.md D18, R41' in header
+    assert 'linear D31, R38' in header
+    body = statements(migration.sql)
+    assert [line for line in body.splitlines() if line.strip()] == [
+        'ALTER TABLE linear_tasks DROP CONSTRAINT linear_tasks_task_id_fkey;',
+        'ALTER TABLE linear_prompts DROP CONSTRAINT linear_prompts_task_id_fkey;',
+        'ALTER TABLE linear_posts DROP CONSTRAINT linear_posts_task_id_fkey;',
+    ]
+    assert not re.search(r'\b(UPDATE|INSERT|DELETE|COLUMN|ADD)\b|BEGIN;|COMMIT', body)
 
 
 def test_the_rows_hold_the_columns_0005_creates_less_0007s() -> None:
@@ -438,9 +456,9 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
         assert post.linear_id == 'id�'
 
 
-async def test_a_link_to_a_session_that_is_not_recorded_is_refused(both: tuple[Store, LinearRecord]) -> None:
-    """linear A9, store R26: the link's foreign key to `linear_sessions`, in both records; nothing is linked. D30: on
-    Postgres it stays asyncpg's error, a bug's, though its SQLSTATE is the task's key's too (23503)."""
+async def test_a_link_needs_its_session_and_no_task(both: tuple[Store, LinearRecord]) -> None:
+    """linear A9, store R26: the link's foreign key to `linear_sessions`, in both records; nothing is linked. store
+    R41, linear D31 (A9): a link, a `started` outcome and a post that name a task `tasks` doesn't hold are written."""
     import asyncpg
 
     store, record = both
@@ -449,37 +467,85 @@ async def test_a_link_to_a_session_that_is_not_recorded_is_refused(both: tuple[S
         async with record.transaction() as tx:
             await tx.link_task(link_row(task, 'no-such-session', 'issue'))
     session = session_row()
+    prompt = prompt_row(session.id)
+    unrecorded = uuid4()
     async with record.transaction() as tx:
         assert await tx.links() == []
         await tx.insert_session(session)
-        await tx.link_task(link_row(task, session.id, 'issue'))
+        await tx.insert_prompt(prompt)
+        await tx.link_task(link_row(task, session.id, 'issue', later(1)))
+        await tx.link_task(link_row(unrecorded, session.id, 'issue', later(2)))
+        await tx.finish_prompt(prompt.id, 'started', later(2), unrecorded)
+        await tx.record_post(post_row(f'gone:{unrecorded}', session.id, task_id=unrecorded))
     async with record.transaction() as tx:
-        assert [link.task_id for link in await tx.links()] == [task]
+        assert [link.task_id for link in await tx.links()] == [task, unrecorded]
+        stored = await tx.get_prompt(prompt.id)
+        assert stored is not None
+        assert stored.task_id == unrecorded
+        assert await tx.task_posted(unrecorded) is True
 
 
-async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
-    """linear A9 on Postgres alone (the memory record holds no tasks, store R26): the foreign keys to `tasks`, the
-    outcome's check, and `linear_state`'s one row; D30: a link to a task `tasks` doesn't hold is
-    `TaskNotRecordedError`, which fails for now (R8)."""
+async def test_forwarded_prompts_newest_first(both: tuple[Store, LinearRecord]) -> None:
+    """linear R10, D31: a session's prompts that ended `forwarded`, newest first by when they were handled, then by
+    `createdAt` and ID in code-point order; not another outcome's, nor another session's, nor an unhandled one's."""
+    _, record = both
+    first = prompt_row('session-1', later(1))
+    second = prompt_row('session-1', later(2))
+    tie_lower = prompt_row('session-1', later(3), id='alpha')
+    tie_upper = prompt_row('session-1', later(3), id='Zeta')  # before `alpha` by code point
+    noted = prompt_row('session-1', later(4))
+    other = prompt_row('session-2', later(5))
+    unhandled = prompt_row('session-1', later(6))
+    async with record.transaction() as tx:
+        for prompt in (first, second, tie_lower, tie_upper, noted, other, unhandled):
+            await tx.insert_prompt(prompt)
+        await tx.finish_prompt(second.id, 'forwarded', later(10))
+        await tx.finish_prompt(first.id, 'forwarded', later(11))  # handled last, though written first
+        await tx.finish_prompt(tie_lower.id, 'forwarded', later(9))
+        await tx.finish_prompt(tie_upper.id, 'forwarded', later(9))
+        await tx.finish_prompt(noted.id, 'noted', later(12))
+        await tx.finish_prompt(other.id, 'forwarded', later(12))
+    async with record.transaction() as tx:
+        assert [p.id for p in await tx.forwarded_prompts('session-1')] == [first.id, second.id, 'alpha', 'Zeta']
+        assert [p.id for p in await tx.forwarded_prompts('session-2')] == [other.id]
+        assert await tx.forwarded_prompts('session-3') == []
+
+
+async def test_task_posted(both: tuple[Store, LinearRecord]) -> None:
+    """linear R30, D31: whether the record holds a post with the task's ID."""
+    _, record = both
+    task, other = uuid4(), uuid4()
+    async with record.transaction() as tx:
+        assert await tx.task_posted(task) is False
+        await tx.record_post(post_row('mr:https://gitlab.example/mr/1', 'session-1'))
+        await tx.record_post(post_row(f'started:{other}', 'session-1', task_id=other))
+    async with record.transaction() as tx:
+        assert await tx.task_posted(task) is False
+        assert await tx.task_posted(other) is True
+
+
+async def test_migration_0015_on_postgres() -> None:
+    """store A18, R41, D18 (linear D31), on Postgres: no foreign key from a `linear_*` table to `tasks` is left, and
+    the link's key to `linear_sessions` stays; the outcome's check and `linear_state`'s one row still refuse."""
     import asyncpg
 
     async with postgres_store_and_record() as (_, record):
+        conn = record.connection  # type: ignore[attr-defined]
+        keys = await conn.fetch(
+            'SELECT conname, conrelid::regclass::text AS source, confrelid::regclass::text AS target FROM pg_constraint'
+            " WHERE contype = 'f' AND conrelid::regclass::text LIKE 'linear\\_%'"
+        )
+        assert {(r['conname'], r['source'], r['target']) for r in keys} == {
+            ('linear_tasks_session_id_fkey', 'linear_tasks', 'linear_sessions')
+        }
         session = session_row()
         prompt = prompt_row(session.id)
         async with record.transaction() as tx:
             await tx.insert_session(session)
             await tx.insert_prompt(prompt)
-        refused: list[tuple[type[Exception], Any]] = [
-            (TaskNotRecordedError, lambda tx: tx.link_task(link_row(uuid4(), session.id, 'issue'))),
-            (asyncpg.ForeignKeyViolationError, lambda tx: tx.finish_prompt(prompt.id, 'started', T0, uuid4())),
-            (asyncpg.ForeignKeyViolationError, lambda tx: tx.record_post(post_row('k', 'session', task_id=uuid4()))),
-            (asyncpg.CheckViolationError, lambda tx: tx.finish_prompt(prompt.id, 'unknown', T0)),
-        ]
-        for error, write in refused:
-            with pytest.raises(error):
-                async with record.transaction() as tx:
-                    await write(tx)
-        conn = record.connection  # type: ignore[attr-defined]
+        with pytest.raises(asyncpg.CheckViolationError):
+            async with record.transaction() as tx:
+                await tx.finish_prompt(prompt.id, 'unknown', T0)
         await conn.execute('INSERT INTO linear_state (first_start, sweep_from) VALUES ($1, $1)', T0)
         with pytest.raises(asyncpg.UniqueViolationError):
             async with conn.transaction():
@@ -488,33 +554,6 @@ async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
             stored = await tx.get_prompt(prompt.id)
             assert stored is not None
             assert stored.outcome is None
-            assert await tx.links() == []
-
-
-async def test_the_memory_record_refuses_a_link_to_a_task_outside_its_tasks() -> None:
-    """linear D30, A4: given the store's tasks, the memory record refuses a link to any other with
-    `TaskNotRecordedError`, as Postgres's foreign key does, and links nothing; without them it checks no task."""
-    record = MemoryLinearRecord()
-    session = session_row()
-    async with record.transaction() as tx:
-        await tx.insert_session(session)
-    recorded, unrecorded = uuid4(), uuid4()
-    record.tables.tasks = {recorded}
-
-    async def both(tx: Any) -> None:
-        await tx.link_task(link_row(recorded, session.id, 'issue'))
-        await tx.link_task(link_row(unrecorded, session.id, 'issue'))
-
-    with pytest.raises(TaskNotRecordedError, match=f'task {unrecorded} is not recorded yet'):
-        async with record.transaction() as tx:
-            await both(tx)
-    assert record.tables.links == {}
-    async with record.transaction() as tx:
-        await tx.link_task(link_row(recorded, session.id, 'issue'))
-    record.tables.tasks = None
-    async with record.transaction() as tx:
-        await tx.link_task(link_row(unrecorded, session.id, 'issue'))
-    assert set(record.tables.links) == {recorded, unrecorded}
 
 
 async def test_the_memory_record_can_be_unavailable() -> None:
@@ -682,6 +721,15 @@ async def test_the_postgres_records_statements() -> None:
         ('SELECT * FROM linear_tasks WHERE session_id = $1 ORDER BY linked_at, task_id', (session.id,)),
         ('SELECT * FROM linear_tasks WHERE issue_id = $1 ORDER BY linked_at, task_id', ('issue-b',)),
         ('SELECT * FROM linear_posts WHERE key = $1', ('comment:j2',)),
+    ]  # fmt: skip
+    conn.calls.clear()
+    conn.answers = [[prompt.model_dump()], True]
+    assert await tx.forwarded_prompts('session-1') == [prompt]
+    assert await tx.task_posted(task) is True
+    assert conn.calls == [
+        ("SELECT * FROM linear_prompts WHERE session_id = $1 AND outcome = 'forwarded'"
+         ' ORDER BY handled_at DESC, created_at DESC, id COLLATE "C" DESC', ('session-1',)),
+        ('SELECT EXISTS (SELECT 1 FROM linear_posts WHERE task_id = $1)', (task,)),
     ]  # fmt: skip
     conn.calls.clear()
     record = PgLinearRecord(connection=conn)  # type: ignore[arg-type]

@@ -24,12 +24,15 @@ _HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
 
 
 class ApiError(Exception):
-    """The API refused (clients R4: exit 1), with its reason: an answer from 400 to 499."""
+    """The API refused (clients R4: exit 1), with its reason: an answer from 400 to 499. `from_json`: whether `detail`
+    is the string `detail` of a JSON body, as the API's own answers give it, rather than a body's raw text or another
+    shape (linear D31: the Linear adapter tells the API's own 404 for a task by it)."""
 
-    def __init__(self, status: int, detail: str) -> None:
+    def __init__(self, status: int, detail: str, *, from_json: bool = False) -> None:
         super().__init__(f'{status}: {detail}')
         self.status = status
         self.detail = detail
+        self.from_json = from_json
 
 
 class ApiUnavailableError(Exception):
@@ -64,6 +67,15 @@ def _detail(response: httpx.Response) -> str:
     if isinstance(detail, list):  # FastAPI's validation errors
         return '; '.join(f'{".".join(str(p) for p in e.get("loc", []))}: {e.get("msg")}' for e in detail)
     return str(detail)
+
+
+def _json_detail(response: httpx.Response) -> bool:
+    """linear D31: whether the body is JSON with a string `detail`."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and isinstance(body.get('detail'), str)
 
 
 async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str, str]]:
@@ -117,7 +129,7 @@ class ApiClient:
         if response.status_code == 401:  # clients R13, linear R48: the token, before anything else
             raise ApiTokenError()
         if response.status_code >= 400:
-            raise ApiError(response.status_code, _detail(response))
+            raise ApiError(response.status_code, _detail(response), from_json=_json_detail(response))
         return response
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:

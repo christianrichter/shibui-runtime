@@ -703,17 +703,21 @@ def decision_detail(
 
 @dataclass
 class ApiFailure:
-    """One scripted failure of the API: one of httpx's real errors raised, or an answer with a `detail`. `lost`: the
-    API acts on the request first, and then its answer is lost (linear R10)."""
+    """One scripted failure of the API: one of httpx's real errors raised, or an answer with a `detail`, or with `text`
+    as its plain body (a proxy's 404, linear D31). `lost`: the API acts on the request first, and then its answer is
+    lost (linear R10)."""
 
     error: type[httpx.TransportError] | None = None
     status: int = 503
     detail: str = 'the database does not answer'
     lost: bool = False
+    text: str | None = None
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         if self.error is not None:
             raise self.error('scripted', request=request)
+        if self.text is not None:
+            return httpx.Response(self.status, text=self.text)
         return httpx.Response(self.status, json={'detail': self.detail})
 
 
@@ -738,6 +742,11 @@ def api_answer(status: int, detail: str) -> ApiFailure:
     return ApiFailure(status=status, detail=detail)
 
 
+def api_text(status: int, text: str) -> ApiFailure:
+    """An answer whose body isn't JSON, such as a proxy's 404 (linear D31)."""
+    return ApiFailure(status=status, text=text)
+
+
 def api_token_refused() -> ApiFailure:
     """api R24: the API's 401, as it answers a token it doesn't take."""
     return ApiFailure(status=401, detail='the API asks for its token')
@@ -750,7 +759,12 @@ class FakeApi:
     task name or ID, body) before it is answered; `names` gives tasks readable names in `ops()`. `after(operation)`
     runs once a request was answered, as a test's crash right after the API acted. As the API does (api R25), a write
     with a `request_id` it took before gets the first answer, and a reply, an approval or a cancel adds its message to
-    the task's timeline, the request's ID its own."""
+    the task's timeline, the request's ID its own.
+
+    linear D31, api R29: with `lag` on, the gap until the orchestrator records what the API took. A new task is in
+    `runs`: readable from its run, `status_seq` 0, not listed; a taken message is in `held`, off its task's timeline.
+    `record(task)` ends the gap for that task: listed, its `status_seq` one up, its held messages on its timeline. A
+    task in `gone` answers every call with the API's 404, that text its `detail`, and isn't listed."""
 
     def __init__(self) -> None:
         self.tasks: dict[UUID, dict[str, Any]] = {}
@@ -764,6 +778,10 @@ class FakeApi:
         self.order: list[str] | None = None  # shared with the World's Linear, to show what came first
         self.taken: set[str] = set()  # api R25: the request IDs of the writes it took
         self.timeouts: list[tuple[str, dict[str, Any]]] = []  # inputs R21: each request's operation and timeouts
+        self.lag = False  # linear D31: what the API takes reaches the record only at `record`
+        self.runs: set[UUID] = set()  # api R29: tasks not yet recorded
+        self.held: dict[UUID, list[dict[str, Any]]] = {}  # api D26: each task's messages not yet recorded
+        self.gone: dict[UUID, str] = {}  # api R29: a refused or deleted run's 404, by task
         self._failures: dict[str, list[ApiFailure]] = {}
 
     def transport(self) -> httpx.MockTransport:
@@ -778,6 +796,15 @@ class FakeApi:
         self.names[task_id] = name or f't{len(self.names) + 1}'
         return task_id
 
+    def record(self, task_id: UUID) -> dict[str, Any]:
+        """linear D31: the orchestrator recorded the task and the messages the API took for it: listed, its
+        `status_seq` one up, the held messages on its timeline."""
+        task = self.tasks[task_id]
+        self.runs.discard(task_id)
+        task['messages'] = [*task['messages'], *self.held.pop(task_id, [])]
+        task['status_seq'] += 1
+        return task
+
     def ops(self) -> list[str]:
         """Each request as `<operation> <task's name>`, or `submit` and `list`."""
         return [f'{op} {self.names.get(task, task)}' if task else op for op, task, _ in self.requests]
@@ -788,7 +815,9 @@ class FakeApi:
     def listed(self, limit: int) -> list[dict[str, Any]]:
         """api R7: the tasks as summaries, newest first by `created_at`, then by the order they were added."""
         order = {task_id: n for n, task_id in enumerate(self.tasks)}
-        tasks = sorted(self.tasks.values(), key=lambda t: (t['created_at'], order[UUID(t['id'])]), reverse=True)
+        hidden = self.runs | set(self.gone)  # api R29: only the tasks Postgres holds
+        recorded = [t for task_id, t in self.tasks.items() if task_id not in hidden]
+        tasks = sorted(recorded, key=lambda t: (t['created_at'], order[UUID(t['id'])]), reverse=True)
         return [TaskSummary.model_validate(t).model_dump(mode='json') for t in tasks[:limit]]
 
     @staticmethod
@@ -849,12 +878,19 @@ class FakeApi:
                 return httpx.Response(422, json={'detail': 'the prompt is above 64 KiB of UTF-8'})
             created = self.add(
                 timeline(
-                    UUID(request_id) if request_id else None, repo=body['repo'], linear_issue=body.get('linear_issue')
+                    UUID(request_id) if request_id else None,
+                    repo=body['repo'],
+                    linear_issue=body.get('linear_issue'),
+                    **({'status_seq': 0} if self.lag else {}),
                 )
             )
+            if self.lag:
+                self.runs.add(created)
             if request_id is not None:
                 self.taken.add(request_id)
             return httpx.Response(201, json={'id': str(created)})
+        if task_id in self.gone:  # api R29: a refused or deleted run
+            return httpx.Response(404, json={'detail': self.gone[task_id]})
         task = self.tasks.get(task_id) if task_id is not None else None
         if task is None:
             return httpx.Response(404, json={'detail': f'no task {task_id}'})
@@ -881,7 +917,11 @@ class FakeApi:
         message = message_view(
             kind, id=message_id, text=text, approved=body.get('approved'), source=body.get('source', 'api')
         )
-        task['messages'] = [*task['messages'], MessageView.model_validate(message).model_dump(mode='json')]
+        view = MessageView.model_validate(message).model_dump(mode='json')
+        if self.lag:  # api D26: a message not yet recorded isn't on the timeline
+            self.held.setdefault(UUID(task['id']), []).append(view)
+        else:
+            task['messages'] = [*task['messages'], view]
         if request_id is not None:
             self.taken.add(request_id)
         return httpx.Response(202, json={'id': message_id})
