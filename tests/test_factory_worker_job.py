@@ -31,6 +31,7 @@ from shibui_runtime.factory.worker import live
 from shibui_runtime.factory.worker import main as main_module
 from shibui_runtime.factory.worker import process as process_module
 from shibui_runtime.factory.worker import stream as stream_module
+from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import ARTIFACTS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
@@ -1086,6 +1087,58 @@ async def test_the_api_key_is_redacted_as_the_tokens_are(
     for key in keys:
         assert API_KEY.encode() not in s3.objects[key], key
     assert s3.objects[c.session_key(UUID(sid))] == b'{"type":"user","text":"***"}\n'
+
+
+# R19: the environment's variables, by their names' endings (fakes); the masked ones, then the ones that stay
+NAMED_SECRETS = {
+    'X_BEARER_TOKEN': 'bearer-token-1',
+    'X_CONSUMER_KEY': 'consumer-key-2',
+    'X_CONSUMER_SECRET': 'consumer-secret-3',
+    'MCP_EMAIL_SERVER_PASSWORD': 'mail-password-4',
+    'LONGER_TOKEN': 'mail-password-4-and-more',  # holds MCP_EMAIL_SERVER_PASSWORD's value
+}
+NOT_SECRETS = {'SHORT_TOKEN': 'seven77', 'X_TOKEN_ID': 'not-a-secret'}  # 7 characters; another name
+NAMED_TEXT = ' '.join([*NAMED_SECRETS.values(), *NOT_SECRETS.values(), ALL_TOKENS])
+NAMED_MASKED = ' '.join(['***'] * len(NAMED_SECRETS) + [*NOT_SECRETS.values()] + ['***'] * 3)
+
+
+async def test_every_credential_named_variable_is_masked(tmp_path: Path, live_lines: Callable[[], list[str]]) -> None:
+    """R19, R20, D33, D34, R42 (A27): a value of each ending, one holding another, beside the three tokens, in a text
+    block, the result's text, stderr and the transcript: `***` in the live line, stream.jsonl, the uploaded session
+    and `detail`; a value of 7 characters and another name's value stay."""
+    cfg = config(env_secrets=Config.from_env({**ENV, **NAMED_SECRETS, **NOT_SECRETS}).env_secrets)
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    lines = [
+        init_event(sid),
+        {
+            'type': 'assistant',
+            'message': {'content': [{'type': 'text', 'text': NAMED_TEXT}]},
+            'parent_tool_use_id': None,
+        },
+        result_event(sid, 'error_during_execution', result=NAMED_TEXT),
+    ]
+    transcript = str(project_dir(paths(tmp_path)) / f'{sid}.jsonl')
+    code, s3, _ = await run(
+        tmp_path,
+        spec,
+        cfg=cfg,
+        lines=lines,
+        exit_code=1,
+        stderr=NAMED_TEXT,
+        write_files={transcript: f'{{"type":"user","text":"{NAMED_TEXT}"}}\n'},
+    )
+    assert code == EXIT_FAILED
+    assert live_lines() == [f'[text] {NAMED_MASKED}']
+    stream = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stream.jsonl')]
+    assert NAMED_MASKED.encode() in stream
+    assert s3.objects[c.session_key(UUID(sid))] == f'{{"type":"user","text":"{NAMED_MASKED}"}}\n'.encode()
+    failed = outcome_of(tmp_path)
+    assert f'result: {NAMED_MASKED}' in failed.detail
+    assert f'stderr: {NAMED_MASKED}' in failed.detail
+    for secret in (*NAMED_SECRETS.values(), *ALL_TOKENS.split()):
+        assert secret.encode() not in stream
+        assert secret not in failed.detail
 
 
 async def test_context_json_records_the_run(tmp_path: Path) -> None:

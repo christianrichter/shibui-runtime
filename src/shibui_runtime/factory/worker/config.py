@@ -8,6 +8,7 @@ import os
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from functools import cached_property
 from pathlib import Path
 
@@ -28,6 +29,9 @@ WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
 # R2: the alive file (R37) is touched well inside the liveness probe's 300 seconds (k8s R4)
 MAX_HEARTBEAT_S = 120
+# R19: the environment's variables whose values the worker redacts, by their names' ending, and their shortest value
+SECRET_SUFFIXES = ('_TOKEN', '_KEY', '_SECRET', '_PASSWORD')
+MIN_SECRET_CHARS = 8
 
 
 class ConfigError(Exception):
@@ -48,12 +52,14 @@ class Config:
     git_name: str  # the commit identity git's global config gets (R4, D40)
     git_email: str
     result_dir: Path | None  # R1, R39: the directory shared with the result sidecar; None: no handover (D48)
+    # R19: the values of the environment's credential-named variables (SECRET_SUFFIXES, MIN_SECRET_CHARS); not in repr
+    env_secrets: tuple[str, ...] = field(repr=False)
 
     @cached_property
     def redactor(self) -> Redactor:
-        """R19: the worker's one redactor, of its two tokens and Claude Code's credential, built once per
-        configuration."""
-        return Redactor((self.github_token, self.gitlab_token, self.credential[1]))
+        """R19: the worker's one redactor, of its two tokens, Claude Code's credential and the environment's
+        credential-named variables, built once per configuration."""
+        return Redactor((self.github_token, self.gitlab_token, self.credential[1], *self.env_secrets))
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -82,6 +88,11 @@ class Config:
             git_email=env.get('FACTORY_GIT_EMAIL') or 'claude@localhost',
             # R1: optional, an empty value counting as unset; R2 doesn't check the directory (R39 fails the job)
             result_dir=Path(env['FACTORY_RESULT_DIR']) if env.get('FACTORY_RESULT_DIR') else None,
+            env_secrets=tuple(
+                value
+                for name, value in env.items()
+                if name.endswith(SECRET_SUFFIXES) and len(value) >= MIN_SECRET_CHARS
+            ),
         )
 
 

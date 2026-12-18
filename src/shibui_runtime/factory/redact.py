@@ -17,10 +17,11 @@ def redact(text: str, secrets: tuple[str, ...]) -> str:
 
 
 class Redactor:
-    """R19's secrets, the non-empty ones in their order, each replaced by `***` in a text, in bytes or in a file."""
+    """R19's secrets, the non-empty ones, each once, each replaced by `***` in a text, in bytes or in a file. The
+    longest come first, so that a secret containing another is replaced whole."""
 
     def __init__(self, secrets: tuple[str, ...]) -> None:
-        self.secrets = tuple(secret for secret in secrets if secret)
+        self.secrets = tuple(sorted(dict.fromkeys(secret for secret in secrets if secret), key=len, reverse=True))
         self._encoded = tuple(secret.encode() for secret in self.secrets)
 
     def text(self, text: str) -> str:

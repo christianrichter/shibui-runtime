@@ -223,14 +223,18 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   read or write fails isn't uploaded (proposed in shaping): a failed redaction must not send a token to S3.
   - Only the job's own session: a fork's source is neither redacted nor uploaded. A later job that resumes the session
     restores the redacted copy, which resumes (`claude -p --resume`), and gets its tokens through its environment.
-  - Every artifact is redacted too (R20; Christian, Nov 15 2026). Only the result in `finished` isn't, so a
-    token the model writes into its structured output still reaches Postgres.
+  - Every artifact is redacted too (R20; Christian, Nov 15 2026). The structured output reaches Postgres from the
+    redacted `result.json` (D48).
+  - R19's list of secrets holds, besides the two tokens and Claude Code's credential, every credential-named variable
+    of the worker's environment (Christian, Dec 18 2026). Why: `.env.docker`'s other secrets reach every job (D22),
+    and went unmasked into the pod's log, the transcript and the artifacts, as when a job runs `env`.
 - **D34** Every live line is redacted before it is written (Christian, Nov 15 2026, for the job events; for the live
   lines, Christian, Dec 17 2026): a tool's output in a `tool_result`, from `env` or an error message, can hold a token,
   and the log is read by people and, in a failed worker's tail, by the record (D53).
-  - One place does it, the live log (`worker/live.py`, which takes R19's secrets): each secret becomes `***` in each
-    text of a block. Only then are a tool's input and result cut at 2,000 characters (`PREVIEW_CHARS`, R42), so a cut
-    never leaves part of a secret. The parser (R16) hands the live log whole blocks.
+  - One place does it, the live log (`worker/live.py`, which takes the worker's one redactor, of R19's list of
+    secrets): each secret becomes `***` in each text of a block. Only then are a tool's input and result cut at 2,000
+    characters (`PREVIEW_CHARS`, R42), so a cut never leaves part of a secret. The parser (R16) hands the live log
+    whole blocks.
   - (M11) A secret is redacted whole, since each block comes whole: the gap the job events accepted until M11, a
     secret that two consecutive deltas carried in pieces, went with the deltas. `stream.jsonl`'s redaction (R20) still
     handles that case there.
@@ -622,10 +626,13 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   included. Both carry the run's own cost as `own_cost_usd` ([contracts](contracts.md) D14;
   [orchestrator](orchestrator.md) R18, D30): the `costUSD` of each model in each `result` event's
   `model_usage_since_last_result`, summed over every `result` event of the run (a run can have more than one, as when a
-  background command ends after the turn); none when no `result` event carried that field. The GitHub and GitLab tokens
-  and Claude Code's credential (the token or the API key, R1) are replaced by `***` in `detail`, the warnings, every
-  artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`, R20) and every live line (R42,
-  D34), before a text is cut, and in the uploaded session (R20, D33).
+  background command ends after the turn); none when no `result` event carried that field. The worker's secrets are
+  the GitHub and GitLab tokens and Claude Code's credential (the token or the API key, R1), whatever their length, and
+  the value of every variable of its environment at its start (the one R1's configuration is read from) whose name
+  ends in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD` and whose value has at least 8 characters. Each is replaced by
+  `***`, a value given twice once, and a longer one before a shorter one it contains, so that it is masked whole, in
+  `detail`, the warnings, every artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`,
+  R20) and every live line (R42, D34), before a text is cut, and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts `prompt.md`,
   `context.json`, `result.json` (the `result` event R19's outcome comes from), `stderr.log` and `stream.jsonl`, each

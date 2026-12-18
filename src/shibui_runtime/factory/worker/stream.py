@@ -155,7 +155,8 @@ class StreamLog:
             pieces.pop(0)
 
     def _mask(self, pieces: list[_Piece]) -> list[_Piece]:
-        """Replaces each token in the pieces' joined text, left to right; returns the pieces it changed."""
+        """Replaces each token in the pieces' joined text, left to right, the longer one first where two start at one
+        position (R19); returns the pieces it changed."""
         changed: list[_Piece] = []
         start_at = 0
         while True:
@@ -163,7 +164,7 @@ class StreamLog:
             hits = [(at, secret) for secret in self.redactor.secrets if (at := joined.find(secret, start_at)) != -1]
             if not hits:
                 return changed
-            start, secret = min(hits)
+            start, secret = min(hits, key=lambda hit: (hit[0], -len(hit[1])))
             end = start + len(secret)
             offset, first = 0, True
             for piece in pieces:

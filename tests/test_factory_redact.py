@@ -59,6 +59,28 @@ def test_file_leaves_a_file_without_a_secret_unwritten(tmp_path: Path, monkeypat
     assert path.read_bytes() == b'nothing secret ' + NOT_UTF8
 
 
+SHORT, LONGER = 'gh-secret', 'gh-secret-and-more'  # fakes, the longer containing the shorter
+
+
+@pytest.mark.parametrize('secrets', [(SHORT, LONGER), (LONGER, SHORT)], ids=['shorter-first', 'longer-first'])
+def test_a_secret_containing_another_is_masked_whole(tmp_path: Path, secrets: tuple[str, str]) -> None:
+    """R19: whichever order the secrets come in, the longer is masked whole, and the shorter alone too."""
+    redactor = Redactor(secrets)
+    given, expected = f'x {LONGER} y {SHORT} z', 'x *** y *** z'
+    assert redactor.text(given) == expected
+    assert redactor.bytes(given.encode()) == expected.encode()
+    path = tmp_path / 'f'
+    path.write_text(given)
+    redactor.file(path)
+    assert path.read_text() == expected
+
+
+def test_each_secret_is_kept_once_the_longest_first() -> None:
+    """R19: duplicates once; among secrets of one length, their order."""
+    assert Redactor((A, B, A, '')).secrets == (B, A)
+    assert Redactor(('aa', 'bb', 'ccc')).secrets == ('ccc', 'aa', 'bb')
+
+
 def test_empty_secrets_are_dropped() -> None:
     redactor = Redactor(('', A, ''))
     assert redactor.secrets == (A,)

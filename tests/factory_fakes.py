@@ -115,6 +115,7 @@ def config(**overrides: Any) -> Config:
         'git_name': 'Claude',
         'git_email': 'claude@localhost',
         'result_dir': None,  # worker R39: no handover unless a test gives the directory
+        'env_secrets': (),  # worker R19: none of the environment's credential-named variables unless a test gives them
     }
     values.update(overrides)
     return Config(**values)

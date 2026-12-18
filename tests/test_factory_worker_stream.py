@@ -229,6 +229,14 @@ def test_a_block_keeps_one_character_less_than_the_longest_token(tmp_path: Path)
     assert block_text(written(log, tmp_path), 1) == 'x *** y'
 
 
+def test_a_longer_token_at_the_same_position_is_redacted_whole(tmp_path: Path) -> None:
+    """R19, R20: a token that starts another, longer one, both completed by one delta: the longer is masked whole."""
+    log = StreamLog(Redactor(('ghp_abcdefghij', SECRET)))
+    for line in (delta(1, 'x ghp_abc'), delta(1, 'defghij0123456789 y')):
+        log.add(line)
+    assert block_text(written(log, tmp_path), 1) == 'x *** y'
+
+
 def test_a_new_block_starts_a_new_text(tmp_path: Path) -> None:
     """A token's start at the end of one block and its rest at the start of the next aren't a token."""
     log = StreamLog(Redactor((SECRET,)))
