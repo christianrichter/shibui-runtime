@@ -911,18 +911,6 @@ async def test_each_artifact_is_uploaded_without_a_token(tmp_path: Path, name: s
     assert not [secret for secret in SECRETS if secret in body]
 
 
-async def test_the_prompt_from_prompt_key(tmp_path: Path) -> None:
-    """R11."""
-    s3 = FakeS3({'artifacts/t/j/prompt.md': b'the prompt from S3'})
-    spec = job_spec(prompt=None, prompt_key='artifacts/t/j/prompt.md')
-    code, _, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
-    assert code == EXIT_FINISHED
-    assert recorded(tmp_path)['stdin'] == 'the prompt from S3'
-    spec = job_spec(prompt=None, prompt_key='artifacts/t/j/missing.md')
-    code, _, _ = await run(tmp_path, spec, s3=FakeS3())
-    assert (code, outcome_of(tmp_path).reason) == (EXIT_FAILED, 'setup')
-
-
 # --- A7 (the environment), R13, R14, R15 ---
 
 

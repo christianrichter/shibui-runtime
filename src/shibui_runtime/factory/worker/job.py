@@ -139,7 +139,6 @@ class JobRun:
         self.repo_path = repo_dir(job.repo, paths.work_root)
         self.context_repos: tuple[str, ...] = ()  # R33: read in `prepare`, with the repo maps (D29)
         self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
-        self.prompt: str | None = job.prompt
         self.context: dict[str, Any] = {
             'repo': job.repo,
             'ref': job.ref,
@@ -205,12 +204,6 @@ class JobRun:
         )
         check_no_workspace_rules(path, allowed=rules)  # R10
         await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), redactor=self.redactor)
-        if self.prompt is None:
-            assert self.job.prompt_key is not None
-            try:
-                self.prompt = await self.storage.read_text(self.job.prompt_key)
-            except StorageError as e:
-                raise SetupError(f'the prompt: {e}') from e
         mcp_config = None
         if self.job.tools.mcp_servers:
             mcp_config = self.scratch / 'mcp-config.json'
@@ -295,13 +288,12 @@ class JobRun:
         return self.valid_result if self.valid_result is not None else self.parser.state.result
 
     async def run(self, mcp_config: Path | None) -> Outcome:
-        assert self.prompt is not None
         context_dirs = [repo_dir(name, self.paths.work_root) for name in self.context_repos]  # R33
         cmd = build_command(self.job, mcp_config=mcp_config, claude_bin=self.claude_bin, context_dirs=context_dirs)
         log.info('running claude in %s: %s', self.repo_path, ' '.join(cmd))  # R14: no secret, no prompt
         result = await run_claude(
             cmd,
-            prompt=self.prompt,
+            prompt=self.job.prompt,
             cwd=self.repo_path,
             env=claude_env(self.config, self.env, credentials=self.credentials),
             timeout_s=self.job.limits.timeout_s,
@@ -343,9 +335,8 @@ class JobRun:
         out.mkdir(parents=True, exist_ok=True)
         files = []
         result = None
-        if self.prompt is not None:
-            files.append(out / 'prompt.md')
-            files[-1].write_text(self.redactor.text(self.prompt))
+        files.append(out / 'prompt.md')
+        files[-1].write_text(self.redactor.text(self.job.prompt))
         files.append(out / 'context.json')
         files[-1].write_text(self.redactor.text(json.dumps(self.context, indent=2) + '\n'))
         if (event := self.outcome_event()) is not None:  # R20: the event R19's outcome comes from

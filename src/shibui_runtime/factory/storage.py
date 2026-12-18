@@ -1,5 +1,5 @@
-"""S3: the bucket check (worker R2), the prompt (R11), the session restore (R12) and the uploads (R20), with the
-session's files redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
+"""S3: the bucket check (worker R2), the session restore (R12) and the uploads (R20), with the session's files
+redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
 (inputs R13); a session's files, listed and read for the API (api R26).
 
 boto3 is synchronous; every call runs in a thread, so the alive file, the stream and the API's other requests go on
@@ -134,21 +134,6 @@ class Storage:
             await asyncio.to_thread(self.client.head_bucket, Bucket=self.bucket)
         except Exception as e:
             raise StorageError(f'bucket {self.bucket} does not answer: {e}') from e
-
-    async def read_text(self, key: str) -> str:
-        """R11: the prompt at `prompt_key`."""
-        return (await self.read_bytes(key)).decode()
-
-    async def read_bytes(self, key: str) -> bytes:
-        """One object (R11's prompt). A missing one raises MissingObjectError, any other failure StorageError."""
-        try:
-            response = await asyncio.to_thread(self.client.get_object, Bucket=self.bucket, Key=key)
-            body = await asyncio.to_thread(response['Body'].read)
-        except Exception as e:
-            if _is_missing(e):
-                raise MissingObjectError(f's3://{self.bucket}/{key} does not exist') from e
-            raise StorageError(f'reading s3://{self.bucket}/{key}: {e}') from e
-        return bytes(body)
 
     async def _objects(self, prefix: str) -> list[tuple[str, int]]:
         """Each object under `prefix`, its key and its size, in the listing's order, page after page."""

@@ -185,10 +185,7 @@ class ClaudeJob(_Message):
         'option).',
     )
     session: SessionSpec
-    prompt: str | None = Field(default=None, description='The rendered prompt, sent on stdin.')
-    prompt_key: str | None = Field(
-        default=None, description='S3 key of the prompt, instead of prompt when it is large.'
-    )
+    prompt: str = Field(description='The rendered prompt, sent on stdin.')
     result_schema: dict[str, Any] = Field(description='JSON Schema of the result, passed as --json-schema.')
     tools: ToolPolicy = ToolPolicy()
     model: str | None = Field(default=None, description='Passed as --model; the image default if empty.')
@@ -203,8 +200,6 @@ class ClaudeJob(_Message):
 
     @model_validator(mode='after')
     def _check(self) -> Self:
-        if (self.prompt is None) == (self.prompt_key is None):
-            raise ValueError('exactly one of prompt and prompt_key')
         if self.result_schema.get('type') != 'object':
             raise ValueError('result_schema must describe an object')
         return self
@@ -228,7 +223,7 @@ _OWN_COST_DESCRIPTION = (  # contracts D14, worker R19
 )
 
 FailureReason = Literal[
-    'setup',  # the repo, the prompt or the environment couldn't be prepared
+    'setup',  # the repo or the environment couldn't be prepared
     'session_restore',  # the session to resume or fork isn't in S3
     'timeout',  # the wall-clock limit
     'max_turns',  # result subtype error_max_turns

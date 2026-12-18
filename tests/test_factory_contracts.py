@@ -93,7 +93,6 @@ def test_valid_sessions() -> None:
     'overrides',
     [
         {'prompt': None},
-        {'prompt_key': 'artifacts/x/y/prompt.md'},
         {'result_schema': {'type': 'string'}},
         {'repo': 'Runtime'},
         {'ref': '--upload-pack=touch /tmp/x'},
@@ -117,9 +116,12 @@ def test_the_time_limit_is_at_most_three_hours() -> None:
         c.Limits(timeout_s=10_801)
 
 
-def test_prompt_key_instead_of_prompt() -> None:
-    spec = c.ClaudeJob.model_validate(job(prompt=None, prompt_key='artifacts/t/j/prompt.md'))
-    assert spec.prompt is None
+def test_a_stored_spec_holding_prompt_key_null_validates() -> None:
+    """contracts R9, worker R11: a spec stored before `prompt_key` went, which holds it as null, reads as before."""
+    stored = json.dumps(job(prompt_key=None))
+    spec = c.ClaudeJob.model_validate_json(stored)
+    assert spec.prompt == 'Say hello.'
+    assert 'prompt_key' not in spec.model_dump()
 
 
 def test_unknown_fields_are_ignored() -> None:
