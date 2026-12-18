@@ -19,7 +19,8 @@ from shibui_runtime.factory import contracts as c
 
 class JobTemplate(BaseModel):
     """What a new task carries (api R4); each field means what it means in `ClaudeJob`. Other fields are ignored, as
-    in the contracts' models, so that a job spec of M1 serves as a template (orchestrator I1)."""
+    in the contracts' models, so that a task's stored template always reads; a new task's template is checked for
+    unknown fields before it gets here (api D35, `checks.py`)."""
 
     model_config = ConfigDict(frozen=True, extra='ignore')
 

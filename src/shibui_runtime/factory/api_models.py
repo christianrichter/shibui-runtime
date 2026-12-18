@@ -67,12 +67,12 @@ Files = Annotated[list[NewFile], Field(max_length=MAX_REQUEST_FILES), AfterValid
 class NewTask(BaseModel):
     """api R4 (D14): a playbook (the API's default when none is named), where the task came from, the repo, the ref
     and the prompt; for a playbook with `task_template`, the rest of a job template (D3), which the template's model
-    validates. Other fields are ignored, as in the contracts' models, so that a job spec of M1 serves as a template
-    (D11). M4 (linear R40, D13): an optional Linear issue, for every playbook, stored on the task (R5's 422 for one
-    that doesn't match). R25 (D19): an optional `request_id`, the new task's own ID, which makes the request
-    repeatable. inputs R1: optional `files`, for every playbook, which are no field of a job template."""
+    validates. Any other field is refused, FastAPI's 422 naming it (D35). M4 (linear R40, D13): an optional Linear
+    issue, for every playbook, stored on the task (R5's 422 for one that doesn't match). R25 (D19): an optional
+    `request_id`, the new task's own ID, which makes the request repeatable. inputs R1: optional `files`, for every
+    playbook, which are no field of a job template."""
 
-    model_config = ConfigDict(extra='ignore')
+    model_config = ConfigDict(extra='forbid')
 
     request_id: UUID | None = None
     files: Files = []
@@ -128,12 +128,6 @@ class Created(BaseModel):
     id: UUID
 
 
-class LatestJob(BaseModel):
-    id: UUID
-    state: JobState
-    attempt: int
-
-
 class TaskSummary(BaseModel):
     """api R7; M3: its playbook; M4: its Linear issue, null without one (linear R40)."""
 
@@ -151,7 +145,6 @@ class TaskSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None
-    latest_job: LatestJob | None
 
 
 class JobView(BaseModel):

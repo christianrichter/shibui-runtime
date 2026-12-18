@@ -73,14 +73,15 @@ async def holding(api: Api, task_id: UUID, sizes: list[int], names: list[str] | 
 
 async def test_a_task_and_a_reply_with_two_files(api: Api) -> None:
     """inputs A1, R1, R6, D18: each file put from a thread, in the request's order, a task's under its own ID and a
-    reply's under its message's, and named in its run or its `RunMessage`; no row, no transaction."""
+    reply's under its message's, and named in its run or its `RunMessage`; no row, and no transaction but api R33's
+    read-only read of the playbook."""
     png, text = b'\x89PNG\r\n', b'the code word is gannet\n'
     response = await api.client.post(
         '/tasks', json=QUESTION | {'files': [attached('b.png', png), attached('a.txt', text)]}
     )
     assert response.status_code == 201, response.text
     task_id = UUID(response.json()['id'])
-    assert api.log == []
+    assert api.log == ['commit']
     keys = [c.input_key(task_id, task_id, name) for name in ('b.png', 'a.txt')]
     assert [call[1] for call in api.s3.calls] == keys
     assert [(f['name'], f['key']) for f in api.cluster.spec(RUNS, task_id)['files']] == list(
@@ -118,7 +119,7 @@ async def test_requests_without_files_or_with_none_as_before(api: Api) -> None:
         api.log.clear()
         response = await api.client.post('/tasks', json=body)
         assert response.status_code == 201
-        assert api.log == []
+        assert api.log == ['commit']  # api R33's read-only read of the playbook
         assert 'files' not in api.cluster.spec(RUNS, UUID(response.json()['id']))
     assert api.s3.calls == []
 

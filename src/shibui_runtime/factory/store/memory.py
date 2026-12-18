@@ -125,13 +125,6 @@ class MemoryTx:
         rows = sorted((r for r in self.t.jobs.values() if r.task_id == task_id), key=_order)
         return [r.model_copy(deep=True) for r in rows]
 
-    async def latest_jobs(self, task_ids: Sequence[UUID]) -> dict[UUID, JobRow]:
-        latest: dict[UUID, JobRow] = {}
-        for row in self.t.jobs.values():
-            if row.task_id in task_ids and (row.task_id not in latest or _order(row) > _order(latest[row.task_id])):
-                latest[row.task_id] = row
-        return {k: v.model_copy(deep=True) for k, v in latest.items()}
-
     # --- messages ---
 
     async def insert_message(self, row: MessageRow) -> None:

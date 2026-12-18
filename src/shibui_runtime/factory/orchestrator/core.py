@@ -13,11 +13,11 @@ makes it lost at once, retried or decided as its template says (R29, R30). Each 
 broker nor Kubernetes (D49).
 
 From M10 the operator's playbook call (R57 to R61, D51 to D53) brings each `Playbook`'s files, which R58's check
-(`check_playbook_files`, in `playbooks/files.py`, which the API shares, api R33) writes into a temporary folder and
-loads with the playbooks' loader, unchanged; a valid version is recorded with its files and made current, and the
-playbooks it decides with follow the record from the next unit on: the record's current versions, and for a built-in's
-name without one that loads, the image's copy (D55). At the start it records every built-in playbook's version and
-loads the record's current ones (R62, `load_record`). Each task and each job records the version of its playbook (R63).
+(`check_playbook_files`, in `playbooks/files.py`) writes into a temporary folder and loads with the playbooks' loader,
+unchanged; a valid version is recorded with its files and made current, and the playbooks it decides with follow the
+record from the next unit on: the record's current versions, and for a built-in's name without one that loads, the
+image's copy (D55). At the start it records every built-in playbook's version and loads the record's current ones (R62,
+`load_record`). Each task and each job records the version of its playbook (R63).
 For `PLAYBOOK_WAIT` after its start, a playbook whose recorded current version it doesn't hold is missing for now
 (D55): a new run of it, and the end report of its lost job that a retry could follow, raise `PlaybookMissingError`,
 which rolls their unit back and is answered 503, and its decision due stays due. Each decision takes the task's spec
@@ -445,12 +445,14 @@ class Orchestrator:
             new = checks.run_task(spec)
             if await self._missing_for_now(tx, new.playbook or ''):
                 raise PlaybookMissingError(new.playbook or '')
-            playbook, template = checks.check_task(
-                new, self.playbooks, default=None, loader='the orchestrator', run_template=spec.template
+            flags = {name: loaded.front.task_template for name, loaded in self.playbooks.items()}
+            chosen, template = checks.check_task(
+                new, flags, default=None, loader='the orchestrator', run_template=spec.template
             )
             files = checks.check_files(spec.files or (), task_id=task_id, message_id=task_id, held=())
         except checks.CheckError as e:
             return str(e)
+        playbook = self.playbooks[chosen]
         now = self.now()
         task = TaskRow(
             id=task_id,
@@ -512,8 +514,9 @@ class Orchestrator:
     async def _run_message(
         self, tx: Tx, task_id: UUID, message: c.ObservedMessage, listed: frozenset[str]
     ) -> tuple[c.MessageVerdict, bool]:
-        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now. Returns its verdict,
-        and whether it took a reply or an approval, which marks a decision due."""
+        """R50 (D45, D46): one of the call's messages, on the task as the unit has it now; a reply's `inputs` rows
+        written once R8 takes it, a refused reply holding none (inputs R23). Returns its verdict, and whether it took a
+        reply or an approval, which marks a decision due."""
         task = await tx.get_task(task_id)
         assert task is not None
         name = message.name
@@ -562,9 +565,10 @@ class Orchestrator:
             created_at=self.now(),
         )
         await tx.insert_message(row)
-        await self._insert_inputs(tx, row, files)
         if message.type == 'reply':
             reason = await self._take_reply(tx, task, row)
+            if reason is None:  # R50, inputs R23: a reply's files only once it is taken, so a refused one holds none
+                await self._insert_inputs(tx, row, files)
         elif message.type == 'approval':
             reason = await self._take_approval(tx, task, row)
         else:

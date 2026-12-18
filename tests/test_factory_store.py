@@ -679,7 +679,6 @@ async def test_a_tasks_and_a_jobs_playbook_version_is_written_with_it_and_no_upd
         assert [(t.id, t.playbook_version) for t in await tx.list_tasks()] == [(plain, None), (task, 'v1')]
         assert [j.playbook_version for j in await tx.jobs_of_task(task)] == ['v1']
         assert (await tx.get_job(old.id)).playbook_version is None  # type: ignore[union-attr]
-        assert (await tx.latest_jobs([task]))[task].playbook_version == 'v1'
     writes: list[Write] = [
         lambda tx: tx.update_task(task, playbook_version='v2'),
         lambda tx: tx.update_job(job.id, playbook_version='v2'),
@@ -894,8 +893,6 @@ async def test_jobs_and_messages_in_order(store: Store) -> None:
     async with store.transaction() as tx:
         assert [j.id for j in await tx.jobs_of_task(task)] == [jobs[1].id, jobs[0].id]
         assert [m.kind for m in await tx.messages_of_task(task)] == ['prompt', 'reply']
-        latest = await tx.latest_jobs([task, other])
-        assert (latest[task].id, latest[other].id) == (jobs[0].id, jobs[2].id)
         message = (await tx.messages_of_task(task))[1]
         await tx.update_message(message.id, refused=True)
         assert (await tx.get_message(message.id)).refused is True  # type: ignore[union-attr]

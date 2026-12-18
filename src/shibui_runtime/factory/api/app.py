@@ -12,9 +12,9 @@ which the API creates through its Kubernetes client (`k8s.py`); it writes no row
 input (R28's 409). R25's lookup reads Postgres, then the cluster. A task Postgres doesn't hold is answered from its run
 (R29). A stream reads its task's status events from Postgres itself (R30).
 
-M10 (D31, R33): a task's playbook is a built-in one, loaded at start, or else the record's current version of its name,
-read from Postgres and loaded with the playbooks' loader once per version (`playbooks/files.py`, orchestrator R58); a
-name without one is no playbook.
+M10 (D31, R33): a task's playbook is the record's current version of its name, read from Postgres for each task, of
+which the API reads only `task_template`, from its `playbook.md`'s front matter (`playbooks/files.py`); or else a
+built-in one, loaded at start; a name without either is no playbook.
 
 M11 (D33, D34): no broker. `GET /health` checks Postgres alone (R3), a stream holds the task's `state` and its status
 events from the record alone (R15, R30), and there is no `GET /queues`."""
@@ -69,7 +69,6 @@ from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import DecisionView
 from shibui_runtime.factory.api_models import InputView
 from shibui_runtime.factory.api_models import JobView
-from shibui_runtime.factory.api_models import LatestJob
 from shibui_runtime.factory.api_models import MessageView
 from shibui_runtime.factory.api_models import NewApproval
 from shibui_runtime.factory.api_models import NewCancel
@@ -88,7 +87,7 @@ from shibui_runtime.factory.checks import run_task
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import validation_errors
-from shibui_runtime.factory.playbooks.files import check_playbook_files
+from shibui_runtime.factory.playbooks.files import recorded_task_template
 from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
@@ -145,12 +144,9 @@ def unknown_playbook(name: str, builtins: Collection[str], recorded: Collection[
     return f'no playbook {name!r}: {listed}'
 
 
-def task_summary(task: TaskRow, latest: JobRow | None) -> TaskSummary:
-    """R7: a task as `GET /tasks` lists it, with its latest job."""
-    return TaskSummary(
-        **task.model_dump(exclude={'template'}),
-        latest_job=LatestJob(id=latest.id, state=latest.state, attempt=latest.attempt) if latest else None,
-    )
+def task_summary(task: TaskRow) -> TaskSummary:
+    """R7: a task as `GET /tasks` lists it."""
+    return TaskSummary(**task.model_dump(exclude={'template'}))
 
 
 def job_view(job: JobRow) -> JobView:
@@ -183,7 +179,7 @@ async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
     messages = await tx.messages_of_task(task.id)
     decisions = await tx.decisions_of_task(task.id)
     inputs = await tx.inputs_of_task(task.id)
-    summary = task_summary(task, jobs[-1] if jobs else None)
+    summary = task_summary(task)
     return TaskDetail(
         **summary.model_dump(),
         template=task.template,
@@ -255,7 +251,7 @@ def read_run(task_id: UUID, run: Mapping[str, Any]) -> Unrecorded:
         approves_job_id=None,
         inputs=sorted(inputs, key=lambda i: i.name),
     )
-    summary = task_summary(task, None)
+    summary = task_summary(task)
     detail = TaskDetail(
         **summary.model_dump(), template=task.template, spec=None, jobs=[], messages=[prompt], decisions=[]
     )
@@ -275,42 +271,36 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
     app = FastAPI(title='The software factory')
     app.add_middleware(BodyLimitMiddleware)  # inputs R3: right after the token's check
     app.add_middleware(TokenMiddleware, token=Secret(token))  # R24: ahead of the routing, and of the body's limit
-    recorded: dict[tuple[str, str], Playbook] = {}  # R33: each recorded version loaded, by name and version
 
-    async def task_playbook(name: str) -> Playbook:
-        """R5, R33 (M10, D31): the playbook a task names, or the default one. A built-in's name reads nothing. Any other
-        reads, in one read-only transaction, its row of `playbooks`, unless the name isn't R1's pattern, which has none
-        (orchestrator R58 records no such name), and the current version's files when memory doesn't hold that
-        version. A current version is the one memory holds, or else loaded from its files as orchestrator R58 loads a
-        `Playbook`'s and kept; one that fails isn't kept. Else a `CheckError`: for a version that fails, naming the
-        loader's first failure; for a name without a current version, naming the built-ins and the recorded names
-        (`current_playbooks`, read only then). Nothing is written; a database failure, or the loader's `RuntimeError`,
-        is not caught (500, as R25's read)."""
+    async def task_playbook(name: str) -> bool:
+        """R5, R33 (M10, D31): whether the playbook a task names, or the default one, has `task_template`. In one
+        read-only transaction: the name's row of `playbooks`, unless the name isn't R1's pattern, which has none
+        (orchestrator R58 records no such name); the current version's files when it has one; and `current_playbooks`
+        only for the 422 of a name that is neither recorded with a current version nor a built-in. A current version's
+        `playbook.md` front matter decides (`recorded_task_template`); one that can't be read, or no current version,
+        gives a built-in's name the image's copy, and any other name a `CheckError` naming the playbook and the
+        problem, or the built-ins and the recorded names. Nothing is written, nothing kept; a database failure is not
+        caught (500, as R25's read)."""
         builtin = deps.builtins.get(name)
-        if builtin is not None:
-            return builtin
-        held: Playbook | None = None
-        files: Mapping[str, str] | None = None
+        read: bool | str | None = None
         names: list[str] = []
         async with deps.store.transaction(read_only=True) as tx:
             row = await tx.get_playbook(name) if c.NAME_PATTERN.fullmatch(name) else None
             version = row.version if row is not None else None
             if version is not None:
-                held = recorded.get((name, version))
-                if held is None:
-                    stored = await tx.get_playbook_version(name, version)
-                    assert stored is not None  # 0014's foreign key (store R38)
-                    files = stored.files
-            else:
+                stored = await tx.get_playbook_version(name, version)
+                assert stored is not None  # 0014's foreign key (store R38)
+                read = recorded_task_template(stored.files)
+            elif builtin is None:
                 names = [current.name for current in await tx.current_playbooks()]
-        if held is not None:
-            return held
-        if version is not None and files is not None:
-            loaded = check_playbook_files(name, files)
-            if isinstance(loaded, Playbook):
-                recorded[name, version] = loaded
-                return loaded
-            raise CheckError(f'playbook {name!r}: its recorded version {version} fails its checks: {loaded}')
+        if isinstance(read, bool):
+            return read
+        if builtin is not None:
+            return builtin.front.task_template
+        if read is not None:
+            raise CheckError(
+                f"playbook {name!r}: the front matter of its recorded version {version} can't be read: {read}"
+            )
         raise CheckError(unknown_playbook(name, deps.builtins, names))
 
     async def get_object(plural: str, name: UUID) -> dict[str, Any] | None:
@@ -491,11 +481,11 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
                 return Created(id=new.request_id)
         with as_422():
             name = new.playbook or deps.default_playbook  # R4: the default for none, or an empty name
-            chosen = await task_playbook(name)
-            playbook, template = check_task(new, {name: chosen}, default=deps.default_playbook, loader='the API')
+            task_template = await task_playbook(name)
+            playbook, template = check_task(new, {name: task_template}, default=deps.default_playbook, loader='the API')
         rows = await upload(task_id, task_id, new.files) if new.files else []
         spec = {
-            'playbook': playbook.name,
+            'playbook': playbook,
             'repo': new.repo,
             'ref': new.ref,
             'prompt': new.prompt,
@@ -516,8 +506,7 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         """R7; (M9, R29) only the tasks Postgres holds."""
         async with deps.store.transaction() as tx:
             tasks = await tx.list_tasks(states=state or (), id_prefix=id_prefix, limit=limit)
-            latest = await tx.latest_jobs([t.id for t in tasks])
-        return [task_summary(t, latest.get(t.id)) for t in tasks]
+        return [task_summary(t) for t in tasks]
 
     @app.get('/tasks/{task_id}')
     async def get_task(task_id: UUID) -> TaskDetail:
