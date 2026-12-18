@@ -33,7 +33,9 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator import core as core_module
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
+from shibui_runtime.factory.orchestrator.core import PLAYBOOK_WAIT
 from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.orchestrator.core import PlaybookMissingError
 from shibui_runtime.factory.orchestrator.core import default_db_failure
 from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.orchestrator.core import job_name
@@ -51,11 +53,11 @@ from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import files as files_module
 from shibui_runtime.factory.playbooks import load_playbook
-from shibui_runtime.factory.playbooks.files import BUILTIN_NAME
 from shibui_runtime.factory.playbooks.files import NAME_CHECK
 from shibui_runtime.factory.playbooks.files import check_playbook_files
 from shibui_runtime.factory.playbooks.files import kept_files
 from shibui_runtime.factory.playbooks.load import version_of
+from shibui_runtime.factory.playbooks.render import short
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import InputRow
@@ -947,7 +949,8 @@ async def test_a_session_found_missing_is_passed_over(world: World) -> None:
 
 
 async def test_the_spec_follows_the_spec_field(world: World) -> None:
-    """R15, playbooks R10: shape's `spec` becomes the task's spec, and the input's."""
+    """R30, D55, playbooks R10: shape's `spec` becomes the task's spec at the decision after it, and that decision's
+    input's."""
     task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.')
     assert (shape.template, (await world.task(task_id)).phase) == ('shape', 'shape')
     world.router.decide(ask('Do you approve the spec?', shape.id))
@@ -960,8 +963,9 @@ async def test_the_spec_follows_the_spec_field(world: World) -> None:
 
 
 async def test_a_late_result_of_an_older_job_leaves_the_spec(world: World) -> None:
-    """R15, playbooks D5 and R10: the spec is the newest value of a `spec_field`; a lost shape's late result, after a
-    newer shape gave one, is recorded on its job and changes no spec."""
+    """R15, R30, D55, playbooks D5 and R10: the spec is the newest value of a `spec_field`; a lost shape's late result,
+    after a newer shape gave one, is recorded on its job and changes no spec, neither at once nor at the next
+    decision."""
     task_id, lost = await world.submit('software-change', 'Make srt session pull fail cleanly.')
     await lose(world, lost)  # attempt 1 lost: retried (resume)
     world.router.decide(ask('The shape job was lost twice. Again?'))
@@ -978,11 +982,16 @@ async def test_a_late_result_of_an_older_job_leaves_the_spec(world: World) -> No
     task = await world.task(task_id)
     assert (task.spec, task.state) == ('the newer spec', 'waiting')
     assert len(world.router.calls()) == calls
+    world.router.decide(ask('Which spec?'))
+    await world.reply(task_id, 'Which spec holds?')
+    assert world.router.inputs()[-1]['task']['spec'] == 'the newer spec'
+    assert (await world.task(task_id)).spec == 'the newer spec'
 
 
-async def test_a_late_result_sets_the_spec_when_no_newer_job_gave_one(world: World) -> None:
-    """R15, playbooks D5: with only a finished `research` job after it (no `spec_field`), a lost shape's late result is
-    the newest value and sets the spec, with no decision; the plan an approval of that shape starts reads it."""
+async def test_a_late_result_is_the_spec_from_the_next_decision(world: World) -> None:
+    """R15, R30, D55, playbooks D5: with only a finished `research` job after it (no `spec_field`), a lost shape's late
+    result, which gets no decision, is the newest value: the next decision takes it as the spec, and the plan an
+    approval of that shape starts reads it."""
     task_id, lost = await world.submit('software-change', 'Make srt session pull fail cleanly.')
     await lose(world, lost)
     world.router.decide(ask('The shape job was lost twice. Again?'))
@@ -996,11 +1005,13 @@ async def test_a_late_result_sets_the_spec_when_no_newer_job_gave_one(world: Wor
     calls = len(world.router.calls())
     await world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the late spec'})
     task = await world.task(task_id)
-    assert (task.spec, task.state) == ('the late spec', 'waiting')
+    assert (task.spec, task.state) == (None, 'waiting')
     assert len(world.router.calls()) == calls
-    # The user approves that shape, and the plan reads its spec
+    # The next decision takes it; the user approves that shape, and the plan reads its spec
     world.router.decide(ask('Do you approve the spec?', lost.id))
     await world.reply(task_id, 'The late shape is fine.')
+    assert world.router.inputs()[-1]['task']['spec'] == 'the late spec'
+    assert (await world.task(task_id)).spec == 'the late spec'
     world.router.decide(begin('plan'))
     await answer(world, task_id, text='go')
     plan = (await world.jobs(task_id))[-1]
@@ -1008,9 +1019,13 @@ async def test_a_late_result_sets_the_spec_when_no_newer_job_gave_one(world: Wor
     assert 'the late spec' in (c.ClaudeJob.model_validate(plan.spec).prompt or '')
 
 
-async def test_a_newer_shape_that_gave_no_spec_yet_leaves_the_late_one(world: World) -> None:
-    """R15, playbooks D5: a newer shape still running has given no value, so the lost shape's late result sets the
-    spec; the newer shape's own, once it finishes, replaces it."""
+@pytest.mark.parametrize(('end', 'spec'), [('finished', 'the newer spec'), ('failed', 'the late spec')])
+async def test_a_late_result_while_a_newer_shape_runs_waits_for_the_next_decision(
+    world: World, end: str, spec: str
+) -> None:
+    """R15, R30, D55, playbooks D5: a lost shape's late result while a newer shape runs gets no decision and leaves the
+    spec; the decision after the newer shape's end takes the newest value: the newer shape's when it finished with one,
+    else the late one."""
     task_id, lost = await world.submit('software-change', 'Make srt session pull fail cleanly.')
     await lose(world, lost)
     world.router.decide(ask('The shape job was lost twice. Again?'))
@@ -1020,28 +1035,23 @@ async def test_a_newer_shape_that_gave_no_spec_yet_leaves_the_late_one(world: Wo
     newer = (await world.jobs(task_id))[-1]
     await world.started(newer)
     await world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the late spec'})
-    assert (await world.task(task_id)).spec == 'the late spec'
+    assert (await world.task(task_id)).spec is None
     world.router.decide(ask('Do you approve the spec?', newer.id))
-    await world.finished(newer, result={**sample('shape'), 'spec': 'the newer spec'})
-    assert (await world.task(task_id)).spec == 'the newer spec'
+    if end == 'finished':
+        await world.finished(newer, result={**sample('shape'), 'spec': 'the newer spec'})
+    else:
+        await world.failed(newer)
+    assert world.router.inputs()[-1]['task']['spec'] == spec
+    assert (await world.task(task_id)).spec == spec
 
 
-async def test_a_spec_with_a_nul_leaves_u_fffd_in_the_task_copy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """store R12a, playbooks R10: the unit's in-memory copy of the task it wrote holds the spec as the store does, its
-    NUL replaced by U+FFFD. Nothing later in the unit reads the spec, so the copy is checked where `_ended` hands it on,
-    to the decision it marks due."""
+async def test_a_spec_with_a_nul_leaves_u_fffd_in_the_task_copy(world: World) -> None:
+    """store R12a, playbooks R10, D55: the decision's in-memory copy of the task, whose spec it took, holds the spec as
+    the store does, its NUL replaced by U+FFFD; the router's input is built from that copy."""
     task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.')
-    handed: list[Any] = []
-    mark_due = world.orch._mark_due
-
-    async def spy(tx: Any, task: Any, trigger: dict[str, Any]) -> Any:
-        handed.append(task)
-        return await mark_due(tx, task, trigger)
-
-    monkeypatch.setattr(world.orch, '_mark_due', spy)
     world.router.decide(ask('Do you approve the spec?', shape.id))
     await world.run_job(shape, {**sample('shape'), 'spec': 'The spec\x00 here.'})
-    assert [task.spec for task in handed] == ['The spec� here.']
+    assert world.router.inputs()[-1]['task']['spec'] == 'The spec� here.'
     assert (await world.task(task_id)).spec == 'The spec� here.'
 
 
@@ -3183,8 +3193,8 @@ async def test_each_check_of_post_tasks_refuses_a_run_with_the_apis_reason(
     world: World, make: Any, reason: str
 ) -> None:
     """A22, inputs A7: R48, D46, R53, inputs R23: each check of `POST /tasks` (api R4's body, api R5), run by the same
-    code, and each file reference's, refuses the run with its reason in the API's words; nothing is written, and the
-    answer carries `recorded` false and `refused` alone."""
+    code, and each file reference's, refuses the run with its reason in the API's words, an unknown playbook at once
+    (D55); nothing is written, and the answer carries `recorded` false and `refused` alone."""
     task_id = uuid4()
     before = await tables(world)
     answer = await world.run_call(task_id, make(task_id), uid=uuid4())
@@ -3704,12 +3714,21 @@ LONG = 'a' * 297 + '.md'  # 300 bytes, above a file name's 255
 
 
 def version_of_files(files: dict[str, str], name: str = 'sample') -> str:
-    loaded = check_playbook_files(name, files, ())
+    loaded = check_playbook_files(name, files)
     assert isinstance(loaded, Playbook), loaded
     return loaded.version
 
 
 V2 = version_of_files(CHANGED)
+# a `Playbook` named like the built-in `question`, with a version of its own (D55), and the image's copy's version
+QUESTION = folder_files(PLAYBOOKS / 'question')
+QUESTION_2 = QUESTION | {'playbook.md': QUESTION['playbook.md'] + '\nA version of the workspace.\n'}
+Q1 = BOOKS['question'].version
+Q2 = version_of_files(QUESTION_2, 'question')
+# software-change's files under another name, as a workspace copies a built-in playbook (D55)
+CHANGE = folder_files(PLAYBOOKS / 'software-change')
+MISSING = "the orchestrator doesn't hold the recorded version of the playbook {} yet"  # D55's 503 and WARNING
+GONE = "The router's decision failed: LookupError: playbook {} is not loaded. Reply, or cancel the task."  # R30's
 
 
 async def recorded(world: World, name: str = 'sample') -> Any:
@@ -3802,7 +3821,7 @@ async def test_a_task_and_a_job_from_before_0014_have_no_version(world: World) -
 @pytest.mark.parametrize(
     ('name', 'files', 'text', 'written'),
     [
-        ('question', FILES | {'': 'x'}, BUILTIN_NAME, False),
+        ('question', FILES | {'': 'x'}, "the key '' is no file name", False),
         ('..', FILES | {'': 'x'}, f'..: {NAME_CHECK}', False),
         ('.', FILES | {'': 'x'}, f'.: {NAME_CHECK}', False),
         ('Sample', FILES | {'': 'x'}, f'Sample: {NAME_CHECK}', False),
@@ -3854,7 +3873,7 @@ async def test_a_task_and_a_job_from_before_0014_have_no_version(world: World) -
 def test_r58s_checks_in_order(
     monkeypatch: pytest.MonkeyPatch, temporary: Path, name: str, files: dict[str, str], text: str, written: bool
 ) -> None:
-    """A23: R58: each case holds a later failure too."""
+    """A23: R58, D55: each case holds a later failure too; a built-in's name is checked as any other."""
     made: list[str] = []
     real = tempfile.TemporaryDirectory
 
@@ -3863,7 +3882,7 @@ def test_r58s_checks_in_order(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(tempfile, 'TemporaryDirectory', recording)
-    assert check_playbook_files(name, files, BOOKS) == text
+    assert check_playbook_files(name, files) == text
     assert str(temporary) not in text
     assert list(temporary.iterdir()) == []
     assert made == (['a temporary folder'] if written else [])
@@ -3883,7 +3902,7 @@ def test_a_failure_of_the_folder_itself_names_the_playbook(monkeypatch: pytest.M
         raise PlaybookError(folder, 'a check of the folder')
 
     monkeypatch.setattr(files_module, 'load_playbook', failing)
-    assert check_playbook_files('sample', FILES, ()) == 'sample: a check of the folder'
+    assert check_playbook_files('sample', FILES) == 'sample: a check of the folder'
     assert list(temporary.iterdir()) == []
 
 
@@ -3903,12 +3922,12 @@ def test_only_a_refused_name_fails_the_check_while_writing(
     """A23: R58."""
     refusing(monkeypatch, code)
     if code in (errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ):
-        text = check_playbook_files('sample', FILES, ())
+        text = check_playbook_files('sample', FILES)
         assert text == f'note.md: the file system refuses this file name ({os.strerror(code)})'
         assert str(temporary) not in text
     else:
         with pytest.raises(RuntimeError) as raised:
-            check_playbook_files('sample', FILES, ())
+            check_playbook_files('sample', FILES)
         assert not isinstance(raised.value, OSError)
         assert str(temporary) not in str(raised.value)
     assert list(temporary.iterdir()) == []
@@ -4082,18 +4101,31 @@ async def test_an_invalid_version_leaves_the_previous_one(world: World, caplog: 
     assert 'other' not in world.orch.playbooks
 
 
-async def test_a_built_ins_name_is_refused_and_has_no_version(world: World) -> None:
-    """A23: R58, R60, R61: a call and a delete of a built-in's name."""
-    before = await tables(world)
-    answer = await world.playbook('question', folder_files(PLAYBOOKS / 'question'))
-    assert answer == c.PlaybookAnswer(ready=False, message=BUILTIN_NAME)
-    assert await world.playbook('question', {}, deleted=True) == c.PlaybookAnswer(ready=False)
-    assert await tables(world) == before
+async def test_a_playbook_named_like_a_built_in_takes_its_place(world: World) -> None:
+    """A23: D55, R57 to R61, R48, R63, contracts R23: a `Playbook` named `question` is checked, recorded and used like
+    any other; without a version of the record that loads, the image's copy is used; each answer carries the version
+    decided with."""
+    broken = QUESTION | {'playbook.md': 'no front matter\n'}
+    assert await world.playbook('question', broken) == c.PlaybookAnswer(
+        ready=False, message=BROKEN_TEXT, playbook_version=Q1
+    )
+    assert await world.playbook('question', QUESTION_2) == c.PlaybookAnswer(ready=True, playbook_version=Q2)
+    assert (await recorded(world, 'question')).version == Q2
+    assert world.orch.playbooks['question'].version == Q2
+    task_id, job = await world.submit('question')
+    assert ((await world.task(task_id)).playbook_version, job.playbook_version) == (Q2, Q2)
+    answer = await world.playbook('question', broken)
+    assert answer == c.PlaybookAnswer(ready=False, message=BROKEN_TEXT, playbook_version=Q2)
+    assert await world.playbook('question', {}, deleted=True) == c.PlaybookAnswer(ready=False, playbook_version=Q1)
+    assert (await recorded(world, 'question')).version is None
     assert world.orch.playbooks['question'] is BOOKS['question']
+    task_id, job = await world.submit('question')
+    assert ((await world.task(task_id)).playbook_version, job.playbook_version) == (Q1, Q1)
 
 
 async def test_a_delete_clears_the_current_version(world: World) -> None:
-    """A23: R61, R48, R30."""
+    """A23: R61, R48, R30, D55: a deleted playbook isn't missing for now, so a new run is refused and a decision fails
+    at once."""
     await world.playbook()
     task_id, job = await world.submit('sample')
     await world.started(job)
@@ -4106,10 +4138,7 @@ async def test_a_delete_clears_the_current_version(world: World) -> None:
     assert (refused.recorded, refused.refused) == (False, f"no playbook 'sample': the orchestrator loaded {LOADED}")
     await world.finished(job, result={'note': 'n'})
     task = await world.task(task_id)
-    assert (task.state, task.question) == (
-        'waiting',
-        "The router's decision failed: LookupError: playbook sample is not loaded. Reply, or cancel the task.",
-    )
+    assert (task.state, task.question) == ('waiting', GONE.format('sample'))
     assert world.router.calls() == []
     before = await tables(world)
     assert await world.playbook(files={}, deleted=True) == c.PlaybookAnswer(ready=False)
@@ -4117,11 +4146,12 @@ async def test_a_delete_clears_the_current_version(world: World) -> None:
     assert await tables(world) == before
 
 
-async def test_a_recorded_version_that_fails_to_load_at_a_call_leaves_nothing(
+async def test_a_recorded_version_that_fails_to_load_at_a_call_is_missing_for_now(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R57, R60, D52: a current version memory doesn't hold, which fails to load at a call, with the fixture conf
-    directory's folder `sample` in place: the name leaves the playbooks it decides with."""
+    """A23: R57, R60, D52, D55: a current version memory doesn't hold, which fails to load at a call, with the fixture
+    conf directory's folder `sample` in place: the name leaves the playbooks it decides with, so a new run of it waits
+    until `PLAYBOOK_WAIT` has passed, and is refused then."""
     assert SAMPLE.is_relative_to(repos.CONF_DIR)
     bad = 'b' * 64  # a version an earlier image took, whose files this one's checks refuse
     async with world.store.transaction() as tx:
@@ -4137,6 +4167,11 @@ async def test_a_recorded_version_that_fails_to_load_at_a_call_leaves_nothing(
     skipped = f"the playbook sample: the record's current version {bad} fails its checks and is skipped: {BROKEN_TEXT}"
     assert skipped in [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert 'sample' not in world.orch.playbooks
+    before = await tables(world)
+    with pytest.raises(PlaybookMissingError, match=MISSING.format('sample')):
+        await world.run_call(uuid4(), run_spec('sample'), uid=uuid4())
+    assert await tables(world) == before
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds())
     refused = await world.run_call(uuid4(), run_spec('sample'), uid=uuid4())
     assert (refused.recorded, refused.refused) == (False, f"no playbook 'sample': the orchestrator loaded {LOADED}")
 
@@ -4166,8 +4201,9 @@ def sources(**others: str) -> str:
 
 
 async def test_the_start_records_the_built_in_playbooks_once(start: Start, caplog: pytest.LogCaptureFixture) -> None:
-    """A23: R62, R1, store R37, R38: two starts, with the fixture conf directory's `playbooks/sample` in place, of
-    which nothing is loaded or recorded."""
+    """A23: R62, R1, D55, store R37, R38: two starts, with the fixture conf directory's `playbooks/sample` in place, of
+    which nothing is loaded or recorded; before the second, the record holds a current version of `question`, which
+    the second decides with in place of the image's copy."""
     assert SAMPLE.is_relative_to(repos.CONF_DIR)
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
@@ -4180,8 +4216,14 @@ async def test_the_start_records_the_built_in_playbooks_once(start: Start, caplo
     assert start.orchestrator is not None
     assert sorted(start.orchestrator.playbooks) == sorted(BOOKS)
     assert started_with(caplog) == sources()
+    await preload(start, ('question', Q2, QUESTION_2))
+    preloaded = copy.deepcopy(start.store.tables.playbook_versions)
+    assert set(preloaded) == {*first, ('question', Q2)}
+    caplog.clear()
     await start.run(OPERATOR_ENV)
-    assert start.store.tables.playbook_versions == first
+    assert start.store.tables.playbook_versions == preloaded
+    assert start.orchestrator.playbooks['question'].version == Q2
+    assert started_with(caplog) == sources(question='the record')
 
 
 async def test_the_records_current_versions_are_loaded_at_the_start(
@@ -4202,33 +4244,187 @@ async def test_the_records_current_versions_are_loaded_at_the_start(
 async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R62, D52: two names, one of them `sample`, which the fixture conf directory holds as a folder too: neither
-    is in the playbooks it decides with."""
+    """A23: R62, D52, D55: three names, one of them `sample`, which the fixture conf directory holds as a folder too,
+    and one `question`, a built-in's: neither of the first two is in the playbooks it decides with, and `question` is
+    the image's copy."""
     bad = 'b' * 64
-    await preload(start, ('other', bad, BROKEN), ('sample', bad, BROKEN))
+    await preload(start, ('other', bad, BROKEN), ('question', bad, BROKEN), ('sample', bad, BROKEN))
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
     assert start.steps[-1].startswith('take_due: ready True')
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and 'skipped' in r.getMessage()]
     assert warnings == [
         f"the playbook {name}: the record's current version {bad} fails its checks and is skipped: {BROKEN_TEXT}"
-        for name in ('other', 'sample')
+        for name in ('other', 'question', 'sample')
     ]
     assert start.orchestrator is not None
     assert 'other' not in start.orchestrator.playbooks
     assert 'sample' not in start.orchestrator.playbooks
+    assert start.orchestrator.playbooks['question'].version == Q1
     assert started_with(caplog) == sources()
 
 
-async def test_a_recorded_version_of_a_built_ins_name_stops_the_start(start: Start) -> None:
-    """A23: R62, D52, R1, R42."""
-    version = BOOKS['question'].version
-    await preload(start, ('question', version, folder_files(PLAYBOOKS / 'question')))
-    with pytest.raises(SystemExit) as raised:
-        await run(OPERATOR_ENV | start.env)
-    assert str(raised.value) == (
-        f"a playbook fails its checks: {PLAYBOOKS / 'question'}: the record's current version {version} of the "
-        "playbook question has a built-in's name: a workspace doesn't override a built-in playbook"
-    )
-    assert start.steps == ['migrations']
-    assert not start.ready.exists()
+# a playbook missing for now (D55)
+
+
+def restarted(world: World) -> None:
+    """A start whose R62 skipped every recorded version (D55): a new orchestrator over the same record and clock that
+    holds the built-in playbooks alone, its `PLAYBOOK_WAIT` counting from now."""
+    world.orch = world.orchestrator()
+
+
+def logged(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == level]
+
+
+async def test_a_shape_that_ends_while_its_playbook_is_missing_gives_the_spec_once_it_is_back(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A23: D55, R30, R38, R53, playbooks D5: a `shape` job of a playbook missing for now ends; its decision stays due,
+    logged as a WARNING and not as an error, with no router call and no spec; once the playbook is back, the sweep's
+    decision takes the spec, and the `plan` an approval starts holds it."""
+    assert (await world.playbook('change', CHANGE)).ready
+    task_id, shape = await world.submit('change', 'Make srt session pull fail cleanly.')
+    await world.started(shape)
+    restarted(world)
+    calls = len(world.router.calls())
+    with caplog.at_level(logging.WARNING):
+        await world.finished(shape, result={**sample('shape'), 'spec': 'The shaped spec.'})
+    task = await world.task(task_id)
+    assert (task.state, task.decision_due_at is not None, task.spec) == ('running', True, None)
+    assert len(world.router.calls()) == calls
+    stays = f'task {short(task_id)}: its decision stays due: {MISSING.format("change")}'
+    assert logged(caplog, logging.WARNING) == [stays]
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert (await world.run_call(task_id, uid=await world.uid(task_id))).deciding
+    assert (await world.playbook('change', CHANGE)).ready
+    world.router.decide(ask('Do you approve the spec?', shape.id))
+    await world.orch.take_due()  # the sweep (R19)
+    task = await world.task(task_id)
+    assert (task.spec, task.state) == ('The shaped spec.', 'waiting')
+    assert world.router.inputs()[-1]['task']['spec'] == 'The shaped spec.'
+    world.router.decide(begin('plan'))
+    await answer(world, task_id, text='go')
+    plan = (await world.jobs(task_id))[-1]
+    assert plan.template == 'plan'
+    assert 'The shaped spec.' in (c.ClaudeJob.model_validate(plan.spec).prompt or '')
+
+
+async def test_a_shape_of_a_deleted_playbook_gives_the_spec_after_it_is_applied_again(world: World) -> None:
+    """A23: D55, R30, R61, playbooks D5: a `shape` job of a deleted playbook ends; its decision asks R30's question at
+    once and takes no spec; the `Playbook` applied again, a reply's decision takes the spec, and the `plan` an approval
+    starts holds it."""
+    await world.playbook('change', CHANGE)
+    task_id, shape = await world.submit('change', 'Make srt session pull fail cleanly.')
+    await world.started(shape)
+    await world.playbook('change', {}, deleted=True)
+    await world.finished(shape, result={**sample('shape'), 'spec': 'The shaped spec.'})
+    task = await world.task(task_id)
+    assert (task.state, task.question, task.spec) == ('waiting', GONE.format('change'), None)
+    assert (await world.playbook('change', CHANGE)).ready
+    world.router.decide(ask('Do you approve the spec?', shape.id))
+    await world.reply(task_id, 'The playbook is back.')
+    assert world.router.inputs()[-1]['task']['spec'] == 'The shaped spec.'
+    assert (await world.task(task_id)).spec == 'The shaped spec.'
+    world.router.decide(begin('plan'))
+    await answer(world, task_id, text='go')
+    plan = (await world.jobs(task_id))[-1]
+    assert plan.template == 'plan'
+    assert 'The shaped spec.' in (c.ClaudeJob.model_validate(plan.spec).prompt or '')
+
+
+async def test_a_new_run_of_a_playbook_missing_for_now_waits_then_is_refused(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A23: D55, R47, R48: a new run of a playbook missing for now is answered 503 with nothing written, logged as a
+    WARNING and not as a database failure; the call again once the playbook is back records it; once `PLAYBOOK_WAIT`
+    has passed, such a run is refused with R48's reason."""
+    await world.playbook()
+    restarted(world)
+    task_id, uid = uuid4(), uuid4()
+    body = run_body(task_id, uid, spec=run_spec('sample'))
+    before = await tables(world)
+    with caplog.at_level(logging.WARNING):
+        async with sync_client(world) as client:
+            response = await client.post(f'/runs/{task_id}/sync', json=body, headers=BEARER)
+    assert (response.status_code, response.json()) == (503, {'detail': MISSING.format('sample')})
+    assert await tables(world) == before
+    assert logged(caplog, logging.WARNING) == [f'the run call of {task_id} is answered 503: {MISSING.format("sample")}']
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    await world.playbook()
+    async with sync_client(world) as client:
+        response = await client.post(f'/runs/{task_id}/sync', json=body, headers=BEARER)
+    assert (response.status_code, response.json()['recorded']) == (200, True)
+    task = await world.task(task_id)
+    assert (task.playbook, task.playbook_version) == ('sample', V1)
+    restarted(world)
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds() - 1)
+    with pytest.raises(PlaybookMissingError):
+        await world.run_call(uuid4(), run_spec('sample'), uid=uuid4())
+    world.clock.advance(1)
+    refused = await world.run_call(uuid4(), run_spec('sample'), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, f"no playbook 'sample': the orchestrator loaded {LOADED}")
+
+
+async def test_a_lost_first_attempt_waits_for_its_playbook_then_is_lost_without_a_retry(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A23: D55, R43, R44, R29: the end report of a lost first attempt (`sample`'s `note`, `retry: fresh`) of a running
+    task whose playbook is missing for now is answered 503 with nothing written, its pod and start included; the
+    report again, once the playbook is back, retries the job; once `PLAYBOOK_WAIT` has passed, such a job is lost
+    without a retry, and its decision asks R30's question."""
+    await world.playbook()
+    _task_id, job = await world.submit('sample')
+    restarted(world)
+    lost = observed(pod='w1', started_at=world.clock().isoformat())
+    before = await tables(world)
+    with caplog.at_level(logging.WARNING):
+        async with sync_client(world) as client:
+            response = await client.post(f'/jobs/{fj(job)}/observed', json=lost, headers=BEARER)
+    assert (response.status_code, response.json()) == (503, {'detail': MISSING.format('sample')})
+    assert await tables(world) == before
+    assert logged(caplog, logging.WARNING) == [f'the report of {fj(job)} is answered 503: {MISSING.format("sample")}']
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    await world.playbook()
+    async with sync_client(world) as client:
+        response = await client.post(f'/jobs/{fj(job)}/observed', json=lost, headers=BEARER)
+    assert response.status_code == 200
+    row = await world.job(job.id)
+    assert (row.state, row.attempt) == ('queued', 2)
+    task_id, other = await world.submit('sample')
+    restarted(world)
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds())
+    await lose(world, other)
+    row = await world.job(other.id)
+    assert (row.state, row.attempt) == ('lost', 1)
+    task = await world.task(task_id)
+    assert (task.state, task.question) == ('waiting', GONE.format('sample'))
+
+
+async def test_a_due_decision_asks_once_the_wait_is_over(world: World) -> None:
+    """A23: D55, R30, R19, R38: a decision due that waits for its playbook stays due through the sweeps within
+    `PLAYBOOK_WAIT`, and gets R30's question at the first sweep after it."""
+    await world.playbook()
+    task_id, job = await world.submit('sample')
+    await world.started(job)
+    restarted(world)
+    await world.finished(job, result={'note': 'n'})
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds() - 1)
+    await world.orch.take_due()  # a sweep (R19)
+    task = await world.task(task_id)
+    assert (task.state, task.decision_due_at is not None) == ('running', True)
+    world.clock.advance(1)
+    await world.orch.take_due()
+    task = await world.task(task_id)
+    assert (task.state, task.question, task.decision_due_at) == ('waiting', GONE.format('sample'), None)
+    assert world.router.calls() == []
+
+
+async def test_a_cancel_goes_through_while_the_playbook_is_missing(world: World) -> None:
+    """A23: D55, R10, R50: a cancel of a recorded task whose playbook is missing for now is accepted."""
+    await world.playbook()
+    task_id, _job = await world.submit('sample')
+    restarted(world)
+    _, verdict = await world.cancel(task_id)
+    assert verdict.verdict == 'accepted'
+    assert (await world.task(task_id)).state == 'cancelled'

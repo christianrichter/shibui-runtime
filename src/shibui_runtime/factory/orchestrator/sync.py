@@ -8,7 +8,8 @@ version it then decides with. FastAPI in the orchestrator's process, on its even
 with `Bearer <FACTORY_OPERATOR_TOKEN>`, before the body is read; no log line holds the token or the header, uvicorn's
 access log off. A valid call is a unit under the lock (R2, R44, R47, R57), R46's check of a `finished` outcome's
 result in a report's: its transaction, its status events written in it (R54), then the answer; the decisions due it
-marked follow the answer (R30, R38)."""
+marked follow the answer (R30, R38). A run call or a report whose unit a playbook missing for now rolled back is
+answered 503, logged as a WARNING (D55)."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from starlette.background import BackgroundTask
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.orchestrator.core import PlaybookMissingError
 from shibui_runtime.factory.playbooks import validation_errors
 
 log = logging.getLogger(__name__)
@@ -64,8 +66,9 @@ def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
     """R43: the per-job route, from M9 the run call's (R47) and from M10 the playbook call's (R57). A missing or wrong
     token: 401, nothing read or changed; a body that isn't a `JobObserved` (contracts R19), an outcome that isn't one
     aside (`observed_report`), a `RunObserved` (contracts R22) or a `PlaybookObserved` (contracts R23): 422; a database
-    failure (D9): 503; any other error: 500, logged with its traceback; else 200 with `recorded` true, the run's
-    `RunAnswer`, or the `PlaybookAnswer`."""
+    failure (D9), or a run call's or a report's playbook missing for now (D55, its text the body's `detail`): 503; any
+    other error: 500, logged with its traceback; else 200 with `recorded` true, the run's `RunAnswer`, or the
+    `PlaybookAnswer`."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     expected = f'Bearer {token}'.encode()
 
@@ -84,6 +87,9 @@ def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
             return JSONResponse({'detail': validation_errors(e)}, status_code=422)
         try:
             answer, marked = await orchestrator.run_sync(name, run)
+        except PlaybookMissingError as e:  # D55: nothing written; the operator calls again (operator R27)
+            log.warning('the run call of %s is answered 503: %s', name, e)
+            return JSONResponse({'detail': str(e)}, status_code=503)
         except Exception as e:
             if orchestrator.is_db_failure(e):
                 return JSONResponse({'detail': 'the database failed'}, status_code=503)
@@ -120,6 +126,9 @@ def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
             return JSONResponse({'detail': validation_errors(e)}, status_code=422)
         try:
             ended = await orchestrator.observe(name, report)
+        except PlaybookMissingError as e:  # D55: nothing written; the operator reports it again (operator R17)
+            log.warning('the report of %s is answered 503: %s', name, e)
+            return JSONResponse({'detail': str(e)}, status_code=503)
         except Exception as e:
             if orchestrator.is_db_failure(e):
                 return JSONResponse({'detail': 'the database failed'}, status_code=503)

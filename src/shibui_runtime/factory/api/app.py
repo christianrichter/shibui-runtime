@@ -306,7 +306,7 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         if held is not None:
             return held
         if version is not None and files is not None:
-            loaded = check_playbook_files(name, files, deps.builtins)
+            loaded = check_playbook_files(name, files)
             if isinstance(loaded, Playbook):
                 recorded[name, version] = loaded
                 return loaded
