@@ -20,9 +20,9 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
                                      │
                       ┌──────────────┘
                       ▼
- you ── srt ────────► API (:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
-                                          │              │
-                                          │              └── Postgres: tasks, jobs, messages, decisions, inputs
+ you ── srt ────────► API (:8000) ──► orchestrator ──► router (Haiku) + guards
+                                          │    │
+                                          │    └── Postgres: tasks, jobs, messages, decisions, inputs
                                           ▼
                            operator ──► worker (at most 4 at once)
                                           │  a fresh clone of the repo, its context repos read-only beside it,
@@ -37,8 +37,8 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **From M9** a task is a `PlaybookRun` on the cluster, and each reply, approval or cancel a `RunMessage`: the API
   creates them, or you do with `kubectl apply`; the operator calls the orchestrator for each run and creates the
   `FactoryJob`s it answers, and a cancel deletes them, which stops their workers. The commands queue went at M9's
-  cleanup (DESIGN.md "Runs and messages"), and from M11's step 1 no worker publishes to RabbitMQ: a running job's live
-  output is its pod's log ("Where to look").
+  cleanup (DESIGN.md "Runs and messages"), and from M11 a running job's live output is its pod's log ("Where to
+  look").
 - **From M10** a workspace's playbook is a `Playbook` on the cluster: the operator sends its files to the orchestrator,
   which checks them and uses a valid version from the next decision, with no restart; `kubectl get pb` shows each one's
   `Ready` and the version in use (DESIGN.md "Playbooks").
@@ -50,9 +50,9 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`), and the files attached to a task
   (`inputs/<task>/<message>/`, which the API puts, [specs/inputs.md](specs/inputs.md)).
 - **Where it runs:** on a k8s cluster, in a namespace of its own ([specs/k8s.md](specs/k8s.md)). Every merge to master
-  publishes the image, and a deployment whose deploy the workflow triggers deploys it. RabbitMQ and Postgres are
-  StatefulSets with their volumes on one node, the API and the factory's operator Deployments, the orchestrator and the
-  Linear adapter StatefulSets of one. Each worker is a Job, which the operator creates per `FactoryJob`, at most 4
+  publishes the image, and a deployment whose deploy the workflow triggers deploys it. Postgres is a StatefulSet with
+  its volume on one node, the API and the factory's operator Deployments, the orchestrator and the Linear adapter
+  StatefulSets of one. Each worker is a Job, which the operator creates per `FactoryJob`, at most 4
   `FactoryJob`s starting or running at once by default ([specs/operator.md](specs/operator.md) D10). The Tailscale
   operator publishes `/hooks/linear` through Funnel and puts the API on the tailnet, under one of the tailnet's names,
   where `srt` reaches it with the API's token (`FACTORY_API_URL`). Everything runs one image, CI's build of
@@ -263,9 +263,9 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's
-  token, Postgres's password, the broker's accounts (the workers' may only publish job events, contracts R5a), Linear's
-  signature, and no ServiceAccount token in its container (from M8b its pod's sidecar holds one, out of its reach,
-  which may only patch `JobResult`s; k8s R17, D42). These are deferred with the other security items.
+  token, Postgres's password, Linear's signature, and no ServiceAccount token in its container (from M8b its pod's
+  sidecar holds one, out of its reach, which may only patch `JobResult`s; k8s R17, D42). These are deferred with the
+  other security items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker

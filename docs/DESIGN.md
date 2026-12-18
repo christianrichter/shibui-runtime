@@ -36,19 +36,18 @@ exception: a workspace's playbook may leave the merge to its repo's CI, on a lab
 
 ## Principles
 
-1. **Postgres holds the truth.** RabbitMQ moved the workers' live output alone after M9 (before it commands and
-   status events too), and from M11's step 1 no worker publishes: a job's live output is its pod's log
-   ([specs/worker.md](specs/worker.md) D52); Kubernetes runs each job as a resource of the factory's own, a `FactoryJob` (M7), and from M9 holds each
-   task as a `PlaybookRun` and each reply, approval or cancel as a `RunMessage` ("Runs and messages"); S3 holds
-   sessions, artifacts and a task's files.
+1. **Postgres holds the truth.** Kubernetes runs each job as a resource of the factory's own, a `FactoryJob` (M7), and
+   from M9 holds each task as a `PlaybookRun` and each reply, approval or cancel as a `RunMessage` ("Runs and
+   messages"); S3 holds sessions, artifacts and a task's files; a job's live output is its pod's log
+   ([specs/worker.md](specs/worker.md) D52).
 2. **A job is one run**, of Claude Code or of a command: input in, a structured result out, its session ID chosen
    before it starts, nothing left behind in the container.
 3. **Code runs, a router decides.** After each result a Haiku call picks the next step from a closed set of actions;
    code checks the pick against the guards and carries it out.
 4. **Waiting for Christian is a task state:** a row with the question, not a message waiting in a queue.
-5. **Clients talk only to the API.** No client connects to RabbitMQ. One exception: the Linear adapter keeps what is
-   its own (which session holds which task, what it has posted) in tables of its own in Postgres
-   ([specs/linear.md](specs/linear.md) D14); everything about a task goes through the API.
+5. **Clients talk only to the API.** One exception: the Linear adapter keeps what is its own (which session holds
+   which task, what it has posted) in tables of its own in Postgres ([specs/linear.md](specs/linear.md) D14);
+   everything about a task goes through the API.
 6. **No shared directories and no Claude Code memory in workers.** A job's behaviour depends on the repo at a commit,
    the job's prompt and the files it names.
 7. **The orchestrator's code knows no workflow.** Phases, job kinds, limits and what a result contains live in
@@ -70,27 +69,6 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
   clients. Until M11's step 3 the API also bound a queue of its own to the `events` exchange for the workers' live
   output, which from M11's step 1 no worker publishes: a job's live output is its pod's log
   ([specs/api.md](specs/api.md) D27, D33, [specs/worker.md](specs/worker.md) D52).
-
-### RabbitMQ
-
-| Name | Type | From | To | Carries |
-|---|---|---|---|---|
-| `events` | topic exchange | worker | each API instance's own queue | until M11's step 1, thinking and text deltas and tool calls; nothing since (a worker's live output is its log, [specs/worker.md](specs/worker.md) R42) |
-
-- On the broker the names carry a `factory.` prefix ([specs/contracts.md](specs/contracts.md) D4). Until M7 a `jobs`
-  queue per pool carried the job specs to the workers; since M7 a job is a `FactoryJob` ("Operator";
-  [specs/contracts.md](specs/contracts.md) D16).
-- Routing keys on `events`: `task.<task id>.job.<job id>.<kind>` from workers, until M11's step 1. Before M9's
-  cleanup a `commands` queue carried the API's commands to the orchestrator, and `task.<task id>.status` its status
-  events ([specs/contracts.md](specs/contracts.md) D29).
-- A job's live output is never stored as such: until M11's step 1 it was the job's events, from then its worker's log
-  lines, kept until its Job goes ([specs/operator.md](specs/operator.md) D8); a task's status events are rows in
-  Postgres ("Runs and messages"). A running job is visible as it runs; once it ends, its transcript in S3 is the
-  complete record.
-- A job waits for a free worker as a `Pending` `FactoryJob`. Time limits are the orchestrator's (see "Guards").
-- The broker carried only the workers' live output after M9's cleanup, and from M11's step 1 nothing: a command is a
-  resource, a status event a row in Postgres ([specs/contracts.md](specs/contracts.md) D29), and a job's live output
-  its worker's log ([specs/worker.md](specs/worker.md) D52).
 
 ### Orchestrator
 
@@ -123,8 +101,9 @@ version it was rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51
 
 Starts one worker per job, as Kubernetes runs any workload (M7, [specs/operator.md](specs/operator.md)).
 
-- Each job attempt is a custom resource, a `FactoryJob`, which the orchestrator creates after it records the job. The
-  `FactoryJob`s waiting for a slot are the job queue: `kubectl get fj`.
+- Each job attempt is a custom resource, a `FactoryJob`, which the orchestrator creates after it records the job. A
+  job waits for a free worker as a `Pending` `FactoryJob`: the `FactoryJob`s waiting for a slot are the job queue,
+  `kubectl get fj`. Time limits are the orchestrator's (see "Guards").
 - A controller in Java, on the Java Operator SDK, reconciles each one: it starts a worker's Job within a limit per
   pool, delivers the job to the worker as a file, gives a worker that ends before it began a new pod, writes the
   `FactoryJob`'s status and events, and reports its start and its end, the end with the worker's outcome, to the
@@ -170,6 +149,12 @@ and stopped the run on a cancel as at its limit (decided Nov 3 2026).
 The worker has no database access: everything it needs is in the job spec, and everything it reports goes through
 its pod's status and log, S3 and, from M8b, its sidecar (until M11 also `events`).
 
+A job's live output is never stored as such: it is its worker's log lines, kept until its Job goes
+([specs/operator.md](specs/operator.md) D8), and a task's status events are rows in Postgres ("Runs and messages"). A
+running job is visible as it runs; once it ends, its transcript in S3 is the complete record. Until M11 a broker,
+RabbitMQ, carried the live output, and before M9's cleanup the commands and the status events too
+([specs/contracts.md](specs/contracts.md) D29, D33).
+
 ### Postgres
 
 The tables are in [specs/store.md](specs/store.md); none of them is specific to a workflow:
@@ -208,7 +193,7 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
   ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21), so `srt` needs only the API's URL and
   token. Each deployment has a bucket and an identity of its own: an IAM user, or a role that a minimal key assumes
   or EKS gives the pods ([specs/worker.md](specs/worker.md) D41).
-- The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
+- The test suite stays offline: S3 is mocked, and Postgres too, except for the store's and the Linear
   record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 
 ## Messages and state
@@ -546,7 +531,7 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
   rely on its authorization either, and from M8b it needs RBAC on: the operator refuses to start where authorization
   allows everything ([specs/k8s.md](specs/k8s.md) D1, [specs/operator.md](specs/operator.md) D25). One replica of each:
   the API as a Deployment; the operator as a Deployment with leader election; the orchestrator and the `linear` service
-  as StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets with their volumes; the
+  as StatefulSets, so that two of one never run at once; Postgres as a StatefulSet with its volume; the
   operator creates a Job for each pod of a `FactoryJob`, labelled with its task's and job's IDs; the definitions of
   `FactoryJob`, `JobResult` (M8b), from M9 `PlaybookRun` and `RunMessage` and from M10 `Playbook` in the chart's
   `crds/`, applied by hand ([specs/k8s.md](specs/k8s.md) D40, D45, D48); the Tailscale Kubernetes operator for the
@@ -565,22 +550,19 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 - A reviewer never edits, pushes or merges; it runs without the GitLab and GitHub tokens (decided Nov 3 2026,
   [specs/worker.md](specs/worker.md) D22), since a deny list doesn't stop a job with Bash and a token.
 - A job's pod reaches every pod of the cluster, and credentials keep it from the factory: the API's token, Postgres's
-  password, the broker's accounts (the workers' may only publish job events, [specs/contracts.md](specs/contracts.md)
-  R5a), the sync call's token, Linear's signature, and no ServiceAccount token in any pod of the factory but the
+  password, the sync call's token, Linear's signature, and no ServiceAccount token in any pod of the factory but the
   operator's (M7; the starter's before, and the orchestrator's from M7 until M9's step 6) and, from M8b, each worker's
   sidecar's, which job code can't reach and which may only patch `JobResult`s ([specs/k8s.md](specs/k8s.md) D42); from
   M9 the API's, which may only create and read runs and messages ([specs/k8s.md](specs/k8s.md) D43). An approval is a
-  `RunMessage`, which only the API and a user with rights on the cluster can create, and no status goes through the
-  broker. Until M8b, on a cluster whose authorization allows everything, every other pod
-  held a token that can do anything, so a flaw in an add-on a job can reach would give it the cluster (Christian, Nov 9
-  2026; [specs/k8s.md](specs/k8s.md) D1, R17); from M8b the factory needs RBAC ([specs/operator.md](specs/operator.md)
-  D25). It reaches the
-  internet, and any LAN or tailnet its nodes reach ([specs/k8s.md](specs/k8s.md) O4): accepted.
+  `RunMessage`, which only the API and a user with rights on the cluster can create. Until M8b, on a cluster whose
+  authorization allows everything, every other pod held a token that can do anything, so a flaw in an add-on a job can
+  reach would give it the cluster (Christian, Nov 9 2026; [specs/k8s.md](specs/k8s.md) D1, R17); from M8b the factory
+  needs RBAC ([specs/operator.md](specs/operator.md) D25). It reaches the internet, and any LAN or tailnet its nodes
+  reach ([specs/k8s.md](specs/k8s.md) O4): accepted.
 - Transcripts and artifacts are private, encrypted and expire.
-- The broker, the database and the API are never reachable from the internet; only `/hooks/linear` of the `linear`
-  service is, through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear
-  secrets, in `.env.linear`, which no job gets. The API asks every client for its token
-  ([specs/api.md](specs/api.md) D16).
+- The database and the API are never reachable from the internet; only `/hooks/linear` of the `linear` service is,
+  through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear secrets, in
+  `.env.linear`, which no job gets. The API asks every client for its token ([specs/api.md](specs/api.md) D16).
 
 ## Milestones
 
