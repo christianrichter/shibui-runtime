@@ -1781,8 +1781,8 @@ async def test_d31_a_stop_cancels_at_once_after_a_reply(world: World, state: str
 
 
 async def test_d31_the_wait_ends_after_10_minutes(world: World) -> None:
-    """D31, R10: a reply never recorded holds an approval back while the adapter's clock is earlier than the reply's
-    handling time plus 10 minutes, and no longer: at that time exactly, the approval is sent."""
+    """linear R10, D31 (the wait's end): a reply never recorded, and an approval after it, a microsecond before the
+    reply's handling time plus 10 minutes and at that time exactly."""
     worker = await world.started()
     await replied_with_lag(world, worker)
     [reply] = [row for row in world.record.tables.prompts.values() if row.outcome == 'forwarded']
@@ -1803,9 +1803,8 @@ async def test_d31_the_wait_ends_after_10_minutes(world: World) -> None:
 
 @pytest.mark.parametrize('fields', [{'body': 'stop', 'signal': 'stop'}, {'body': '/stop'}], ids=['signal', 'typed'])
 async def test_d31_a_forwarded_stop_is_not_waited_for(world: World, fields: dict[str, Any]) -> None:
-    """D31, R10: the prompt a reply waits for is the session's newest forwarded one that isn't a stop. After a stop
-    whose cancel the API took, a reply doesn't wait for a message of the stop's ID, which no timeline holds, and is
-    judged by the task's state at once."""
+    """linear R10, D31 (the prompt waited for): a reply after a stop whose cancel the API took, the signal's and a
+    typed `/stop`."""
     worker = await world.started()
     world.task('running')
     stop = world.prompt(**fields)

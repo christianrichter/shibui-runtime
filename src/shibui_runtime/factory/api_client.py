@@ -60,18 +60,18 @@ class ResolveError(Exception):
 
 
 def _detail(response: httpx.Response) -> tuple[str, bool]:
-    """The answer's reason, and whether it is the string `detail` of a JSON object (linear D31); the body's text when
-    the body isn't a JSON object with a `detail`, whatever JSON it holds."""
+    """The answer's reason, and whether it is the string `detail` of a JSON object (linear D31); FastAPI's validation
+    errors joined; otherwise the body's text, whatever it holds."""
     try:
         body = response.json()
     except ValueError:
-        return response.text, False
-    if not isinstance(body, dict) or 'detail' not in body:
-        return response.text, False
-    detail = body['detail']
+        body = None
+    detail = body.get('detail') if isinstance(body, dict) else None
+    if isinstance(detail, str):
+        return detail, True
     if isinstance(detail, list) and all(isinstance(e, dict) for e in detail):  # FastAPI's validation errors
         return '; '.join(f'{".".join(str(p) for p in e.get("loc", []))}: {e.get("msg")}' for e in detail), False
-    return str(detail), isinstance(detail, str)
+    return response.text, False
 
 
 async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str, str]]:
