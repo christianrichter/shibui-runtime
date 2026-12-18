@@ -516,7 +516,7 @@ kubectl -n factory get pb
 The operator sends it to the orchestrator, which checks it, records its version and uses it from the next decision, with
 no pod restarted. `Ready` true with its `version` once checked; `Ready` false with the check's text in its message when
 it fails, and the version before it, if any, stays in use. Deleted, it is refused for new tasks, and a task on it waits
-at its next decision.
+at its next decision; one with a built-in playbook's name gives way to the image's copy instead (below).
 
 A `Playbook` named like a built-in playbook takes the built-in's place: the orchestrator decides with its version, and
 with the image's copy again once it is deleted, or while the record has no version of it that this image loads

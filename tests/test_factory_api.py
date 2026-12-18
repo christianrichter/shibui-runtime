@@ -2258,7 +2258,7 @@ async def test_sample_is_the_records_alone(api: Api, loads: Loads, reads: list[s
 
 async def test_a_builtin_playbook_reads_nothing_of_the_record(api: Api, loads: Loads) -> None:
     """A13: R33, D31: a built-in's name, named or the default, reads no transaction, even with rows of its name in the
-    record (which orchestrator R58 never writes)."""
+    record (which the orchestrator writes for a `Playbook` of a built-in's name, orchestrator D55)."""
     for name in ('question', 'job'):
         await record_playbook(api.store, name, SAMPLE_FILES)
     api.log.clear()

@@ -67,6 +67,7 @@ from shibui_runtime.factory.store import PlaybookRow
 from shibui_runtime.factory.store import PlaybookVersionRow
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store import Trigger
+from shibui_runtime.factory.store.memory import MemoryTx
 from shibui_runtime.factory.store.postgres import PgStore
 from shibui_runtime.factory.store.postgres import is_db_failure
 from shibui_runtime.factory.testing import T0
@@ -4428,3 +4429,74 @@ async def test_a_cancel_goes_through_while_the_playbook_is_missing(world: World)
     _, verdict = await world.cancel(task_id)
     assert verdict.verdict == 'accepted'
     assert (await world.task(task_id)).state == 'cancelled'
+
+
+@pytest.mark.parametrize('state', ['cancelled', 'waiting'])
+async def test_a_lost_job_of_a_cancelled_or_waiting_task_goes_through_while_its_playbook_is_missing(
+    world: World, state: str
+) -> None:
+    """A23: D55, R44, R29: the end report of a lost first attempt (`sample`'s `note`, `retry: fresh`) of a task that
+    is `cancelled` or `waiting` is no retry's, so it is recorded while its playbook is missing for now: the job is
+    lost, neither retried nor decided, and the task stays as it was."""
+    await world.playbook()
+    task_id, job = await world.submit('sample')
+    await world.started(job)
+    restarted(world)
+    if state == 'cancelled':
+        await world.cancel(task_id)
+    else:
+        async with world.store.transaction() as tx:
+            await tx.update_task(task_id, state='waiting', question='Which one?')
+    before = await world.task(task_id)
+    await world.lost(job, 'OOMKilled', exit_code=137)
+    row = await world.job(job.id)
+    assert (row.state, row.attempt) == ('lost', 1)
+    task = await world.task(task_id)
+    assert (task.state, task.question, task.decision_due_at) == (before.state, before.question, None)
+    assert world.router.calls() == []
+
+
+NUL_NAME = 'a\x00b'  # no playbook name (playbooks R1), and a text Postgres refuses (store R12a)
+
+
+async def test_a_run_naming_no_playbook_name_is_refused_at_once_without_a_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A23: D55, R48, R58: a run whose playbook isn't playbooks R1's pattern names an unknown playbook, which has no
+    row, since R58 records none: it is refused at once, as before, its row not read, since Postgres refuses a NUL in
+    the name it would look up (SQLSTATE 22021), as the memory store is made to here."""
+    real = MemoryTx.get_playbook
+
+    async def as_postgres(self: MemoryTx, name: str) -> PlaybookRow | None:
+        if '\x00' in name:
+            raise asyncpg.exceptions.CharacterNotInRepertoireError('invalid byte sequence for encoding "UTF8": 0x00')
+        return await real(self, name)
+
+    monkeypatch.setattr(MemoryTx, 'get_playbook', as_postgres)
+    before = await tables(world)
+    refused = await world.run_call(uuid4(), run_spec(NUL_NAME), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, f'no playbook {NUL_NAME!r}: the orchestrator loaded {LOADED}')
+    assert await tables(world) == before
+
+
+async def test_a_decision_writes_the_spec_only_when_it_differs(world: World) -> None:
+    """A23: D55, R30, playbooks R10: a decision whose newest value of a `spec_field` is the task's spec already writes
+    no spec: when the router is called, the task is as the unit before the decision left it."""
+    task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.')
+    world.router.decide(ask('Do you approve the spec?', shape.id))
+    await world.run_job(shape, {**sample('shape'), 'spec': 'The shaped spec.'})
+    due = {'kind': 'result', 'job_id': str(shape.id), 'attempt': 1}
+    async with world.store.transaction() as tx:
+        await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
+    before = await world.task(task_id)
+    assert before.spec == 'The shaped spec.'
+    seen = []
+
+    async def read_the_task() -> None:
+        world.during_call = None
+        seen.append(await world.task(task_id))
+
+    world.during_call = read_the_task
+    world.router.decide(ask('Do you approve the spec?', shape.id))
+    await world.orch.take_due()  # the sweep (R19)
+    assert seen == [before]
