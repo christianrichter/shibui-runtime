@@ -622,9 +622,9 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   carries the `num_turns` and `duration_ms` (as seconds) of the event its outcome comes from, and the last `result`
   event's `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output`
   staying in `result.json` (R20, D45); `failed` carries the last `result` event's `total_cost_usd` when there is one,
-  and the job's session ID when its transcript exists. For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs
-  included. Both carry the run's own cost as `own_cost_usd` ([contracts](contracts.md) D14;
-  [orchestrator](orchestrator.md) R18, D30): the `costUSD` of each model in each `result` event's
+  and the job's session ID when its transcript exists. For a resume or a fork, `total_cost_usd` is the session's
+  running total, its earlier runs included. Both carry the run's own cost as `own_cost_usd` ([contracts](contracts.md)
+  D14; [orchestrator](orchestrator.md) R18, D30): the `costUSD` of each model in each `result` event's
   `model_usage_since_last_result`, summed over every `result` event of the run (a run can have more than one, as when a
   background command ends after the turn); none when no `result` event carried that field. The worker's secrets are
   the GitHub and GitLab tokens and Claude Code's credential (the token or the API key, R1), whatever their length, and
@@ -636,23 +636,22 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts `prompt.md`,
   `context.json`, `result.json` (the `result` event R19's outcome comes from), `stderr.log` and `stream.jsonl`, each
-  redacted (R19, D33):
-  `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is Claude Code's stdout as the
-  worker read it, line by line, each line redacted (R19), its newest whole lines within 5 MB; a line R16 skips as too
-  long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it passes 6 MB it is cut back to the
-  last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`, `STDERR_SLACK`). A token that a content
-  block's deltas carry in pieces, one per line, is redacted too: its piece in the first line becomes `***`, the others
-  are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and no
-  `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times. One
-  that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
-  a failed one, `result.json`'s included (D48). The worker writes the artifacts in one step: a write that fails leaves
-  the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the reason `upload`, its `detail`
-  `writing the artifacts: <error>` and then the warnings, with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it
-  is part of `detail`. Just before each
-  file of the session is uploaded (the transcript, then each file under its directory), the worker redacts it in place
-  (D33): R19's secrets become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back
-  only when it changed. A file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a
-  warning on `finished`, or part of `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
+  redacted (R19, D33): `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is Claude
+  Code's stdout as the worker read it, line by line, each line redacted (R19), its newest whole lines within 5 MB; a
+  line R16 skips as too long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it passes 6 MB
+  it is cut back to the last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`, `STDERR_SLACK`). A
+  token that a content block's deltas carry in pieces, one per line, is redacted too: its piece in the first line
+  becomes `***`, the others are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no
+  partial deltas and no `result` event), so this is what a stream fixture or a debugging session needs. Each upload is
+  tried three times. One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't
+  turn a finished job into a failed one, `result.json`'s included (D48). The worker writes the artifacts in one step:
+  a write that fails leaves the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the
+  reason `upload`, its `detail` `writing the artifacts: <error>` and then the warnings, with or without
+  `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each file of the session is uploaded
+  (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets become
+  `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back only when it changed. A file
+  whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of
+  `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.
 - **R21** Removed (M8's cleanup, [contracts](contracts.md) D20): no final message; the outcome (R36) is the job's end.
 - **R22** Exit codes:
 
