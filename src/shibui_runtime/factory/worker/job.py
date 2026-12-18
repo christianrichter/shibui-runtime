@@ -126,6 +126,7 @@ class JobRun:
         self.job = job
         self.sigterm = sigterm or asyncio.Event()  # R41, set by the worker's SIGTERM handler
         self.valid_before_sigterm = False  # R41: a `success` with a valid result came before the SIGTERM
+        self.valid_result: dict[str, Any] | None = None  # R19: the last `success` with a valid `structured_output`
         self.credentials = job.tools.credentials  # R32
         self.config = config
         self.storage = storage
@@ -284,8 +285,14 @@ class JobRun:
         result = self.parser.state.result
         if result is not None and last is None:
             control.result_seen.set()
-        if result is not last and before_sigterm and success_problems(result, self.job.result_schema) == []:  # R19
-            self.valid_before_sigterm = True
+        if result is not last and success_problems(result, self.job.result_schema) == []:  # R19
+            self.valid_result = result
+            if before_sigterm:
+                self.valid_before_sigterm = True
+
+    def outcome_event(self) -> dict[str, Any] | None:
+        """R19: the `result` event the outcome comes from, the last valid `success`, else the last `result` event."""
+        return self.valid_result if self.valid_result is not None else self.parser.state.result
 
     async def run(self, mcp_config: Path | None) -> Outcome:
         assert self.prompt is not None
@@ -309,7 +316,7 @@ class JobRun:
             log.warning('SIGTERM during the run, before a valid result: no handover and no outcome')
             raise TerminatedError
         return decide(
-            self.parser.state.result,
+            self.outcome_event(),
             result_schema=self.job.result_schema,
             stopped_at_limit=result.stopped_at_limit,
             exit_code=result.exit_code,
@@ -341,9 +348,9 @@ class JobRun:
             files[-1].write_text(self.redactor.text(self.prompt))
         files.append(out / 'context.json')
         files[-1].write_text(self.redactor.text(json.dumps(self.context, indent=2) + '\n'))
-        if self.parser.state.result is not None:
+        if (event := self.outcome_event()) is not None:  # R20: the event R19's outcome comes from
             files.append(out / 'result.json')
-            result = self.redactor.text(json.dumps(self.parser.state.result, indent=2) + '\n').encode()
+            result = self.redactor.text(json.dumps(event, indent=2) + '\n').encode()
             files[-1].write_bytes(result)
         if self.stderr is not None:
             files.append(out / 'stderr.log')
@@ -451,8 +458,8 @@ class JobRun:
             if problem is not None:
                 outcome = Outcome('upload', problem)
         warnings = [self.redactor.text(w) for w in self.parser.state.warnings + problems]
-        result_event = self.parser.state.result or {}
-        cost = result_event.get('total_cost_usd')
+        result_event = self.outcome_event() or {}  # R19: the turns and the duration
+        cost = (self.parser.state.result or {}).get('total_cost_usd')  # R19: the last `result` event's, the session's
         cost = float(cost) if isinstance(cost, int | float) and cost >= 0 else None
         own_cost = self.parser.state.own_cost_usd  # R19: none when no result event carried it
         session_id = self.own_session_id()

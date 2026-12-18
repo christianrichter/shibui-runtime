@@ -115,7 +115,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 - **D20** Three prompt lines (Christian, Nov 4 2026). The tools stay as they were, but report's allow `glab ci get`
   (D19).
   - implement and fix stop every background command they started before returning the result (`TaskStop`, or `kill`): a
-    background command's notice starts another turn after the result, which the worker kills.
+    background command's notice starts another turn after the result, which the worker kills. The worker may read
+    that turn's `result` event first, and keeps the earlier valid one ([worker](worker.md) R19; Christian, Dec 18
+    2026).
   - implement and fix read the MR with `glab mr view` and change its title and description with `glab mr update`, never
     `glab api`: the deny rule `Bash(*glab api*merge*)` refuses every `glab api` call on an MR's URL, which holds
     `merge_requests`.

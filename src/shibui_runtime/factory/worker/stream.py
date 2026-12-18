@@ -189,7 +189,8 @@ class StreamState:
 
     init_session_id: UUID | None = None
     session_mismatch: str | None = None  # R17: set when the init event carries an unexpected ID
-    result: dict[str, Any] | None = None  # the last `result` event
+    # the last `result` event: the costs' (R19), and the outcome's only when no valid `success` came (JobRun)
+    result: dict[str, Any] | None = None
     own_cost_usd: float | None = None  # R19: the run's own cost, none until a `result` event carries it
     warnings: list[str] = field(default_factory=list)
 

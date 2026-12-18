@@ -596,7 +596,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 
 ### End
 
-- **R19** The outcome comes from the last `result` event, whatever the exit code:
+- **R19** The outcome comes from the run's last `result` event that is a `success` with a `structured_output` valid
+  against `result_schema`, whatever `result` events came after it (a background command's end starts another turn,
+  whose `result` event has none, [playbooks](playbooks.md) D20); without such an event, from the last `result` event;
+  whatever the exit code:
   - subtype `success` with a `structured_output` that is valid against `result_schema`: `finished`, even if it came
     after the limit;
   - otherwise, if the worker stopped the run at the limit (R18): `failed`, `timeout`;
@@ -610,10 +613,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text (its first 500 characters)
   whenever the job fails, a `success` included (the text says why there's no valid result, O1), and the last 2,000
   characters of stderr; a `failed` that R20 or R39 makes of a `finished` carries theirs instead. `finished`
-  carries the result event's `num_turns` and `duration_ms` (as seconds), and its
-  `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output` staying
-  in `result.json` (R20, D45); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when
-  its transcript exists. For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs
+  carries the `num_turns` and `duration_ms` (as seconds) of the event its outcome comes from, and the last `result`
+  event's `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output`
+  staying in `result.json` (R20, D45); `failed` carries the last `result` event's `total_cost_usd` when there is one,
+  and the job's session ID when its transcript exists. For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs
   included. Both carry the run's own cost as `own_cost_usd` ([contracts](contracts.md) D14;
   [orchestrator](orchestrator.md) R18, D30): the `costUSD` of each model in each `result` event's
   `model_usage_since_last_result`, summed over every `result` event of the run (a run can have more than one, as when a
@@ -623,7 +626,8 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   D34), before a text is cut, and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts `prompt.md`,
-  `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted (R19, D33):
+  `context.json`, `result.json` (the `result` event R19's outcome comes from), `stderr.log` and `stream.jsonl`, each
+  redacted (R19, D33):
   `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is Claude Code's stdout as the
   worker read it, line by line, each line redacted (R19), its newest whole lines within 5 MB; a line R16 skips as too
   long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it passes 6 MB it is cut back to the
