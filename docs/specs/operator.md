@@ -23,9 +23,9 @@ orchestrator created it after it recorded the job. The operator reconciles each 
 it starts a worker's Job for it within a limit per pool, delivers the job to the worker as a file, makes a new pod for
 a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its start and its end to the
 orchestrator, the end with the worker's outcome (M8) and the result its worker's sidecar wrote into the job's
-`JobResult`, which the operator creates (M8b), holds it with a finalizer until its end is reported (M8), and
-deletes it a day later. The `FactoryJob`s waiting for a slot are the job queue (`kubectl get fj`). It replaces the
-starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
+`JobResult`, which the operator creates (M8b), holds it with the finalizer it was created with until its end is
+reported (M8), and deletes it a day later. The `FactoryJob`s waiting for a slot are the job queue (`kubectl get fj`).
+It replaces the starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 
 From M9 a task is a `PlaybookRun`, and each reply, approval or cancel a `RunMessage`, which the API or `kubectl`
 creates. The operator reconciles each run: it sends the run's spec and its messages not yet recorded to the
@@ -243,7 +243,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand, by its cleanup or, from
   M9, with its run, still reaches the record; a finalizer on the pod would keep the message a worker writes at its
   deadline (as found), at the price of a second finalizer to remove on every path, and the Job's `DeadlineExceeded` says
-  enough.
+  enough. From Dec 18 2026 the finalizer holds each `FactoryJob` the operator creates (R28), and the operator no longer
+  adds it to one without it (Christian): one made by hand without it isn't held (R17b).
 - **D24** (M8b) A job's structured result reaches the operator as a `JobResult`, a resource of the factory's own in
   `FactoryJob`'s group and version (D4), namespaced, short name `jr`, whose `spec.result`, a string, is `result.json`'s
   text, which the worker's sidecar writes ([worker](worker.md) D49). The operator creates it empty before a
@@ -474,9 +475,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   aside: it ends as R12 says, whatever its Job shows meanwhile, unless its worker container has started (R5): the
   `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above). From M8, a `FactoryJob`
   that is being deleted itself is set aside too: its Job's delete is its own, and it ends as R15b says.
-- **R15b** (M8, D23) A `FactoryJob` being deleted (its `deletionTimestamp` set) before it ended is never started
-  (R6): the operator deletes its current Job, when there is one, in the foreground, and once the Job is gone the
-  `FactoryJob` is `Failed`, `reason` `Deleted`, `message` "the FactoryJob was deleted before its end", no new pod.
+- **R15b** (M8, D23) A `FactoryJob` with the finalizer (R17b) being deleted (its `deletionTimestamp` set) before it
+  ended is never started (R6): the operator deletes its current Job, when there is one, in the foreground, and once
+  the Job is gone the `FactoryJob` is `Failed`, `reason` `Deleted`, `message` "the FactoryJob was deleted before its
+  end", no new pod.
   While it is being deleted, only an end that carries the worker's outcome (D21) is taken as R13 to R15 say; any
   other end, a pre-start end included, is `Deleted`: the delete itself stops the worker with SIGTERM, and it ends
   with exit 143 and no outcome.
@@ -517,9 +519,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   (R17), which names the pod and its start too, takes its place.
 - **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: from M8's cleanup the orchestrator creates each
   `FactoryJob` with it ([orchestrator](orchestrator.md) R20), and from M9 the operator each of a run's (R28); the
-  operator adds it to one without it that isn't
-  `Reported` (one made before M8's cleanup, or by hand), before its ConfigMap (R8) when it has none yet, and removes it
-  once the `FactoryJob` is `Reported` (R17).
+  operator removes it once the `FactoryJob` is `Reported` (R17), and never adds it. A `FactoryJob` without it (made by
+  hand with `kubectl`) runs to its end and is reported as any other, and gets none; it is gone as soon as it is
+  deleted, so a delete before its end isn't reported `Deleted` (R15b).
 
 ### Cleanup
 

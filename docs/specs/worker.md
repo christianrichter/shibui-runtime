@@ -386,7 +386,7 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   leaves a job's own text there. Accepted: such a text, when it is an outcome ([contracts](contracts.md) D19), is the
   job's own outcome, made up by the job.
 - **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
-  file, which the worker touches from its start every `heartbeat_s` from a task of its event loop, so that a
+  file, which the worker touches from its start every 60 seconds from a task of its event loop, so that a
   worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written
   once the worker has read and validated its job, the job's start for the operator (R38) (Christian, Dec 8 2026;
   without the wait for a status subscription from M9's cleanup, D51). Why: the probe replaces the heartbeats and the
@@ -397,9 +397,9 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
   sidecar's answer, at most 630 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
   `result.json` above 512 KiB makes the job `failed` with the reason `upload` ([contracts](contracts.md) D21), its
-  `detail` saying which (R39). It hands over only when its template gives it the shared directory
-  (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4); a template without it gives `finished` jobs that end `result_mismatch`,
-  since their reports carry no `result` ([orchestrator](orchestrator.md) R46). It replaces D47, under which a failed
+  `detail` saying which (R39). It hands over into the directory its template shares with the sidecar
+  (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4), which R2 requires: a worker without it exits with 3 and reads no job
+  (Christian, Dec 18 2026). It replaces D47, under which a failed
   upload of `result.json` to S3 failed a `finished`: such an upload is a warning on a `finished`, as any other file's
   (R20) (Christian, Dec 10 2026); artifacts the worker couldn't write still fail it, as they have since M8, so that the
   worker keeps writing them in one step (R20; from the spec check, Dec 10 2026). Why: the record takes the result from
@@ -465,20 +465,20 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 - **R1** The configuration comes from the environment: `FACTORY_JOB_FILE` (R5, D42),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), the AWS credentials as boto3's default chain finds them
   and `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional (D41), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
-  `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60, at most 120, R2: the alive
-  file's interval, R37),
-  `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
-  the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
+  `ANTHROPIC_API_KEY`, an empty value counting as unset),
+  `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_GIT_NAME` (default `Claude`) and
   `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40); from M8b
-  `FACTORY_RESULT_DIR`, optional, the directory the worker shares with its sidecar (R39, [k8s](k8s.md) R4), an empty
-  value counting as unset. (M11) The worker reads no `AMQP_URL`; one still set is ignored.
-- **R2** Before it reads its job, the worker checks that every required variable is set, and exactly one of
+  `FACTORY_RESULT_DIR`, the directory the worker shares with its sidecar (R39, [k8s](k8s.md) R4), required from Dec 18
+  2026 (Christian). The worker's name is its host name, on k8s the pod's name, which the record keeps as the job's
+  `worker` ([k8s](k8s.md) D11). (M11) The worker reads no `AMQP_URL`; one still set is ignored. (Christian, Dec 18
+  2026) Nor does it read `FACTORY_HEARTBEAT_S` or `FACTORY_WORKER_NAME`: either still set, whatever it holds, is
+  ignored.
+- **R2** Before it reads its job, the worker checks that every required variable is set and not empty
+  (`FACTORY_RESULT_DIR` among them, though not the directory itself, R39), and exactly one of
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never a
   value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are provided),
   then that `claude --version` answers and that R4's git config is written (until M11 also that the broker answered,
-  [contracts](contracts.md) D33). From M8 it also checks that `FACTORY_HEARTBEAT_S` is at most 120, so
-  that the alive file (R37) is touched well inside the liveness probe's 300 seconds ([k8s](k8s.md) R4). A failure exits
-  with 3 and reads no job.
+  [contracts](contracts.md) D33). A failure exits with 3 and reads no job.
 - **R3** The environment Claude Code runs in holds the credential given (R1) and not the other variable, even one the
   worker's environment holds empty; the worker's own credentials are removed from it (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN` in its environment,
@@ -529,10 +529,9 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   4. the workspace file (R31);
   5. R10's check;
   6. `make init`;
-  7. the prompt (R11);
-  8. the MCP config (R14), when the tool policy names servers;
-  9. the restore (R12), for `resume` and `fork`;
-  10. the task's inputs and their manifest, for a spec with inputs ([inputs](inputs.md) R13, R14).
+  7. the MCP config (R14), when the tool policy names servers;
+  8. the restore (R12), for `resume` and `fork`;
+  9. the task's inputs and their manifest, for a spec with inputs ([inputs](inputs.md) R13, R14).
 - **R35** The job's clone without its repo's Claude Code configuration (D37, D38): right after R9's clone of the job's
   repo, before its `rev-parse` and its checkout, the worker runs `git sparse-checkout set --no-cone '/*' '!/.mcp.json'
   '!**/.claude' '**/.claude/rules' '**/.claude/CLAUDE.md' '!**/.claude/*/**/.claude/rules'
@@ -547,7 +546,8 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   `/home/factory/work/CLAUDE.md`, and the image holds none. The worker checks it: a `CLAUDE.md`,
   `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any directory above the repo, but the file
   R31 wrote, fails the job with `setup`. Claude Code loads each of them from there (checked on 2.1.316).
-- **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
+- **R11** The prompt is the spec's `prompt`. A `prompt_key` a stored spec still holds is ignored
+  ([contracts](contracts.md) R9).
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
   `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
   `failed` with reason `session_restore`; any other storage error of the restore: `failed` with reason `setup`, since
@@ -646,8 +646,8 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   tried three times. One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't
   turn a finished job into a failed one, `result.json`'s included (D48). The worker writes the artifacts in one step:
   a write that fails leaves the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the
-  reason `upload`, its `detail` `writing the artifacts: <error>` and then the warnings, with or without
-  `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each file of the session is uploaded
+  reason `upload`, its `detail` `writing the artifacts: <error>` and then the warnings (D48); on a `failed` it is part
+  of `detail`. Just before each file of the session is uploaded
   (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets become
   `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back only when it changed. A file
   whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of
@@ -784,15 +784,15 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   and the exit code stays R22's; the operator then finds no outcome ([operator](operator.md) R17). A worker that exits
   with 2 or 3 (R22) writes none, and one that exits with 143 empties the file (R41).
 - **R37** The alive file (D46): from its start, before R2's check, until it exits, the worker touches
-  `/tmp/factory-alive` every `heartbeat_s` (R1), from a task of its event loop. A touch that fails is logged, and
+  `/tmp/factory-alive` every 60 seconds, from a task of its event loop. A touch that fails is logged, and
   the next one is tried at the next interval.
 - **R38** The ready file (D46, D51): once it has read and validated its job (R5, R6), and before the preparation (R9),
   the worker creates `/tmp/factory-ready`, an empty file. It never removes it.
 
 ### M8b: the result's handover
 
-- **R39** The handover (D48): when `FACTORY_RESULT_DIR` is set and R19's outcome is still a `finished` after the
-  uploads (R20), before the outcome (R36), the worker takes `result.json`'s bytes as it wrote them (R20), and:
+- **R39** The handover (D48): when R19's outcome is still a `finished` after the uploads (R20), before the outcome
+  (R36), the worker takes `result.json`'s bytes as it wrote them (R20), and, `<dir>` being `FACTORY_RESULT_DIR` (R1):
   - when they are more than 524,288, the outcome is `failed`, with the reason `upload` and the `detail`
     `result.json is <n> bytes, above 524288`;
   - otherwise it writes them to `<dir>/result.json`, through a file of another name in the same directory and a rename,
@@ -804,8 +804,8 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
       with the reason `upload` and a `detail` that names the cause, with the text of `error` when there is one.
 
   A `failed` it makes so carries the run's session ID, costs and warnings, as any `failed` after a run (R19). A write
-  into the directory that fails is such a `failed` too, its `detail` naming the error. Without `FACTORY_RESULT_DIR`,
-  or for a `failed`, the worker hands nothing over.
+  into the directory that fails is such a `failed` too, its `detail` naming the error. For a `failed`, the worker hands
+  nothing over.
 - **R40** The sidecar (D49): `python3 -m shibui_runtime.factory.sidecar` after `tini --`, configured by
   `FACTORY_RESULT_DIR` and `FACTORY_RESULT_NAME` (the `JobResult`'s name, from its pod's label
   `shibui-runtime.crichter.io/factoryjob`, [k8s](k8s.md) R4), both required: a missing or empty one exits non-zero,
@@ -918,7 +918,8 @@ Offline, in CI:
 - **A4** Removed (M8's cleanup): R7, R8 and R21 went.
 - **A5** `tests/test_factory_worker_job.py`: R18, offline.
 - **A6** `tests/test_factory_worker_job.py`: R12 and R20, offline.
-- **A7** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`: R1 to R3, offline.
+- **A7** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`: R1 to R3 (R1's `FACTORY_RESULT_DIR`,
+  and the variables it ignores, among them), offline.
 - **A8** `tests/test_factory_worker_repo.py`: R9, offline.
 - **A9** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R9 and D24, offline.
 - **A10** Removed (M9's cleanup): R30 and D23 went.
@@ -941,9 +942,9 @@ Offline, in CI:
 - **A23** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`: R5, R6, R22 and D42, offline.
 - **A24** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`,
   `tests/test_factory_worker_start.py`: R20, R22, R36 to R38, D45, D46 and D48, offline.
-- **A25** (M8b) `tests/test_factory_worker_outcome.py`, `tests/test_factory_sidecar.py`: R1's `FACTORY_RESULT_DIR`,
-  R20, R36's hash, R39, R40 (with a symbolic link, a FIFO and a file above 524,288 bytes at `result.json`), D48 and
-  D49, with the Kubernetes API faked, offline.
+- **A25** (M8b) `tests/test_factory_worker_outcome.py`, `tests/test_factory_sidecar.py`: R20, R36's hash, R39, R40
+  (with a symbolic link, a FIFO and a file above 524,288 bytes at `result.json`), D48 and D49, with the Kubernetes API
+  faked, offline.
 - **A26** (M9) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R41 (a SIGTERM before the
   job is read, before the preparation, during a setup command, during a preparation that swallows its cancel and
   then fails, as the preparation succeeds, after a failed preparation, during the run, after a valid or an invalid
@@ -1014,7 +1015,7 @@ D37's check:
 M8's check, after the deploy of its first step ([contracts](contracts.md) D20); the runs end to end are
 [operator](operator.md) I8 to I13:
 
-- **I15** A `job` probe: while it runs, `/tmp/factory-alive` is younger than `heartbeat_s` and `/tmp/factory-ready`
+- **I15** A `job` probe: while it runs, `/tmp/factory-alive` is younger than 60 seconds and `/tmp/factory-ready`
   exists (`kubectl exec`); after it, its pod's terminated `message` is a `JobOutcome` whose `result_sha256` is the
   SHA-256 of its `result.json` in S3.
 - **I16** (M8b, after step 2) A `job` probe: while it runs, from its worker's container (`kubectl exec`, as `factory`

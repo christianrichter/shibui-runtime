@@ -85,7 +85,7 @@ Proposed with this spec:
   operator gets as a setting, so a deploy still moves the control plane and the workers together.
 - **D11** Replaced by [operator](operator.md) R9 (M7, Dec 7 2026): the operator creates each Job for a known
   `FactoryJob`, so the Job and its pod carry the task's and the job's IDs as labels. The record's `worker` is still the
-  pod's name ([worker](worker.md) R1's `FACTORY_WORKER_NAME`, the host name).
+  pod's name ([worker](worker.md) R1: the worker's host name).
 - **D12** The names: the Services `postgres`, `api` and `linear`, and from M7 `orchestrator`, the names every URL in the
   environment uses (`postgresql://…@postgres/factory`, `http://api:8000`, `http://orchestrator:8020`).
 - **D13** Postgres on a hostpath claim, placed by the value `postgres.nodeSelector`; the chart's defaults name no node.
@@ -336,13 +336,13 @@ Christian's, Dec 7 2026, with M7's spec:
     mounts, and a deployment makes it already. The operator requires it ([operator](operator.md) R1), so the key is in
     the Secret before the deploy that brings the operator, as the definition is.
 - **D41** (M8) The worker's container has two exec probes (Christian, Dec 8 2026; [worker](worker.md) D46): a liveness
-  probe that fails once the alive file is 300 seconds old, 5 × the default `heartbeat_s` as the lease was,
-  and then writes the marker `{"reason":"Hung"}` to the termination file ([operator](operator.md) D21), every 30 seconds
-  with `failureThreshold: 1`, so that the tolerance lies in the file's age and a worker that recovers before it leaves
-  no marker; and a readiness probe on the ready file every 5 seconds, for the start report ([operator](operator.md)
-  D22). Why: k8s kills a hung worker's container and, with `restartPolicy: Never`, doesn't restart it, and without the
-  marker the pod's status doesn't say it was the probe ([operator](operator.md), "Kubernetes, JOSDK and fabric8 as
-  found").
+  probe that fails once the alive file is 300 seconds old, 5 × the worker's 60-second interval ([worker](worker.md) R37)
+  as the lease was, and then writes the marker `{"reason":"Hung"}` to the termination file ([operator](operator.md)
+  D21), every 30 seconds with `failureThreshold: 1`, so that the tolerance lies in the file's age and a worker that
+  recovers before it leaves no marker; and a readiness probe on the ready file every 5 seconds, for the start report
+  ([operator](operator.md) D22). Why: k8s kills a hung worker's container and, with `restartPolicy: Never`, doesn't
+  restart it, and without the marker the pod's status doesn't say it was the probe ([operator](operator.md),
+  "Kubernetes, JOSDK and fabric8 as found").
   - The probe counts a missing alive file as fresh (Christian, Dec 18 2026); until then it counted it as infinitely
     old. Why: a job that empties `/tmp` got its worker killed at the probe's next look. Accepted: a worker that hangs
     after its alive file was deleted is ended only by its Job's deadline ([operator](operator.md) D9).

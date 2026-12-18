@@ -147,9 +147,10 @@ M2's first migration creates them. Each holds at least:
   when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
   [orchestrator](orchestrator.md) R20), started and ended, the worker, its Claude Code version, its result (JSON), its
   failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
-  `session_cost_usd`, the running total it reported (D8), its turns and duration, its artifact keys and warnings, and
-  the second worker of a job started twice before M8's cleanup (R33); from 0014 the version of the playbook its spec was
-  rendered from (R39).
+  `session_cost_usd`, the running total it reported (D8), its turns and duration, its artifact keys (`[]`, the
+  column's default, for a job that ends from Dec 18 2026, whose outcome no longer carries them,
+  [contracts](contracts.md) D19) and warnings, and the second worker of a job started twice before M8's cleanup (R33);
+  from 0014 the version of the playbook its spec was rendered from (R39).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (its `source`, or `factory` for a question), the job it started, whether the orchestrator refused it

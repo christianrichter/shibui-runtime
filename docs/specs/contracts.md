@@ -89,7 +89,7 @@ when they are acknowledged, how they may change.
   the worker wrote it ([worker](worker.md) R36): `version` 1, `state` (`finished` or `failed`), `reason` (a `failed`'s
   `FailureReason`), `detail`,
   `session_id`, `cost_usd`, `own_cost_usd`, `num_turns`, `duration_s`,
-  `artifact_keys`, `warnings`, `claude_version` and `result_sha256`. Its JSON is at most 3,072 bytes in UTF-8, which the
+  `warnings`, `claude_version` and `result_sha256`. Its JSON is at most 3,072 bytes in UTF-8, which the
   worker keeps by cutting `detail` and the warnings ([worker](worker.md) R36) (Christian, Dec 8 2026). Why: the
   kubelet keeps a termination message's last 4,096 bytes ([operator](operator.md), "Kubernetes, JOSDK and fabric8 as
   found"), so a longer message loses its start and is no JSON; the cap leaves a quarter of that free. It is one
@@ -100,7 +100,10 @@ when they are acknowledged, how they may change.
   ([operator](operator.md) D21, [orchestrator](orchestrator.md) R44), and R9 holds for both (from the spec check, Dec 8
   2026). Only the orchestrator also checks the schema's other rules, a value it doesn't know included, and takes a
   report whose outcome breaks one without the outcome; the operator checks `version`, `state` and the state's fields,
-  so a value it doesn't know, a new `FailureReason`, is still an outcome to it (Christian, Dec 9 2026).
+  so a value it doesn't know, a new `FailureReason`, is still an outcome to it (Christian, Dec 9 2026). Its
+  `artifact_keys` went (Christian, Dec 18 2026): no client read them, and each key follows from the task's ID, the
+  job's ID and the file's name (`artifact_key`, R5). An older consumer reads an outcome without them as one with none,
+  and an older worker's outcome that holds them is still taken (R9).
 - **D20** (M8) M8 is deployed in four steps, each a factory task and its own MR, each consumer before what it
   consumes (R9) (Christian, Dec 8 2026):
   1. the worker writes its outcome (D19) and its ready and alive files, and the chart's worker template gets the
@@ -391,7 +394,7 @@ when they are acknowledged, how they may change.
 - **R20** (M8, D18) A worker reads one job spec from its file ([worker](worker.md) R5) and, once it has validated it,
   writes its ready file ([worker](worker.md) D51); the operator reports the job's start once the worker's
   container is ready ([worker](worker.md) R38, [operator](operator.md) R17a). From its start the worker touches its
-  alive file every `heartbeat_s`, and at its end, after its uploads and, from M8b's step 2, its result's handover
+  alive file every 60 seconds, and at its end, after its uploads and, from M8b's step 2, its result's handover
   ([worker](worker.md) R39), it writes exactly one `JobOutcome` as its termination message ([worker](worker.md) R36,
   R37).
 - **R21** (M8, D18) The operator reports each `FactoryJob`'s end, with the worker's `JobOutcome` when its termination
