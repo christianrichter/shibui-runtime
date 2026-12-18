@@ -8,14 +8,13 @@ packages = ["src/shibui_runtime"]
 [project]
 name = "shibui-runtime"
 version = "0.1.0"
-description = "The software factory: headless Claude Code jobs, one per container, over RabbitMQ and S3"
+description = "The software factory: headless Claude Code jobs, one per container, on Kubernetes and S3"
 authors = [{name = "Richter"}]
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 
 dependencies = [
-    "aio-pika==9.6.2",
     "pydantic==2.13.4",
     "boto3==1.43.123",
     "jsonschema==4.26.0",
@@ -102,9 +101,6 @@ exclude = ["build/", "dist/"]
 
 [[tool.mypy.overrides]]
 module = [
-    "aio_pika.*",
-    "aiormq.*",
-    "pamqp.*",
     "boto3.*",
     "botocore.*",
     "s3transfer.*",

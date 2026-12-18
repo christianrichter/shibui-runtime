@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project Overview
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started
-through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for a person to review. A Haiku router picks
+by its operator as Kubernetes Jobs, with their sessions and artifacts in S3, ending in MRs for a person to review. A Haiku router picks
 each task's next step from a playbook's rules, and guards in code check every pick; the Linear adapter turns an issue
 delegated to the factory into a task.
 
@@ -27,7 +27,7 @@ delegated to the factory into a task.
   D19), with the JDK 25 on `PATH` (the image's, worker D44). A change to the classes of the `FactoryJob`, `JobResult`,
   `PlaybookRun`, `RunMessage` or `Playbook` resource runs `make operator-crd` and commits the definitions it writes into
   `charts/factory/crds/`; `make operator-check` fails while one is stale (operator R22).
-- **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
+- **The suite stays offline:** no S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`tests/CLAUDE.md`), through `tests/factory_pg.py`.
 - **PR titles.** GitHub's squash commit takes the PR title, so PR titles are plain imperatives without a

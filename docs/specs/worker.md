@@ -66,9 +66,8 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   aren't versioned; nothing in this repo creates or changes them. Later a small Terraform project in the deployment's
   infrastructure manages the factory's cloud resources, importing these (Christian, Nov 2 2026).
 - **D18** Claude Code and the job's setup commands (`git`, and `make init`, which runs the repo's code at the job's ref)
-  don't get the worker's own credentials in their environment: it is the worker's without `AMQP_URL` (until M11's
-  cleanup, while the chart still sets it, R24) and every `AWS_*`
-  and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an SDK that reads `AWS_*`). It
+  don't get the worker's own credentials in their environment: it is the worker's without every `AWS_*` and
+  `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an SDK that reads `AWS_*`). It
   is no boundary: the job's commands run as the worker's user, so a tool that reads the
   worker's `/proc/<pid>/environ` gets them, and with them could overwrite objects in the bucket (DESIGN.md
   "Security"). That risk is accepted for
@@ -466,8 +465,7 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
   `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40); from M8b
   `FACTORY_RESULT_DIR`, optional, the directory the worker shares with its sidecar (R39, [k8s](k8s.md) R4), an empty
-  value counting as unset. (M11) The worker reads no `AMQP_URL`; one still set is ignored (until M11's cleanup the
-  chart sets it, R24, and D18 keeps it from a job).
+  value counting as unset. (M11) The worker reads no `AMQP_URL`; one still set is ignored.
 - **R2** Before it reads its job, the worker checks that every required variable is set, and exactly one of
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never a
   value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are provided),
@@ -680,8 +678,7 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   after `tini --`, and its container mounts no volume but the workspace's files ([k8s](k8s.md) D34), the job file's
   ConfigMap and, from M8b, the directory it shares with its sidecar (R39). Its
   environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
-  `FACTORY_JOB_FILE` (the operator's) and `AWS_REGION=eu-central-1` (until M11's cleanup also
-  `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, which the worker ignores, R1), and `FACTORY_GIT_NAME` and
+  `FACTORY_JOB_FILE` (the operator's) and `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and
   `FACTORY_GIT_EMAIL` from the chart's `git.name` and
   `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25). From M8 its container has the
   template's liveness and readiness probes (D46). From M8b its pod has the result sidecar (D49), and its environment

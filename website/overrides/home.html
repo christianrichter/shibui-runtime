@@ -19,7 +19,7 @@
 <a class="rt-btn" href="#start">Get started</a>
 <a class="rt-link" href="{{ 'OVERVIEW/' | url }}">Read the overview →</a>
 </div>
-<p class="rt-stack">Python · RabbitMQ · Postgres · S3 · Kubernetes</p>
+<p class="rt-stack">Python · Postgres · S3 · Kubernetes</p>
 </div>
 
 <figure class="rt-log">
@@ -122,7 +122,7 @@
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>A job’s tools come from its kind of job. Nothing a job reads or writes widens what a later job may do.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>The router picks from a closed set of actions, and guards in code check every pick.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>Review jobs get no GitLab or GitHub token, so they have no ready path to a merge.</span></li>
-<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>No job gets the API’s token, Postgres’s password or the broker’s admin account, and job pods hold no Kubernetes ServiceAccount token.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>No job gets the API’s token or Postgres’s password, and job pods hold no Kubernetes ServiceAccount token.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>Transcripts and artifacts are private, encrypted and expire.</span></li>
 </ul>
 </div>
@@ -131,7 +131,7 @@
 <ul class="rt-checks">
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Reach every pod and Service in the cluster, your LAN, the host and the internet.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Use the GitLab or GitHub token it gets (implement and fix do) on every repo that token reaches.</span></li>
-<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Read the worker’s own credentials from <code>/proc</code>, and with them write to the S3 bucket or act as a worker on the broker.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Read the worker’s own credentials from <code>/proc</code>, and with them write to the S3 bucket.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Run the target repo’s code: <code>make init</code> in every job, and in review any command on the diff under review.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Follow what it reads. Jobs read untrusted text (issues, comments, web pages), and a job steered by such text can do all of the above.</span></li>
 </ul>
@@ -153,7 +153,7 @@
 <div class="rt-wrap rt-start">
 <div class="rt-start__intro">
 <h2 class="rt-h2">Get started</h2>
-<p class="rt-sub">shibui-runtime runs on your own Kubernetes cluster. RabbitMQ, Postgres, the API, the orchestrator and the job launcher run in one namespace, and the job launcher starts each job in a pod of its own, a few at a time.</p>
+<p class="rt-sub">shibui-runtime runs on your own Kubernetes cluster. Postgres, the API, the orchestrator and the job launcher run in one namespace, and the job launcher starts each job in a pod of its own, a few at a time.</p>
 <h3 class="rt-h3 rt-h3--sm rt-needs__title">You need</h3>
 <ul class="rt-needs">
 <li>A Kubernetes cluster (developed on microk8s)</li>

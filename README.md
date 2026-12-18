@@ -13,8 +13,8 @@ agent sessions or from the CLI `srt`, and a change ends in a merge request for a
 I built it as a budget solution, to get my AI loops off my laptop and onto a box at home.
 
 - **Open and fully self-hosted, with a fresh container per step.** The factory's parts (the API, the orchestrator,
-  RabbitMQ, Postgres, the Linear adapter and the workers) run in your own cluster, installed from one Helm chart, and
-  keep their transcripts and artifacts in your own S3 bucket. Each step is a job in a new container with a
+  Postgres, the Linear adapter and the workers) run in your own cluster, installed from one Helm chart, and keep their
+  transcripts and artifacts in your own S3 bucket. Each step is a job in a new container with a
   fresh clone of its repo, where the repo's Claude Code configuration is stripped down to its `CLAUDE.md` files and
   rules, hooks are off, and only allow-listed MCP servers run: those the job's template and its repo name, from the
   workspace's catalog.

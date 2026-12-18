@@ -106,8 +106,6 @@ spec:
             - secretRef:
                 name: {{ .Values.secrets.envDocker }}
           env:
-            - name: AMQP_URL
-              value: amqp://factory-worker:factory-worker@rabbitmq/
             - name: AWS_REGION
               value: {{ .Values.awsRegion | quote }}
             - name: FACTORY_RESULT_DIR

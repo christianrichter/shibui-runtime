@@ -173,7 +173,7 @@ async def test_the_worker_starts_without_a_broker(
     monkeypatch.setattr(socket.socket, 'connect', connect)
     path = tmp_path / 'job.json'
     path.write_text('not json')
-    env = {k: v for k, v in ENV.items() if k != 'AMQP_URL'} | {'FACTORY_JOB_FILE': str(path)}
+    env = {**ENV, 'FACTORY_JOB_FILE': str(path)}
     if amqp_url is not None:
         env['AMQP_URL'] = amqp_url
     assert await Start(tmp_path)(env) == EXIT_INVALID
@@ -337,9 +337,11 @@ def test_invalid_values(override: dict[str, str]) -> None:
 
 
 def test_claude_env_drops_the_workers_credentials() -> None:
-    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add; R39's FACTORY_RESULT_DIR."""
+    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add; R39's FACTORY_RESULT_DIR; R1's
+    AMQP_URL still set (M11), which is none of D18's `AWS_*` and `FACTORY_*` variables."""
     env = {
         **ENV,
+        'AMQP_URL': 'amqp://test/',  # R1, D18 (M11)
         'ANTHROPIC_API_KEY': 'sk',
         'AWS_ACCESS_KEY_ID': 'a',
         'AWS_SECRET_ACCESS_KEY': 'b',
@@ -356,6 +358,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
     }
     result = claude_env(config(), env)
     assert result == {
+        'AMQP_URL': 'amqp://test/',
         'GITHUB_TOKEN': 'gh-secret',
         'GITLAB_TOKEN': 'gl-secret',
         'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',

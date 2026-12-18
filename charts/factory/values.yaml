@@ -1,8 +1,8 @@
 # The factory chart's values and their defaults (docs/specs/k8s.md D35). examples/values.yaml is an example of a
-# deployment's values file, with a workspace. What isn't a value is fixed by k8s R2 to R6: the claims' size and access
-# mode, RabbitMQ's and Postgres's images, the Secrets' keys, the ports and the probes. The chart holds neither the
-# namespace nor its `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and the
-# deployment makes that namespace and sets its `default` ServiceAccount (k8s R9).
+# deployment's values file, with a workspace. What isn't a value is fixed by k8s R2 to R6: the claim's size and access
+# mode, Postgres's image, the Secrets' keys, the ports and the probes. The chart holds neither the namespace nor its
+# `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and the deployment makes
+# that namespace and sets its `default` ServiceAccount (k8s R9).
 
 # The factory's image: its repository without the tag, by default the published image, and the tag, quoted, by default
 # the chart's appVersion. Only the published chart has an appVersion, the commit whose run published it (k8s D37), so a
@@ -61,18 +61,9 @@ ingress:
     host: ''
     annotations: {}
 
-# Node placement for the two StatefulSets on hostpath claims, a node selector of their pod (k8s D13); none by default.
-# Resources: k8s R6's.
+# Node placement for Postgres's StatefulSet on its hostpath claim, a node selector of its pod (k8s D13); none by
+# default. Resources: k8s R6's.
 postgres:
-  nodeSelector: {}
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      memory: 1Gi
-
-rabbitmq:
   nodeSelector: {}
   resources:
     requests:

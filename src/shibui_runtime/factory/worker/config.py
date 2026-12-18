@@ -1,6 +1,6 @@
 """The worker's configuration, from the environment (worker R1), with from M8 R2's cap on `FACTORY_HEARTBEAT_S` and
-from M8b `FACTORY_RESULT_DIR` (R39), and from M11 without `AMQP_URL` (R1, D52); and the environment Claude Code runs
-in (R3, R15)."""
+from M8b `FACTORY_RESULT_DIR` (R39), and from M11 no broker (R1, D52); and the environment Claude Code runs in (R3,
+R15)."""
 
 from __future__ import annotations
 
@@ -20,10 +20,9 @@ REQUIRED = ('FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOK
 
 # Variables the worker needs and the job's commands don't (worker D18): kept out of their environment, so nothing in a
 # job picks them up by itself; a tool that reads the worker's /proc/<pid>/environ still gets them (D18's accepted
-# risk). `AMQP_URL`, which the worker ignores (R1) and the chart sets until M11's cleanup (R24), is kept out too. Both
-# of Claude Code's credentials are kept out of the setup commands, `make init` included, with and without credentials,
-# and out of Claude Code's environment; claude_env gives the one given back to Claude Code alone (R3, R15).
-WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL', 'CLAUDE_CODE_OAUTH_TOKEN')
+# risk). Both of Claude Code's credentials are kept out of the setup commands, `make init` included, with and without
+# credentials, and out of Claude Code's environment; claude_env gives the one given back to Claude Code alone (R3, R15).
+WORKER_ONLY = ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 # What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
 GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')

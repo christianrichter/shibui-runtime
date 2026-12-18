@@ -847,7 +847,6 @@ async def test_claude_gets_the_prompt_on_stdin_and_a_clean_environment(tmp_path:
     assert rec['env']['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] == '1'
     assert rec['env']['DISABLE_AUTOUPDATER'] == '1'
     assert rec['env']['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']
-    assert 'AMQP_URL' not in rec['env']
     assert 'FACTORY_S3_BUCKET' not in rec['env']
     assert rec['env']['GITLAB_TOKEN'] == ENV['GITLAB_TOKEN']  # glab and gh need them
 
@@ -908,7 +907,7 @@ async def test_setup_commands_run_without_the_workers_credentials(
     for env in runner.envs:
         assert env is not None
         assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
-        for name in ('AMQP_URL', 'FACTORY_S3_BUCKET', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY'):
+        for name in ('FACTORY_S3_BUCKET', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY'):
             assert name not in env
 
 

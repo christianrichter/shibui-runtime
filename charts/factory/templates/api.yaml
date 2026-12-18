@@ -1,11 +1,10 @@
 # The API (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since two of it for a moment
 # do no harm (D23); a rollout starts the new pod beside the old one and stops the old one once the new one is ready
-# (D28). Ready when its port listens, not on /health, which answers 503 while the broker or Postgres is away (D24).
-# The passwords and the token come from the Secret `secrets.env` by key, before the URLs that use them (R10); from
-# `secrets.envDocker` by key the bucket, and the workers' AWS keys and their role when the Secret holds them, and nothing
-# else of it (inputs R2, D3; worker D41). It runs as its own ServiceAccount, factory-api (api-rbac.yaml), and mounts its
-# token, for the Kubernetes API (R2, D43; api R32). M9 (api R21, R31): the workers' broker login as theirs, for the
-# account it makes at its start.
+# (D28). Ready when its port listens, not on /health, which answers 503 while Postgres is away (D24). Postgres's
+# password and the token come from the Secret `secrets.env` by key, the password before the URL that uses it (R10);
+# from `secrets.envDocker` by key the bucket, and the workers' AWS keys and their role when the Secret holds them, and
+# nothing else of it (inputs R2, D3; worker D41). It runs as its own ServiceAccount, factory-api (api-rbac.yaml), and
+# mounts its token, for the Kubernetes API (R2, D43; api R32).
 # The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum
 # restarts it when it changes.
 apiVersion: apps/v1
@@ -45,11 +44,6 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [python3, -m, shibui_runtime.factory.api]
           env:
-            - name: FACTORY_RABBITMQ_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.env }}
-                  key: FACTORY_RABBITMQ_PASSWORD
             - name: FACTORY_POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -62,12 +56,6 @@ spec:
                   key: FACTORY_API_TOKEN
             - name: DATABASE_URL
               value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
-            - name: AMQP_URL
-              value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
-            - name: RABBITMQ_MANAGEMENT_URL
-              value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
-            - name: FACTORY_WORKER_AMQP_URL
-              value: amqp://factory-worker:factory-worker@rabbitmq/
             - name: FACTORY_S3_BUCKET
               valueFrom:
                 secretKeyRef:

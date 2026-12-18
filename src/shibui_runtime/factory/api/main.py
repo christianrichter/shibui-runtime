@@ -4,8 +4,8 @@ too (a task's inputs, and the sessions, api R26, D21); the workers' AWS credenti
 the role FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9: the
 Kubernetes client (R32) is made without a call, and a missing token file fails its calls, not the start. M10 (R2, D31,
 D32): the start loads the image's playbooks alone, and reads none of the record's, which `POST /tasks` reads (R33). M11
-(R1, R2, D33): no broker; AMQP_URL, RABBITMQ_MANAGEMENT_URL and FACTORY_WORKER_AMQP_URL, which the chart sets until
-M11's cleanup, aren't read."""
+(R1, R2, D33): no broker; AMQP_URL, RABBITMQ_MANAGEMENT_URL and FACTORY_WORKER_AMQP_URL aren't read, and a value still
+set is ignored."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def now() -> datetime:
 class Config:
     """R1: the API's settings, from its environment. The token and the database's URL, which holds its password, stay
     out of its repr. A variable it doesn't read, such as the switch an older chart set (D30) or (M11, D33) the broker's
-    variables the chart sets until M11's cleanup, is ignored."""
+    variables an older chart set, is ignored."""
 
     database_url: str = field(repr=False)
     token: str = field(repr=False)  # R24 (M5)

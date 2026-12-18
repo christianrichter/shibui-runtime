@@ -355,8 +355,7 @@ when they are acknowledged, how they may change.
   `sessions/<session id>/…`, `artifacts/<task id>/<job id>/<name>` and `inputs/<task id>/<message id>/<name>`, built by
   `session_key`, `session_dir_prefix`, `artifact_key` and `input_key` ([inputs](inputs.md) R6). `project_dir_name`
   gives the directory under `~/.claude/projects/` that a session started in a working directory belongs to.
-- **R5a** Removed (M11, D33): from M11's step 3 `contracts.py` holds no broker account; until M11's cleanup the
-  workers' account stays on the broker, as [k8s](k8s.md) R17 says.
+- **R5a** Removed (M11, D33): `contracts.py` holds no broker account.
 
 ### Messages
 
