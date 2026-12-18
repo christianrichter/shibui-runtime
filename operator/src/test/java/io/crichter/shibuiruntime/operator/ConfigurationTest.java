@@ -104,7 +104,13 @@ class ConfigurationTest {
     @Test
     void aTokenAnHttpHeaderCantHoldFails() throws Exception {
         for (String token : List.of(
-                TOKEN + "\n", TOKEN + "\r", "s3cret\r\noperator-token", TOKEN + "é", TOKEN + "\t", " " + TOKEN)) {
+                TOKEN + "\n",
+                TOKEN + "\r",
+                "s3cret\r\noperator-token",
+                TOKEN + "é",
+                TOKEN + "\t",
+                " " + TOKEN,
+                TOKEN + (char) 0x7f)) {
             Map<String, String> environment = environment();
             environment.put(Configuration.TOKEN, token);
             assertEquals(

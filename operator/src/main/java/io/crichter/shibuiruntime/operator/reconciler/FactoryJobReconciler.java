@@ -279,8 +279,9 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if (run.isMarkedForDeletion() && run.hasFinalizer(PlaybookRunReconciler.RECORD)) {
             return true;
         }
-        // the unlabelled first: the run's reconcile only adds the label, so a message it labels between the two reads
-        // is in the first list, and never in neither
+        // the unlabelled first: the run's reconcile never removes the label, it only sets it to the run (R25), so a
+        // message it labels between the two reads is in one of the lists; one labelled with another run is in neither
+        // until it sets it (R17)
         List<RunMessage> unlabelled = client.resources(RunMessage.class)
                 .inNamespace(namespace)
                 .withoutLabel(PlaybookRunReconciler.RUN_LABEL)
@@ -489,7 +490,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
      * `message` what was refused and why, under the launches' lock the start holds already; a FactoryJob without a
      * status gets one first, so that it counts from 0. Anything else is raised, and the reconcile is retried.
      */
-    private void refused(KubernetesClient client, FactoryJob factoryJob, String what, KubernetesClientException e) {
+    void refused(KubernetesClient client, FactoryJob factoryJob, String what, KubernetesClientException e) {
         int code = e.getCode();
         if (code < 400 || code >= 500 || code == 429) {
             throw e;

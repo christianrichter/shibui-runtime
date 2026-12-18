@@ -17,8 +17,10 @@ import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.informers.ResourceEventHandler;
 import io.fabric8.kubernetes.client.informers.SharedIndexInformer;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
@@ -347,6 +349,35 @@ class FactoryJobAdmissionTest {
             assertEquals(1, started.getStatus().getRestarts());
             assertNull(started.getStatus().getReason());
             assertEquals(1, cluster.jobs().size());
+        }
+    }
+
+    /**
+     * Operator R10: a refusal of a FactoryJob without a status, on the reconciler itself, since its reconcile gives
+     * every FactoryJob a status before its start.
+     */
+    @Test
+    void aRefusalOfAFactoryJobWithoutAStatusCountsFromZero() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            FactoryJob bare = cluster.read(name);
+            assertNull(bare.getStatus());
+            FactoryJobReconciler reconciler = new FactoryJobReconciler(
+                    cluster.settings(),
+                    new SyncCall(cluster.orchestrator.url(), StubOrchestrator.TOKEN),
+                    cluster.clock);
+            reconciler.refused(
+                    cluster.client,
+                    bare,
+                    "the ConfigMap " + name,
+                    new KubernetesClientException(new StatusBuilder()
+                            .withCode(403)
+                            .withMessage("the test answers 403")
+                            .build()));
+            assertRefused(
+                    cluster,
+                    name,
+                    "the cluster refused to create the ConfigMap " + name + ": 403 the test answers 403");
         }
     }
 
