@@ -1,8 +1,9 @@
 """The orchestrator's tests' world (orchestrator A1 to A23): the in-memory store, or a `PgStore` on the suites' Postgres
 for the scenarios that run on both (store I2), the operator's run call (R47) that brings each task as a run and each
 reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's result in them (R46), from M10 its
-playbook call (R57), the stub `claude` behind the real router call (R32), the checkout's playbooks as the built-in
-ones, and a clock the tests move. The status events are read from `status_events` (R54)."""
+playbook call (R57), the stub `claude` behind the real router call (R32), the checkout's playbooks held in memory, as
+an orchestrator holds the record's current versions (R62), and a clock the tests move. The status events are read from
+`status_events` (R54)."""
 
 from __future__ import annotations
 
@@ -18,9 +19,10 @@ from uuid import uuid4
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
-from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.orchestrator.core import job_name
+from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.playbooks.load import read_folder
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.store import JobRow
@@ -100,7 +102,8 @@ def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: A
 
 class World:
     """The store, in memory unless `store` gives one (a `PgStore` on the suites' Postgres, store I2), the stub `claude`
-    behind the real call (orchestrator R32), the checkout's playbooks as the built-in ones.
+    behind the real call (orchestrator R32), the checkout's playbooks held in memory unless `books` says otherwise
+    (`orchestrator`), though the record doesn't hold them.
     `call_takes` moves the test's clock during each call (the lock's hold, D13). A task comes as a run, and each input
     as a `RunMessage`, through the operator's run call (R47 to R53); a test that wants the status events since a point
     calls `clear_events` there, as a follower would start following then. `log` and the status events since that point
@@ -134,9 +137,10 @@ class World:
         self.clock.advance(self.call_takes)
         return result
 
-    def orchestrator(self, **fields: Any) -> Orchestrator:
+    def orchestrator(self, books: Mapping[str, Playbook] = BOOKS, **fields: Any) -> Orchestrator:
+        """An orchestrator over the world's store and clock, holding `books` (R57, R62), the checkout's playbooks by
+        default."""
         values: dict[str, Any] = {
-            'builtins': BOOKS,
             'call': self.call,
             'claude_version': '2.1.316',
             'now': self.clock,
@@ -144,7 +148,9 @@ class World:
             'linear_keys': ('ENG',),  # the suite's Linear key (factory_linear.py), not the code's default (R36)
         }
         values.update(fields)
-        return Orchestrator(self.store, **values)
+        orchestrator = Orchestrator(self.store, **values)
+        orchestrator.playbooks.update(books)
+        return orchestrator
 
     async def new_task(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> UUID:
         """A task from before M9, without a run, as the old API wrote it (store R13): the task of `playbook` (a task of
@@ -332,7 +338,7 @@ class World:
     ) -> c.PlaybookAnswer:
         """The operator's call of the `Playbook` `name` (contracts R23), its files the fixture's `sample` by default;
         `log` holds the commit of its unit."""
-        observed = c.PlaybookObserved(files=dict(folder_files(SAMPLE) if files is None else files), deleted=deleted)
+        observed = c.PlaybookObserved(files=dict(read_folder(SAMPLE) if files is None else files), deleted=deleted)
         self.log.clear()
         return await self.orch.playbook_sync(name, observed)
 

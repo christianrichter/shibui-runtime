@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+from shibui_runtime.factory.playbooks.load import folder_entries
+
 API_VERSION = 'shibui-runtime.crichter.io/v1alpha1'  # operator R32
 KIND = 'Playbook'
 # the line breaks of YAML 1.1 that a literal block can't hold as they are: a block reads NEL back as `\n`, and PyYAML
@@ -45,20 +47,18 @@ _Dumper.add_representer(str, _text)
 def manifest(given: str) -> dict[str, Any]:
     """R14: the folder `given` as a `Playbook`: named by its folder's name, the given path made absolute and normalised
     lexically (so `.` names the current folder), without a namespace; `spec.files` each file at its top level, by name
-    in the order of the names, its bytes decoded as strict UTF-8. An entry whose name starts with a dot is left out
-    (playbooks D60), and so is one that is neither a file nor a directory, as `version_of` leaves it out (a broken link,
-    a socket); a link is followed. A `FolderError` for a `<dir>` that isn't a directory, a subdirectory, or a file that
-    isn't UTF-8, the first in the order of the names."""
+    in the order of the names, its bytes decoded as strict UTF-8, through the playbooks' reading of a folder
+    (`folder_entries`): an entry whose name starts with a dot is left out (playbooks D60), and a link is followed. An
+    entry that is neither a file nor a directory (a broken link, a socket) is left out too. A `FolderError` for a
+    `<dir>` that isn't a directory, a subdirectory, or a file that isn't UTF-8, the first in the order of the names."""
     folder = Path(given)
     if not folder.is_dir():
         raise FolderError(f'{given} is not a directory')
     files: dict[str, str] = {}
-    for entry in sorted(folder.iterdir()):
-        if entry.name.startswith('.'):
-            continue
-        if entry.is_file():
+    for entry, data in folder_entries(folder):
+        if data is not None:
             try:
-                files[entry.name] = entry.read_bytes().decode('utf-8')
+                files[entry.name] = data.decode('utf-8')
             except UnicodeDecodeError as e:
                 raise FolderError(f'{entry} is not UTF-8: {e}') from None
         elif entry.is_dir():

@@ -1,6 +1,6 @@
 """The API's endpoints (docs/specs/api.md R3 to R20; M3: R4 to R10 with playbooks, R23). The API names no playbook
-(DESIGN.md principle 7): the default is a setting, and a playbook's front matter says whether its tasks carry a job
-template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for the token, in a middleware ahead
+(DESIGN.md principle 7): the default, `question` (D36), is the playbooks package's, and a playbook's front matter says
+whether its tasks carry a job template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for the token, in a middleware ahead
 of the routing (api R24, `auth.py`). R25 (D19): the four writes take a client-chosen `request_id`, the new row's own
 ID; a request whose `request_id` names a row that exists is a repeat, answered as the first was, with nothing
 written. inputs R1 to R7: a new task and a reply take files, which the API puts into S3 before the transaction that
@@ -13,8 +13,8 @@ input (R28's 409). R25's lookup reads Postgres, then the cluster. A task Postgre
 (R29). A stream reads its task's status events from Postgres itself (R30).
 
 M10 (D31, R33): a task's playbook is the record's current version of its name, read from Postgres for each task, of
-which the API reads only `task_template`, from its `playbook.md`'s front matter (`playbooks/files.py`); or else a
-built-in one, loaded at start; a name without either is no playbook.
+which the API reads only `task_template`, from its `playbook.md`'s front matter (`playbooks/files.py`); a name without
+one is no playbook, whatever the name.
 
 M11 (D33, D34): no broker. `GET /health` checks Postgres alone (R3), a stream holds the task's `state` and its status
 events from the record alone (R15, R30), and there is no `GET /queues`."""
@@ -85,7 +85,6 @@ from shibui_runtime.factory.checks import check_task
 from shibui_runtime.factory.checks import check_text
 from shibui_runtime.factory.checks import run_task
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
-from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.playbooks.files import recorded_task_template
 from shibui_runtime.factory.storage import MissingObjectError
@@ -108,8 +107,6 @@ log = logging.getLogger(__name__)
 class Deps:
     store: Store
     now: Callable[[], datetime]
-    builtins: Mapping[str, Playbook] = field(default_factory=dict)  # R2 (M3): the image's, loaded at start
-    default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
     storage: Storage = field(kw_only=True)  # inputs R2, R6; R26: the bucket, with the workers' identity
     cluster: Cluster = field(kw_only=True)  # R32 (M9): the runs and their messages
 
@@ -136,12 +133,10 @@ def as_422() -> Iterator[None]:
         raise HTTPException(422, str(e)) from e
 
 
-def unknown_playbook(name: str, builtins: Collection[str], recorded: Collection[str]) -> str:
-    """R5, R33 (M10): the reason for a playbook the API doesn't have, naming the built-ins and the names the record
-    holds with a current version."""
-    groups = {'built-in': builtins, 'recorded': recorded}
-    listed = '; '.join(f'{group}: {", ".join(sorted(names)) or "none"}' for group, names in groups.items())
-    return f'no playbook {name!r}: {listed}'
+def unknown_playbook(name: str, recorded: Collection[str]) -> str:
+    """R5, R33 (M10): the reason for a playbook the API doesn't have, naming the names the record holds with a current
+    version, or none."""
+    return f'no playbook {name!r}: recorded: {", ".join(sorted(recorded)) or "none"}'
 
 
 def task_summary(task: TaskRow) -> TaskSummary:
@@ -275,13 +270,11 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
     async def task_playbook(name: str) -> bool:
         """R5, R33 (M10, D31): whether the playbook a task names, or the default one, has `task_template`. In one
         read-only transaction: the name's row of `playbooks`, unless the name isn't R1's pattern, which has none
-        (orchestrator R58 records no such name); the current version's files when it has one; and `current_playbooks`
-        only for the 422 of a name that is neither recorded with a current version nor a built-in. A current version's
-        `playbook.md` front matter decides (`recorded_task_template`); one that can't be read, or no current version,
-        gives a built-in's name the image's copy, and any other name a `CheckError` naming the playbook and the
-        problem, or the built-ins and the recorded names. Nothing is written, nothing kept; a database failure is not
-        caught (500, as R25's read)."""
-        builtin = deps.builtins.get(name)
+        (orchestrator R58 records no such name); the current version's files when it has one, else
+        `current_playbooks`, for the 422. A current version's `playbook.md` front matter decides
+        (`recorded_task_template`); one that can't be read gives a `CheckError` naming the playbook, its version and
+        the problem, and no current version one naming the names recorded with a current version, whatever the name.
+        Nothing is written, nothing kept; a database failure is not caught (500, as R25's read)."""
         read: bool | str | None = None
         names: list[str] = []
         async with deps.store.transaction(read_only=True) as tx:
@@ -291,17 +284,15 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
                 stored = await tx.get_playbook_version(name, version)
                 assert stored is not None  # 0014's foreign key (store R38)
                 read = recorded_task_template(stored.files)
-            elif builtin is None:
+            else:
                 names = [current.name for current in await tx.current_playbooks()]
-        if isinstance(read, bool):
-            return read
-        if builtin is not None:
-            return builtin.front.task_template
-        if read is not None:
+        if read is None:
+            raise CheckError(unknown_playbook(name, names))
+        if isinstance(read, str):
             raise CheckError(
                 f"playbook {name!r}: the front matter of its recorded version {version} can't be read: {read}"
             )
-        raise CheckError(unknown_playbook(name, deps.builtins, names))
+        return read
 
     async def get_object(plural: str, name: UUID) -> dict[str, Any] | None:
         """R25, R28, R29: a run or a message by its name; a call that fails is a 503 naming it."""
@@ -480,9 +471,9 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             if task_held or await run_repeat(new.request_id, message_held):
                 return Created(id=new.request_id)
         with as_422():
-            name = new.playbook or deps.default_playbook  # R4: the default for none, or an empty name
+            name = new.playbook or DEFAULT_PLAYBOOK  # R4, D36: `question` for none, or an empty name
             task_template = await task_playbook(name)
-            playbook, template = check_task(new, {name: task_template}, default=deps.default_playbook, loader='the API')
+            playbook, template = check_task(new, {name: task_template}, default=DEFAULT_PLAYBOOK, loader='the API')
         rows = await upload(task_id, task_id, new.files) if new.files else []
         spec = {
             'playbook': playbook,

@@ -22,7 +22,6 @@ from shibui_runtime.factory.api.limits import MAX_BODY_BYTES
 from shibui_runtime.factory.api.limits import BodyLimitMiddleware
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.testing import TEMPLATE
-from tests.test_factory_api import ROOT
 from tests.test_factory_api import START_ENV
 from tests.test_factory_api import Api
 
@@ -417,7 +416,7 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     monkeypatch.setattr(api_main, 's3_client', client)
     monkeypatch.setattr(PgStore, 'connect', classmethod(connect_store))
     monkeypatch.setattr(api_main, 'server', lambda app, port: Server(app))
-    await api_main.run(START_ENV | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
+    await api_main.run(START_ENV)
     assert (made, len(served), s3.calls) == (['eu-central-1'], 1, [])
 
 

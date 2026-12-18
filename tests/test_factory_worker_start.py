@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker.config import Config
@@ -430,20 +429,20 @@ async def test_claude_version() -> None:
         await claude_version(broken)  # type: ignore[arg-type]
 
 
-# --- R23: the image holds the playbooks and the workspace file ---
+# --- R23: the image holds the workspace file, and no playbooks ---
 
 
-def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
-    """R23, R31, D27, D29, D35; playbooks D47: the factory's file is the one home of the rules about a job's environment
-    that hold for every job of the factory, and names no person; the image holds no workspace, whose files a deployment
-    mounts (R23, D29)."""
+def test_the_image_holds_the_workspace_file_and_no_playbooks() -> None:
+    """R23, R31, D27, D29, D35; playbooks D47, D61: the factory's file is the one home of the rules about a job's
+    environment that hold for every job of the factory, and names no person; the image holds no workspace, whose files
+    a deployment mounts (R23, D29), and no playbooks, which reach a deployment as `Playbook`s (playbooks R1)."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
-    assert f'COPY --chown=factory:factory playbooks {PLAYBOOKS_DIR}\n' in dockerfile
     assert f'COPY --chown=factory:factory docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
+    assert not [line for line in dockerfile.splitlines() if line.startswith('COPY') and 'playbooks' in line]
     assert not re.findall(r'.*\bconf\b.*', dockerfile)  # R23, D29: the image holds no workspace
     assert 'mcp-servers.json' not in dockerfile  # the catalog is the workspace's (D15, D29, D31)
     allowed = (ROOT / '.dockerignore').read_text().splitlines()
-    assert '!playbooks' in allowed
+    assert not [line for line in allowed if line.lstrip().startswith('!') and 'playbooks' in line]
     assert '!docker' in allowed
     assert not [line for line in allowed if line.lstrip().startswith('!') and 'conf' in line]  # R23, D29
     assert (ROOT / 'docker' / 'workspace.md').is_file()

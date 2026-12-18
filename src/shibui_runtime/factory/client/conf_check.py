@@ -19,7 +19,7 @@ import yaml
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.playbooks import PlaybookError
-from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.playbooks import load_playbook
 
 REPOS = 'repos.toml'
 CATALOG = 'mcp-servers.json'
@@ -38,19 +38,19 @@ class Failure(NamedTuple):
     check: str
 
 
-def check_conf(conf: Path, builtin: Path) -> list[Failure]:
-    """Every failure of the workspace's directory `conf`, its playbooks loaded beside the built-in ones in `builtin`."""
+def check_conf(conf: Path) -> list[Failure]:
+    """Every failure of the workspace's directory `conf`, each of its playbooks loaded alone."""
     failures: list[Failure] = []
     servers = _repos(conf, failures)
     _catalog(conf, servers, failures)
     _rules(conf, failures)
-    _playbooks(conf, builtin, failures)
+    _playbooks(conf, failures)
     return failures
 
 
-def check_values(values: Path, conf: Path, builtin: Path) -> list[Failure]:
+def check_values(values: Path, conf: Path) -> list[Failure]:
     """Every failure of the values file `values`'s `workspace` (k8s D35), and of the playbooks in `conf`'s `playbooks/`,
-    loaded beside the built-in ones in `builtin`: `workspace.repos` checked as `repos.toml`'s `repos` table,
+    each loaded alone: `workspace.repos` checked as `repos.toml`'s `repos` table,
     `workspace.mcpServers` as the catalog's `mcpServers` (`{}` when absent), `workspace.rules`, when given, as
     `workspace.md`'s text, and each folder of `playbooks/` but those playbooks R1 skips with the loader's checks;
     `workspace.playbooks`, which the chart doesn't read (k8s D49), isn't read (clients R2)."""
@@ -83,7 +83,7 @@ def check_values(values: Path, conf: Path, builtin: Path) -> list[Failure]:
         failures.append(Failure(VALUES_RULES, 'not a text'))
     elif rules is not None:
         _rules_text(rules, VALUES_RULES, failures)
-    _playbooks(conf, builtin, failures)
+    _playbooks(conf, failures)
     return failures
 
 
@@ -220,17 +220,17 @@ def _rules_text(text: str, file: str, failures: list[Failure]) -> None:
             fail(f'line {n} is neither a bullet (`- `) nor a continuation (white space first)')
 
 
-def _playbooks(conf: Path, builtin: Path, failures: list[Failure]) -> None:
+def _playbooks(conf: Path, failures: list[Failure]) -> None:
     """The workspace's own playbooks (playbooks R1, R5), the folders of `conf`'s `playbooks/` when it is there, but
-    those playbooks R1 skips: each loaded beside the built-in ones, so it passes R5's checks and has no built-in
-    playbook's name. One failure per folder, the loader's first."""
+    those playbooks R1 skips: each loaded alone, so it passes R5's checks. One failure per folder, the loader's
+    first."""
     root = conf / PLAYBOOKS
     if not root.is_dir():
         return
-    folders = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(('.', '_')))
+    folders = sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(('.', '_')))
     for folder in folders:
         try:
-            load_playbooks(builtin, [folder], workspace=root)
+            load_playbook(folder)
         except PlaybookError as e:
             where = e.path.relative_to(conf).as_posix() if e.path.is_relative_to(conf) else str(e.path)
             failures.append(Failure(where, e.check))

@@ -8,7 +8,7 @@
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt session pull <session id> <repo>
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
-    srt conf check <dir> [--values <file>] [--playbooks <dir>]
+    srt conf check <dir> [--values <file>]
     srt playbook render <dir>...
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
@@ -315,17 +315,15 @@ class Cli:
         """R2: a workspace's files, or with `--values` the workspace of a values file for the chart and the playbooks
         in `<dir>`, checked as the factory reads them (`conf_check.py`); it writes nothing and calls no API (R13). Each
         failure is one line, `<file>: <check>`; R4: 0 when every check passes, 11 when any fails."""
-        conf, builtin = Path(args.dir), Path(args.playbooks)
+        conf = Path(args.dir)
         if not conf.is_dir():
             raise UsageError(f'{conf} is not a directory')
         if args.values is not None and not Path(args.values).is_file():
             raise UsageError(f'--values {args.values} is not a file')
-        if not builtin.is_dir():
-            raise UsageError(f'--playbooks {builtin} is not a directory')
         if args.values is None:
-            failures = check_conf(conf, builtin)
+            failures = check_conf(conf)
         else:
-            failures = check_values(Path(args.values), conf, builtin)
+            failures = check_values(Path(args.values), conf)
         for failure in failures:
             self.say(f'{failure.file}: {failure.check}')
         if failures:
@@ -446,11 +444,6 @@ def parser() -> argparse.ArgumentParser:
         '--values',
         metavar='file',
         help='a values file for the chart, whose `workspace` is checked (examples/values.yaml)',
-    )
-    check.add_argument(
-        '--playbooks',
-        default=str(CHECKOUT / 'playbooks'),
-        help="the built-in playbooks; default: the checkout's playbooks/",
     )
 
     playbook = sub.add_parser('playbook', help="a workspace playbook's folder as a Playbook resource")

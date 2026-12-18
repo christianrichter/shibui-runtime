@@ -341,13 +341,14 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; A14: D49: no `workspace.playbooks`
-    or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the chart's version, from A9's D51 0.9.0."""
+    or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the chart's version, from D51's third release
+    0.10.0."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.9.0'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.10.0'
 
 
 def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> None:

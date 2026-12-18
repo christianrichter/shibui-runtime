@@ -1,11 +1,11 @@
 """Loading and checking playbooks (docs/specs/playbooks.md R1 to R6).
 
-A playbook is a folder `<name>/` of the built-in directory, runtime's `playbooks/`, or of a workspace's, its conf
-directory's `playbooks/` (R1): `playbook.md` (YAML front matter, then the prose the router reads) and, per template,
-`<template>.md` (front matter, then the Jinja2 prompt) with `<template>.schema.json`, the job's result schema. A missing
-workspace directory holds no playbooks, and a name in both directories is refused (R5): a workspace doesn't override a
-built-in playbook. Everything a workflow needs comes through these files (DESIGN.md principle 7): the orchestrator's,
-the API's and the store's code names no playbook, no template and no result field.
+A playbook's files are `playbook.md` (YAML front matter, then the prose the router reads) and, per template,
+`<template>.md` (front matter, then the Jinja2 prompt) with `<template>.schema.json`, the job's result schema (R1). The
+loader takes them as names and texts (`load_files`, D61): a `Playbook` resource's, or a folder's read into that form
+(`read_folder`), runtime's `playbooks/<name>/` or a workspace's, which `srt replay` looks up in both directories, a name
+in both refused (R5). Everything a workflow needs comes through these files (DESIGN.md principle 7): the
+orchestrator's, the API's and the store's code names no playbook, no template and no result field.
 """
 
 from __future__ import annotations
@@ -13,9 +13,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Annotated
 from typing import Any
 from typing import Literal
@@ -33,19 +35,19 @@ from pydantic import field_validator
 
 from shibui_runtime.factory import contracts as c
 
-# R1: the image's copy of the built-in playbooks; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this
-# path (`srt replay` takes --playbooks)
-PLAYBOOKS_DIR = Path('/opt/factory/playbooks')
-DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
+DEFAULT_PLAYBOOK = 'question'  # R1: the playbook of a task that names none (api R4, D36)
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # R1: as the contracts' pool names
+NAME_CHECK = 'a playbook name is lower case letters, digits and `-` (R1)'
+NEITHER = "neither the playbook's file nor a template's prompt or result schema (R1)"
 _SCHEMA_SUFFIX = '.schema.json'
 # R4: what the front matter of a `task_template` playbook's template may hold
 TASK_TEMPLATE_FIELDS = frozenset({'description', 'phase', 'session', 'retry'})
 
 
 class PlaybookError(Exception):
-    """A playbook fails a check of R5: the start stops, with the file and the check."""
+    """A playbook fails a check of R5, with the file and the check: from a folder its path, from names and texts
+    (`load_files`) its name, relative, or `Path()` for a failure of the playbook itself."""
 
     def __init__(self, path: Path, check: str) -> None:
         super().__init__(f'{path}: {check}')
@@ -139,7 +141,6 @@ def sandbox() -> SandboxedEnvironment:
 @dataclass(frozen=True)
 class Template:
     name: str
-    path: Path
     front: TemplateFront
     prompt: jinja2.Template
     ref: jinja2.Template | None
@@ -160,10 +161,9 @@ class Template:
 @dataclass(frozen=True)
 class Playbook:
     name: str
-    path: Path
     front: PlaybookFront
     prose: str
-    templates: dict[str, Template]  # every template in the folder; the router may start those of `front.templates`
+    templates: dict[str, Template]  # every template in its files; the router may start those of `front.templates`
     version: str  # R6
 
     @property
@@ -243,23 +243,69 @@ def _compile(env: SandboxedEnvironment, path: Path, source: str, what: str) -> j
         raise PlaybookError(path, f'{what} does not compile as Jinja2 (line {e.lineno}): {e.message}') from None
 
 
-def version_of(folder: Path) -> str:
-    """R6: the SHA-256 of the folder's files, in the order of their paths, each path and its bytes; a path with a part
-    that starts with a dot is left out (D60)."""
+# --- a playbook's files: names and texts (D61), and a folder read into that form ---
+
+
+def kept(name: str) -> bool:
+    """D60: whether a file of a playbook counts: one whose name starts with a dot, such as a ConfigMap volume's `..data`
+    and its kin, is left out of the checks (R5), the version (R6), a folder's reading and the record's files
+    (orchestrator R58)."""
+    return not name.startswith('.')
+
+
+def folder_entries(folder: Path) -> Iterator[tuple[Path, bytes | None]]:
+    """R1, D60: each entry of `folder` that `kept` keeps, in the order of the names, with its bytes when it is a regular
+    file, a link to one followed, and None for any other entry (a subdirectory, a broken link, a socket); a path that
+    isn't a directory has none."""
+    if not folder.is_dir():
+        return
+    for entry in sorted(folder.iterdir()):
+        if kept(entry.name):
+            yield entry, entry.read_bytes() if entry.is_file() else None
+
+
+def read_folder(folder: Path) -> dict[str, str]:
+    """R1, R5 (D61): a folder's files as names and texts, for `load_files`: each of `folder_entries`, its bytes read as
+    UTF-8 with no newline translation, so that the texts give the folder's version (R6). An entry that isn't a regular
+    file raises PlaybookError naming it (R1), and so does a file that isn't UTF-8."""
+    files: dict[str, str] = {}
+    for path, data in folder_entries(folder):
+        if data is None:
+            raise PlaybookError(path, NEITHER)
+        try:
+            files[path.name] = data.decode()
+        except UnicodeDecodeError as e:
+            raise PlaybookError(path, f'not UTF-8: {e}') from None
+    return files
+
+
+def files_version(files: Mapping[str, str]) -> str:
+    """R6 (D61): the SHA-256 of the playbook's files in the order of their names, each its name, a NUL, the length of
+    its text in UTF-8 bytes, a NUL and those bytes, the names `kept` leaves out left out (D60)."""
     digest = hashlib.sha256()
-    files = (p for p in folder.rglob('*') if p.is_file())
-    for path in sorted(p for p in files if not any(part.startswith('.') for part in p.relative_to(folder).parts)):
-        data = path.read_bytes()
-        digest.update(f'{path.relative_to(folder).as_posix()}\0{len(data)}\0'.encode())
+    for name in sorted(n for n in files if kept(n)):
+        data = files[name].encode()
+        digest.update(f'{name}\0{len(data)}\0'.encode())
         digest.update(data)
     return digest.hexdigest()
 
 
-def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_template: bool) -> Template:
-    path = folder / f'{name}.md'
-    data, body = split_front_matter(path, path.read_text())
+def version_of(folder: Path) -> str:
+    """R6: a folder's version, its files' (`read_folder`, `files_version`)."""
+    return files_version(read_folder(folder))
+
+
+def _parsed(text: str) -> str:
+    """A file's text as the loader parses it: each `\\r\\n` and each lone `\\r` a `\\n`, as a file read in text mode
+    gives it; the version takes the text as it is (R6)."""
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _load_template(env: SandboxedEnvironment, texts: Mapping[str, str], name: str, task_template: bool) -> Template:
+    path = Path(f'{name}.md')
+    data, body = split_front_matter(path, texts[path.name])
     front = _front(TemplateFront, path, data)
-    schema_path = folder / f'{name}{_SCHEMA_SUFFIX}'
+    schema_path = Path(f'{name}{_SCHEMA_SUFFIX}')
     if task_template:
         extra = sorted(set(data) - TASK_TEMPLATE_FIELDS)
         if extra:
@@ -267,18 +313,16 @@ def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_temp
                 path,
                 f'a task_template playbook takes these from the task (R4), not its front matter: {", ".join(extra)}',
             )
-        if schema_path.exists():
+        if schema_path.name in texts:
             raise PlaybookError(
                 schema_path, "a task_template playbook takes its result schema from the task's template"
             )
-        return Template(
-            name, path, front, _compile(env, path, body, 'the prompt'), None, None, EMPTY_PARAMS, None, None
-        )
+        return Template(name, front, _compile(env, path, body, 'the prompt'), None, None, EMPTY_PARAMS, None, None)
 
-    if not schema_path.is_file():
+    if schema_path.name not in texts:
         raise PlaybookError(schema_path, f'missing: the result schema of template {name}')
     try:
-        schema = json.loads(schema_path.read_text())
+        schema = json.loads(texts[schema_path.name])
     except json.JSONDecodeError as e:
         raise PlaybookError(schema_path, f'not valid JSON: {e}') from None
     schema = _object_schema(schema_path, schema, 'the result schema')
@@ -295,31 +339,34 @@ def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_temp
     limits = _contract(c.Limits, path, front.limits, '`limits`')  # R3, R5: at most 3 hours (api D7)
     ref = _compile(env, path, front.ref, '`ref`') if front.ref is not None else None
     prompt = _compile(env, path, body, 'the prompt')
-    return Template(name, path, front, prompt, ref, schema, params, tools, limits)
+    return Template(name, front, prompt, ref, schema, params, tools, limits)
 
 
-def load_playbook(folder: Path) -> Playbook:
-    """One playbook, checked as R5 says; a failure raises PlaybookError naming the file and the check."""
-    name = folder.name
+def load_files(name: str, files: Mapping[str, str]) -> Playbook:
+    """D61: the playbook `name` from its files, each name with its text, those `kept` leaves out left out, checked as
+    R5 says; each text parsed as `_parsed` gives it, its version the texts' as they are (R6). A failure raises
+    PlaybookError naming the file by its name, relative, or the playbook itself by `Path()`, and the check."""
     if not _NAME.match(name):
-        raise PlaybookError(folder, 'a playbook name is lower case letters, digits and `-` (R1)')
-    path = folder / 'playbook.md'
-    if not path.is_file():
+        raise PlaybookError(Path(), NAME_CHECK)
+    texts = {key: _parsed(text) for key, text in files.items() if kept(key)}
+    path = Path('playbook.md')
+    if path.name not in texts:
         raise PlaybookError(path, 'missing')
-    data, prose = split_front_matter(path, path.read_text())
+    data, prose = split_front_matter(path, texts[path.name])
     front = _front(PlaybookFront, path, data)
 
     names: list[str] = []
-    for entry in sorted(folder.iterdir()):
-        if entry.name == 'playbook.md' or entry.name.startswith('.'):  # D60: a ConfigMap volume's `..data` and its kin
+    for key in sorted(texts):
+        if key == path.name:
             continue
-        stem = entry.name.removesuffix(_SCHEMA_SUFFIX) if entry.name.endswith(_SCHEMA_SUFFIX) else None
-        if entry.is_file() and entry.suffix == '.md' and _NAME.match(entry.stem):
+        entry = PurePosixPath(key)
+        stem = key.removesuffix(_SCHEMA_SUFFIX) if key.endswith(_SCHEMA_SUFFIX) else None
+        if entry.suffix == '.md' and _NAME.match(entry.stem):
             names.append(entry.stem)
-        elif entry.is_file() and stem is not None and _NAME.match(stem) and (folder / f'{stem}.md').is_file():
+        elif stem is not None and _NAME.match(stem) and f'{stem}.md' in texts:
             continue  # a template's schema
         else:
-            raise PlaybookError(entry, "neither the playbook's file nor a template's prompt or result schema (R1)")
+            raise PlaybookError(Path(key), NEITHER)
 
     named = {'first': [front.first], 'templates': front.templates}
     named['per_template'] = list(front.limits.per_template)
@@ -334,25 +381,35 @@ def load_playbook(folder: Path) -> Playbook:
         raise PlaybookError(path, 'a task_template playbook has exactly one template (R4)')
 
     env = sandbox()
-    templates = {n: _load_template(env, folder, n, front.task_template) for n in names}
+    templates = {n: _load_template(env, texts, n, front.task_template) for n in names}
     for loaded in templates.values():
         if isinstance(loaded.front.session, Resume):
+            prompt = Path(f'{loaded.name}.md')
             for resumed in loaded.front.session.resume:
                 if resumed not in names:
-                    raise PlaybookError(
-                        loaded.path, f'`session.resume` names {resumed!r}, not a template in the folder'
-                    )
+                    raise PlaybookError(prompt, f'`session.resume` names {resumed!r}, not a template in the folder')
                 if resumed not in front.templates:
-                    raise PlaybookError(loaded.path, f'`session.resume` names {resumed!r}, not among `templates`')
-    return Playbook(name, folder, front, prose, templates, version_of(folder))
+                    raise PlaybookError(prompt, f'`session.resume` names {resumed!r}, not among `templates`')
+    return Playbook(name, front, prose, templates, files_version(files))
+
+
+def load_playbook(folder: Path) -> Playbook:
+    """One playbook from its folder, named after it (R1): the folder read (`read_folder`), then its files loaded and
+    checked as R5 says (`load_files`); a failure raises PlaybookError naming the file in the folder, or the folder, and
+    the check."""
+    files = read_folder(folder)
+    try:
+        return load_files(folder.name, files)
+    except PlaybookError as e:
+        raise PlaybookError(folder / e.path, e.check) from None
 
 
 def load_playbooks(
     directory: Path, names: list[str] | None = None, *, workspace: Path | None = None
 ) -> dict[str, Playbook]:
-    """R1, R5: every playbook in `directory`, the built-in ones, and in `workspace`, a workspace's, or the ones named,
-    each looked up in both. A missing workspace directory holds none; a name in both directories, or a named one in
-    neither, raises PlaybookError naming both."""
+    """R1, R5 (`srt replay`, clients R12, and the tests): every playbook in `directory`, a checkout's, and in
+    `workspace`, a workspace's, or the ones named, each looked up in both. A missing workspace directory holds none; a
+    name in both directories, or a named one in neither, raises PlaybookError naming both."""
     if not directory.is_dir():
         raise PlaybookError(directory, 'the playbooks directory does not exist')
     roots = [directory] if workspace is None or not workspace.is_dir() else [directory, workspace]

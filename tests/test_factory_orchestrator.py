@@ -11,13 +11,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import errno
 import hashlib
 import json
 import logging
 import os
 import socket
-import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -39,7 +37,6 @@ from shibui_runtime.factory.orchestrator.core import PLAYBOOK_WAIT
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import PlaybookMissingError
 from shibui_runtime.factory.orchestrator.core import default_db_failure
-from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.orchestrator.core import parse_job_name
 from shibui_runtime.factory.orchestrator.main import Config
@@ -58,6 +55,7 @@ from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks.files import NAME_CHECK
 from shibui_runtime.factory.playbooks.files import check_playbook_files
 from shibui_runtime.factory.playbooks.files import kept_files
+from shibui_runtime.factory.playbooks.load import read_folder
 from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.playbooks.render import short
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
@@ -1798,7 +1796,7 @@ async def test_without_linear_keys_the_mr_guard_finds_no_issue(tmp_path: Path) -
 
 def test_an_orchestrator_built_without_linear_keys_has_none() -> None:
     """orchestrator D34."""
-    orchestrator = Orchestrator(MemoryStore(), builtins={}, call=AsyncMock())
+    orchestrator = Orchestrator(MemoryStore(), call=AsyncMock())
     assert orchestrator.linear_keys == ()
 
 
@@ -2022,7 +2020,6 @@ def test_the_configuration(tmp_path: Path) -> None:
     base = OPERATOR_ENV | {'FACTORY_ENV_FILE': str(tmp_path / 'env')}
     config = Config.from_env(base)
     assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == ((), 60.0, 30.0)
-    assert str(config.playbooks_dir) == '/opt/factory/playbooks'
     for none in ('', ' , '):
         assert Config.from_env(base | {'FACTORY_LINEAR_KEYS': none}).linear_keys == (), none
     other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'ENG, OPS'})
@@ -2031,28 +2028,14 @@ def test_the_configuration(tmp_path: Path) -> None:
         Config.from_env({k: v for k, v in base.items() if k != 'FACTORY_ENV_FILE'})
 
 
-async def test_a_playbook_that_fails_its_checks_stops_the_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """R1: the playbooks are checked before anything else, the database included; R42: a failed start writes no ready
-    file."""
-    ready = tmp_path / 'ready'
-    monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
-    bad = tmp_path / 'playbooks' / 'broken'
-    bad.mkdir(parents=True)
-    (bad / 'playbook.md').write_text('no front matter\n')
-    env = OPERATOR_ENV | {
-        'DATABASE_URL': 'postgresql://nowhere',
-        'FACTORY_ENV_FILE': str(tmp_path / 'env'),
-        'FACTORY_PLAYBOOKS_DIR': str(tmp_path / 'playbooks'),
-    }
-    with pytest.raises(SystemExit, match=r'a playbook fails its checks: .*broken/playbook\.md'):
-        await run(env)
-    (bad / 'playbook.md').unlink()
-    bad.rmdir()
-    with pytest.raises(SystemExit, match=r'CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY|cannot be read'):
-        await run(env)
-    assert not ready.exists()
+# R1, api D36: the variables of the image's playbooks, which an older orchestrator and API read
+OLD_PLAYBOOK_ENV = {'FACTORY_PLAYBOOKS_DIR': '/opt/factory/playbooks', 'FACTORY_DEFAULT_PLAYBOOK': 'job'}
+
+
+def test_the_old_playbook_variables_are_ignored(tmp_path: Path) -> None:
+    """R1: a directory of playbooks and a default playbook, still set, change no setting."""
+    base = OPERATOR_ENV | {'FACTORY_ENV_FILE': str(tmp_path / 'env')}
+    assert Config.from_env(base | OLD_PLAYBOOK_ENV) == Config.from_env(base)
 
 
 @pytest.mark.parametrize(
@@ -2067,8 +2050,7 @@ async def test_a_playbook_that_fails_its_checks_stops_the_start(
 async def test_a_doubled_or_missing_credential_stops_the_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: str
 ) -> None:
-    """R1, R40, R42: the built-in playbooks, and an env file with both credentials, neither, both empty, or only another
-    variable."""
+    """R1, R40, R42: an env file with both credentials, neither, both empty, or only another variable."""
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
     connected: list[str] = []
@@ -2080,11 +2062,7 @@ async def test_a_doubled_or_missing_credential_stops_the_start(
     monkeypatch.setattr(PgStore, 'connect', connect)
     env_file = tmp_path / '.env.docker'
     env_file.write_text(lines)
-    env = OPERATOR_ENV | {
-        'DATABASE_URL': 'postgresql://nowhere',
-        'FACTORY_ENV_FILE': str(env_file),
-        'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
-    }
+    env = OPERATOR_ENV | {'DATABASE_URL': 'postgresql://nowhere', 'FACTORY_ENV_FILE': str(env_file)}
     with pytest.raises(SystemExit, match=BOTH) as raised:
         await run(env)
     for secret in ('oa-1', 'sk-2', 'gh-3'):
@@ -2103,8 +2081,8 @@ async def test_the_ready_file_once_the_sync_server_listens(
     credential: tuple[str, str],
 ) -> None:
     """R42, R1, k8s D29: the start runs (the in-memory store), and the file exists once the sync calls' server listens,
-    before the decisions due; the start's log names the built-in playbooks alone (R1, R62; playbooks R1), with the
-    fixture conf directory's `playbooks/` in place. R40, R32: with each credential."""
+    before the decisions due; the start's log names Claude Code's version, and with an empty record, the fixture conf
+    directory's `playbooks/` in place, no playbook (R1, R62). R40, R32: with each credential."""
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
     seen: dict[str, Any] = {}
@@ -2128,17 +2106,18 @@ async def test_the_ready_file_once_the_sync_server_listens(
     env = OPERATOR_ENV | {
         'DATABASE_URL': 'postgresql://nowhere',
         'FACTORY_ENV_FILE': str(env_file),
-        'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
         'PATH': str(no_claude),
     }
     caplog.set_level(logging.INFO, logger=orchestrator_main.__name__)
+    caplog.set_level(logging.INFO, logger=CORE_LOG)
     with pytest.raises(RuntimeError, match='ends the run here'):
         await run(env)
     assert seen == {'take_due': (True, True), 'credential': credential}
     assert credential[1] not in caplog.text
     assert SAMPLE.is_relative_to(repos.CONF_DIR)  # the fixture conf directory's `playbooks/sample`, in place
-    [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('built-in playbooks ')]
-    assert started == f'built-in playbooks {LOADED}, from {PLAYBOOKS}; Claude Code unknown'
+    messages = [r.getMessage() for r in caplog.records]
+    assert 'Claude Code unknown' in messages
+    assert 'deciding with no playbook' in messages
 
 
 @pytest.mark.parametrize(
@@ -2934,7 +2913,7 @@ class Start:
         env_file.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
         no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
         no_claude.mkdir()
-        self.env = {'FACTORY_ENV_FILE': str(env_file), 'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS), 'PATH': str(no_claude)}
+        self.env = {'FACTORY_ENV_FILE': str(env_file), 'PATH': str(no_claude)}
         start = self
 
         async def connect(url: str) -> MemoryStore:
@@ -3920,12 +3899,12 @@ async def test_a_run_calls_decisions_follow_its_answer(world: World) -> None:
 # --- M10: the versions, R58's check, the playbook call, the record's playbooks at the start (R57 to R63, D51 to D53;
 # A23) ---
 
-FILES = folder_files(SAMPLE)  # the fixture workspace's `sample`, as a `Playbook` holds it
+FILES = read_folder(SAMPLE)  # the fixture workspace's `sample`, as a `Playbook` holds it
 V1 = version_of(SAMPLE)
 CHANGED = FILES | {'playbook.md': FILES['playbook.md'] + '\nA second version.\n'}
 BROKEN = FILES | {'playbook.md': 'no front matter\n'}
 BROKEN_TEXT = 'playbook.md: no front matter: the file must start with a line `---`'
-LONG = 'a' * 297 + '.md'  # 300 bytes, above a file name's 255
+LONG = 'a' * 297 + '.md'  # 300 bytes, above the 255 a file system takes for a file's name
 
 
 def version_of_files(files: dict[str, str], name: str = 'sample') -> str:
@@ -3935,13 +3914,13 @@ def version_of_files(files: dict[str, str], name: str = 'sample') -> str:
 
 
 V2 = version_of_files(CHANGED)
-# a `Playbook` named like the built-in `question`, with a version of its own (D55), and the image's copy's version
-QUESTION = folder_files(PLAYBOOKS / 'question')
+# `question`'s files, as the chart's `Playbook` holds them (k8s D51), and a version of its own
+QUESTION = read_folder(PLAYBOOKS / 'question')
 QUESTION_2 = QUESTION | {'playbook.md': QUESTION['playbook.md'] + '\nA version of the workspace.\n'}
 Q1 = BOOKS['question'].version
 Q2 = version_of_files(QUESTION_2, 'question')
-# software-change's files under another name, as a workspace copies a built-in playbook (D55)
-CHANGE = folder_files(PLAYBOOKS / 'software-change')
+# software-change's files under another name, as a workspace copies a playbook (D55)
+CHANGE = read_folder(PLAYBOOKS / 'software-change')
 MISSING = "the orchestrator doesn't hold the recorded version of the playbook {} yet"  # D55's 503 and WARNING
 GONE = "The router's decision failed: LookupError: playbook {} is not loaded. Reply, or cancel the task."  # R30's
 
@@ -3950,27 +3929,6 @@ async def recorded(world: World, name: str = 'sample') -> Any:
     """The name's row of `playbooks` (store R38)."""
     async with world.store.transaction() as tx:
         return await tx.get_playbook(name)
-
-
-@pytest.fixture
-def temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """R58: the parent of the temporary folders, so that a test sees each one removed and nothing beside them."""
-    folder = tmp_path / 'tmp'
-    folder.mkdir()
-    monkeypatch.setattr(tempfile, 'tempdir', str(folder))
-    return folder
-
-
-def refusing(monkeypatch: pytest.MonkeyPatch, code: int, key: str = 'note.md') -> None:
-    """Writing the file `key` raises an `OSError` with `code`, as the file system would."""
-    real = Path.write_bytes
-
-    def write_bytes(self: Path, data: Any) -> int:
-        if self.name == key:
-            raise OSError(code, os.strerror(code), str(self))
-        return real(self, data)
-
-    monkeypatch.setattr(Path, 'write_bytes', write_bytes)
 
 
 # R63's versions
@@ -4035,41 +3993,34 @@ async def test_a_task_and_a_job_from_before_0014_have_no_version(world: World) -
 
 
 @pytest.mark.parametrize(
-    ('name', 'files', 'text', 'written'),
+    ('name', 'files', 'text'),
     [
-        ('question', FILES | {'': 'x'}, "the key '' is no file name", False),
-        ('..', FILES | {'': 'x'}, f'..: {NAME_CHECK}', False),
-        ('.', FILES | {'': 'x'}, f'.: {NAME_CHECK}', False),
-        ('Sample', FILES | {'': 'x'}, f'Sample: {NAME_CHECK}', False),
-        ('a.b', FILES, f'a.b: {NAME_CHECK}', False),
-        ('sample', FILES | {'': 'x', 'note.md': 'a\x00'}, "the key '' is no file name", False),
-        ('sample', FILES | {'.': 'x'}, "the key '.' is no file name", False),
-        ('sample', FILES | {'..': 'x'}, "the key '..' is no file name", False),
-        ('sample', FILES | {'a/b': 'x'}, "the key 'a/b' is no file name", False),
-        ('sample', FILES | {'a\x00b': 'x'}, "the key 'a\\x00b' is no file name", False),
+        ('question', FILES | {'': 'x'}, "the key '' is no file name"),
+        ('..', FILES | {'': 'x'}, f'..: {NAME_CHECK}'),
+        ('.', FILES | {'': 'x'}, f'.: {NAME_CHECK}'),
+        ('Sample', FILES | {'': 'x'}, f'Sample: {NAME_CHECK}'),
+        ('a.b', FILES, f'a.b: {NAME_CHECK}'),
+        ('sample', FILES | {'': 'x', 'note.md': 'a\x00'}, "the key '' is no file name"),
+        ('sample', FILES | {'.': 'x'}, "the key '.' is no file name"),
+        ('sample', FILES | {'..': 'x'}, "the key '..' is no file name"),
+        ('sample', FILES | {'a/b': 'x'}, "the key 'a/b' is no file name"),
+        ('sample', FILES | {'a\x00b': 'x'}, "the key 'a\\x00b' is no file name"),
         (
             'sample',
             FILES | {'note.md': 'a\x00b', LONG: 'x'},
             'note.md: its text holds a NUL character, which the record cannot hold (store R12a)',
-            False,
         ),
-        (
-            'sample',
-            FILES | {LONG: 'x', 'playbook.md': 'broken'},
-            f'{LONG}: the file system refuses this file name (File name too long)',
-            True,
-        ),
+        ('sample', FILES | {LONG: 'x', 'playbook.md': 'broken'}, BROKEN_TEXT),
         (
             'sample',
             FILES | {'notes.txt': 'x'},
             "notes.txt: neither the playbook's file nor a template's prompt or result schema (R1)",
-            True,
         ),
-        ('sample', BROKEN, BROKEN_TEXT, True),
-        ('sample', {k: v for k, v in FILES.items() if k != 'playbook.md'}, 'playbook.md: missing', True),
+        ('sample', BROKEN, BROKEN_TEXT),
+        ('sample', {k: v for k, v in FILES.items() if k != 'playbook.md'}, 'playbook.md: missing'),
     ],
     ids=[
-        'a built-in name',
+        'the name question',
         'name ..',
         'name .',
         'name upper case',
@@ -4080,28 +4031,30 @@ async def test_a_task_and_a_job_from_before_0014_have_no_version(world: World) -
         'key a/b',
         'a NUL in a key',
         'a NUL in a text',
-        'a 300-byte key',
+        'a 300-byte key, then the loader',
         'a key the loader refuses',
         "the loader's check",
         'a missing file',
     ],
 )
-def test_r58s_checks_in_order(
-    monkeypatch: pytest.MonkeyPatch, temporary: Path, name: str, files: dict[str, str], text: str, written: bool
-) -> None:
-    """A23: R58, D55: each case holds a later failure too; a built-in's name is checked as any other."""
-    made: list[str] = []
-    real = tempfile.TemporaryDirectory
-
-    def recording(*args: Any, **kwargs: Any) -> Any:
-        made.append('a temporary folder')
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(tempfile, 'TemporaryDirectory', recording)
+def test_r58s_checks_in_order(name: str, files: dict[str, str], text: str) -> None:
+    """A23: R58, D55, playbooks D61: each case holds a later failure too; `question` is checked as any other name; a
+    key of 300 bytes is no file system's to refuse."""
     assert check_playbook_files(name, files) == text
-    assert str(temporary) not in text
-    assert list(temporary.iterdir()) == []
-    assert made == (['a temporary folder'] if written else [])
+
+
+def test_a_300_byte_key_is_taken() -> None:
+    """A23: R58, playbooks D61: a template whose files' names are 300 bytes and more passes the checks."""
+    stem = LONG.removesuffix('.md')
+    named = FILES['playbook.md'].replace('first: note\ntemplates: [note]', f'first: {stem}\ntemplates: [{stem}]')
+    files = {
+        'playbook.md': named,
+        LONG: FILES['note.md'],
+        f'{stem}.schema.json': FILES['note.schema.json'],
+    }
+    loaded = check_playbook_files('sample', files)
+    assert isinstance(loaded, Playbook), loaded
+    assert list(loaded.templates) == [stem]
 
 
 def test_a_name_that_isnt_r1s_pattern_fails_with_the_loaders_own_text(tmp_path: Path) -> None:
@@ -4111,15 +4064,14 @@ def test_a_name_that_isnt_r1s_pattern_fails_with_the_loaders_own_text(tmp_path: 
     assert raised.value.check == NAME_CHECK
 
 
-def test_a_failure_of_the_folder_itself_names_the_playbook(monkeypatch: pytest.MonkeyPatch, temporary: Path) -> None:
-    """A23: R58: a loader's failure on the folder itself."""
+def test_a_failure_of_the_playbook_itself_names_the_playbook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A23: R58: a loader's failure on the playbook itself, not on one of its files."""
 
-    def failing(folder: Path) -> Playbook:
-        raise PlaybookError(folder, 'a check of the folder')
+    def failing(name: str, files: dict[str, str]) -> Playbook:
+        raise PlaybookError(Path(), 'a check of the playbook')
 
-    monkeypatch.setattr(files_module, 'load_playbook', failing)
-    assert check_playbook_files('sample', FILES) == 'sample: a check of the folder'
-    assert list(temporary.iterdir()) == []
+    monkeypatch.setattr(files_module, 'load_files', failing)
+    assert check_playbook_files('sample', FILES) == 'sample: a check of the playbook'
 
 
 async def test_a_dot_key_is_left_out(world: World) -> None:
@@ -4129,24 +4081,6 @@ async def test_a_dot_key_is_left_out(world: World) -> None:
     assert version_of_files(files) == V1
     assert await world.playbook(files=files) == c.PlaybookAnswer(ready=True, playbook_version=V1)
     assert world.store.tables.playbook_versions['sample', V1].files == FILES
-
-
-@pytest.mark.parametrize('code', [errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ, errno.ENOSPC, errno.EACCES])
-def test_only_a_refused_name_fails_the_check_while_writing(
-    monkeypatch: pytest.MonkeyPatch, temporary: Path, code: int
-) -> None:
-    """A23: R58."""
-    refusing(monkeypatch, code)
-    if code in (errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ):
-        text = check_playbook_files('sample', FILES)
-        assert text == f'note.md: the file system refuses this file name ({os.strerror(code)})'
-        assert str(temporary) not in text
-    else:
-        with pytest.raises(RuntimeError) as raised:
-            check_playbook_files('sample', FILES)
-        assert not isinstance(raised.value, OSError)
-        assert str(temporary) not in str(raised.value)
-    assert list(temporary.iterdir()) == []
 
 
 # the route (R57)
@@ -4256,19 +4190,22 @@ async def test_after_a_commit_answered_503_the_next_call_follows_the_record(
     assert (held.version if held is not None else None, answer.playbook_version) == (current, current)
 
 
-async def test_another_os_error_while_writing_is_answered_500(
-    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, temporary: Path
+async def test_an_error_that_is_no_database_failure_is_answered_500(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A23: R57, R58: a full disk, with the store's own classifier of database failures."""
+    """A23: R57: a bug in the check, with the store's own classifier of database failures."""
     world.orch = world.orchestrator(is_db_failure=None)
-    refusing(monkeypatch, errno.ENOSPC)
+
+    def broken(name: str, files: dict[str, str]) -> Playbook | str:
+        raise RuntimeError('a bug')
+
+    monkeypatch.setattr(core_module, 'check_playbook_files', broken)
     with caplog.at_level(logging.ERROR):
         async with sync_client(world) as client:
             response = await client.post('/playbooks/sample/sync', json=playbook_body(), headers=BEARER)
     assert (response.status_code, response.json()) == (500, {'detail': 'the playbook call failed'})
     [record] = [r for r in caplog.records if r.getMessage() == 'the playbook call of sample failed']
     assert record.exc_info is not None
-    assert list(temporary.iterdir()) == []
     assert world.store.tables.playbook_versions == {}
     assert 'sample' not in world.orch.playbooks
 
@@ -4317,26 +4254,32 @@ async def test_an_invalid_version_leaves_the_previous_one(world: World, caplog: 
     assert 'other' not in world.orch.playbooks
 
 
-async def test_a_playbook_named_like_a_built_in_takes_its_place(world: World) -> None:
-    """A23: D55, R57 to R61, R48, R63, contracts R23: a `Playbook` named `question` is checked, recorded and used like
-    any other; without a version of the record that loads, the image's copy is used; each answer carries the version
-    decided with."""
+async def test_question_is_checked_recorded_used_and_deleted_like_any_other(tmp_path: Path) -> None:
+    """A23: D55, R57 to R61, R48, R30, R63, contracts R23: an orchestrator that holds no playbook. A broken call of
+    `question` brings none; a valid one is recorded and used, and a broken one after it leaves it in use; a deleted
+    one leaves no playbook under the name, so a new run is refused and a running task asks at its next decision. Each
+    answer carries the version decided with, none when none."""
+    world = World(tmp_path, books={})
     broken = QUESTION | {'playbook.md': 'no front matter\n'}
-    assert await world.playbook('question', broken) == c.PlaybookAnswer(
-        ready=False, message=BROKEN_TEXT, playbook_version=Q1
-    )
-    assert await world.playbook('question', QUESTION_2) == c.PlaybookAnswer(ready=True, playbook_version=Q2)
-    assert (await recorded(world, 'question')).version == Q2
-    assert world.orch.playbooks['question'].version == Q2
-    task_id, job = await world.submit('question')
-    assert ((await world.task(task_id)).playbook_version, job.playbook_version) == (Q2, Q2)
-    answer = await world.playbook('question', broken)
-    assert answer == c.PlaybookAnswer(ready=False, message=BROKEN_TEXT, playbook_version=Q2)
-    assert await world.playbook('question', {}, deleted=True) == c.PlaybookAnswer(ready=False, playbook_version=Q1)
-    assert (await recorded(world, 'question')).version is None
-    assert world.orch.playbooks['question'] is BOOKS['question']
+    assert await world.playbook('question', broken) == c.PlaybookAnswer(ready=False, message=BROKEN_TEXT)
+    assert 'question' not in world.orch.playbooks
+    assert await world.playbook('question', QUESTION) == c.PlaybookAnswer(ready=True, playbook_version=Q1)
+    assert (await recorded(world, 'question')).version == Q1
     task_id, job = await world.submit('question')
     assert ((await world.task(task_id)).playbook_version, job.playbook_version) == (Q1, Q1)
+    await world.started(job)
+    answer = await world.playbook('question', broken)
+    assert answer == c.PlaybookAnswer(ready=False, message=BROKEN_TEXT, playbook_version=Q1)
+    assert world.orch.playbooks['question'].version == Q1
+    assert await world.playbook('question', {}, deleted=True) == c.PlaybookAnswer(ready=False)
+    assert (await recorded(world, 'question')).version is None
+    assert world.orch.playbooks == {}
+    refused = await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, "no playbook 'question': the orchestrator loaded ")
+    await world.finished(job)
+    task = await world.task(task_id)
+    assert (task.state, task.question) == ('waiting', GONE.format('question'))
+    assert world.router.calls() == []
 
 
 async def test_a_delete_clears_the_current_version(world: World) -> None:
@@ -4406,40 +4349,62 @@ async def preload(start: Start, *versions: tuple[str, str, dict[str, str]]) -> N
 
 
 def started_with(caplog: pytest.LogCaptureFixture) -> str:
-    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('deciding with the playbooks ')]
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('deciding with ')]
     return line
 
 
-def sources(**others: str) -> str:
-    """R62's log line: the image's playbooks and `others`, by name."""
-    named = dict.fromkeys(BOOKS, 'the image') | others
-    return 'deciding with the playbooks ' + ', '.join(f'{name} ({source})' for name, source in sorted(named.items()))
+def deciding(*names: str) -> str:
+    """R62's log line: the playbooks it decides with, by name, or none."""
+    return f'deciding with the playbooks {", ".join(sorted(names))}' if names else 'deciding with no playbook'
 
 
-async def test_the_start_records_the_built_in_playbooks_once(start: Start, caplog: pytest.LogCaptureFixture) -> None:
-    """A23: R62, R1, D55, store R37, R38: two starts, with the fixture conf directory's `playbooks/sample` in place, of
-    which nothing is loaded or recorded; before the second, the record holds a current version of `question`, which
-    the second decides with in place of the image's copy."""
+async def test_a_start_with_an_empty_record_decides_with_no_playbook_until_a_call_brings_one(
+    start: Start, caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """A23: R62, R1, R48, R57, R59, D55: a start with an empty record, the old variables still set (a directory that
+    holds a broken playbook, and a default) and the fixture conf directory's `playbooks/sample` in place, records
+    nothing and holds no playbook; a run of `question` is refused as unknown; a playbook call brings `question`, and
+    the next run is recorded with its version."""
     assert SAMPLE.is_relative_to(repos.CONF_DIR)
+    broken = tmp_path / 'playbooks' / 'question'
+    broken.mkdir(parents=True)
+    (broken / 'playbook.md').write_text('no front matter\n')
+    caplog.set_level(logging.INFO, logger=CORE_LOG)
+    await start.run(OPERATOR_ENV | OLD_PLAYBOOK_ENV | {'FACTORY_PLAYBOOKS_DIR': str(tmp_path / 'playbooks')})
+    assert (start.store.tables.playbook_versions, start.store.tables.playbooks) == ({}, {})
+    orchestrator = start.orchestrator
+    assert orchestrator is not None
+    assert orchestrator.playbooks == {}
+    assert started_with(caplog) == deciding()
+    task_id, uid = uuid4(), uuid4()
+    run = c.RunObserved.model_validate(run_body(task_id, uid))
+    answer, _ = await orchestrator.run_sync(str(task_id), run)
+    assert (answer.recorded, answer.refused) == (False, "no playbook 'question': the orchestrator loaded ")
+    observed = c.PlaybookObserved(files=QUESTION, deleted=False)
+    assert await orchestrator.playbook_sync('question', observed) == c.PlaybookAnswer(ready=True, playbook_version=Q1)
+    answer, _ = await orchestrator.run_sync(str(task_id), run)
+    assert answer.recorded
+    async with start.store.transaction() as tx:
+        task = await tx.get_task(task_id)
+    assert task is not None
+    assert (task.playbook, task.playbook_version) == ('question', Q1)
+
+
+async def test_the_start_records_no_version(start: Start, caplog: pytest.LogCaptureFixture) -> None:
+    """A23: R62, D55, store R37, R38: the record holds a current version of `question`, which the start decides with,
+    and nothing else; it records nothing."""
+    await preload(start, ('question', Q2, QUESTION_2))
+    preloaded = copy.deepcopy(start.store.tables)
     caplog.set_level(logging.INFO, logger=CORE_LOG)
     await start.run(OPERATOR_ENV)
-    first = copy.deepcopy(start.store.tables.playbook_versions)
-    folders = {name: PLAYBOOKS / name for name in BOOKS}
-    assert set(first) == {(name, version_of(folder)) for name, folder in folders.items()}
-    for (name, _), row in first.items():
-        assert row.files == folder_files(folders[name]), name
-    assert start.store.tables.playbooks == {}
+    assert (start.store.tables.playbook_versions, start.store.tables.playbooks) == (
+        preloaded.playbook_versions,
+        preloaded.playbooks,
+    )
     assert start.orchestrator is not None
-    assert sorted(start.orchestrator.playbooks) == sorted(BOOKS)
-    assert started_with(caplog) == sources()
-    await preload(start, ('question', Q2, QUESTION_2))
-    preloaded = copy.deepcopy(start.store.tables.playbook_versions)
-    assert set(preloaded) == {*first, ('question', Q2)}
-    caplog.clear()
-    await start.run(OPERATOR_ENV)
-    assert start.store.tables.playbook_versions == preloaded
+    assert list(start.orchestrator.playbooks) == ['question']
     assert start.orchestrator.playbooks['question'].version == Q2
-    assert started_with(caplog) == sources(question='the record')
+    assert started_with(caplog) == deciding('question')
 
 
 async def test_the_records_current_versions_are_loaded_at_the_start(
@@ -4454,15 +4419,14 @@ async def test_the_records_current_versions_are_loaded_at_the_start(
     playbooks = start.orchestrator.playbooks
     assert (playbooks['other'].version, playbooks['sample'].version) == (V1, V2)
     assert ('sample', V1) not in start.store.tables.playbook_versions
-    assert started_with(caplog) == sources(other='the record', sample='the record')
+    assert started_with(caplog) == deciding('other', 'sample')
 
 
 async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A23: R62, D52, D55: three names, one of them `sample`, which the fixture conf directory holds as a folder too,
-    and one `question`, a built-in's: neither of the first two is in the playbooks it decides with, and `question` is
-    the image's copy."""
+    and one `question`: none of them is in the playbooks it decides with, whatever its name."""
     bad = 'b' * 64
     await preload(start, ('other', bad, BROKEN), ('question', bad, BROKEN), ('sample', bad, BROKEN))
     caplog.set_level(logging.INFO, logger=CORE_LOG)
@@ -4474,10 +4438,8 @@ async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
         for name in ('other', 'question', 'sample')
     ]
     assert start.orchestrator is not None
-    assert 'other' not in start.orchestrator.playbooks
-    assert 'sample' not in start.orchestrator.playbooks
-    assert start.orchestrator.playbooks['question'].version == Q1
-    assert started_with(caplog) == sources()
+    assert start.orchestrator.playbooks == {}
+    assert started_with(caplog) == deciding()
 
 
 # a playbook missing for now (D55)
@@ -4485,7 +4447,7 @@ async def test_a_recorded_version_that_fails_a_check_is_skipped_at_the_start(
 
 def restarted(world: World) -> None:
     """A start whose R62 skipped every recorded version (D55): a new orchestrator over the same record and clock that
-    holds the built-in playbooks alone, its `PLAYBOOK_WAIT` counting from now."""
+    holds the world's playbooks alone (none of the record's), its `PLAYBOOK_WAIT` counting from now."""
     world.orch = world.orchestrator()
 
 
@@ -4633,6 +4595,41 @@ async def test_a_due_decision_asks_once_the_wait_is_over(world: World) -> None:
     await world.orch.take_due()
     task = await world.task(task_id)
     assert (task.state, task.question, task.decision_due_at) == ('waiting', GONE.format('sample'), None)
+    assert world.router.calls() == []
+
+
+async def test_a_recorded_software_change_the_loader_refuses_is_missing_for_now_after_a_start(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A23: D55, D52, R62, R48, R44, R30: the record's current version of `software-change` is one the loader refuses,
+    and the orchestrator starts again: the start skips it, and within `PLAYBOOK_WAIT` it is missing for now, like any
+    other name. A new run of it is answered 503 with nothing written, and so is the end report of its running task's
+    lost first attempt; a finished job's decision stays due."""
+    task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.')
+    await world.started(shape)
+    bad = 'b' * 64
+    async with world.store.transaction() as tx:
+        row = PlaybookVersionRow(name='software-change', version=bad, files=BROKEN, recorded_at=world.clock())
+        await tx.insert_playbook_version(row)
+        await tx.set_playbook(PlaybookRow(name='software-change', version=bad, changed_at=world.clock()))
+    world.orch = world.orchestrator(books={})
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await world.orch.load_record()
+    assert world.orch.playbooks == {}
+    skipped = f"the record's current version {bad} fails its checks and is skipped: {BROKEN_TEXT}"
+    assert logged(caplog, logging.WARNING) == [f'the playbook software-change: {skipped}']
+    before = await tables(world)
+    run_id = uuid4()
+    body = run_body(run_id, uuid4(), spec=run_spec('software-change'))
+    async with sync_client(world) as client:
+        run = await client.post(f'/runs/{run_id}/sync', json=body, headers=BEARER)
+        lost = await client.post(f'/jobs/{fj(shape)}/observed', json=observed(), headers=BEARER)
+    missing = (503, {'detail': MISSING.format('software-change')})
+    assert ((run.status_code, run.json()), (lost.status_code, lost.json())) == (missing, missing)
+    assert await tables(world) == before
+    await world.finished(shape, result={**sample('shape'), 'spec': 'The shaped spec.'})
+    task = await world.task(task_id)
+    assert (task.state, task.decision_due_at is not None, task.spec) == ('running', True, None)
     assert world.router.calls() == []
 
 
