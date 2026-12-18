@@ -629,7 +629,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
 
     /**
      * The condition `type` set to `value` in `conditions`, in its place; its `lastTransitionTime` is `now` for a new
-     * condition and changes, to `now`, only when its status does (R29; from M10 a Playbook's `Ready`, R35).
+     * condition and changes, to `now`, only when its status does (R29; from M10 a Playbook's `Ready`, R35; a
+     * FactoryJob's `Reported` and `StartReported`, R17, R17a).
      */
     static void condition(
             List<Condition> conditions,

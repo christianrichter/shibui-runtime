@@ -8,7 +8,6 @@ import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
 import io.crichter.shibuiruntime.operator.resource.RunMessage;
 import io.crichter.shibuiruntime.operator.resource.RunMessageType;
 import io.fabric8.kubernetes.api.model.Condition;
-import io.fabric8.kubernetes.api.model.ConditionBuilder;
 import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
@@ -46,14 +45,15 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D24): holds it with its finalizer until its end is
- * reported, admits it within its pool's limit, starts its worker's Job after its ConfigMap and its JobResult, follows
- * the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status and the
- * events, reports the worker's start and its end, the end with the worker's outcome and its JobResult's text, to the
- * orchestrator, from M9 the end of a run's FactoryJob once its run's cancel or deletion is recorded, ends one deleted
- * before its end as `Deleted`, and deletes the FactoryJob a day after its end was reported. Its status is written from
- * a fresh read with its resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what
- * follows a write (the pause, an event, a delete, the finalizer's removal) runs only once it has succeeded.
+ * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D24): removes the finalizer it was created with once
+ * its end is reported, admits it within its pool's limit, starts its worker's Job after its ConfigMap and its
+ * JobResult, follows the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes
+ * the status and the events, reports the worker's start and its end, the end with the worker's outcome and its
+ * JobResult's text, to the orchestrator, from M9 the end of a run's FactoryJob once its run's cancel or deletion is
+ * recorded, ends one deleted before its end as `Deleted`, and deletes the FactoryJob a day after its end was reported.
+ * Its status is written from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the
+ * reconcile is retried; what follows a write (the pause, an event, a delete, the finalizer's removal) runs only once it
+ * has succeeded.
  */
 public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration RECHECK = Duration.ofSeconds(2);
@@ -110,7 +110,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
      * comment on RETRY_FIRST), and is called on every event of a FactoryJob, also while it is being deleted and once it
      * is gone, so that it manages its finalizer itself (R15b, R17b, D23): JOSDK otherwise sends a FactoryJob being
      * deleted only to a Cleaner, whose finalizer it adds to every FactoryJob, a Reported one too, and removes only at
-     * the delete.
+     * the delete. It never adds the finalizer, which the operator gives each FactoryJob it creates (R28).
      */
     public static RegisteredController<FactoryJob> register(Operator operator, FactoryJobReconciler reconciler) {
         return operator.register(
@@ -151,13 +151,12 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     @Override
-    public UpdateControl<FactoryJob> reconcile(FactoryJob cached, Context<FactoryJob> context) {
-        // gone, once its finalizer was removed (R17b) or by a delete before the operator held it: nothing is left to do
+    public UpdateControl<FactoryJob> reconcile(FactoryJob factoryJob, Context<FactoryJob> context) {
+        // gone, once its finalizer was removed, or deleted without one (R17b): nothing is left to do
         if (context.isPrimaryResourceDeleted()) {
             return UpdateControl.noUpdate();
         }
         KubernetesClient client = context.getClient();
-        FactoryJob factoryJob = needsHold(cached) ? hold(client, cached) : cached;
         if (factoryJob.isMarkedForDeletion() && Launches.phase(factoryJob) == FactoryJobPhase.Pending) {
             return deletedBeforeItsStart(client, factoryJob);
         }
@@ -172,27 +171,12 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         };
     }
 
-    // R17b: the finalizer goes to every FactoryJob that lacks it, isn't Reported and isn't being deleted, which the API
-    // server refuses
-    private static boolean needsHold(FactoryJob factoryJob) {
-        return !factoryJob.hasFinalizer(FINALIZER)
-                && !factoryJob.isMarkedForDeletion()
-                && reported(factoryJob).isEmpty();
-    }
-
-    /**
-     * R17b, D23: the finalizer added before anything else, so before the ConfigMap of a new FactoryJob (R8), on the
-     * resourceVersion read, so a write on a stale read fails (409) and the reconcile is retried.
-     */
-    private static FactoryJob hold(KubernetesClient client, FactoryJob factoryJob) {
-        factoryJob.addFinalizer(FINALIZER);
-        FactoryJob written = client.resource(factoryJob).update();
-        log.info("{}: the finalizer {} added", factoryJob.getMetadata().getName(), FINALIZER);
-        return written;
-    }
-
-    // R17b: only the report's finalizer removed, on the resourceVersion read; any other is left as it is
+    // R17b: only the report's finalizer removed, on the resourceVersion read; any other is left as it is, and a
+    // FactoryJob without it isn't written
     private static void release(KubernetesClient client, FactoryJob factoryJob) {
+        if (!factoryJob.hasFinalizer(FINALIZER)) {
+            return;
+        }
         factoryJob.removeFinalizer(FINALIZER);
         client.resource(factoryJob).update();
         log.info("{}: the finalizer {} removed", factoryJob.getMetadata().getName(), FINALIZER);
@@ -211,9 +195,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         Optional<Instant> reported = reported(cached);
         if (reported.isPresent()) {
             // R17b: a Reported FactoryJob found with the finalizer, which an earlier reconcile didn't remove
-            if (cached.hasFinalizer(FINALIZER)) {
-                release(client, cached);
-            }
+            release(client, cached);
             if (!clock.instant().isBefore(reported.get().plus(KEPT))) {
                 client.resource(cached).delete();
                 log.info("{}: deleted, a day after its end was reported", name);
@@ -246,7 +228,18 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             // the reconcile fails, and JOSDK's retry (register) sends it again
             throw new IllegalStateException(name + ": " + message);
         }
-        mark(factoryJob, REPORTED, "the orchestrator recorded the end");
+        // R17: the condition Reported, set as a run's and a Playbook's conditions are
+        List<Condition> conditions = new ArrayList<>(
+                Objects.requireNonNullElse(factoryJob.getStatus().getConditions(), List.<Condition>of()));
+        PlaybookRunReconciler.condition(
+                conditions,
+                REPORTED,
+                true,
+                "Recorded",
+                "the orchestrator recorded the end",
+                factoryJob.getMetadata().getGeneration(),
+                clock.instant());
+        factoryJob.getStatus().setConditions(conditions);
         FactoryJob written = write(client, factoryJob);
         log.info("{}: {}: the orchestrator recorded the end", name, REPORTED);
         // R15b, R17b: the end reported, then the finalizer removed
@@ -342,23 +335,6 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                 .filter(condition -> type.equals(condition.getType()) && "True".equals(condition.getStatus()))
                 .findFirst()
                 .map(condition -> Instant.parse(condition.getLastTransitionTime()));
-    }
-
-    // R17, R17a: the condition `type`, true from now, in place of any earlier one
-    private void mark(FactoryJob factoryJob, String type, String message) {
-        FactoryJobStatus status = factoryJob.getStatus();
-        List<Condition> conditions = new ArrayList<>(Objects.requireNonNullElse(status.getConditions(), List.of()));
-        conditions.removeIf(condition -> type.equals(condition.getType()));
-        conditions.add(new ConditionBuilder()
-                .withType(type)
-                .withStatus("True")
-                .withReason("Recorded")
-                .withMessage(message)
-                .withLastTransitionTime(
-                        clock.instant().truncatedTo(ChronoUnit.SECONDS).toString())
-                .withObservedGeneration(factoryJob.getMetadata().getGeneration())
-                .build());
-        status.setConditions(conditions);
     }
 
     private static UpdateControl<FactoryJob> recheck(Duration delay) {
@@ -662,7 +638,18 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             // the reconcile fails, and JOSDK's retry (register) sends it again
             throw new IllegalStateException(name + ": " + message);
         }
-        mark(factoryJob, START_REPORTED, "the orchestrator recorded the start");
+        // R17a: the condition StartReported, set as a run's and a Playbook's conditions are
+        List<Condition> conditions =
+                new ArrayList<>(Objects.requireNonNullElse(status.getConditions(), List.<Condition>of()));
+        PlaybookRunReconciler.condition(
+                conditions,
+                START_REPORTED,
+                true,
+                "Recorded",
+                "the orchestrator recorded the start",
+                factoryJob.getMetadata().getGeneration(),
+                clock.instant());
+        status.setConditions(conditions);
         write(client, factoryJob);
         log.info("{}: {}: the orchestrator recorded the start", name, START_REPORTED);
     }
