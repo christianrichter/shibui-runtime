@@ -667,9 +667,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   A folder is read into the loader's form, each file's name and its text (D61): each entry but those whose name starts
   with a dot, in the order of the names, a link to a file followed, its bytes read as UTF-8; an entry that isn't a
   regular file (a subdirectory, a broken link, a socket) is refused as a file R1 doesn't take, naming it, and so is a
-  file that can't be read or isn't UTF-8. `srt conf check`, which lists a workspace's directory, skips a folder whose
-  name starts with a dot or an underscore, which no playbook's name does; `srt replay` looks up the playbooks it
-  replays by name (R5).
+  regular file whose bytes can't be read or aren't UTF-8. An entry whose kind the file system won't tell (in a folder
+  without search permission) raises the file system's error, as the loader's folder did before. `srt conf check`,
+  which lists a workspace's directory, skips a folder whose name starts with a dot or an underscore, which no
+  playbook's name does; `srt replay` looks up the playbooks it replays by name (R5).
 
   The playbook a task gets when it names none is `question` ([api](api.md) R4, D36).
 - **R2** `playbook.md`: YAML front matter between `---` lines, then the prose the router reads. The front matter:

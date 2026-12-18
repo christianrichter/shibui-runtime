@@ -208,8 +208,8 @@ async def test_a_workspace_playbook_named_question_passes(tmp_path: Path) -> Non
 async def test_an_unreadable_file_of_a_playbook_is_a_failure_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R2, R4, playbooks R1, R5: a workspace playbook's file that can't be read, a stray one as a template's, is its
-    folder's one failure, named under `<dir>`, and the other checks still run; not a traceback."""
+    """R2, R4, playbooks R1, R5: a workspace playbook's regular file whose bytes can't be read, a stray one as a
+    template's, is its folder's one failure, named under `<dir>`, and the other checks still run; not a traceback."""
     real = Path.read_bytes
 
     def read_bytes(self: Path) -> bytes:
