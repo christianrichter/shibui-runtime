@@ -100,14 +100,18 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - jsonschema2pojo 1.3.3's command line drops the fields a schema doesn't name, unlike its Maven plugin, unless it runs
   with `--enable-additional-properties`, which the build passes so that `RunAnswer` keeps each `job` whole (R22,
   Dec 14 2026).
-- JOSDK 5.7's `getSecondaryResources` returns other primaries' secondary resources too, without the mappers' index, so
-  the run controller filters a run's messages by `spec.run` and its `FactoryJob`s by their controller owner (R25,
-  Dec 14 2026).
+- JOSDK 5.7's `getSecondaryResources` that takes an event source's name returns other primaries' secondary resources
+  too, without the mappers' index (Dec 14 2026); the overload that takes the class alone goes through the index the
+  secondary-to-primary mappers build, and returns only the primary's own (R25; corrected Dec 18 2026, JOSDK 5.7.0's
+  sources).
 - JOSDK 5.7's controller configuration takes a maximum interval (`withReconciliationMaxInterval`), after which JOSDK
-  reconciles a resource that has had no event; the `FactoryJob` and run controllers use a minute, and share one retry,
-  2 seconds doubling to a minute, without end (R17, R27; the operator's code, Dec 15 2026). D35 rests on it. Its
-  controllers are generation-aware unless configured otherwise (`isGenerationAware`, true in its jar, Dec 15 2026): a
-  change of a resource that leaves its `generation`, a write of its status, makes no reconcile (R33).
+  reconciles a resource that has had no event; the `FactoryJob` controller uses a minute and the run controller 10
+  minutes (Christian, Dec 18 2026), and they share one retry, 2 seconds doubling to a minute, without end (R17, R27;
+  the operator's code, Dec 15 2026). D35 rests on it. Its controllers are generation-aware unless configured otherwise
+  (`isGenerationAware`, true in its jar, Dec 15 2026): a change of a resource that leaves its `generation`, a write of
+  its status, makes no reconcile (R33).
+- A `rescheduleAfter` that a reconcile returns replaces the maximum interval for its resource
+  (`EventProcessor.reScheduleExecutionIfInstructed`, JOSDK 5.7.0's sources, Dec 18 2026); R26 rests on it.
 
 ## Decisions
 
@@ -140,7 +144,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   the `FactoryJob` fails, and the orchestrator fails its job (Christian, Dec 6 2026; replaces the starter's R6 and D9,
   before M7: "the message stays queued for the next worker", which had no cap). The operator tells such an end by the
   worker's exit code, 3 ([worker](worker.md) R22), or by a container that never started; any other end, an exit 1 or a
-  kill included, may come after the worker began the job, and a new pod would run the job twice.
+  kill included, may come after the worker began the job, and a new pod would run the job twice. A start the cluster
+  refuses (R10) counts as such an end, the same pause and the same 10 times (Christian, Dec 18 2026). Why: a refusal
+  left the `FactoryJob` `Pending` and tried it again every 60 seconds for ever, while its task stayed `running` and
+  nobody was asked; accepted: a cluster that refuses for longer than about 10 minutes, such as one with a used-up
+  quota, fails the job instead of keeping it waiting.
 - **D8** A finished Job is kept for its log until the template's TTL deletes it, an hour after it ended
   ([k8s](k8s.md) R4), also one that ended before it began the job, whose log says why its configuration check failed;
   only a Job whose pod never started is deleted (Christian, Dec 7 2026; the rule of the starter's D5, before M7, kept).
@@ -327,7 +335,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `FACTORY_OPERATOR_MAX_RUNNING` (D10, default 4) and `FACTORY_OPERATOR_DEADLINE_S` (D9, default 16,200). Its
   namespace is its pod's, and it watches only that one (`JOSDK_WATCH_CURRENT`). A variable missing, empty or not a
   positive number where one is asked fails the start with a non-zero exit, the message naming the variable and never
-  the token's value.
+  the token's value. So does a `FACTORY_OPERATOR_TOKEN` with a character an HTTP header can't hold: anything but
+  visible ASCII, U+0021 to U+007E, such as a line feed, a carriage return, a tab, a space, another control character
+  or a non-ASCII one (Christian, Dec 18 2026); a bearer token (RFC 6750) never holds a space.
 - **R2** At start it reads the template once: a file that is missing, isn't one Job, or doesn't set
   `automountServiceAccountToken: false` in its pod's spec ([k8s](k8s.md) D8) fails the start with a non-zero exit;
   from M8b so does one in which a container other than the init container `result-sidecar` mounts a volume whose
@@ -351,12 +361,12 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   - `taskId`, `jobId`, `attempt`, `repo` and `pool`: the job's `task_id`, `job_id`, `attempt`, `repo` and `pool`.
 - **R5** Its status, which only the operator writes: `phase`; `jobName` and `podName`, its current Job and pod;
   `startedAt` and `finishedAt`, when its worker container started and when the `FactoryJob` ended; `exitCode` and
-  `reason`, one word, and `message`, the text (R11 to R15b): the worker container's terminated `message`, which the
+  `reason`, one word, and `message`, the text (R10 to R15b): the worker container's terminated `message`, which the
   template's `FallbackToLogsOnError` fills with the end of its log when it fails ([k8s](k8s.md) R4), or the
   operator's own where these requirements give one, and from M8 only when it isn't the worker's outcome (D21);
-  `restarts`, the pods made again (R11, R12); from M8 `outcome`, the worker's `JobOutcome` (D21), an object the
-  definition keeps under `x-kubernetes-preserve-unknown-fields`; `observedGeneration`; and `conditions`, among them
-  `Reported` (R17) and from M8 `StartReported` (R17a). The phases:
+  `restarts`, the pods made again (R11, R12) and the refused starts (R10); from M8 `outcome`, the worker's
+  `JobOutcome` (D21), an object the definition keeps under `x-kubernetes-preserve-unknown-fields`;
+  `observedGeneration`; and `conditions`, among them `Reported` (R17) and from M8 `StartReported` (R17a). The phases:
   - `Pending`: no Job of its current pod exists, while it waits for a slot (R6) or for the pause (R7);
   - `Starting`: its Job exists and the worker container hasn't started;
   - `Running`: the worker container has started;
@@ -377,8 +387,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   more `Starting` and `Running` `FactoryJob`s than the limit, also when more `Pending` ones than it allows are created
   at once. A slot that frees is taken within 5 seconds, and a new `FactoryJob` that finds a slot free is started
   within 5 seconds.
-- **R7** The pause: after a pre-start end (R11, R12) or a refused start (R10), of the ConfigMap's create, from M8b
-  the `JobResult`'s, or the Job's,
+- **R7** The pause: after a pre-start end (R11, R12), a refused start (R10) of the ConfigMap's create, from M8b the
+  `JobResult`'s, or the Job's among them (Christian, Dec 18 2026),
   the operator creates no Job, for any `FactoryJob`, for 60 seconds, logged and with an event naming the cause and the
   pause. The pause is held in the operator's memory, so a restart ends it: a restarted operator may start Jobs before
   the 60 seconds are over.
@@ -406,9 +416,18 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   M8, `outcome`, so that a new pod's status never carries an earlier pod's outcome (R13 takes the last end's `reason`
   and `message` at that end), and moves the `FactoryJob` to `Starting`.
 - **R10** A refused start: the cluster answers the ConfigMap's create (R8), from M8b the `JobResult`'s (R8), or the
-  Job's (R9) with a 4xx status other than 409 (R8's or R9's "already exists") and 429. It leaves the `FactoryJob`
-  `Pending`, with an event naming what was refused and why, and pauses the launches (R7). A 429, a 5xx or no answer is
-  no refusal: the reconcile fails and is retried, without the pause or an event.
+  Job's (R9) with a 4xx status other than 409 (R8's or R9's "already exists") and 429. It is a pre-start end (D7;
+  Christian, Dec 18 2026): the `FactoryJob` goes back to `Pending` with `restarts` one up, `reason` `Refused` and as
+  `message` what was refused and why, the object, the HTTP code and the API server's message (such as
+  `the cluster refused to create the Job factory-worker-<name>-0: 422 <message>`, or `the ConfigMap <name>`,
+  `the JobResult <name>`), without `exitCode` or `outcome`; a Warning event `Refused` with that `message`; and the
+  pause (R7), whose Warning event `Paused` names it. No `Restarting` event, since no pod was made. As for R11's and
+  R12's ends, the status write runs under the launches' lock with the pause, and the reconcile is checked again. A
+  `FactoryJob` without a status gets one with `restarts` 0 first. Its next start makes the Job of the new `restarts`
+  (R9); its ConfigMap and its `JobResult` keep their names, and R8's "already exists" holds for them. With 10
+  restarts behind it, R13 fails it. `Refused` is the reason of a `Pending` `FactoryJob` only, never reported (R17). A
+  429, a 5xx or no answer is no refusal: the reconcile fails and is retried, without the pause or an event, and
+  `restarts` stays as it is.
 
 ### Watching a `FactoryJob`
 
@@ -429,9 +448,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `result-sidecar: ImagePullBackOff`, if there is one), its terminated reason (such as `ContainerStatusUnknown`), the
   pod's reason (such as `Evicted`), the reason of the pod's `PodScheduled` condition (such as `Unschedulable`), or "no
   pod".
-- **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
-  `TooManyRestarts` and as `message` the last end's `reason` and `message`: at most 10 new pods after the first
-  (D7).
+- **R13** A pre-start end (R11, R12), from Dec 18 2026 a refused start too (R10), when `restarts` is 10 already fails
+  the `FactoryJob`, with `reason` `TooManyRestarts` and as `message` the last end's `reason` and `message` (for a
+  refusal `Refused: the cluster refused to create …`, with the API server's message), and R16's Warning event
+  `Failed`, `TooManyRestarts after <reason>`: at most 10 new starts after the first (D7).
 - **R14** An exit with 2 (the job file doesn't validate, [worker](worker.md) R6) fails the `FactoryJob` with `reason`
   `InvalidJobFile` and the container's `message` (R5), which ends with the validation's errors the worker logged; no
   new pod.
@@ -485,7 +505,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `FactoryJob`'s reconcile tries again after 2 seconds, and its finalizer (R17b) holds it meanwhile. So the
   orchestrator has taken the cancel or the delete before the end, and records the job `cancelled`
   ([orchestrator](orchestrator.md) R55) rather than `deleted` with a decision due; the delete and its SIGTERM aren't
-  held.
+  held. The run's messages are read from the API server as two lists, those without the label
+  `shibui-runtime.crichter.io/run` first, made with `kubectl` and not yet labelled (R25), then those labelled with the
+  run; a cancel labelled with another run is seen only once its run's reconcile has labelled it with the run
+  (Christian, Dec 18 2026).
 - **R17a** (M8, D22) The start report: once the worker container of a `Running` `FactoryJob` is ready (its status's
   `ready` true, which the template's readiness probe gives, [k8s](k8s.md) R4), the operator sends `JobObserved` as
   R17 does, with the phase `Running`, `reason` `Started`, `restarts`, `pod` and `started_at`, and no exit code or
@@ -516,7 +539,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R20** The operator's environment holds none of `AMQP_URL`, `DATABASE_URL`, `FACTORY_S3_BUCKET` or an AWS
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the orchestrator's
   calls, the sync call, from M9 the run call and from M10 the playbook call, with the one token (D3, D28, D33).
-  No error, log line or event of the operator holds that token (the user's decision, Dec 16 2026).
+  No error, log line or event of the operator holds that token (the user's decision, Dec 16 2026), whatever makes a
+  call fail: an exception raised while a call's request is built or sent is named by its class alone, never by its
+  message, which may quote a header's value; an answer by its status and the start of its body, which the
+  orchestrator never fills with the token; and a token a header can't hold fails the start (R1) (Christian, Dec 18
+  2026).
   The start of its leader election (R19) creates a `SelfSubjectRulesReview`, JOSDK's check of its rights on the Lease,
   which reads no object and which Kubernetes' default ClusterRole `system:basic-user` allows every authenticated
   identity, outside that Role (the user's decision, Dec 7 2026); from M8b, R2a's `SelfSubjectAccessReview` is allowed
@@ -581,7 +608,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
      has no message without a `phase`: nothing is left for the orchestrator to record, so the reconciles of every run
      at the operator's start or a Lease's handover call only for the runs that have something; such a run's status
      keeps its last answer (a late job's cost isn't shown there, only in the record). A `Refused` run that isn't being
-     deleted is never called: its messages without a `phase` become `Refused` with the run's `message` (R29);
+     deleted is never called: its messages without a `phase` become `Refused` with the run's `message` (R29). Either
+     run is reconciled again a day later, in place of the maximum interval (R27; as found), or at its next event: a new
+     message, a change of one of its `FactoryJob`s, its deletion, the operator's start or a Lease's handover
+     (Christian, Dec 18 2026);
   5. the answer made real: R28's creates, then R29's statuses;
   6. while the answer says `deciding`, or a refused create is held (R28), the run is reconciled again after 2
      seconds.
@@ -595,6 +625,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   its `name` and `phase`, and each create the cluster refused (R28) with its `name` and `refused`, the API server's
   message. A 200 is the `RunAnswer`. Anything else (no answer within 300 seconds, a refusal, a 503) is logged with an
   event on the run and fails the reconcile, which is retried at growing intervals of at most a minute, as R17's are.
+  Without an event, a run is reconciled again after the run controller's maximum interval, 10 minutes, as a
+  `Playbook` (D35); every change brings its call at once: a new message, a change of one of the run's `FactoryJob`s
+  (its reported end), a decision due (`deciding`, R26), a refused create held (R28), a failed call (above)
+  (Christian, Dec 18 2026).
 - **R28** (D26) For each `FactoryJob` the answer names that doesn't exist, unless the run is being deleted or has a
   `cancel` message that isn't `Refused` (R30), the operator creates it as [orchestrator](orchestrator.md) R20 has the
   orchestrator create one: the name, `spec.job` the answer's `job` copied as the JSON tree it came as

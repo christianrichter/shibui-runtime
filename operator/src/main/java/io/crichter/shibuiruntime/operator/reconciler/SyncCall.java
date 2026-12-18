@@ -125,7 +125,11 @@ public final class SyncCall {
                 .orElseThrow(() -> new Failed("200 with an answer that isn't a PlaybookAnswer: " + body));
     }
 
-    /** A call that got no answer, or not the one it asks for: what came back instead, never the token. */
+    /**
+     * A call that got no answer, or not the one it asks for: what came back instead, never the token (R20): an
+     * exception raised while the request is built or sent by its class alone, an answer by its status and the start of
+     * its body.
+     */
     static final class Failed extends Exception {
         private static final long serialVersionUID = 1L;
 
@@ -148,7 +152,8 @@ public final class SyncCall {
         } catch (HttpTimeoutException e) {
             throw new Failed("no answer within " + timeout.toSeconds() + " s");
         } catch (IOException | IllegalArgumentException e) {
-            throw new Failed("the call failed: " + e);
+            // R20: the class alone, never the message, which may quote a header's value, the token's
+            throw new Failed("the call failed: " + e.getClass().getName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new Failed("the call was interrupted");

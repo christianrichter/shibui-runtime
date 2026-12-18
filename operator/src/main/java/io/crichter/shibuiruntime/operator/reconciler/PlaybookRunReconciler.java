@@ -36,6 +36,7 @@ import io.javaoperatorsdk.operator.processing.event.source.EventSource;
 import io.javaoperatorsdk.operator.processing.event.source.informer.InformerEventSource;
 import java.net.HttpURLConnection;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -63,7 +64,8 @@ import tools.jackson.databind.node.ObjectNode;
  * messages'. Each step runs to its end before the next (R26), and nothing of an answer is made real before a 200. The
  * operator passes the run's and the messages' values on without checking them (contracts R22), and never writes their
  * spec. Statuses are written from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the
- * reconcile is retried.
+ * reconcile is retried. Without an event, a run is reconciled again after 10 minutes, an ended or Refused run with
+ * nothing to call for after a day (R26, R27).
  */
 public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     /**
@@ -81,6 +83,10 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     static final String REFUSED = "Refused";
     /** R26: an ended run, not called for unless it is being deleted or has a message without a verdict. */
     static final Set<String> ENDED = Set.of("Done", "Failed", "Cancelled");
+    /** R27: each run is reconciled at least this often without an event. */
+    static final Duration MAX_INTERVAL = Duration.ofMinutes(10);
+    /** R26: an ended run without a message to call for, or a Refused one, is read again this long after, or sooner. */
+    static final Duration ENDED_INTERVAL = Duration.ofDays(1);
 
     static final String RECORDED = "Recorded";
     static final String DECIDING = "Deciding";
@@ -92,33 +98,41 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
 
     private final SyncCall syncCall;
     private final Clock clock;
+    private final Duration endedInterval;
     // R28: the creates the cluster refused, by run, each FactoryJob's name with the API server's message, held in
     // memory until a call carrying them has been answered 200, so a restarted operator creates them again
     private final Map<ResourceID, Map<String, String>> refused = new ConcurrentHashMap<>();
 
     public PlaybookRunReconciler(SyncCall syncCall) {
-        this(syncCall, Clock.systemUTC());
+        this(syncCall, Clock.systemUTC(), ENDED_INTERVAL);
     }
 
-    /** With a clock of its own, which only the tests give. */
-    PlaybookRunReconciler(SyncCall syncCall, Clock clock) {
+    /** With a clock and an ended run's interval of its own (R26), which only the tests give. */
+    PlaybookRunReconciler(SyncCall syncCall, Clock clock, Duration endedInterval) {
         this.syncCall = syncCall;
         this.clock = clock;
+        this.endedInterval = endedInterval;
     }
 
     /**
-     * Registers the reconciler with the operator as the FactoryJob controller is registered
-     * (FactoryJobReconciler.register): its pod's namespace alone, its retry (2 seconds, doubling up to a minute, without
-     * end) and its maximum reconciliation interval of a minute (R27), and called on every event, also while a run is
-     * being deleted, so that it manages its finalizer itself (R31).
+     * Registers the reconciler with the operator: its pod's namespace alone and the FactoryJob controller's retry (2
+     * seconds, doubling up to a minute, without end), as that controller is registered (FactoryJobReconciler.register),
+     * its maximum reconciliation interval of 10 minutes (R27), and called on every event, also while a run is being
+     * deleted, so that it manages its finalizer itself (R31).
      */
     public static RegisteredController<PlaybookRun> register(Operator operator, PlaybookRunReconciler reconciler) {
+        return register(operator, reconciler, MAX_INTERVAL);
+    }
+
+    /** With a maximum interval of its own, which only the tests give. */
+    static RegisteredController<PlaybookRun> register(
+            Operator operator, PlaybookRunReconciler reconciler, Duration maxInterval) {
         return operator.register(
                 reconciler,
                 config -> config.watchingOnlyCurrentNamespace()
                         .withTriggerReconcilerOnAllEvents(true)
                         .withRetry(FactoryJobReconciler.retry())
-                        .withReconciliationMaxInterval(FactoryJobReconciler.MAX_INTERVAL));
+                        .withReconciliationMaxInterval(maxInterval));
     }
 
     /**
@@ -187,14 +201,12 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
             run = pending(client, run);
         }
         // R25: its messages, those whose `spec.run` is its name, and its FactoryJobs, those it owns as their
-        // controller, from the informers' caches, filtered here, since JOSDK gives secondary resources without the
-        // mappers' index
-        List<RunMessage> messages = context.getSecondaryResourcesAsStream(RunMessage.class, MESSAGES)
-                .filter(message -> runName(message).filter(name::equals).isPresent())
-                .toList();
+        // controller, from the informers' caches through the index the mappers build (prepareEventSources), which only
+        // the lookup by class alone uses
+        List<RunMessage> messages =
+                context.getSecondaryResourcesAsStream(RunMessage.class).toList();
         adopt(client, run, messages);
-        List<FactoryJob> factoryJobs = context.getSecondaryResourcesAsStream(FactoryJob.class, FACTORY_JOBS)
-                .filter(factoryJob -> owner(factoryJob).filter(name::equals).isPresent())
+        List<FactoryJob> factoryJobs = context.getSecondaryResourcesAsStream(FactoryJob.class)
                 .sorted(Comparator.comparing(
                         factoryJob -> factoryJob.getMetadata().getName()))
                 .toList();
@@ -211,14 +223,15 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                         .thenComparing(message -> message.getMetadata().getName()))
                 .toList();
         if (!deleted) {
-            // R26, R29: a Refused run is never called; its messages without a phase take its refusal
+            // R26, R29: a Refused run is never called; its messages without a phase take its refusal; read again a
+            // day later, or at its next event
             if (REFUSED.equals(phase(run))) {
                 refuse(client, open, run.getStatus().getMessage());
-                return UpdateControl.noUpdate();
+                return UpdateControl.<PlaybookRun>noUpdate().rescheduleAfter(endedInterval);
             }
-            // R26: nothing is left for the orchestrator to record
+            // R26: nothing is left for the orchestrator to record; read again a day later, or at its next event
             if (ENDED.contains(phase(run)) && open.isEmpty()) {
-                return UpdateControl.noUpdate();
+                return UpdateControl.<PlaybookRun>noUpdate().rescheduleAfter(endedInterval);
             }
         }
         Map<String, String> held = Map.copyOf(refused.getOrDefault(id, Map.of()));

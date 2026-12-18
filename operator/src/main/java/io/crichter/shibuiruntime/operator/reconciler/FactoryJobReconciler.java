@@ -73,6 +73,9 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration NOT_STARTED_AFTER = Duration.ofMinutes(5);
     static final int MAX_RESTARTS = 10;
     static final String NOT_STARTED = "NotStarted";
+    /** R10: a Pending FactoryJob's reason after a refused start, never reported. */
+    static final String REFUSED = "Refused";
+
     static final String JOB_GONE_MESSAGE = "the Job was deleted before its end was seen";
     static final String DELETED = "Deleted";
     static final String DELETED_MESSAGE = "the FactoryJob was deleted before its end";
@@ -256,7 +259,9 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
      * waits: while that run is being deleted and still carries the finalizer `record`, which the run controller removes
      * only after an answer to a call saying `deleted` says `recorded` or carries `refused` (R31), or while it has a
      * `cancel` without a verdict (R30). The run and its messages are read from the API server, not a cache, so the wait
-     * never misses a cancel the run controller has acted on. A run that is gone holds nothing.
+     * never misses a cancel the run controller has acted on: the messages without the run label first, those made with
+     * `kubectl` that the run's reconcile hasn't labelled yet (R25), then those labelled with the run; a cancel labelled
+     * with another run waits for its run's reconcile to label it. A run that is gone holds nothing.
      */
     static boolean held(KubernetesClient client, FactoryJob factoryJob) {
         Optional<String> owner = PlaybookRunReconciler.owner(factoryJob);
@@ -274,7 +279,19 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if (run.isMarkedForDeletion() && run.hasFinalizer(PlaybookRunReconciler.RECORD)) {
             return true;
         }
-        return client.resources(RunMessage.class).inNamespace(namespace).list().getItems().stream()
+        // the unlabelled first: the run's reconcile only adds the label, so a message it labels between the two reads
+        // is in the first list, and never in neither
+        List<RunMessage> unlabelled = client.resources(RunMessage.class)
+                .inNamespace(namespace)
+                .withoutLabel(PlaybookRunReconciler.RUN_LABEL)
+                .list()
+                .getItems();
+        List<RunMessage> labelled = client.resources(RunMessage.class)
+                .inNamespace(namespace)
+                .withLabel(PlaybookRunReconciler.RUN_LABEL, owner.get())
+                .list()
+                .getItems();
+        return Stream.concat(unlabelled.stream(), labelled.stream())
                 .anyMatch(message -> PlaybookRunReconciler.runName(message)
                                 .filter(owner.get()::equals)
                                 .isPresent()
@@ -468,22 +485,22 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * R10: a 4xx answer other than 409 and 429 is a refusal, which leaves the FactoryJob Pending and pauses the launches
-     * (R7); anything else is raised, and the reconcile is retried.
+     * R10, D7: a 4xx answer other than 409 and 429 is a refusal, a pre-start end (ended) with `reason` `Refused` and as
+     * `message` what was refused and why, under the launches' lock the start holds already; a FactoryJob without a
+     * status gets one first, so that it counts from 0. Anything else is raised, and the reconcile is retried.
      */
     private void refused(KubernetesClient client, FactoryJob factoryJob, String what, KubernetesClientException e) {
         int code = e.getCode();
         if (code < 400 || code >= 500 || code == 429) {
             throw e;
         }
-        Instant until = launches.pause();
-        event(
-                client,
-                factoryJob,
-                WARNING,
-                "Refused",
-                "the cluster refused to create " + what + ": " + code + " " + why(e));
-        paused(client, factoryJob, until, "the refused create of " + what);
+        if (factoryJob.getStatus() == null) {
+            FactoryJobStatus status = new FactoryJobStatus();
+            status.setRestarts(0);
+            factoryJob.setStatus(status);
+        }
+        String message = "the cluster refused to create " + what + ": " + code + " " + why(e);
+        ended(client, factoryJob, End.preStart(REFUSED, message, null, null), Optional.empty(), Optional.empty());
     }
 
     // R10, R17, R28: the API server's message for an answer it refused, else the client's
@@ -722,10 +739,10 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * R11 to R15b: an end written. A pre-start end puts the FactoryJob back to Pending with `restarts` one up, or fails
-     * it once `restarts` is 10 (R13), and pauses the launches (R7); the ended Job stays for its log (D8). A FactoryJob
-     * back to Pending, or ended, is reconciled again (to start it, or to report its end, R17), since its status write
-     * wakes nothing.
+     * R10 to R15b: an end written. A pre-start end, from R10 a refused start too, puts the FactoryJob back to Pending
+     * with `restarts` one up, or fails it once `restarts` is 10 (R13), and pauses the launches (R7); the ended Job
+     * stays for its log (D8). A FactoryJob back to Pending, or ended, is reconciled again (to start it, or to report
+     * its end, R17), since its status write wakes nothing.
      */
     private UpdateControl<FactoryJob> ended(
             KubernetesClient client,
@@ -765,14 +782,19 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             status.setPhase(FactoryJobPhase.Pending);
             status.setRestarts(restarts + 1);
         }
+        // R10: a refused start made no pod, so it has its Refused event in place of Restarting
+        boolean refusal = REFUSED.equals(end.reason());
         // operator R7: the end's status write is inside the launches' lock, with the pause, so that no start lands
         // between the end's write and the pause
         launches.locked(() -> {
             FactoryJob recorded = write(client, factoryJob);
             Instant until = launches.pause();
+            if (refusal) {
+                event(client, recorded, WARNING, REFUSED, end.message());
+            }
             if (recorded.getStatus().getPhase() == FactoryJobPhase.Failed) {
                 event(client, recorded, WARNING, "Failed", "TooManyRestarts after " + end.reason() + exit);
-            } else {
+            } else if (!refusal) {
                 event(
                         client,
                         recorded,
@@ -780,7 +802,11 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                         "Restarting",
                         end.reason() + exit + ": a new pod after the pause, restarts " + (restarts + 1));
             }
-            paused(client, recorded, until, "the end " + end.reason() + " of " + jobName(recorded));
+            paused(
+                    client,
+                    recorded,
+                    until,
+                    refusal ? end.message() : "the end " + end.reason() + " of " + jobName(recorded));
             return recorded;
         });
         return recheck(RECHECK);
@@ -824,8 +850,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * An end (R11 to R15b): a pre-start one gives a new pod (R11, R12), any other is the FactoryJob's; `outcome` is the
-     * worker's, when its terminated message is one (D21).
+     * An end (R10 to R15b): a pre-start one, a refused start's too (R10), gives a new start (R11, R12), any other is
+     * the FactoryJob's; `outcome` is the worker's, when its terminated message is one (D21).
      */
     private record End(
             boolean preStart,

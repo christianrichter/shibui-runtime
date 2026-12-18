@@ -7,6 +7,7 @@ import static io.crichter.shibuiruntime.operator.reconciler.PlaybookRunReconcile
 import static io.crichter.shibuiruntime.operator.reconciler.PlaybookRunReconcilerTest.json;
 import static io.crichter.shibuiruntime.operator.reconciler.PlaybookRunReconcilerTest.naming;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,12 +17,18 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
+import io.crichter.shibuiruntime.operator.resource.RunMessage;
+import io.crichter.shibuiruntime.operator.resource.RunMessageStatus;
 import io.crichter.shibuiruntime.operator.resource.RunMessageType;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -227,6 +234,95 @@ class PlaybookRunCancelTest {
             MockCluster.await("the run gone", MockCluster.WAIT, () -> cluster.readRun(run), Objects::isNull);
             assertTrue(
                     json(calls(cluster, run).getFirst().body()).path("deleted").asBoolean());
+        }
+    }
+
+    /** A message created as given, with the label naming `labelled` when it isn't null. */
+    private static RunMessage created(MockCluster cluster, int number, String run, String labelled) {
+        RunMessage message = MockCluster.message(number, run, RunMessageType.cancel);
+        if (labelled != null) {
+            message.getMetadata().setLabels(Map.of(PlaybookRunReconciler.RUN_LABEL, labelled));
+        }
+        return cluster.client.resource(message).create();
+    }
+
+    /** R29: the message's verdict, as the run controller writes it. */
+    private static void verdict(MockCluster cluster, RunMessage message, String phase) {
+        RunMessage read = cluster.readMessage(message.getMetadata().getName());
+        RunMessageStatus status = new RunMessageStatus();
+        status.setPhase(phase);
+        read.setStatus(status);
+        cluster.client.resource(read).updateStatus();
+    }
+
+    /** The label selectors of the RunMessages' lists the API server received, decoded, in order. */
+    private static List<String> selectors(MockCluster cluster) {
+        return cluster.receivedWithQuery("GET").stream()
+                .filter(path -> path.split("\\?", 2)[0].equals(MockCluster.RUNMESSAGES))
+                .map(path -> {
+                    String query = path.contains("?") ? path.split("\\?", 2)[1] : "";
+                    return Stream.of(query.split("&"))
+                            .filter(parameter -> parameter.startsWith("labelSelector="))
+                            .map(parameter -> URLDecoder.decode(
+                                    parameter.substring("labelSelector=".length()), StandardCharsets.UTF_8))
+                            .findFirst()
+                            .orElse("none: " + path);
+                })
+                .toList();
+    }
+
+    /**
+     * R17's M9 paragraph, R25, decision 9: the end report waits for its own run's cancel without a verdict, one made
+     * with `kubectl` before the run's reconcile has labelled it and after, and one made with the label; not for another
+     * run's cancel, labelled or not; and, as accepted, not for one to its run labelled with another run. The messages
+     * are read from the API server by two label selectors, the unlabelled ones first.
+     */
+    @Test
+    void theEndReportWaitsForItsOwnRunsCancelOnly() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            PlaybookRun run = cluster.createRun(1);
+            String name = run.getMetadata().getName();
+            String other = cluster.createRun(2).getMetadata().getName();
+            FactoryJob factoryJob = MockCluster.factoryJob(1);
+            factoryJob.getMetadata().setOwnerReferences(List.of(PlaybookRunReconciler.ownerReference(run)));
+            assertFalse(FactoryJobReconciler.held(cluster.client, factoryJob));
+
+            created(cluster, 1, other, null);
+            created(cluster, 2, other, other);
+            assertFalse(FactoryJobReconciler.held(cluster.client, factoryJob));
+
+            RunMessage byKubectl = created(cluster, 3, name, null);
+            assertTrue(FactoryJobReconciler.held(cluster.client, factoryJob));
+            // labelled and owned as the run's reconcile patches it (R25)
+            PlaybookRunReconciler.metadata(
+                    cluster.client,
+                    RunMessage.class,
+                    byKubectl,
+                    Map.of(
+                            "labels",
+                            Map.of(PlaybookRunReconciler.RUN_LABEL, name),
+                            "ownerReferences",
+                            List.of(PlaybookRunReconciler.ownerReference(run))));
+            assertTrue(FactoryJobReconciler.held(cluster.client, factoryJob));
+            verdict(cluster, byKubectl, PlaybookRunReconciler.ACCEPTED);
+            assertFalse(FactoryJobReconciler.held(cluster.client, factoryJob));
+
+            RunMessage byTheApi = created(cluster, 4, name, name);
+            assertTrue(FactoryJobReconciler.held(cluster.client, factoryJob));
+            verdict(cluster, byTheApi, PlaybookRunReconciler.REFUSED);
+            assertFalse(FactoryJobReconciler.held(cluster.client, factoryJob));
+
+            created(cluster, 5, name, other);
+            assertFalse(FactoryJobReconciler.held(cluster.client, factoryJob));
+
+            List<String> selectors = selectors(cluster);
+            // eight waits, each two lists
+            assertEquals(16, selectors.size(), selectors.toString());
+            for (int i = 0; i < selectors.size(); i += 2) {
+                assertEquals(
+                        List.of("!" + PlaybookRunReconciler.RUN_LABEL, PlaybookRunReconciler.RUN_LABEL + "=" + name),
+                        selectors.subList(i, i + 2));
+            }
         }
     }
 
