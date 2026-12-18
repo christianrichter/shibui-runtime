@@ -149,8 +149,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **D9** A job's deadline is its Job's `activeDeadlineSeconds`, 4.5 hours by default, which Kubernetes enforces
   (Christian, Dec 6 2026; replaces the starter's D8, before M7: its stop of its own with a backstop 5 minutes later).
   Why 4.5: the API refuses a job longer than 3 hours ([api](api.md) R5), so a job fits even at every limit: five setup
-  commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods and the uploads' retries
-  come to about 4 hours 17 minutes.
+  commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods, the uploads' retries and
+  the handover's 630 seconds ([worker](worker.md) R39) come to about 4 hours 28 minutes.
 - **D10** At most `operator.maxRunning` `FactoryJob`s of a pool are `Starting` or `Running`, 4 by default, the
   starter's limit before it ([k8s](k8s.md) D35); the oldest `Pending` one takes the next slot (Christian, Dec 6 2026).
   Only the pool `default` exists until M6.

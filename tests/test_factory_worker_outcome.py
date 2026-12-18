@@ -491,7 +491,7 @@ async def test_an_error_fails_with_upload_and_its_text(tmp_path: Path) -> None:
 
 
 async def test_no_answer_fails_with_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A25, R39, R19: the 90 seconds shortened."""
+    """A25, R39, R19: the 630 seconds shortened."""
     monkeypatch.setattr(handover_module, 'WAIT_S', 0.3)
     directory = tmp_path / 'result'
     directory.mkdir()

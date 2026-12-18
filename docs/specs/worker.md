@@ -391,7 +391,7 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
 - **D47** Replaced by D48 (M8b's cleanup, Dec 10 2026).
 - **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
-  sidecar's answer, at most 90 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
+  sidecar's answer, at most 630 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
   `result.json` above 512 KiB makes the job `failed` with the reason `upload` ([contracts](contracts.md) D21), its
   `detail` saying which (R39). It hands over only when its template gives it the shared directory
   (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4); a template without it gives `finished` jobs that end `result_mismatch`,
@@ -405,8 +405,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   microk8s uses, and its limit, not checked): the object holds the text as a JSON string, whose escapes of quotes,
   backslashes and line breaks at most double it, and with the object's other fields (about a kilobyte, not measured)
   only a text of which about a quarter or more are `<`, `>` or `&` could pass the limit, if the API server writes them
-  as six-byte escapes, as Go's JSON encoder does by default (not checked); the 90 seconds cover the sidecar's 60 of
-  retries and its last try's 10.
+  as six-byte escapes, as Go's JSON encoder does by default (not checked); the 630 seconds cover the sidecar's 600 of
+  tries (R40) and its last try's 10. Christian raised the wait from 90 and the sidecar's tries from 60 on Dec 18 2026:
+  against refused connections the last try started at 47 seconds, so a short outage of the API server failed a job
+  with `upload` after hours of work.
 - **D49** (M8b) The result sidecar: a native sidecar of the worker's pod ([k8s](k8s.md) D42), `python3 -m
   shibui_runtime.factory.sidecar` from the workers' image, the only container of the pod that mounts its
   ServiceAccount's token. It waits for the worker's `result.json` in the directory they share, writes it into the
@@ -789,10 +791,10 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
     `result.json is <n> bytes, above 524288`;
   - otherwise it writes them to `<dir>/result.json`, through a file of another name in the same directory and a rename,
     so that the sidecar never reads a part of it, and waits for `<dir>/ack` or `<dir>/error`, looking every 100
-    milliseconds, at most 90 seconds:
+    milliseconds, at most 630 seconds:
     - an `ack` that is a JSON object whose `sha256` is the SHA-256 of the bytes it wrote: the outcome stays the
       `finished`, with that `result_sha256` (R36);
-    - an `ack` with another `sha256` or none, an `error`, or neither within the 90 seconds: the outcome is `failed`,
+    - an `ack` with another `sha256` or none, an `error`, or neither within the 630 seconds: the outcome is `failed`,
       with the reason `upload` and a `detail` that names the cause, with the text of `error` when there is one.
 
   A `failed` it makes so carries the run's session ID, costs and warnings, as any `failed` after a run (R19). A write
@@ -810,9 +812,9 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
     `https://kubernetes.default.svc`, verified against the CA, with the token read from its file at each try,
     `Content-Type: application/merge-patch+json` and the body `{"spec": {"result": <the file's text>}}`;
   - tries again after a call that gets no answer (a connection that fails, or no answer within 10 seconds), a 429 or a
-    5xx, at growing intervals, for at most 60 seconds from its first try;
+    5xx, at growing intervals, no try starting more than 600 seconds after its first;
   - after a 2xx, writes `<dir>/ack`, a JSON object with `sha256`, the SHA-256 of the bytes it read; after any other
-    answer, after the 60 seconds, or for a file it doesn't take (above) or that isn't UTF-8, writes `<dir>/error`, a
+    answer, after the 600 seconds, or for a file it doesn't take (above) or that isn't UTF-8, writes `<dir>/error`, a
     JSON object with the answer's status and its body, or the error, cut at 2,000 characters; either through a file
     of another name and a rename;
   - then waits, and at any point exits 0 on SIGTERM.

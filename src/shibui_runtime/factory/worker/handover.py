@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 RESULT_MAX_BYTES = 524_288  # R39, D48: 512 KiB, the sidecar's limit too (R40)
-WAIT_S = 90.0  # R39: the sidecar's answer, at most (D48: its 60 seconds of retries and its last try's 10)
+WAIT_S = 630.0  # R39: the sidecar's answer, at most (D48: its 600 seconds of tries, its last try's 10, and slack)
 POLL_S = 0.1  # R39: how often the worker looks for it
 RESULT = 'result.json'
 TEMP = 'result.json.tmp'  # R39: the file of another name in the same directory, then renamed
