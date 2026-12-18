@@ -301,7 +301,7 @@ def test_the_redactor_is_built_once_from_the_three_tokens() -> None:
 
 
 def test_the_redactor_takes_every_credential_named_variable() -> None:
-    """R19, D33: each ending, values at and below the length limit, a duplicate, another name; the repr."""
+    """R19, D33: each ending, values at and below the shortest length R19 masks, a duplicate, another name; the repr."""
     given = {
         'X_BEARER_TOKEN': 'x-bearer-1',
         'X_CONSUMER_KEY': 'x-consumer-2',
