@@ -377,54 +377,35 @@ is in `docker/.env` ("Environment variables", above, adds it) and `factory-env` 
 restart is needed then: that deploy starts the operator and replaces the orchestrator's pod, and both take the key
 (k8s R11, D40). Without it neither of them starts.
 
-## The definition of `FactoryJob`
+## The chart's definitions
 
-The chart's `crds/` holds the definition of the operator's resource, `FactoryJob`
-(`charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml`, generated from the operator's classes,
-[specs/operator.md](specs/operator.md) R22). Helm installs it with a release's first install and never upgrades it
-(operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
-installed before M7, is applied by hand before the deploy that needs it: the definition of the commit that deploy
-runs. The definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the release's
-namespace. The command runs in a clone of runtime whose `origin` is the repository the deploy's commit comes from
-(for CI's deploy, `christianrichter/shibui-runtime` on GitHub). It takes the file from that repository at `REF`,
-fetched afresh, so the branch checked out in the clone and its uncommitted changes don't matter; the fetch changes no
-checked-out file, sets `FETCH_HEAD` and, for a branch, updates its remote-tracking branch. It applies nothing when the
-fetch fails or the file isn't there. `REF` is a full 40-character commit hash (a short one isn't fetched), a branch
-such as `master`, or a pull request's head on GitHub, `pull/<number>/head`:
+The chart's `crds/` holds the definitions of the factory's five resources, `FactoryJob`, `JobResult`, `PlaybookRun`,
+`RunMessage` and `Playbook`, generated from the operator's classes ([specs/operator.md](specs/operator.md) R22, D15).
+Helm installs `crds/` only with a release's first install and never upgrades it, and an upgrade that brings a kind the
+cluster doesn't know fails. So apply the chart's definitions before each upgrade, those of what that upgrade installs
+([specs/k8s.md](specs/k8s.md) R11). They are cluster-wide objects, so this needs rights on the whole cluster, not only
+on the release's namespace.
+
+From a checkout, at the commit the deploy runs:
 
 ```bash
-git fetch origin REF && \
-  git show FETCH_HEAD:charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml | kubectl apply -f -
+kubectl apply -f charts/factory/crds/
 ```
 
-Where a merge to master triggers the deploy (CI's job `deploy` posts `ref=master`, k8s D37), each merge that changes
-the definition gets its own apply, right before it:
+For the published chart, from the chart version the upgrade installs, unpacked into a new, empty directory;
+`shibui-runtime` is the chart's name, the folder the pull unpacks:
 
-1. The pull request that changes the definition is up to date with master and its checks are green: CI's job
-    `operator` then shows that its file is the one the operator's classes generate (operator R22), and master holds
-    the same file after the squash merge.
-2. Its file is applied with `REF` `pull/<number>/head`.
-3. It is merged. If its branch or master changes before that, the steps start again at 1: a pull request merged in
-    between that changed the definition has replaced this one's in the cluster with its own.
+```bash
+dir=$(mktemp -d)
+helm pull oci://ghcr.io/christianrichter/charts/shibui-runtime --version <version> --untar --untardir "$dir"
+kubectl apply -f "$dir/shibui-runtime/crds/"
+```
 
-A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
-with `REF` `master`.
+Not `helm show crds`: it prints the five definitions without separators between them, so kubectl reads them as one and
+applies only the last, `RunMessage`, without an error (helm 3.22.2, Dec 18 2026).
 
-From M8b the chart's `crds/` also holds the definition of `JobResult`
-(`charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml`, operator D24), applied the same way, with its
-file's name in the command, before the deploy of M8b's step 1 ([specs/contracts.md](specs/contracts.md) D24), and
-again before any deploy that changes it.
-
-From M9 it also holds the definitions of `PlaybookRun` and `RunMessage`
-(`charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml` and
-`charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml`, operator D27), each applied the same way, with
-its file's name in the command, before the deploy of M9's step 1 ([specs/contracts.md](specs/contracts.md) D28,
-[specs/k8s.md](specs/k8s.md) D45), and again before any deploy that changes it.
-
-From M10 it also holds the definition of `Playbook` (`charts/factory/crds/playbooks.shibui-runtime.crichter.io-v1.yml`,
-operator D32), applied the same way, with its file's name in the command, before the deploy of M10's step 1
-([specs/contracts.md](specs/contracts.md) D31, [specs/k8s.md](specs/k8s.md) D48), and again before any deploy that
-changes it.
+A deploy that a merge to master triggers (CI's job `deploy`, [specs/k8s.md](specs/k8s.md) D37) applies the chart's
+definitions itself, before its upgrade.
 
 ## The operator
 
@@ -434,8 +415,8 @@ job the orchestrator names in its answer to the run call ([specs/operator.md](sp
 
 Before the deploy that brings the operator (k8s R11, D40):
 
-- the definition of `FactoryJob` is applied, the one of the commit that deploy runs ("The definition of
-  `FactoryJob`", above);
+- the definition of `FactoryJob` is applied, the one of the commit that deploy runs ("The chart's definitions",
+  above);
 - `factory-env` holds `FACTORY_OPERATOR_TOKEN` ("The Secrets", above).
 
 From M8b the operator starts only on a cluster whose authorization limits each token to its Role, RBAC: it refuses to
@@ -462,7 +443,7 @@ keys where they use keys (orchestrator D44).
 
 From M9 a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage` (DESIGN.md "Runs and messages"),
 deployed in six steps ([specs/contracts.md](specs/contracts.md) D28). Before the deploy of its step 1, both
-definitions are applied ("The definition of `FactoryJob`", above).
+definitions are applied ("The chart's definitions", above).
 
 Every new task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage`; a task from before M9 has no
 run and takes no input (the API answers 409, [specs/api.md](specs/api.md) R28). The tasks on the cluster, and the
@@ -501,7 +482,7 @@ or cancel (the API answers 409; [specs/api.md](specs/api.md) R28).
 From M10 a workspace's own playbook is a `Playbook` in the release's namespace, named like the playbook, whose
 `spec.files` holds its folder's files (DESIGN.md "Playbooks"; [specs/operator.md](specs/operator.md) R32), deployed in
 five steps ([specs/contracts.md](specs/contracts.md) D31). Before the deploy of its step 1, its definition is applied
-("The definition of `FactoryJob`", above). `srt playbook render` prints a folder as one
+("The chart's definitions", above). `srt playbook render` prints a folder as one
 ([specs/clients.md](specs/clients.md) R14), and `srt conf check` checks the folders first. Apply it server-side: a
 client-side apply copies the whole object into an annotation, and an object's annotations may hold 256 KiB in all, as
 far as I know Kubernetes' validation (not checked on a cluster), while the largest playbook folder is 76 KB (Dec 15
@@ -525,6 +506,15 @@ name and change the copy (`srt conf check` refuses a workspace folder with a bui
 release from before orchestrator D55, delete every `Playbook` with a built-in's name while the orchestrator runs (the
 delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36): an older orchestrator stops at
 its start while the record holds a current version under a built-in's name.
+
+From the chart 0.9.0 the chart installs the built-in `question`, `job` and `software-change` as `Playbook`s in the
+release's namespace, each with its folder's files, so `kubectl get pb` lists them beside the workspace's own
+([specs/k8s.md](specs/k8s.md) D51); the image keeps its copies as the fallback. Before the upgrade to it, delete a
+`Playbook` of the deployment's own with one of these names, while the orchestrator runs:
+`kubectl -n factory delete pb question`, for one. Otherwise Helm refuses the upgrade before it changes anything, since
+its release didn't make that `Playbook`. A later change to one of the three reaches a deployment that installs the
+chart from a checkout with its next deploy, and one that installs the published chart with the next raised chart
+version ("CI and releases", below).
 
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
@@ -692,6 +682,26 @@ worker reads its job file and exits with worker R22's code.
 
 ```bash
 docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
+```
+
+## Uninstall
+
+Each `Playbook`, the chart's and the workspace's, carries the operator's finalizer, which only a running operator
+removes, once the orchestrator has recorded the delete ([specs/operator.md](specs/operator.md) R36). So delete the
+`Playbook`s while the operator and the orchestrator still run, then the release; without an operator nothing removes
+their finalizer ([specs/k8s.md](specs/k8s.md) D51):
+
+```bash
+kubectl -n factory delete pb --all
+helm uninstall factory -n factory
+```
+
+Whoever deletes the whole namespace deletes its `PlaybookRun`s and `FactoryJob`s first too, with the `Playbook`s and
+before the release, while the operator still runs, since they carry finalizers as well:
+
+```bash
+kubectl -n factory delete pbr --all
+kubectl -n factory delete fj --all
 ```
 
 ## Installed tooling

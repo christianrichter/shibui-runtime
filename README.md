@@ -56,10 +56,15 @@ Or build your own and push it to a registry your cluster pulls from:
 make build                                               # the image, tagged shibui-runtime
 docker tag shibui-runtime <your registry>/<name>:<tag>
 docker push <your registry>/<name>:<tag>
+make operator-build                                      # the operator's image, tagged shibui-runtime-operator
+docker tag shibui-runtime-operator <your registry>/<name>-operator:<tag>
+docker push <your registry>/<name>-operator:<tag>
 ```
 
-Its repository and its tag then go into your values' `image.repository` and `image.tag`
-([charts/factory/values.yaml](charts/factory/values.yaml)).
+Its repository and its tag then go into your values' `image.repository` and `image.tag`, and the operator's
+repository, `<your registry>/<name>-operator`, into `operator.image.repository`; the operator's tag follows `image.tag`
+([charts/factory/values.yaml](charts/factory/values.yaml)). Without that value the chart runs the published operator
+image at your tag, which isn't found there.
 
 ### 2. The env files, the namespace and the Secrets
 

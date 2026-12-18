@@ -81,8 +81,9 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
 - **A workspace's own playbooks**: each with its own spec, beside the built-in ones, each a `Playbook` resource
   (`srt playbook render <dir> | kubectl apply --server-side -f -`), checked when applied: one that fails is `Ready`
-  false and stops nothing. One with a built-in playbook's name takes the built-in's place; to change a built-in, copy
-  it under a new name instead ([specs/orchestrator.md](specs/orchestrator.md) D55)
+  false and stops nothing. The chart installs `question`, `job` and `software-change` as `Playbook`s too, so
+  `kubectl get pb` lists them beside the workspace's own ([specs/k8s.md](specs/k8s.md) D51); to change a built-in, copy
+  it under a new name ([specs/orchestrator.md](specs/orchestrator.md) D55)
   ([specs/playbooks.md](specs/playbooks.md) R1, R5, D61).
 
 ## A software-change task

@@ -5,7 +5,8 @@ Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflow
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator
 D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
 M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
-ConfigMap (D49); A15's chart without RabbitMQ (D50). Nothing reaches a cluster."""
+ConfigMap (D49); A15's chart without RabbitMQ (D50); A9's built-in playbooks as the chart's `Playbook`s (D51). Nothing
+reaches a cluster."""
 
 from __future__ import annotations
 
@@ -29,8 +30,11 @@ import yaml
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.api.k8s import playbook_run
 from shibui_runtime.factory.api.k8s import run_message
+from shibui_runtime.factory.client.playbook import render_playbooks
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
+from shibui_runtime.factory.playbooks.files import check_playbook_files
+from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.sidecar import main as sidecar_main
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.worker import job as worker_job
@@ -41,6 +45,7 @@ from tests.factory_fakes import git
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace, which the test values hold
 CHART = ROOT / 'charts' / 'factory'
+PLAYBOOKS = ROOT / 'playbooks'  # the built-in playbooks, which the chart's link `playbooks` points to (D51)
 CHART_VALUES = (
     ROOT / 'tests' / 'fixtures' / 'factory' / 'chart-values.yaml'
 )  # the fixture workspace and a deployment's settings
@@ -92,7 +97,7 @@ CONF = repos.DEFAULT_CONF_DIR.as_posix()
 CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')
 
 # The objects the chart renders with the test values, as (kind, name): a deployment's running objects (D35's
-# takeover); and each one's name label, as R1 gives it
+# takeover), and from D51 the built-in playbooks' `Playbook`s; and each one's name label, as R1 gives it
 OBJECTS = {
     ('Deployment', 'api'): 'api',
     ('Service', 'api'): 'api',
@@ -120,7 +125,11 @@ OBJECTS = {
     ('ConfigMap', 'factory-conf'): 'factory',
     ('Ingress', 'factory-hooks'): 'linear',
     ('Ingress', 'factory-api'): 'api',
+    ('Playbook', 'job'): 'factory',
+    ('Playbook', 'question'): 'factory',
+    ('Playbook', 'software-change'): 'factory',
 }
+BUILT_IN = ('job', 'question', 'software-change')  # D51: the built-in playbooks the chart renders
 
 # R10
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
@@ -332,13 +341,13 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; A14: D49: no `workspace.playbooks`
-    or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the chart's version."""
+    or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the chart's version, from A9's D51 0.9.0."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.8.1'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.9.0'
 
 
 def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> None:
@@ -592,7 +601,8 @@ def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]
                 for variable in REF.findall(value):
                     assert variable in defined, (name, item['name'], variable)
                 defined.add(item['name'])
-    assert '${' not in yaml.safe_dump_all(rendered)
+    # a playbook's text is no k8s value and never expanded: software-change's report.md writes `${{ … }}` (D51)
+    assert '${' not in yaml.safe_dump_all([item for item in rendered if item['kind'] != 'Playbook'])
 
 
 # --- A3: R4 ---
@@ -1605,6 +1615,75 @@ def test_without_helm_the_charts_tests_fail_naming_it(monkeypatch: pytest.Monkey
     monkeypatch.setenv('PATH', str(tmp_path / 'nothing'))
     with pytest.raises(pytest.fail.Exception, match='helm is not on PATH'):
         helm('version')
+
+
+# --- A9: D51, the built-in playbooks ---
+
+NO_PLAYBOOK = ('no built-in playbook was found under playbooks/', 'an upgrade would delete')  # D51's failure
+
+
+def test_the_chart_renders_the_built_in_playbooks_as_srt_playbook_render_prints_them(
+    rendered: list[dict[str, Any]],
+) -> None:
+    """k8s A9: D51, R1: exactly the three built-in playbooks, each as `srt playbook render` prints its folder
+    (clients R14), in the release's namespace with R1's labels and no annotation."""
+    playbooks = by_kind(rendered, 'Playbook')
+    assert sorted(playbooks) == list(BUILT_IN)
+    for name, item in playbooks.items():
+        printed = yaml.safe_load(render_playbooks([str(PLAYBOOKS / name)]))
+        assert {key: item[key] for key in ('apiVersion', 'kind', 'spec')} == {
+            key: printed[key] for key in ('apiVersion', 'kind', 'spec')
+        }, name
+        assert item['metadata'] == {
+            'name': name,
+            'namespace': 'factory',
+            'labels': {NAME: 'factory', PART_OF: 'factory'},
+        }
+
+
+def test_each_built_in_playbooks_version_is_its_folders(rendered: list[dict[str, Any]]) -> None:
+    """k8s A9: D51: each rendered `Playbook`'s files, as the orchestrator checks and loads them (orchestrator R58), give
+    its folder's version (playbooks R6)."""
+    for name, item in by_kind(rendered, 'Playbook').items():
+        loaded = check_playbook_files(name, item['spec']['files'])
+        assert not isinstance(loaded, str), loaded
+        assert loaded.version == version_of(PLAYBOOKS / name), name
+
+
+def test_the_packaged_chart_renders_the_same_objects(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
+    """k8s A9: D51: the chart packaged with `helm package` holds the playbooks' files, and renders what the folder
+    renders, the `Playbook`s included."""
+    done = helm('package', str(CHART), '-d', str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    [packaged] = tmp_path.glob('*.tgz')
+    found = helm_template(CHART_VALUES, chart=packaged)
+    assert sorted(by_kind(found, 'Playbook')) == list(BUILT_IN)
+    assert found == rendered
+
+
+@pytest.mark.parametrize('case', ['missing', 'empty'])
+def test_without_the_playbooks_the_render_fails_naming_why(tmp_path: Path, case: str) -> None:
+    """k8s A9: D51: a chart whose `playbooks` is missing or empty fails the render, with D51's message."""
+    chart = tmp_path / 'factory'
+    shutil.copytree(CHART, chart, ignore=shutil.ignore_patterns('playbooks'))
+    if case == 'empty':
+        (chart / 'playbooks').mkdir()
+    done = helm('template', 'factory', str(chart), '-n', 'factory', '-f', str(CHART_VALUES))
+    assert done.returncode != 0
+    for text in NO_PLAYBOOK:
+        assert text in done.stderr, done.stderr
+
+
+def test_a_dot_file_in_a_built_in_playbooks_folder_is_left_out(tmp_path: Path) -> None:
+    """k8s A9: D51, playbooks D60: a dot file in the `job` folder of a copy of the chart, which Helm's glob would
+    take."""
+    chart = tmp_path / 'factory'
+    shutil.copytree(CHART, chart)  # the link followed: a copy of the playbooks
+    folder = chart / 'playbooks' / 'job'
+    (folder / '.hidden.md').write_text('x\n')
+    files = by_kind(helm_template(CHART_VALUES, chart=chart), 'Playbook')['job']['spec']['files']
+    assert '.hidden.md' not in files
+    assert files == yaml.safe_load(render_playbooks([str(folder)]))['spec']['files']
 
 
 # --- A10: the operator's build (operator R21) and its definition (operator R22) ---

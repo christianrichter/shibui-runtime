@@ -1,0 +1,3 @@
+# The playbooks the tests and the integration checks use, which the chart neither renders nor packages (k8s D51)
+playbooks/test-flow/
+playbooks/test-guards/
