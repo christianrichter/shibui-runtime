@@ -337,9 +337,11 @@ def test_invalid_values(override: dict[str, str]) -> None:
 
 
 def test_claude_env_drops_the_workers_credentials() -> None:
-    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add; R39's FACTORY_RESULT_DIR."""
+    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add; R39's FACTORY_RESULT_DIR; R1's
+    AMQP_URL (M11), which isn't the worker's own (D18)."""
     env = {
         **ENV,
+        'AMQP_URL': 'amqp://test/',  # R1, D18 (M11)
         'ANTHROPIC_API_KEY': 'sk',
         'AWS_ACCESS_KEY_ID': 'a',
         'AWS_SECRET_ACCESS_KEY': 'b',
@@ -356,6 +358,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
     }
     result = claude_env(config(), env)
     assert result == {
+        'AMQP_URL': 'amqp://test/',
         'GITHUB_TOKEN': 'gh-secret',
         'GITLAB_TOKEN': 'gl-secret',
         'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',
