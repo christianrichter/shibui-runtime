@@ -94,9 +94,11 @@ R18, R20 and R22 rest on, which a job can't look up.
   own and a second content type per endpoint. The cost: a third more bytes on the wire, and the body in memory, at
   most 28 MiB (R3) in a pod limited to 512 MiB.
 - **D5** An input is named by its file name, in one flat directory, `local_state/inputs/<name>`, and a name is taken
-  once per task, refused messages' inputs included: a second file of that name is refused (R5). So a name means one
-  content for the whole task, and a session that read it never sees it change; a newer version takes a new name
-  (proposed with this spec).
+  once per task, by the task's `inputs` rows: a second file of that name is refused (R5). So a name means one content
+  for the whole task, and a session that read it never sees it change; a newer version takes a new name (proposed with
+  this spec). A reply's files get their rows only once the orchestrator takes it (R23), so a refused reply takes no
+  name; a reply refused before that change keeps its rows, and its names stay taken (Christian, Dec 18 2026). Why: the
+  same reply sent again after a refusal was refused for the names its first try held.
 - **D6** Every job of a task gets the inputs of the messages its render takes ([playbooks](playbooks.md) R7's
   `messages`, which leave out the refused ones), whatever its template, the reviewers' included: inputs are Christian's
   evidence. Their keys keep them apart by task, their permissions don't: the workers' identity reads the whole bucket
@@ -105,7 +107,8 @@ R18, R20 and R22 rest on, which a job can't look up.
   ([worker](worker.md) R20). So inputs hold no secret; that is Christian's rule, and the API can't check it (proposed
   with this spec; the access accepted by Christian, Nov 20 2026).
 - **D7** Limits: a file at most 20 MiB; a request's files at most 20 and 20 MiB in sum; a task's at most 50 files and
-  100 MiB, refused messages' inputs counted; a request's body at most 28 MiB, 20 MiB of base64'd files and the JSON
+  100 MiB, its `inputs` rows counted, which a reply refused before Dec 18 2026 holds and one refused since doesn't
+  (D5); a request's body at most 28 MiB, 20 MiB of base64'd files and the JSON
   around them (proposed with this spec): 20 MiB holds a screenshot, a PDF or a run's log.
 - **D8** A job learns its inputs from a manifest the worker writes, `local_state/manifest.json` (R14), pointed to by one
   fixed sentence in `docker/workspace.md` (R15), not from its prompt nor from a per-job edit of the workspace file
@@ -189,7 +192,8 @@ R18, R20 and R22 rest on, which a job can't look up.
   case; a file above 20 MiB; more than 20 files, or above 20 MiB in sum; a name twice in the request.
 - **R5** After [api](api.md) R25's repeat lookup and the checks of [api](api.md) R5 and [api](api.md) R9, two checks,
   each a 422 whose detail names the first of the request's files, in the request's order, that the check refuses, and
-  the reason, in this order: a name the task's inputs already hold, refused messages' included (D5); then the task's
+  the reason, in this order: a name the task's inputs already hold, a reply's refused before Dec 18 2026 included
+  (D5); then the task's
   limits (D7), the file being the first that takes the task past one, and the detail naming that limit, the 50 files
   before the 100 MiB when one file passes both.
 - **R6** The upload: the API draws the ID of the message the files come with (a new task's own ID, its run's prompt
@@ -216,12 +220,17 @@ R18, R20 and R22 rest on, which a job can't look up.
   R50), it checks the spec's `files`, in their order: each `name` R4's pattern and not one of D10's, no name twice,
   `sha256` 64 lower-case hex digits, `bytes` 0 to 20 MiB, and `key` exactly `input_key(task, message, name)`, the
   message's ID being the task's for a run's prompt and the `RunMessage`'s name for a reply; at most 20 files and 20 MiB
-  in sum; then R5's two checks against the task's inputs, refused messages' included. A file a check refuses refuses the
-  run or the message, its reason naming the first such file and the check, as R5's detail does, and no `inputs` row is
-  written: a refused run isn't recorded, and a refused message is recorded refused, without its files' rows
+  in sum; then R5's two checks against the task's inputs (D5, D7). A file a check refuses refuses the run or the
+  message, its reason naming the first such file and the check, as R5's detail does, and no `inputs` row is written: a
+  refused run isn't recorded, and a refused message is recorded refused, without its files' rows
   ([orchestrator](orchestrator.md) R50); otherwise one `inputs` row per file, in the transaction that records its
-  message. An approval or a cancel with `files` is refused. It reads nothing from S3: an object that isn't there, or
-  holds other bytes, fails the job that downloads it with `setup` (R13).
+  message: a run's prompt's at once, a reply's once [orchestrator](orchestrator.md) R8 has taken it, so that a reply
+  [orchestrator](orchestrator.md) R8 refuses (the task's state, a job queued or running, a decision due) holds none
+  either (D5; Christian, Dec 18 2026); a taken reply's rows are as before, with its message, keys, sizes, hashes and
+  `created_at`. A refused reply shows no inputs in its timeline (R7), and its objects, which the API put before the
+  `RunMessage` (R6), stay until the bucket's lifecycle rule removes them. An approval or a cancel with `files` is
+  refused. It reads nothing from S3: an object that isn't there, or holds other bytes, fails the job that downloads it
+  with `setup` (R13).
 
 ### The job spec and the router
 
@@ -298,11 +307,12 @@ R18, R20 and R22 rest on, which a job can't look up.
   last 91 characters; prefixed by `<8 hex>-`, the first 8 hex digits of the SHA-256 of the URL without its query.
 - **R21** The request: the inputs go with `POST /tasks` ([linear](linear.md) R21) or `POST /tasks/{id}/messages`
   ([linear](linear.md) R19) as R1's `files`, but those of a reply whose name a message of the task that wasn't refused
-  already holds (R7, read with the task's state, [linear](linear.md) R19); a name only a refused message holds is sent,
-  and R5 refuses it. In the text sent, each match of R18, its URL and its query, is replaced by
-  `local_state/inputs/<name>`, the name of its URL without its query (D15), every other character kept, in the
-  description and in the request alike, before [linear](linear.md) R23's 64 KiB cut: a match is at least 137
-  characters and a path at most 119, so a rewrite never makes a text longer, and no signature reaches the task's text.
+  already holds (R7, read with the task's state, [linear](linear.md) R19); a name only a refused message holds (a
+  reply refused before Dec 18 2026, D5) is sent, and R5 refuses it. In the text sent, each match of R18, its URL and
+  its query, is replaced by `local_state/inputs/<name>`, the name of its URL without its query (D15), every other
+  character kept, in the description and in the request alike, before [linear](linear.md) R23's 64 KiB cut: a match is
+  at least 137 characters and a path at most 119, so a rewrite never makes a text longer, and no signature reaches the
+  task's text.
   A write with files has R16's timeouts, 10 minutes, in place of [linear](linear.md) R7's 5 seconds, since the API
   answers after its uploads. While a prompt's downloads (R20) and its write run, the adapter's one loop
   ([linear](linear.md) D18) does nothing else: no pass, no sweep, no other session's prompt, so the pass's posts and
@@ -353,8 +363,8 @@ the store's tests also on Postgres ([store](store.md) I2):
 - **A4** `tests/test_factory_worker_inputs.py`: R13 to R15, offline.
 - **A5** `tests/test_factory_srt.py`: R16 and R17, offline.
 - **A6** `tests/test_factory_linear_inputs.py`: R18 to R22 and [linear](linear.md) R8, R19 and R21, offline.
-- **A7** (M9) `tests/test_factory_orchestrator.py`, `tests/test_factory_api_inputs.py`: R6, R8, R23 and D18 for a
-  task with a run, offline.
+- **A7** (M9) `tests/test_factory_orchestrator.py`, `tests/test_factory_api_inputs.py`: R6, R8, R23, D5, D7 and D18
+  for a task with a run, offline.
 
 Integration runs on a deployment, after the deploy, their results in the MR's description:
 
