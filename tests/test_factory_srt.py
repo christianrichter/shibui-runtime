@@ -99,7 +99,6 @@ def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'worker': 'w1',
         'claude_version': '2.1.316',
         'created_at': NOW.isoformat(),
-        'published_at': None,
         'started_at': NOW.isoformat(),
         'ended_at': None,
         'result': None,
@@ -109,7 +108,6 @@ def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'num_turns': None,
         'duration_s': None,
         'warnings': [],
-        'second_worker': None,
     }
     values.update(fields)
     return JobView.model_validate(values).model_dump(mode='json')
@@ -2243,7 +2241,6 @@ def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
         'worker': None,
         'claude_version': None,
         'created_at': T0,
-        'published_at': None,
         'started_at': None,
         'ended_at': None,
         'result': None,
@@ -2253,7 +2250,6 @@ def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
         'num_turns': None,
         'duration_s': None,
         'warnings': [],
-        'second_worker': None,
     }
     values.update(fields)
     return values
@@ -2318,7 +2314,6 @@ def full_detail() -> dict[str, Any]:
             cost_usd=0.5,
             num_turns=12,
             duration_s=59.0,
-            second_worker='worker-2',
         ),
         full_job(
             SECOND,
@@ -2403,7 +2398,6 @@ EXPECTED_SHOW_LINES = [
     '  writes session 33333333-0000-4000-8000-000000000033',
     '  reported session 33333333-0000-4000-8000-000000000033',
     '  worker worker-1, Claude Code 2.1.316',
-    '  started twice: second worker worker-2',
     f'  started {clock(iso(11))}, ended {clock(iso(70))}',
     '  $0.5000, 12 turns, 59 s',
     '  result:',

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -175,9 +176,7 @@ def software_change(books: dict[str, Playbook]) -> tuple[Any, list[Any], list[An
 def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
     book = books['software-change']
     task, jobs, messages = software_change(books)
-    trigger = Trigger.model_validate(
-        {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(jobs[1].id), 'attempt': 1}
-    )
+    trigger = Trigger.model_validate({'kind': 'result', 'job_id': str(jobs[1].id), 'attempt': 1})
     data = build_input(book, task=task, jobs=jobs, messages=messages, decisions=[], trigger=trigger, mr_guard=None)
     assert data['playbook']['name'] == 'software-change'
     assert data['playbook']['version'] == book.version
@@ -251,7 +250,7 @@ def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Pl
     research = job_row(task.id, Clock()(), template='research', state='finished', result={'answer': 'A', 'sources': []})
     row = decision_row(
         task.id,
-        trigger=Trigger.model_validate({'kind': 'reply', 'received_id': str(uuid4()), 'message_id': str(reply.id)}),
+        trigger=Trigger.model_validate({'kind': 'reply', 'message_id': str(reply.id)}),
         action='start_job',
         reason='rule 9: research first',
         output={'action': 'start_job', 'reason': 'rule 9: research first', 'template': 'research'},
@@ -533,7 +532,7 @@ def test_each_message_and_a_reply_trigger_carry_their_inputs(books: dict[str, Pl
     prompt, refused = messages[0], messages[1]
     rows = [input_row(prompt, 'z.png', 9), input_row(prompt, 'a.pdf', 3), input_row(refused, 'r.txt', 1)]
     rows.append(input_row(reply, 'run.log', 12))
-    reply_trigger = Trigger.model_validate({'kind': 'reply', 'received_id': str(uuid4()), 'message_id': str(reply.id)})
+    reply_trigger = Trigger.model_validate({'kind': 'reply', 'message_id': str(reply.id)})
     earlier = decision_row(task.id, trigger=reply_trigger, action='ask_user', reason='rule 3')
     data = build_input(
         book, task=task, jobs=jobs, messages=messages, decisions=[earlier], trigger=reply_trigger, mr_guard=None,
@@ -772,6 +771,39 @@ async def test_a_call_that_cannot_start_is_a_failed_call(stub: RouterStub, tmp_p
     result = await call_of(stub, claude=str(tmp_path / 'missing'))('p', 'm')
     assert result.failure is not None
     assert result.failure.startswith('the call could not run')
+
+
+def failing_mkdtemp(root: Path, failing: int, made: list[Path]) -> Any:
+    """`tempfile.mkdtemp` as `TemporaryDirectory` calls it, making its folders under `root`, the `failing`th failing
+    with ENOSPC; `made` holds the folders it made."""
+
+    def mkdtemp(suffix: str | None, prefix: str, parent: str | None) -> str:
+        if len(made) + 1 == failing:
+            raise OSError(28, 'No space left on device')
+        made.append(root / f'{prefix}{len(made)}')
+        made[-1].mkdir()
+        return str(made[-1])
+
+    return mkdtemp
+
+
+@pytest.mark.parametrize('failing', [1, 2], ids=['cwd', 'home'])
+async def test_a_call_whose_temporary_folder_cannot_be_made_is_a_failed_call(
+    stub: RouterStub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: int
+) -> None:
+    """R32: a temporary folder that can't be made, the working directory or `HOME`, fails the call as any other
+    `OSError` does, before `claude` runs, and a folder made before it is removed."""
+    root = tmp_path / 'tmp'
+    root.mkdir()
+    made: list[Path] = []
+    stub.decide({'action': 'fail', 'reason': 'r'})
+    monkeypatch.setattr(tempfile, 'mkdtemp', failing_mkdtemp(root, failing, made))
+    result = await call_of(stub)('p', 'm')
+    monkeypatch.undo()
+    assert (result.output, result.failure) == (None, 'the call could not run: [Errno 28] No space left on device')
+    assert stub.calls() == []
+    assert len(made) == failing - 1
+    assert list(root.iterdir()) == []
 
 
 async def test_claude_version(stub: RouterStub, tmp_path: Path) -> None:

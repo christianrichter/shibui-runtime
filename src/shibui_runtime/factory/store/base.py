@@ -49,13 +49,12 @@ TriggerKind = Literal['reply', 'approval', 'rejection', 'result', 'lost']
 class Trigger(BaseModel):
     """R18 (orchestrator R8, R9, R15, R16, R30, R44, R50): a decision's trigger: a reply, an approval or a rejection
     names its message; a result its job and the attempt; a loss the job and its attempt. A trigger stored before M9's
-    cleanup may also name the received command or message that brought it (`received_id`), which nothing writes any
-    more."""
+    cleanup may also name the received command or message that brought it, under a key this model doesn't have, and
+    loads without it (`extra='ignore'`)."""
 
     model_config = ConfigDict(extra='ignore', frozen=True)
 
     kind: TriggerKind
-    received_id: UUID | None = None
     message_id: UUID | None = None
     job_id: UUID | None = None
     attempt: int | None = None

@@ -225,7 +225,7 @@ R18, R20 and R22 rest on, which a job can't look up.
   refused run isn't recorded, and a refused message is recorded refused, without its files' rows
   ([orchestrator](orchestrator.md) R50); otherwise one `inputs` row per file, in the transaction that records its
   message: a run's prompt's at once, a reply's once [orchestrator](orchestrator.md) R8 has taken it, so that a reply
-  [orchestrator](orchestrator.md) R8 refuses (the task's state, a job queued or running, a decision due) holds none
+  [orchestrator](orchestrator.md) R8 refuses (the task's state, a job queued or running) holds none
   either (D5; Christian, Dec 18 2026); a taken reply's rows are as before, with its message, keys, sizes, hashes and
   `created_at`. A refused reply shows no inputs in its timeline (R7), and its objects, which the API put before the
   `RunMessage` (R6), stay until the bucket's lifecycle rule removes them. An approval or a cancel with `files` is

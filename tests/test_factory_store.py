@@ -1022,9 +1022,21 @@ async def test_an_approval_of_a_job_that_does_not_exist_and_a_third_call_are_ref
         assert stored.approves_job_id == job.id
 
 
+def test_a_trigger_stored_with_received_id_loads_without_it() -> None:
+    """R18: a trigger stored before M9's cleanup that holds `received_id` loads as one without it, in a task's
+    `decision_trigger` and a decision's `trigger` too, and its dump holds no such key."""
+    message_id = str(uuid4())
+    stored = {'kind': 'reply', 'received_id': str(uuid4()), 'message_id': message_id}
+    without = Trigger(kind='reply', message_id=UUID(message_id))
+    assert Trigger.model_validate(stored) == without
+    assert Trigger.model_validate(stored).model_dump() == {'kind': 'reply', 'message_id': message_id}
+    assert task_row(decision_due_at=T0, decision_trigger=stored).decision_trigger == without
+    assert decision_row(uuid4(), trigger=stored).trigger == without
+
+
 async def test_the_tasks_with_a_decision_due_oldest_first(store: Store) -> None:
     """store A3, R18: the trigger read back as written (orchestrator R30)."""
-    trigger = Trigger(kind='reply', received_id=uuid4(), message_id=uuid4())
+    trigger = Trigger(kind='reply', message_id=uuid4())
     later_due = await add_task(store, decision_due_at=later(20), decision_trigger=trigger)
     none_due = await add_task(store, later(1))
     first_due = await add_task(

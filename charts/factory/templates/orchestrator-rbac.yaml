@@ -1,6 +1,6 @@
 # The orchestrator's ServiceAccount, which its pod runs as without mounting its token: the orchestrator reaches no
-# Kubernetes API (k8s R2, D8, D40; orchestrator D49), so the chart gives it no Role. It carries no annotations,
-# whatever `serviceAccount.enabled` says: the orchestrator uses no AWS identity (k8s D35; orchestrator D44).
+# Kubernetes API (k8s R2, D8, D40; orchestrator D49), so the chart gives it no Role. It carries no annotations, not
+# even `serviceAccount.annotations`: the orchestrator uses no AWS identity (k8s D35; orchestrator D44).
 apiVersion: v1
 kind: ServiceAccount
 metadata:

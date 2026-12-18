@@ -126,9 +126,8 @@ that runs on the host; from M11 there is no TUI (D21).
     messages, each right before the job or question it led to: the action, the template, the reason, the verdict and
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
     ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: a job's `params <JSON>`,
-    `resumes job <id>`, `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its started
-    and ended times on one line, and a `warning: <text>` line per warning; a message's inputs
-    ([inputs](inputs.md) R17).
+    `resumes job <id>`, `worker <name>, Claude Code <version>`, its started and ended times on one line, and a
+    `warning: <text>` line per warning; a message's inputs ([inputs](inputs.md) R17).
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--attach <file>]...
     [--follow]` (`--attach`: [inputs](inputs.md) R16): with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the

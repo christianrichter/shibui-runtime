@@ -305,19 +305,19 @@ ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
 @pytest.mark.parametrize(
     ('account', 'annotations'),
     [
-        ({'enabled': True, 'annotations': ROLE}, ROLE),
-        ({'enabled': True}, None),
-        ({'enabled': False, 'annotations': ROLE}, None),
+        ({'annotations': ROLE}, ROLE),
+        ({}, None),
+        ({'enabled': False, 'annotations': ROLE}, ROLE),
         ({'enabled': True, 'name': 'factory-s3', 'annotations': ROLE}, ROLE),
     ],
-    ids=['irsa', 'pod-identity', 'off', 'a-stray-name'],
+    ids=['irsa', 'pod-identity', 'a-stray-switch', 'a-stray-name'],
 )
 def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the_orchestrators_none(
     tmp_path: Path, account: dict[str, Any], annotations: dict[str, str] | None
 ) -> None:
-    """k8s A12: D35, R2, D42; A13: D43: factory-api and factory-worker carry them with `serviceAccount.enabled`, with
-    R1's labels, factory-worker without a token of its own; factory-orchestrator none, whatever `serviceAccount.enabled`
-    says (orchestrator D44); no other ServiceAccount, D35's shared one and `serviceAccount.name` gone; each pod's
+    """k8s A12: D35, R2, D42; A13: D43: factory-api and factory-worker carry `serviceAccount.annotations` whenever it
+    holds any, with R1's labels, factory-worker without a token of its own; factory-orchestrator none (orchestrator
+    D44); no other ServiceAccount, D35's shared one, `serviceAccount.enabled` and `serviceAccount.name` gone; each pod's
     ServiceAccount and token as without the value."""
     rendered = helm_template(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
@@ -340,15 +340,25 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 
 
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
-    """k8s A13: D43: no `serviceAccount.name`; D46: no `api.runs` from M9's cleanup; A14: D49: no `workspace.playbooks`
-    or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the chart's version, from D51's third release
-    0.10.0."""
+    """k8s A13: D43: no `serviceAccount.name`, and D35: no `serviceAccount.enabled`; D46: no `api.runs` from M9's
+    cleanup; A14: D49: no `workspace.playbooks` or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the
+    chart's version, 0.11.0."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
-    assert values['serviceAccount'] == {'enabled': False, 'annotations': {}}
+    assert values['serviceAccount'] == {'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.10.0'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.11.0'
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_values_that_still_set_service_account_enabled_render_the_same(tmp_path: Path, enabled: bool) -> None:
+    """k8s A12, D35: values that still set `serviceAccount.enabled`, on or off, render as without it: the chart has
+    no values schema, and reads it nowhere."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    without = helm_template(write_values(tmp_path, values | {'serviceAccount': {'annotations': ROLE}}))
+    leftover = values | {'serviceAccount': {'enabled': enabled, 'annotations': ROLE}}
+    assert helm_template(write_values(tmp_path, leftover)) == without
 
 
 def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> None:

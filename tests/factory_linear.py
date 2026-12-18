@@ -587,7 +587,6 @@ def job_view(template: str, state: str = 'finished', result: dict[str, Any] | No
         'worker': None,
         'claude_version': None,
         'created_at': T0,
-        'published_at': None,
         'started_at': None,
         'ended_at': None,
         'result': result,
@@ -597,7 +596,6 @@ def job_view(template: str, state: str = 'finished', result: dict[str, Any] | No
         'num_turns': None,
         'duration_s': None,
         'warnings': [],
-        'second_worker': None,
     }
     values.update(fields)
     return values

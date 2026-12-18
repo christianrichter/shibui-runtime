@@ -193,27 +193,27 @@ Christian's, Nov 30 2026:
     `operator.maxRunning` (the operator's `FACTORY_OPERATOR_MAX_RUNNING`, default 4, [operator](operator.md) D10),
     `operator.image.repository` and `operator.image.tag` (the operator's image, by default
     `ghcr.io/christianrichter/shibui-runtime-operator` and `image.tag`'s value, R5), `linear.enabled` (the Linear
-    adapter, off by default, D36), `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations` (the
-    ServiceAccount of `api`, and until M8b's step 2 the workers', off by default, below; from M9's step 3 the
-    annotations of `factory-api` and `factory-worker`, and no `serviceAccount.name`, D43). What R2 to R6 fix besides is
-    no value. The render fails with a message naming the value
+    adapter, off by default, D36) and `serviceAccount.annotations` (the annotations of `factory-api` and
+    `factory-worker`, none by default, below; until M9's step 3 also `serviceAccount.name`, D43, and until the chart
+    0.11.0 a switch, below). What R2 to R6 fix besides is no value. The render fails with a message naming the value
     without `workspace.repos` (or with it empty), with `image.repository` set empty, without `image.tag` in a chart
     without an `appVersion` (a chart rendered from a clone: `Chart.yaml` has none), for an enabled Ingress without its
     `className` or `host`, for an enabled `ingress.hooks` without `linear.enabled`, naming both (D36), and for an
-    enabled `serviceAccount` without its `name` until M9's step 3 (D43).
-  - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): with
-    `serviceAccount.enabled` (default `false`), the chart renders one ServiceAccount named `serviceAccount.name`
-    (default `factory`) in the release's namespace, with `serviceAccount.annotations` (default `{}`: IRSA's
+    enabled ServiceAccount (the switch below) without its `name` until M9's step 3 (D43).
+  - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): until M9's step 3,
+    with a switch on (default off), the chart rendered one ServiceAccount named `serviceAccount.name` (default
+    `factory`) in the release's namespace, with `serviceAccount.annotations` and `automountServiceAccountToken: false`,
+    and `api`'s pod and, until M8b's step 2, the workers' Job template ran as it (R2, R4); from M9's step 3 `api` runs
+    as `factory-api` (D43) and this ServiceAccount is gone. From M8b's step 2 the workers run as `factory-worker`
+    (D42). `factory-api` and `factory-worker` carry `serviceAccount.annotations` (default `{}`: IRSA's
     `eks.amazonaws.com/role-arn`, or none for EKS Pod Identity, which associates a role with the ServiceAccount's
-    namespace and name) and `automountServiceAccountToken: false`, and `api`'s pod and, until M8b's step 2, the workers'
-    Job template run as it (R2, R4), until M9's step 3, when `api` runs as `factory-api` (D43) and this ServiceAccount
-    goes; the orchestrator's ServiceAccount `factory-orchestrator` (D40) carries no
-    annotations, since the orchestrator uses no AWS identity ([orchestrator](orchestrator.md) D44). From M8b's step 2
-    the workers run as `factory-worker` (D42), which carries `serviceAccount.annotations` when `serviceAccount.enabled`
-    is on, so that on EKS the role also has to trust `factory-worker` ([RUNTIME.md](../RUNTIME.md)). Off, nothing of
-    it renders, and the workers' template is as without the value. The chart names no ServiceAccount made outside it.
-    Why: on EKS the workers' AWS role reaches the pods through their ServiceAccount, and `factory-env-docker` then
-    holds no AWS key.
+    namespace and name) whenever it holds any, so that on EKS the role has to trust both ([RUNTIME.md](../RUNTIME.md));
+    the orchestrator's ServiceAccount `factory-orchestrator` (D40) carries no annotations, since the orchestrator uses
+    no AWS identity ([orchestrator](orchestrator.md) D44). The chart names no ServiceAccount made outside it. Until the
+    chart 0.11.0 the annotations needed the switch, `serviceAccount.enabled`, on; from 0.11.0 it is gone (Christian,
+    Dec 18 2026), and a values file that still sets it renders the same as one without it: the chart has no values
+    schema, and reads it nowhere. Why: on EKS the workers' AWS role reaches the pods through their ServiceAccount, and
+    `factory-env-docker` then holds no AWS key; the switch had no effect of its own (the review of Dec 18 2026).
   - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
     (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
     `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
@@ -365,8 +365,8 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
 
 - **D43** (M9) The API runs as a ServiceAccount of its own, `factory-api`, which the chart makes from M9's step 3
   ([contracts](contracts.md) D28), with a Role bound to it for `playbookruns` (create, get) and `runmessages` (create,
-  get) alone; its pod mounts its token, as the operator's does (R2). With `serviceAccount.enabled` it carries
-  `serviceAccount.annotations`, as `factory-worker` does (D42), so that on EKS the AWS role trusts it for the API's S3
+  get) alone; its pod mounts its token, as the operator's does (R2). It carries `serviceAccount.annotations` whenever
+  it holds any (D35), as `factory-worker` does (D42), so that on EKS the AWS role trusts it for the API's S3
   ([api](api.md) D21, [inputs](inputs.md) D3); D35's shared ServiceAccount, which only `api` ran as since M8b's step 2,
   goes, and so does the value `serviceAccount.name` (Christian, Dec 9 2026, the ServiceAccount; Dec 10 2026, its
   Role). Why: the API creates a task's run and its messages ([api](api.md) D24, D29); a ServiceAccount of its own, so
@@ -493,8 +493,8 @@ Christian's, Dec 17 and 18 2026:
   (a pod runs without one unless it asks, and the kubelets don't set one by default) and
   `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed against; k8s's default is 30), but the workers'
   Job template, from M9 60 (D44). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false`
-  too. With `serviceAccount.enabled` (D35), until M9's step 3, `api`'s pod and, until M8b's step 2, the workers' Job
-  template run as that ServiceAccount, still with `automountServiceAccountToken: false`, which the ServiceAccount sets
+  too. With D35's switch on, until M9's step 3, `api`'s pod and, until M8b's step 2, the workers' Job
+  template ran as D35's ServiceAccount, still with `automountServiceAccountToken: false`, which the ServiceAccount sets
   too; no other pod names it. The operator's pod runs as the ServiceAccount `factory-operator`, with a Role in the
   release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get, list, watch, create, update, patch,
   delete), `jobs` and `configmaps` (get, list, watch, create, delete), from M8b `jobresults` (create, get), from M9
@@ -512,8 +512,8 @@ Christian's, Dec 17 and 18 2026:
   `factory-orchestrator`, mounts no token, and the chart gives its ServiceAccount no Role
   ([orchestrator](orchestrator.md) D49). From M9's step 3 the API's pod runs as the ServiceAccount `factory-api`, with a
   Role for `playbookruns` (create, get) and `runmessages` (create, get) alone (D43). From M8b's step 2 the chart makes
-  the ServiceAccount `factory-worker`, with `automountServiceAccountToken: false` and, with `serviceAccount.enabled`,
-  `serviceAccount.annotations` (D35), and a Role bound to it for `jobresults` (patch) alone (D42). On a cluster with
+  the ServiceAccount `factory-worker`, with `automountServiceAccountToken: false` and `serviceAccount.annotations`
+  whenever it holds any (D35), and a Role bound to it for `jobresults` (patch) alone (D42). On a cluster with
   RBAC off they bind nothing, and they say what each needs; from M8b the operator refuses to start there
   ([operator](operator.md) R2a). `enableServiceLinks: false` keeps k8s from adding a variable per Service
   (`POSTGRES_PORT=tcp://…`, `API_PORT=…`) to every container, which an image could read as a setting of its own.
@@ -551,15 +551,15 @@ Christian's, Dec 17 and 18 2026:
 
 - **R4** The worker's Job template, `charts/factory/templates/_worker-job.tpl`, rendered from the values `awsRegion`,
   `worker.resources` and `secrets.envDocker`, whose defaults are the region, the resources and the Secret's name below,
-  `git.name` and `git.email`, empty by default, and `serviceAccount`, off by default (D35), in the ConfigMap
+  `git.name` and `git.email`, empty by default, and until M8b's step 2 D35's switch, in the ConfigMap
   `factory-worker-job` mounted read-only into the operator's pod as the directory `/opt/factory/k8s/`, with
   `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never applied as an object itself: a Job with
   `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
   `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an hour after it ended
   ([operator](operator.md) D8); from M9 `terminationGracePeriodSeconds: 60` (D44); R2's other pod settings,
   `automountServiceAccountToken: false` among them (the operator
-  refuses a template without it, [operator](operator.md) R2), and until M8b's step 2, with `serviceAccount.enabled`,
-  the `serviceAccountName` of D35's ServiceAccount; no image (the operator sets it, [operator](operator.md) R9);
+  refuses a template without it, [operator](operator.md) R2), and until M8b's step 2, with D35's switch on, the
+  `serviceAccountName` of D35's ServiceAccount; no image (the operator sets it, [operator](operator.md) R9);
   `terminationMessagePolicy: FallbackToLogsOnError` on the worker's container, so a worker that fails leaves the end of
   its log as its terminated message ([operator](operator.md) R5); the command
   `tini -- python3 -m shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of
@@ -579,7 +579,7 @@ Christian's, Dec 17 and 18 2026:
   || { printf %s '{"reason":"Hung"}' > /dev/termination-log; exit 1; }`, `initialDelaySeconds: 30`, `periodSeconds: 30`,
   `timeoutSeconds: 10` and `failureThreshold: 1`, and a readiness probe, `exec` of `test -e /tmp/factory-ready`,
   `periodSeconds: 5` and `timeoutSeconds: 5` ([worker](worker.md) R37, R38). From M8b's step 2 (D42): the
-  `serviceAccountName` `factory-worker`, whatever `serviceAccount.enabled` says; an `emptyDir` volume `result`, mounted
+  `serviceAccountName` `factory-worker`, whatever the values say; an `emptyDir` volume `result`, mounted
   at `/opt/factory/result` into the worker's container and the sidecar, with `FACTORY_RESULT_DIR=/opt/factory/result`
   in both ([worker](worker.md) R39, R40); and an init container `result-sidecar` with `restartPolicy: Always`, the
   command `tini -- python3 -m shibui_runtime.factory.sidecar`, no image (the operator sets it,
@@ -858,7 +858,7 @@ chart's tests fail, naming it.
   `workspace.playbooksChecksum` rendered the same as values without them, offline.
 - **A15** (M11) `tests/test_factory_k8s.py`: D50: no object of `rabbitmq`, no broker variable in `api` and no `AMQP_URL`
   in the workers' Job template, values that still set `rabbitmq` rendered the same as values without them, and the
-  chart's version, 0.10.0 from D51's third release, offline.
+  chart's version, 0.11.0 from Dec 18 2026 (D35), offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

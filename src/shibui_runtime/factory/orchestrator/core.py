@@ -255,10 +255,10 @@ class Orchestrator:
         if parsed[1] != job.attempt:
             log.warning('the report of %s (%s): no change: its current attempt is %d', name, report.reason, job.attempt)
             return False
-        outcome = report.outcome
-        if job.state in ENDED and (job.state != 'lost' or outcome is None):  # D42: a normal end logs no WARNING
+        if job.state in ENDED:  # D42: a normal end logs no WARNING; a lost job stays lost
             log.info('the report of %s (%s): no change: the job is %s', name, report.reason, job.state)
             return False
+        outcome = report.outcome
         task = await tx.get_task(job.task_id)
         assert task is not None
         if report.phase == 'Running':  # the start report (operator R17a)
@@ -311,12 +311,11 @@ class Orchestrator:
 
     async def _lose(self, tx: Tx, task: TaskRow, job: JobRow, name: str, report: c.JobObserved) -> None:
         """R44's end without an outcome of a job that may have run (D42): the job, `queued` or `running`, is `lost` at
-        once, with `<reason>, exit <code>: <message>` as its detail; then, unless its task is `cancelled` or
-        `waiting`, attempt 1 of a `fresh` or `resume` template is retried (R29), and any other lost job is the trigger
-        of a decision (R30), marked due in this unit and taken after it (R38). Attempt 1 of a `running` task whose
-        playbook is missing for now raises `PlaybookMissingError` first (D55), which rolls the whole unit back, the
-        report's start fields too, so that the operator reports it again and the retry follows once the playbook is
-        held."""
+        once, with `<reason>, exit <code>: <message>` as its detail; then, when its task is `running`, attempt 1 of a
+        `fresh` or `resume` template is retried (R29), and any other lost job is the trigger of a decision (R30), marked
+        due in this unit and taken after it (R38). Attempt 1 of a `running` task whose playbook is missing for now
+        raises `PlaybookMissingError` first (D55), which rolls the whole unit back, the report's start fields too, so
+        that the operator reports it again and the retry follows once the playbook is held."""
         if job.attempt == 1 and task.state == 'running' and await self._missing_for_now(tx, task.playbook):
             raise PlaybookMissingError(task.playbook)
         code = '' if report.exit_code is None else f', exit {report.exit_code}'
@@ -324,7 +323,7 @@ class Orchestrator:
         log.warning('the report of %s (%s): the job is lost: %s', name, report.reason, detail)
         await tx.update_job(job.id, state='lost', ended_at=self.now(), failure_detail=detail)
         await self._job_status(tx, job, 'lost')
-        if task.state in ('cancelled', 'waiting'):
+        if task.state != 'running':
             return
         template = self._template(task, job)
         retry = template.front.retry if template is not None else 'none'
@@ -458,7 +457,7 @@ class Orchestrator:
         )
         await tx.insert_message(prompt)
         await self._insert_inputs(tx, prompt, files)
-        job = await self._first_job(tx, task, prompt, await tx.inputs_of_task(task_id))
+        job = await self._first_job(tx, task, playbook, prompt, await tx.inputs_of_task(task_id))
         if job is not None:
             await tx.update_message(prompt.id, job_id=job.id)
         log.info('the run %s is recorded as its task, of playbook %s', name, playbook.name)
@@ -479,21 +478,20 @@ class Orchestrator:
             await tx.insert_input(row)
 
     async def _listed_jobs(self, tx: Tx, task_id: UUID, factory_jobs: Sequence[c.ObservedFactoryJob]) -> None:
-        """R51: a listed `FactoryJob` of a `queued` job's current attempt of the task is the job's publication, once;
-        one the cluster refused fails its job as R20 has it. A listed `phase` changes nothing, and so does a name that
-        doesn't parse or names no such job."""
+        """R51: a listed `FactoryJob` of a `queued` job's current attempt of the task that the cluster refused fails its
+        job as R20 has it. Any other listed one changes nothing, and so does a name that doesn't parse or names no such
+        job."""
         for listed in factory_jobs:
+            if listed.refused is None:
+                continue
             parsed = parse_job_name(listed.name)
             job = await tx.get_job(parsed[0]) if parsed is not None else None
             if parsed is None or job is None or job.task_id != task_id:
                 continue
             if job.state != 'queued' or job.attempt != parsed[1]:
                 continue
-            if listed.refused is not None:
-                log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.id, listed.refused)
-                await self._fail_unstarted(tx, job, listed.refused, refused_question)
-            elif job.published_at is None:
-                await tx.update_job(job.id, published_at=self.now())
+            log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.id, listed.refused)
+            await self._fail_unstarted(tx, job, listed.refused, refused_question)
 
     async def _run_message(
         self, tx: Tx, task_id: UUID, message: c.ObservedMessage, listed: frozenset[str]
@@ -845,14 +843,13 @@ class Orchestrator:
 
     # --- a run's task and messages (R7 to R10, R48, R50) ---
 
-    async def _first_job(self, tx: Tx, task: TaskRow, prompt: MessageRow, inputs: list[InputRow]) -> JobRow | None:
-        """R7: the first template of the task's playbook (playbooks R7 to R9; R4 for a `task_template` playbook),
-        rendered from the task's prompt alone (D29), with its inputs (inputs R10); a job that doesn't render or validate
-        puts the task into waiting with R7's question."""
-        playbook = self.playbooks.get(task.playbook)
+    async def _first_job(
+        self, tx: Tx, task: TaskRow, playbook: Playbook, prompt: MessageRow, inputs: list[InputRow]
+    ) -> JobRow | None:
+        """R7: the first template of the task's playbook, `playbook`, the one R48 checked (playbooks R7 to R9; R4 for a
+        `task_template` playbook), rendered from the task's prompt alone (D29), with its inputs (inputs R10); a job that
+        doesn't render or validate puts the task into waiting with R7's question."""
         try:
-            if playbook is None:
-                raise RenderError(f'playbook {task.playbook} is not loaded')
             rendered = render_job(
                 playbook,
                 playbook.front.first,
@@ -869,16 +866,15 @@ class Orchestrator:
         return job
 
     async def _take_reply(self, tx: Tx, task: TaskRow, message: MessageRow) -> str | None:
-        """R8: a reply to a task in `done`, `failed` or `waiting`, with no job queued or running and no decision due,
-        is the trigger of a decision, and starts a new stint (R41, D32); the trigger names its message (R50, store
-        R18). Any other is refused, its message marked (R6a), and the reason returned, in the API's words (api R9)."""
+        """R8: a reply to a task in `done`, `failed` or `waiting`, with no job queued or running, is the trigger of a
+        decision, and starts a new stint (R41, D32); the trigger names its message (R50, store R18). A task with a
+        decision due is `running` (R30). Any other is refused, its message marked (R6a), and the reason returned, in the
+        API's words (api R9)."""
         jobs = await tx.jobs_of_task(task.id)
         if task.state not in ('done', 'failed', 'waiting'):
             reason: str | None = f'task {task.id} is {task.state}: a reply waits for its end'
         elif busy(jobs):
             reason = f'a job of task {task.id} is queued or running'
-        elif task.decision_due_at is not None:
-            reason = f'task {task.id} has a decision due'
         else:
             reason = None
         if reason is not None:
@@ -902,8 +898,6 @@ class Orchestrator:
             reason: str | None = f'task {task.id} is {task.state}: an approval answers a question it waits on'
         elif busy_now:
             reason = f'a job of task {task.id} is queued or running'
-        elif task.decision_due_at is not None:
-            reason = f'task {task.id} has a decision due'
         elif names is None:
             reason = f'the question task {task.id} waits on names no job to approve: reply to it instead'
         else:
@@ -958,16 +952,13 @@ class Orchestrator:
         own_cost: float | None,
     ) -> None:
         """R15, R16, and R44's outcome and failed `FactoryJob`: the job's end with `fields`, and its own cost (R18); a
-        decision due when the job is the task's newest and the task is running, or waiting for another reason than a
-        second worker of this job (one started twice before M8's cleanup, store R33). The task's spec is left to the
-        next decision (R30, D55)."""
-        now = self.now()
-        jobs = await tx.jobs_of_task(task.id)  # read for their order, which the update doesn't change
-        await tx.update_job(job.id, state=state, ended_at=now, **fields)
+        decision due when the task is `running`. A job that hasn't ended is its task's newest: a decision starts one
+        only when none is queued or running (R38), and R8 and R9 refuse a message while one is. The task's spec is left
+        to the next decision (R30, D55)."""
+        await tx.update_job(job.id, state=state, ended_at=self.now(), **fields)
         await self._job_status(tx, job, state)
-        newest = jobs[-1].id == job.id
         task = await self._add_cost(tx, task, own_cost)  # R18; a cost alone is a change too (store R6)
-        if newest and (task.state == 'running' or (task.state == 'waiting' and job.second_worker is None)):
+        if task.state == 'running':
             trigger = Trigger(kind='result', job_id=job.id, attempt=job.attempt)
             await self._mark_due(tx, task, trigger)
 
@@ -976,9 +967,9 @@ class Orchestrator:
     async def _retry(self, tx: Tx, task: TaskRow, job: JobRow, mode: str) -> None:
         """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to, its
         spec attempt 1's stored spec as it is, with `attempt`, `created_at` and `session` replaced and nothing
-        validated: one that no longer validates fails at the next run call (R53, R21a); attempt 1's publication,
-        start, end, worker, second worker and failure detail cleared, its playbook's version kept (R63); its
-        `FactoryJob` is the operator's, from R53's answer (R56)."""
+        validated: one that no longer validates fails at the next run call (R53, R21a); attempt 1's start, end, worker
+        and failure detail cleared, its playbook's version kept (R63); its `FactoryJob` is the operator's, from R53's
+        answer (R56)."""
         now = self.now()
         if mode == 'fresh':
             session = c.SessionSpec(mode='new', session_id=uuid4())
@@ -996,11 +987,9 @@ class Orchestrator:
             'state': 'queued',
             'spec': spec,
             'session_id': session.session_id or session.source_session_id,
-            'published_at': None,
             'started_at': None,
             'ended_at': None,
             'worker': None,
-            'second_worker': None,
             'failure_detail': None,
         }
         await tx.update_job(job.id, **retried)

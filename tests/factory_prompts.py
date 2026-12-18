@@ -163,7 +163,7 @@ def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:
     s.say('question', 'Review has reached its limit of 5. Go on?', source='factory')
     reply = s.say('reply', 'Go on.')
     task = s.task.model_copy(update={'cost_usd': 12.5, 'stint_started_at': s.clock(), 'stint_base_cost_usd': 12.5})
-    trigger = Trigger.model_validate({'kind': 'reply', 'received_id': str(s.next_id()), 'message_id': str(reply.id)})
+    trigger = Trigger.model_validate({'kind': 'reply', 'message_id': str(reply.id)})
     data = build_input(
         s.book, task=task, jobs=s.jobs, messages=s.messages, decisions=[], trigger=trigger, mr_guard=None
     )

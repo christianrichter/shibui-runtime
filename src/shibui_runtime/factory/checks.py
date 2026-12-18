@@ -58,7 +58,7 @@ def check_template(template: JobTemplate, prompt: str | None = None) -> None:
     template's validation refuses it (api D7)."""
     check_repo(template.repo)
     if template.pool != c.DEFAULT_POOL:
-        raise CheckError(f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists before M6')
+        raise CheckError(f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists')
     try:
         job = job_spec(
             template,
@@ -171,9 +171,14 @@ def check_task(
 
 def check_reply(task: TaskRow, text: str) -> None:
     """api R9's 422 for the reply's text: for a task with a job template, the job it would start passes api R5 (the
-    reply is its prompt); for any other, the reply is at most 64 KiB of UTF-8."""
+    reply is its prompt), and a stored template that no longer validates refuses it; for any other, the reply is at
+    most 64 KiB of UTF-8."""
     if task.template is not None:
-        check_template(JobTemplate.model_validate(task.template), prompt=text)
+        try:
+            template = JobTemplate.model_validate(task.template)
+        except ValidationError as e:
+            raise CheckError(f"the task's job template does not validate: {validation_errors(e)}") from None
+        check_template(template, prompt=text)
     else:
         check_text(text, 'the reply')
 

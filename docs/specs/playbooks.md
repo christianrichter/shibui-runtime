@@ -780,8 +780,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 - **R10** The phase and the spec (D5): when a job is created, the task's phase becomes its template's `phase`; at each
   decision, before the router's call ([orchestrator](orchestrator.md) R30, D55), the task's spec becomes the value of
   the `spec_field` (a string; JSON otherwise) of the task's newest finished job whose template has one and whose result
-  a value there, so a lost job's late result never puts back an older value (D5's newest value,
-  [orchestrator](orchestrator.md) R15); a spec is never cleared.
+  a value there (D5's newest value, [orchestrator](orchestrator.md) R15); a spec is never cleared.
 
 ### The playbooks of M3
 
