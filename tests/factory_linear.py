@@ -653,7 +653,6 @@ def timeline(
         'created_at': at,
         'updated_at': at,
         'ended_at': ended_at,
-        'latest_job': None,
         'template': None,
         'spec': spec,
         'jobs': jobs or [],

@@ -55,9 +55,7 @@ job's live output is its worker's log, which the API doesn't read (D33).
   [inputs](inputs.md) D3: the API takes the bucket and the workers' AWS credentials of the workers' Secret, and none of
   its other variables.
 - **D10** Removed (Nov 15 2026).
-- **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
-  M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
-  by the implementing session, Nov 2 2026).
+- **D11** Replaced by D35 (Dec 18 2026).
 - **D12** FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
   2026). The API's queue for events, `factory.api.<8 random hex digits>`, went with the broker (M11,
   [contracts](contracts.md) D33).
@@ -92,8 +90,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
 - **D19** The four writes, `POST /tasks`, `/tasks/{id}/messages`, `/tasks/{id}/approvals` and `/tasks/{id}/cancel`,
   take an optional `request_id`, a UUID the client chooses, which becomes the new task's or message's own ID and the
   answer's `id`; a client that lost an answer sends the write again with the same ID and gets the first answer (R25).
-  Without one the API makes the ID, as before; `srt` sends none. It isn't called `id`: a template ignores
-  the fields it doesn't know (D11), so a stray `id` in an old template would pin a task's ID. The primary keys of
+  Without one the API makes the ID, as before; `srt` sends none. It isn't called `id`: until D35 a template ignored
+  the fields it didn't know (D11), so a stray `id` in an old template would have pinned a task's ID. The primary keys of
   `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026:
   the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
 - **D20** Removed (M11, [contracts](contracts.md) D33): the API has no client of RabbitMQ's management API.
@@ -152,13 +150,18 @@ job's live output is its worker's log, which the API doesn't read (D33).
   token stays the clients' way into the API.
 - **D30** Removed (M9's cleanup, [contracts](contracts.md) D29): `FACTORY_API_RUNS` and the chart's `api.runs`
   ([k8s](k8s.md) D46) went; every new task is a run (R27), and a value still set is ignored (R1).
-- **D31** (M10) A workspace's playbooks come from the record: when a task names one, the API reads its current version
-  from Postgres ([store](store.md) R38), which the orchestrator writes once it has checked the `Playbook`
-  ([orchestrator](orchestrator.md) D51, R59), and loads it with the playbooks' loader, once per version (R33). The
-  built-in playbooks come from the image, loaded at the start as before (R2), and a workspace's from the record alone
-  ([contracts](contracts.md) D32) (Christian, Dec 15 2026). Why: a new or changed playbook reaches the API with no
-  ConfigMap and no restart, and a broken one in the record can't stop the API's start, which reads none of them; the
-  checks stay advisory (D24), so a version the orchestrator takes a moment later changes nothing that counts.
+- **D31** (M10) A task's playbook comes from the record: for each task, the API reads the current version of the name
+  it gives from Postgres ([store](store.md) R38), which the orchestrator writes once it has checked the `Playbook`
+  ([orchestrator](orchestrator.md) D51, R59), and takes from it only whether it has `task_template`, read from its
+  `playbook.md`'s front matter (R33). A built-in playbook's name reads the record first too, as the orchestrator does
+  ([orchestrator](orchestrator.md) D55), and takes the image's copy, loaded at the start as before (R2), when the record
+  has no current version of it, or one whose front matter can't be read; a workspace's playbook comes from the record
+  alone ([contracts](contracts.md) D32) (Christian, Dec 15 2026; the front matter alone, the record first and nothing
+  kept between tasks: Christian, Dec 18 2026). Why: a new or changed playbook reaches the API with no ConfigMap and no
+  restart, and a broken one in the record can't stop the API's start, which reads none of them; the API's check needs
+  only whether a playbook exists and has `task_template`, so a version this image's loader refuses no longer turns
+  away a task the orchestrator would take or wait for; the checks stay advisory (D24), and the orchestrator's at the
+  run call decides ([orchestrator](orchestrator.md) R48).
 - **D32** (M10) `FACTORY_DEFAULT_PLAYBOOK` names a built-in playbook, checked at the start as before (R2); one that
   names a playbook only the record holds fails the start (Christian, Dec 15 2026). Why: the chart doesn't set it, so it
   is `question` on a deployment, and the start reads nothing of the record's playbooks (D31).
@@ -172,6 +175,15 @@ job's live output is its worker's log, which the API doesn't read (D33).
 - **D34** (M11) `GET /queues` goes, and `srt queues` with it ([clients](clients.md) R2) (Christian, Dec 17 2026). Why:
   without the broker it would hold one count, `jobs.default`, the jobs recorded `queued`, named after a queue gone
   since M7 (D23); the waiting jobs are `FactoryJob`s, which `kubectl get fj` shows. It replaces D23 and R14.
+- **D35** A new task's field that nobody knows gets a 422 that names it: at the top of `POST /tasks`, whatever the
+  playbook, from the request's model (R4); inside a job template's `tools` and `limits`, named with its path (for
+  example `tools.disallowed`), from R5's check against the contracts' `ToolPolicy` and `Limits`; `result_schema`, a
+  JSON Schema, isn't checked for unknown keys. A run's `template` is refused the same way
+  ([orchestrator](orchestrator.md) R48). A task's stored template is read as before, its unknown fields ignored as the
+  contracts' models ignore them ([contracts](contracts.md) R9), so a template stored before this never fails a reply
+  (R9) or a job's render (Christian, Dec 18 2026). It replaces D11: a job spec of M1, which carries a `session`, no
+  longer serves as a template. Why: a misspelt field was dropped without a word, so `"tools": {"disallowed": ["Bash"],
+  "credential": false}` got a 201, and its job ran with no deny list and with the forge tokens.
 
 ## Requirements
 
@@ -205,20 +217,23 @@ job's live output is its worker's log, which the API doesn't read (D33).
   `repo`, `ref` (default `master`) and `prompt`; a template's field is refused (422), since the playbook's templates
   declare them. An optional `request_id`, for every playbook, the task's own ID (R25), and not a field of a job
   template. Optional `files`, for every playbook, and not a field of a job template either ([inputs](inputs.md) R1,
-  R4). (M9) The task is a `PlaybookRun` (R27).
-- **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2, from M10 R33; the reason
-  names them); the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool
-  is `default`, the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template
-  validates, and its JSON is at most 256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4:
-  a `linear_issue` matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or
-  `null` means none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's. (M9) The checks
-  are advisory for a run (D24): the orchestrator checks it again ([orchestrator](orchestrator.md) D46, R48).
+  R4). Any other field is refused by the request's model, with FastAPI's 422 naming it, before R25's lookup: nothing
+  is uploaded or created (D35). (M9) The task is a `PlaybookRun` (R27).
+- **R5** The checks of D7, each a 422 with its reason: the playbook is a built-in one (R2) or, from M10, one the record
+  holds with a current version (R33; the reason names them); the repo is in the factory's map (`REPO_URLS`, worker
+  R9). For a playbook with `task_template`: `tools` and `limits` hold no field that `ToolPolicy` and `Limits` don't
+  know, the reason naming each such field with its path (D35); the pool is `default`, the only one before M6;
+  `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and its JSON is at most
+  256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a `linear_issue` matches
+  `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or `null` means none). It
+  isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's. (M9) The checks are advisory for a run
+  (D24): the orchestrator checks it again ([orchestrator](orchestrator.md) D46, R48).
 - **R6** Removed (M9's cleanup, [contracts](contracts.md) D29): `POST /tasks` creates a `PlaybookRun` (R27) and writes
   no row.
 - **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
   at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
-  event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook. M4: and its
-  `linear_issue`, `null` without one ([linear](linear.md) R40).
+  event takes), creation and last change. M3: and its playbook. M4: and its `linear_issue`, `null` without one
+  ([linear](linear.md) R40). It reads the tasks alone, none of their jobs (R8).
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
   in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration, artifact keys
@@ -232,8 +247,11 @@ job's live output is its worker's log, which the API doesn't read (D33).
   [store](store.md) R30 recorded the same window for 0009: until the same rollout replaces it, a `linear` pod of the
   image before M8's cleanup, whose job model requires `lease_until`, `last_heartbeat_at` and `heartbeat_s`, can't read
   a new `api` pod's timeline, which no longer carries them ([store](store.md) R33): its reads of a timeline fail for
-  now, and its prompts wait for its next sweep ([linear](linear.md) R8, R10). (M9) A task Postgres doesn't hold yet:
-  R29.
+  now, and its prompts wait for its next sweep ([linear](linear.md) R8, R10). Accepted the same way (Christian, Dec 18
+  2026): R7's tasks and this timeline no longer carry the task's latest job, which no client read, with no field kept
+  in its place; until the same rollout replaces it, a `linear` pod of the image before, whose `TaskSummary` and
+  `TaskDetail` require it, can't read a new `api` pod's task list or timeline: its reads fail for now and are tried
+  again ([linear](linear.md) R8). (M9) A task Postgres doesn't hold yet: R29.
 
 ### Inputs
 
@@ -400,21 +418,24 @@ job's live output is its worker's log, which the API doesn't read (D33).
 
 ### M10: a workspace's playbooks
 
-- **R33** (M10, D31) For `POST /tasks` naming a playbook that isn't a built-in (R2), R5's check of the playbook reads,
-  in one read-only transaction ([store](store.md) R27), that name's row of `playbooks` ([store](store.md) R38). With a
-  current version, the playbook is that version, loaded from its files in `playbook_versions` ([store](store.md) R37) as
-  [orchestrator](orchestrator.md) R58 loads a `Playbook`'s (written into a folder named after the playbook, the
-  playbooks' loader run on it unchanged, [playbooks](playbooks.md) R5, D61) the first time the API meets that version,
-  and kept in memory by name and version for every later task that names it, since a version never changes. A name that
-  doesn't match [playbooks](playbooks.md) R1's pattern (`contracts.NAME_PATTERN`, as [orchestrator](orchestrator.md) R58
-  checks it) has no row, since R58 records none, so its row isn't read: it is a name without a current version
-  (Christian, Dec 16 2026). A name without a current version (never recorded, or deleted,
-  [orchestrator](orchestrator.md) R61) is not loaded: R5's 422, whose reason names the built-ins and the names
-  `playbooks` holds with a current version, which the same transaction reads for this 422 alone (Christian, Dec 16
-  2026). A recorded version that fails to load (one the orchestrator took under an earlier image) is refused with 422
-  too, its reason saying that the playbook fails its checks, with the loader's first failure; it isn't kept, so a later
-  task loads it again. The read writes nothing; the orchestrator's check at the run call is the one that counts
-  ([orchestrator](orchestrator.md) D46, R48).
+- **R33** (M10, D31) For `POST /tasks`, R5's check of the playbook the task names, or of the default one (R4), reads
+  in one read-only transaction ([store](store.md) R27) that name's row of `playbooks` ([store](store.md) R38) and, with
+  a current version, that version's files in `playbook_versions` ([store](store.md) R37), for every task and a
+  built-in's name too; nothing is kept between tasks (Christian, Dec 18 2026). A current version's `playbook.md` front
+  matter alone decides whether the task carries a job template: its `task_template`, false when absent; no other field
+  is looked at, so a version the playbooks' loader refuses for another reason (a missing `first`, an unknown field, a
+  file it doesn't take) is taken, and the orchestrator's check at the run call decides
+  ([orchestrator](orchestrator.md) D46, R48). The front matter can't be read when the files hold no `playbook.md`,
+  when the playbooks' loader refuses its front matter as such (no first line `---`, no closing one, YAML that doesn't
+  parse, YAML that isn't a mapping, [playbooks](playbooks.md) R2), or when its `task_template` isn't a YAML boolean
+  (`null` included); then a built-in's name (R2) takes the image's copy, and any other name gets R5's 422 naming the
+  playbook, its version and the problem. A name without a current version (never recorded, or deleted,
+  [orchestrator](orchestrator.md) R61) takes the image's copy when it is a built-in's; any other gets R5's 422, whose
+  reason names the built-ins and the names `playbooks` holds with a current version, which the same transaction reads
+  for this 422 alone (Christian, Dec 16 and 18 2026). A name that doesn't match [playbooks](playbooks.md) R1's pattern
+  (`contracts.NAME_PATTERN`, as [orchestrator](orchestrator.md) R58 checks it) has no row, since R58 records none, so
+  its row isn't read: it is a name without a current version (Christian, Dec 16 2026). The read writes nothing; a
+  database failure is answered 500, as R25's read.
 
 ## Not in scope
 
@@ -441,7 +462,7 @@ A10 (R8's timeline and R23's decisions read, R25's lookup of a message the recor
 R28's 409, one request after another) also over a `PgStore` on Postgres in CI, as
 [store](store.md) I2:
 
-- **A1** `tests/test_factory_api.py`: R4, R5 and R27, offline; R25's lookup of a task also on Postgres in CI.
+- **A1** `tests/test_factory_api.py`: R4, R5, R27 and D35, offline; R25's lookup of a task also on Postgres in CI.
 - **A2** `tests/test_factory_api.py`: R9 to R12 and R28, offline; R12's 404 and R28's 409 also on Postgres in CI.
 - **A3** Removed (M9's cleanup): R13 went.
 - **A4** `tests/test_factory_api.py`: R15, R16, R18, R20 and D33, offline.
@@ -475,7 +496,8 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 
 - Anything that needs a token other than R24's (users, scopes or a token per client, D16), S3 beyond a task's inputs
   ([inputs](inputs.md)) and R26's reads of sessions, or a contract change beyond an added optional field.
-- A check of R5 that refuses a job spec M1's integration runs used.
+- A check of R5 that refuses a job spec M1's integration runs used, but for its `session`, a field a template doesn't
+  take (D35).
 - (M9) Kubernetes rights beyond D29's (`create` and `get` of `playbookruns` and `runmessages`), a watch or a patch, or
   a row the API writes; (M10) any right on `playbooks` (D31); (M11) any right on a pod's log, or a broker connection
   (D33).

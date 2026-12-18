@@ -25,7 +25,6 @@ from shibui_runtime.factory.api_models import NewApproval
 from shibui_runtime.factory.api_models import NewCancel
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
-from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.store import InputRow
@@ -34,10 +33,12 @@ from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.template import job_spec
 
 MAX_TEXT_BYTES = 64 * 1024  # api R5 (M3), R9, R10, R11
-MAX_TASK_FILES = 50  # inputs D7: a task's files, refused messages' included, at most 50 ...
+MAX_TASK_FILES = 50  # inputs D7: a task's files, its `inputs` rows, at most 50 ...
 MAX_TASK_FILE_BYTES = 100 * 1024 * 1024  # ... and at most 100 MiB in all
 # orchestrator R48: the fields of a run's `template` read as `POST /tasks`'s body, api R4's template fields
 RUN_TEMPLATE_FIELDS = ('repo', 'ref', 'prompt', *TEMPLATE_FIELDS)
+# api D35: the template's fields whose own fields are the contracts' models', each such field refused when unknown
+NESTED: dict[str, type[BaseModel]] = {'tools': c.ToolPolicy, 'limits': c.Limits}
 # orchestrator R50: each type of a run's message, and the body model of its route (api R9 to R11)
 MESSAGE_BODIES: dict[str, type[BaseModel]] = {'reply': NewMessage, 'approval': NewApproval, 'cancel': NewCancel}
 
@@ -81,9 +82,10 @@ def check_text(text: str | None, what: str) -> None:
 
 
 def check_inputs(held: Sequence[InputRow], files: Sequence[tuple[str, int]]) -> None:
-    """inputs R5: the files, each its name and its size in bytes, against the task's inputs (`held`, refused messages'
-    included), each refusal naming the first of the files the check refuses: first a name the task holds (inputs D5),
-    then the task's limits (inputs D7), the 50 files before the 100 MiB."""
+    """inputs R5: the files, each its name and its size in bytes, against the task's inputs (`held`, its `inputs` rows,
+    which a reply refused since Dec 18 2026 doesn't have, inputs D5), each refusal naming the first of the files the
+    check refuses: first a name the task holds (inputs D5), then the task's limits (inputs D7), the 50 files before the
+    100 MiB."""
     names = {row.name for row in held}
     taken = next((name for name, _ in files if name in names), None)
     if taken is not None:
@@ -98,28 +100,40 @@ def check_inputs(held: Sequence[InputRow], files: Sequence[tuple[str, int]]) -> 
 
 
 def check_playbook(
-    name: str | None, playbooks: Mapping[str, Playbook], *, default: str | None, loader: str
-) -> Playbook:
-    """api R4, R5 (orchestrator R48): the playbook named, or the default one, is one `loader` loaded; the orchestrator
-    has no default, so an empty name names none."""
+    name: str | None, playbooks: Mapping[str, bool], *, default: str | None, loader: str
+) -> tuple[str, bool]:
+    """api R4, R5 (orchestrator R48): the playbook named, or the default one, is one of `playbooks`, each name with
+    whether it has `task_template`, the ones `loader` has; the orchestrator has no default, so an empty name names
+    none. Returns the name and its flag."""
     chosen = name or default or ''
-    playbook = playbooks.get(chosen)
-    if playbook is None:
+    if chosen not in playbooks:
         raise CheckError(f'no playbook {chosen!r}: {loader} loaded {", ".join(sorted(playbooks))}')
-    return playbook
+    return chosen, playbooks[chosen]
+
+
+def unknown_fields(data: Mapping[str, Any]) -> list[str]:
+    """api D35: the fields of `tools` and `limits` that the contracts' `ToolPolicy` and `Limits` don't know, each by its
+    path; a value that isn't a mapping is the model's to refuse."""
+    found = []
+    for name, model in NESTED.items():
+        value = data.get(name)
+        if isinstance(value, Mapping):
+            found += [f'{name}.{key}' for key in value if key not in model.model_fields]
+    return found
 
 
 def task_template_of(
-    new: NewTask, playbook: Playbook, run_template: Mapping[str, Any] | None = None
+    new: NewTask, playbook: str, task_template: bool, run_template: Mapping[str, Any] | None = None
 ) -> JobTemplate | None:
-    """api R4, R5: the job template of a playbook with `task_template`, validated by the template's model; for any
-    other playbook, none, and a template's field is refused (its templates declare them), and so is a run's `template`
-    that holds none of api R4's template fields (orchestrator R48)."""
-    if not playbook.front.task_template:
+    """api R4, R5: the job template of a playbook with `task_template`, its `tools` and `limits` holding no field the
+    contracts don't know (api D35), validated by the template's model; for any other playbook, none, and a template's
+    field is refused (its templates declare them), and so is a run's `template` that holds none of api R4's template
+    fields (orchestrator R48)."""
+    if not task_template:
         given = new.template_fields()
         if given:
             raise CheckError(
-                f"playbook {playbook.name} declares its templates: {', '.join(given)} is a job template's field"
+                f"playbook {playbook} declares its templates: {', '.join(given)} is a job template's field"
             )
         if run_template is not None and all(run_template.get(name) is None for name in RUN_TEMPLATE_FIELDS):
             raise CheckError('a template for a playbook without task_template')
@@ -128,6 +142,9 @@ def task_template_of(
     # the playbook, the source, the Linear issue (linear R40), the request's ID (api R25) and the files (inputs R1) are
     # the task's, not its job template's
     data = new.model_dump(exclude={'playbook', 'source', 'linear_issue', 'request_id', 'files'}, exclude_none=True)
+    unknown = unknown_fields(data)
+    if unknown:
+        raise CheckError(f'the job template holds unknown fields: {", ".join(unknown)}')
     try:
         template = JobTemplate.model_validate(data)
     except ValidationError as e:
@@ -139,16 +156,17 @@ def task_template_of(
 
 def check_task(
     new: NewTask,
-    playbooks: Mapping[str, Playbook],
+    playbooks: Mapping[str, bool],
     *,
     default: str | None,
     loader: str,
     run_template: Mapping[str, Any] | None = None,
-) -> tuple[Playbook, JobTemplate | None]:
-    """api R5's checks of `POST /tasks`, in its order: the playbook, the repo, then the template's or the prompt's."""
-    playbook = check_playbook(new.playbook, playbooks, default=default, loader=loader)
+) -> tuple[str, JobTemplate | None]:
+    """api R5's checks of `POST /tasks`, in its order: the playbook, the repo, then the template's or the prompt's.
+    `playbooks` holds each name with whether it has `task_template`; returns the playbook's name and the template."""
+    playbook, task_template = check_playbook(new.playbook, playbooks, default=default, loader=loader)
     check_repo(new.repo)
-    return playbook, task_template_of(new, playbook, run_template)
+    return playbook, task_template_of(new, playbook, task_template, run_template)
 
 
 def check_reply(task: TaskRow, text: str) -> None:
@@ -166,8 +184,12 @@ def check_reply(task: TaskRow, text: str) -> None:
 def run_task(spec: c.RunSpec) -> NewTask:
     """orchestrator R48: a run's spec read as `POST /tasks`'s body, by its model: the spec's fields but `files` and
     `template`, `linearIssue` as `linear_issue`, and beside them the `template`'s fields that are api R4's template
-    fields, the spec's own over the template's; a null counts as absent; `source` is `kubectl` when none is named."""
+    fields, the spec's own over the template's; a null counts as absent; `source` is `kubectl` when none is named. A
+    `template` key that isn't one of them is refused, whatever its value (api D35)."""
     template = spec.template or {}
+    unknown = [name for name in template if name not in RUN_TEMPLATE_FIELDS]
+    if unknown:
+        raise CheckError(f'the template holds unknown fields: {", ".join(unknown)}')
     data = {name: template[name] for name in RUN_TEMPLATE_FIELDS if template.get(name) is not None}
     own = {
         'playbook': spec.playbook,

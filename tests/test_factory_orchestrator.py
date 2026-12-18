@@ -70,6 +70,7 @@ from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store.memory import MemoryTx
 from shibui_runtime.factory.store.postgres import PgStore
 from shibui_runtime.factory.store.postgres import is_db_failure
+from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.testing import T0
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import job_row
@@ -3057,11 +3058,10 @@ async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(wo
 
 
 async def test_a_job_run_takes_its_template_and_its_spec_wins(world: World) -> None:
-    """A22: R48: the `template`'s fields that are api R4's, the spec's own `repo`, `ref` and `prompt` over them, the
-    template's other keys ignored and a null counting as absent; the task carries the template as `POST /tasks` stores
-    it, and its first job runs it."""
+    """A22: R48: the `template`'s fields that are api R4's, the spec's own `repo`, `ref` and `prompt` over them, a
+    null counting as absent; the task carries the template as `POST /tasks` stores it, and its first job runs it."""
     task_id, uid = uuid4(), uuid4()
-    template = TEMPLATE | {'ref': 'dev', 'prompt': 'the template one', 'model': None, 'other': 'ignored'}
+    template = TEMPLATE | {'ref': 'dev', 'prompt': 'the template one', 'model': None}
     answer = await world.run_call(task_id, run_spec('job', template=template, ref='v1', prompt='the spec one'), uid=uid)
     assert answer.recorded
     task = await world.task(task_id)
@@ -3072,9 +3072,34 @@ async def test_a_job_run_takes_its_template_and_its_spec_wins(world: World) -> N
         'the spec one',
         None,
     )
-    assert 'other' not in task.template
     [job] = await world.jobs(task_id)
     assert (job.spec['ref'], job.spec['prompt']) == ('v1', 'the spec one')
+
+
+async def test_a_template_as_the_api_writes_it_is_taken(world: World) -> None:
+    """A22: R48 (api D35, R27): a template the API wrote into a run, `JobTemplate`'s dump with every field of `tools`
+    and `limits`, holds no unknown field, and the task records it as it is."""
+    template = JobTemplate.model_validate(TEMPLATE | {'limits': {'timeout_s': 60, 'max_budget_usd': 1}})
+    written = template.model_dump(mode='json')
+    assert set(written['tools']) == set(c.ToolPolicy.model_fields)
+    assert set(written['limits']) == set(c.Limits.model_fields)
+    task_id, _, answer = await world.new_run('job', template=written)
+    assert answer.factory_jobs
+    assert (await world.task(task_id)).template == written
+
+
+async def test_a_reply_to_a_task_whose_stored_template_holds_unknown_fields_is_taken(world: World) -> None:
+    """A22: R50 (api D35): a task's stored template is read as before, its unknown fields ignored, so a reply to a task
+    stored with them is taken and its next job renders."""
+    task_id, uid, _ = await done_run(world, 'job')
+    stored = dict((await world.task(task_id)).template or {})
+    stored |= {'session': {'mode': 'new'}, 'tools': {**stored['tools'], 'disallowed': ['Bash']}}
+    async with world.store.transaction() as tx:
+        await tx.update_task(task_id, template=stored)
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply', text='Go on.')])
+    assert [verdict for _, verdict, _ in verdicts(answer)] == ['accepted']
+    job = (await world.jobs(task_id))[-1]
+    assert (job.state, job.spec['prompt']) == ('queued', 'Go on.')
 
 
 async def test_the_same_run_call_again_changes_nothing(world: World) -> None:
@@ -3121,9 +3146,29 @@ REFUSED_RUNS = [
         id='template field',
     ),
     pytest.param(
-        lambda t: run_spec(template={'other': 1, 'model': None}),
+        lambda t: run_spec(template={'model': None}),
         'a template for a playbook without task_template',
         id='template of none',
+    ),
+    pytest.param(
+        lambda t: run_spec(template={'other': None}),
+        'the template holds unknown fields: other',
+        id='unknown template key',
+    ),
+    pytest.param(
+        lambda t: run_spec('job', template=TEMPLATE | {'credential': False}),
+        'the template holds unknown fields: credential',
+        id='unknown template field',
+    ),
+    pytest.param(
+        lambda t: run_spec('job', template=TEMPLATE | {'tools': {'disallowed': ['Bash'], 'credential': False}}),
+        'the job template holds unknown fields: tools.disallowed, tools.credential',
+        id='unknown tools field',
+    ),
+    pytest.param(
+        lambda t: run_spec('job', template=TEMPLATE | {'limits': {'timeout_s': 60, 'max_budget': 1}}),
+        'the job template holds unknown fields: limits.max_budget',
+        id='unknown limits field',
     ),
     pytest.param(
         lambda t: run_spec(template={}), 'a template for a playbook without task_template', id='empty template'
@@ -3470,6 +3515,69 @@ async def test_a_run_replys_trigger_has_its_message_and_no_received_id(world: Wo
     assert (await world.task(task_id)).stint_started_at == row.taken_at
     assert [(i.message_id, i.name) for i in await inputs(world, task_id)] == [(name, 'log.txt')]
     assert [i['name'] for i in job.spec['inputs']] == ['log.txt']
+
+
+async def refused_while_running(world: World, task_id: UUID, uid: UUID, file: dict[str, Any]) -> None:
+    """A reply with `file`, refused by R8 for the running task's state, recorded refused (R6a)."""
+    name = uuid4()
+    file = file | {'key': c.input_key(task_id, name, file['name'])}
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply', name=name, files=[file])])
+    assert verdicts(answer) == [(str(name), 'refused', f'task {task_id} is running: a reply waits for its end')]
+    assert (await message(world, name)).refused
+
+
+async def wait_after_first_job(world: World, task_id: UUID) -> None:
+    """The running task's first job finishes, and the router asks: the task waits."""
+    [job] = await world.jobs(task_id)
+    world.router.decide(ask('Anything else?'))
+    await world.run_job(job, {'answer': 'heron'})
+    assert (await world.task(task_id)).state == 'waiting'
+
+
+async def test_a_reply_refused_for_its_state_leaves_its_file_name_free(world: World) -> None:
+    """A22, inputs A7: R50, inputs R23, D5: a reply with a file that R8 refuses, the task running, gets no `inputs`
+    row; once the task waits, the same file name in a new reply is accepted, its row written as before, and the next
+    job's spec lists the file."""
+    task_id, uid, _ = await world.new_run()
+    await refused_while_running(world, task_id, uid, run_file(task_id, task_id, 'log.txt', 4))
+    assert await inputs(world, task_id) == []
+    await wait_after_first_job(world, task_id)
+    name = uuid4()
+    file = run_file(task_id, name, 'log.txt', 4)
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply', name=name, files=[file])])
+    assert verdicts(answer) == [(str(name), 'accepted', None)]
+    row = await message(world, name)
+    assert [(i.message_id, i.name, i.key, i.bytes, i.sha256, i.created_at) for i in await inputs(world, task_id)] == [
+        (name, 'log.txt', file['key'], 4, 'a' * 64, row.created_at)
+    ]
+    job = (await world.jobs(task_id))[-1]
+    assert (job.state, row.job_id) == ('queued', job.id)
+    assert [(i['name'], i['key']) for i in job.spec['inputs']] == [('log.txt', file['key'])]
+
+
+@pytest.mark.parametrize(('held', 'size'), [(49, 1), (1, 100 * MIB - 1)], ids=['50 files', '100 MiB'])
+async def test_a_refused_replys_files_count_towards_no_limit(world: World, held: int, size: int) -> None:
+    """A22, inputs A7: R50, inputs R23, D7: a reply refused by R8 holds no file, so it takes nothing of the task's 50
+    files and 100 MiB: a task one file, or one byte, below a limit takes a refused reply's file and then an accepted
+    one's, which would pass the limit if the refused one counted."""
+    task_id, uid, _ = await world.new_run()
+    async with world.store.transaction() as tx:  # the prompt's files, written by hand (inputs R8)
+        for i in range(held):
+            name = f'p{i}.txt'
+            await tx.insert_input(
+                InputRow(
+                    task_id=task_id, message_id=task_id, name=name, key=c.input_key(task_id, task_id, name),
+                    sha256='a' * 64, bytes=size, created_at=world.clock(),
+                )
+            )  # fmt: skip
+    await refused_while_running(world, task_id, uid, run_file(task_id, task_id, 'refused.txt', 1))
+    await wait_after_first_job(world, task_id)
+    name = uuid4()
+    answer = await world.run_call(
+        task_id, uid=uid, messages=[run_message('reply', name=name, files=[run_file(task_id, name, 'new.txt', 1)])]
+    )
+    assert verdicts(answer) == [(str(name), 'accepted', None)]
+    assert len(await inputs(world, task_id)) == held + 1
 
 
 @pytest.mark.parametrize('approved', [True, False])

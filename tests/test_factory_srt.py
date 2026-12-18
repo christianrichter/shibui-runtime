@@ -74,7 +74,6 @@ def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'created_at': NOW.isoformat(),
         'updated_at': NOW.isoformat(),
         'ended_at': None,
-        'latest_job': None,
         'template': {},
         'spec': None,
         'jobs': [],
@@ -201,6 +200,7 @@ def fake(fake_api: FakeApi) -> FakeApi:
     ('path', 'body'),
     [
         ('/tasks', {'prompt': 'p', 'source': 'api'}),  # NewTask without its repo
+        ('/tasks', {'repo': 'runtime', 'prompt': 'p', 'note': 'extra'}),  # extra='forbid' (api D35)
         (f'/tasks/{TASK}/messages', {'source': 'api'}),  # NewMessage without its text
         (f'/tasks/{TASK}/approvals', {'text': 'x'}),  # NewApproval without `approved`
         (f'/tasks/{TASK}/messages', {'text': 'x', 'note': 'extra'}),  # extra='forbid'
@@ -220,14 +220,6 @@ async def test_the_shared_fake_refuses_a_body_its_model_refuses(fake: FakeApi, p
     with pytest.raises(AssertionError, match='bodies the API would refuse with 422'):
         fake.check()
     fake.refused_bodies.clear()
-
-
-async def test_the_shared_fake_ignores_an_extra_field_of_a_new_task(fake: FakeApi) -> None:
-    """NewTask is extra='ignore', as the API is (a job spec of M1 serves as a template, api D11)."""
-    async with httpx.AsyncClient(base_url='http://api', transport=httpx.MockTransport(fake), headers=AUTH) as http:
-        response = await http.post('/tasks', json={'repo': 'runtime', 'prompt': 'p', 'note': 'extra'})
-    assert (response.status_code, response.json()) == (201, {'id': str(TASK)})
-    assert fake.refused_bodies == []
 
 
 # --- A1: each command ---
@@ -2379,7 +2371,6 @@ def full_detail() -> dict[str, Any]:
             'created_at': T0,
             'updated_at': at(220),
             'ended_at': None,
-            'latest_job': None,
             'template': None,
             'spec': SPEC,
             'jobs': jobs,

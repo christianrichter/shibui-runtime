@@ -252,11 +252,12 @@ async def api() -> Api:
 
 
 async def test_a_valid_template_gives_201_and_one_run(api: Api) -> None:
-    """R4, R27, D24: a `PlaybookRun` with the template, and no row, no transaction."""
+    """R4, R27, D24: a `PlaybookRun` with the template, and no row; one read-only transaction, R33's read of the
+    playbook."""
     response = await api.client.post('/tasks', json=JOB | {'source': 'tui'})
     assert response.status_code == 201
     task_id = UUID(response.json()['id'])
-    assert api.log == []
+    assert api.log == ['commit']
     assert api.cluster.calls == [f'create playbookruns/{task_id}']
     spec = api.cluster.spec(RUNS, task_id)
     assert (spec['playbook'], spec['repo'], spec['ref'], spec['source']) == ('job', 'alpha', 'master', 'tui')
@@ -264,11 +265,17 @@ async def test_a_valid_template_gives_201_and_one_run(api: Api) -> None:
     assert await written(api) == (0, 0, 0)
 
 
-async def test_m1s_job_spec_serves_as_a_template(api: Api) -> None:
-    response = await api.client.post('/tasks', json=M1_I1_JOB | {'playbook': 'job'})
+async def test_m1s_job_spec_serves_as_a_template_without_its_session(api: Api) -> None:
+    """D35 (api's stops): M1's I1 job spec with its `session` is refused by the request's model, naming the field;
+    without it, it is a template."""
+    refused = await api.client.post('/tasks', json=M1_I1_JOB | {'playbook': 'job'})
+    assert refused.status_code == 422
+    assert [error['loc'] for error in refused.json()['detail']] == [['body', 'session']]
+    assert api.cluster.calls == []
+    without = {k: v for k, v in M1_I1_JOB.items() if k != 'session'}
+    response = await api.client.post('/tasks', json=without | {'playbook': 'job'})
     assert response.status_code == 201
     template = api.cluster.spec(RUNS, UUID(response.json()['id']))['template']
-    assert 'session' not in template
     assert template['limits']['max_budget_usd'] == 0.5
 
 
@@ -286,8 +293,54 @@ async def test_each_check_gives_422(api: Api, change: dict[str, Any], reason: st
     response = await api.client.post('/tasks', json=JOB | change)
     assert response.status_code == 422
     assert reason in response.json()['detail']
-    assert api.log == []
+    assert api.log == ['commit']  # R33's read-only read of the playbook, before R5's other checks
     assert api.cluster.calls == []
+
+
+UNKNOWN_FIELDS = [  # D35: a new task's field nobody knows, each with the field's name or path
+    pytest.param(JOB | {'credential': False}, 'credential', id='job: top level'),
+    pytest.param({'repo': 'alpha', 'prompt': 'Why?', 'note': 'x'}, 'note', id='question: top level'),
+    pytest.param(
+        JOB | {'tools': {'disallowed': ['Bash'], 'credential': False}},
+        'tools.disallowed, tools.credential',
+        id='tools',
+    ),
+    pytest.param(JOB | {'limits': {'timeout_s': 60, 'max_budget': 1}}, 'limits.max_budget', id='limits'),
+]
+
+
+@pytest.mark.parametrize(('body', 'field'), UNKNOWN_FIELDS)
+async def test_an_unknown_field_gets_422_naming_it(api: Api, body: dict[str, Any], field: str) -> None:
+    """D35, R4, R5: an unknown top-level field is refused by the request's model, an unknown field of `tools` or
+    `limits` by R5's check, with its path; with a file attached, nothing is uploaded and no run is created."""
+    file = {'name': 'a.txt', 'content': base64.b64encode(b'a').decode()}
+    response = await api.client.post('/tasks', json=body | {'files': [file]})
+    assert response.status_code == 422
+    detail = response.json()['detail']
+    if '.' in field:
+        assert detail == f'the job template holds unknown fields: {field}'
+    else:
+        assert [error['loc'] for error in detail] == [['body', field]]
+    assert api.s3.calls == []
+    assert api.cluster.calls == []
+
+
+async def test_a_repeat_with_an_unknown_field_gets_the_models_422(api: Api) -> None:
+    """D35, R25: the request's model refuses an unknown field before R25's lookup, so a repeat of a task that exists
+    gets 422, not its first answer."""
+    task_id = await api.task()
+    response = await api.client.post('/tasks', json=JOB | {'request_id': str(task_id), 'note': 'x'})
+    assert response.status_code == 422
+    assert [error['loc'] for error in response.json()['detail']] == [['body', 'note']]
+
+
+async def test_a_reply_to_a_task_whose_stored_template_holds_unknown_fields_is_taken(api: Api) -> None:
+    """D35 (R9): a task's stored template is read as before, its unknown fields ignored, so a reply to one stored with
+    them passes R9's checks."""
+    stored = TEMPLATE | {'session': {'mode': 'new'}, 'tools': {'disallowed': ['Bash']}}
+    task_id = await api.task_with_run(state='done', template=stored)
+    response = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go on.'})
+    assert response.status_code == 202, response.text
 
 
 @pytest.mark.parametrize(
@@ -440,8 +493,10 @@ async def test_the_task_list_and_the_timeline(api: Api) -> None:
     await api.job(first, state='finished', attempt=1, reported_session_id=uuid4(), result={'answer': '42'})
     listed = (await api.client.get('/tasks')).json()
     assert [t['id'] for t in listed] == [str(second), str(first)]
-    assert listed[1]['latest_job']['state'] == 'finished'
-    assert listed[0]['latest_job'] is None
+    assert set(listed[1]) == {  # R7: the task's fields, without its latest job
+        'id', 'repo', 'ref', 'playbook', 'linear_issue', 'state', 'phase', 'question', 'cost_usd', 'status_seq',
+        'source', 'created_at', 'updated_at', 'ended_at',
+    }  # fmt: skip
     assert [t['id'] for t in (await api.client.get('/tasks?state=done')).json()] == [str(first)]
     assert [t['id'] for t in (await api.client.get('/tasks?id_prefix=abcd')).json()] == [str(first)]
     assert len((await api.client.get('/tasks?limit=1')).json()) == 1
@@ -1728,7 +1783,6 @@ async def test_a_task_not_yet_recorded_is_answered_from_its_run(api: Api) -> Non
         'status_seq': 0,
         'source': 'kubectl',
         'ended_at': None,
-        'latest_job': None,
         'template': template,
         'spec': None,
         'jobs': [],
@@ -1762,13 +1816,15 @@ async def test_a_task_not_yet_recorded_is_answered_from_its_run(api: Api) -> Non
         ({'status': 'no playbook nope'}, 'no playbook nope'),
         ({'source': 'slack'}, 'source'),
         ({'files': [{'name': 'a.txt'}]}, 'bytes'),
+        ({'template': {'other': 1}}, 'the template holds unknown fields: other'),
         ({}, None),
     ],
-    ids=['refused', 'source', 'files', 'none'],
+    ids=['refused', 'source', 'files', 'template field', 'none'],
 )
 async def test_a_refused_or_unreadable_run_is_no_task(api: Api, run: dict[str, Any], reason: str | None) -> None:
     """R29: a `Refused` run gets 404 naming its `message`; so does a run whose spec or files the orchestrator's
-    reading refuses, naming the reason; no run, 404 as before; for each route that reads the task."""
+    reading refuses, naming the reason (D35's unknown template key among them); no run, 404 as before; for each route
+    that reads the task."""
     task_id = uuid4()
     if 'status' in run:
         api.run(task_id)
@@ -1856,7 +1912,7 @@ async def test_a_new_task_is_one_playbookrun_and_no_row() -> None:
         'source': 'api',
     }
     assert api.cluster.objects[RUNS][str(job_id)]['metadata']['name'] == str(job_id)
-    assert api.log == []  # no transaction
+    assert api.log == ['commit', 'commit']  # R33's read-only read of each task's playbook, and nothing else
     assert await written(api) == (0, 0, 0)
     assert (await api.client.get(f'/tasks/{job_id}')).json()['template']['ref'] == 'dev'  # R29 reads it back
 
@@ -2068,14 +2124,55 @@ async def test_the_status_rows_on_postgres(monkeypatch: pytest.MonkeyPatch) -> N
 # --- A13 (M10): a workspace's playbooks from the record (R2, R5, R33, D31, D32) ---
 
 SAMPLE_FILES = folder_files(SAMPLE)  # the fixture workspace's, as a `Playbook` holds them
-CHANGED_FILES = SAMPLE_FILES | {'playbook.md': SAMPLE_FILES['playbook.md'] + '\nA second version.\n'}
+SAMPLE_BOOK = SAMPLE_FILES['playbook.md']
+CHANGED_FILES = SAMPLE_FILES | {'playbook.md': SAMPLE_BOOK + '\nA second version.\n'}
 BROKEN_FILES = SAMPLE_FILES | {'playbook.md': 'no front matter\n'}
-BROKEN_VERSION = 'f' * 64  # one the orchestrator took under an earlier image (R33)
+BROKEN_VERSION = 'f' * 64  # one the orchestrator took under an earlier image, or that this image's loader refuses
 BROKEN_TEXT = 'playbook.md: no front matter: the file must start with a line `---`'
 JOB_FILES = folder_files(ROOT / 'playbooks' / 'job')  # a `task_template` playbook's files
 BUILT_IN = ', '.join(sorted(BOOKS))
 NOTE = {'repo': 'alpha', 'prompt': 'Note it.'}
-Loads = list[tuple[str, Playbook | str]]
+TEMPLATE_ALONE = {k: v for k, v in JOB.items() if k != 'playbook'}  # a template for the default playbook
+# R33 (D31): versions this image's loader refuses whose `playbook.md` front matter reads; each body gets 201
+LOADER_REFUSES = [
+    pytest.param(SAMPLE_FILES | {'stray.txt': 'x'}, NOTE, id='a stray file'),
+    pytest.param(SAMPLE_FILES | {'playbook.md': SAMPLE_BOOK.replace('first: note\n', '')}, NOTE, id='no first'),
+    pytest.param(
+        SAMPLE_FILES | {'playbook.md': SAMPLE_BOOK.replace('first: note\n', 'first: note\ncolour: blue\n')},
+        NOTE,
+        id='an unknown field',
+    ),
+    pytest.param(JOB_FILES | {'stray.txt': 'x'}, TEMPLATE_ALONE, id='task_template, with a template'),
+]
+# R33 (D31): a recorded version whose `playbook.md` front matter can't be read, and the problem the 422 names
+UNREADABLE = [
+    pytest.param({'note.md': SAMPLE_FILES['note.md']}, 'its files hold no playbook.md', id='no playbook.md'),
+    pytest.param(BROKEN_FILES, BROKEN_TEXT, id='no front matter'),
+    pytest.param(
+        {'playbook.md': '---\nfirst: note\n'},
+        'playbook.md: the front matter has no closing line `---`',
+        id='no closing line',
+    ),
+    pytest.param(
+        {'playbook.md': '---\nfirst: [note\n---\n'}, 'playbook.md: the front matter is not valid YAML: ', id='not YAML'
+    ),
+    pytest.param({'playbook.md': '---\n- note\n---\n'}, 'playbook.md: the front matter is not a mapping', id='a list'),
+    pytest.param(
+        {'playbook.md': '---\ntask_template: null\n---\n'},
+        'playbook.md: task_template is not true or false: None',
+        id='task_template null',
+    ),
+    pytest.param(
+        {'playbook.md': "---\ntask_template: 'true'\n---\n"},
+        "playbook.md: task_template is not true or false: 'true'",
+        id='task_template a string',
+    ),
+    pytest.param(
+        {'playbook.md': '---\ntask_template: 1\n---\n'},
+        'playbook.md: task_template is not true or false: 1',
+        id='task_template 1',
+    ),
+]
 
 
 def unknown(name: str, recorded: str = 'none') -> str:
@@ -2107,28 +2204,6 @@ async def delete_playbook(store: Store, name: str) -> None:
 
 
 @pytest.fixture
-def loads(monkeypatch: pytest.MonkeyPatch) -> Loads:
-    """Each load of a recorded version's files by the API (R33): the name and what the check gave."""
-    from shibui_runtime.factory.api import app as app_module
-
-    real = app_module.check_playbook_files
-    found: Loads = []
-
-    def recording(name: str, files: Any) -> Playbook | str:
-        loaded = real(name, files)
-        found.append((name, loaded))
-        return loaded
-
-    monkeypatch.setattr(app_module, 'check_playbook_files', recording)
-    return found
-
-
-def versions(loads: Loads) -> list[tuple[str, str]]:
-    """Each load's name and version, or its failure's text."""
-    return [(name, loaded.version if isinstance(loaded, Playbook) else loaded) for name, loaded in loads]
-
-
-@pytest.fixture
 def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Each read of the record's playbooks through the memory store (R33): `get_playbook <name>`,
     `get_playbook_version <name>` or `current_playbooks`."""
@@ -2150,32 +2225,24 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return found
 
 
-async def test_a_recorded_playbook_is_accepted_and_loaded_once_per_version(
-    api: Api, loads: Loads, reads: list[str]
-) -> None:
-    """A13: R33, D31: a recorded current version is accepted, its run naming it, and loaded once; a new current
-    version is loaded at the next task that names it. Each load gives the version recorded (orchestrator R58), the
-    folder's (playbooks R6)."""
+async def test_a_recorded_playbook_is_accepted_and_read_at_each_task(api: Api, reads: list[str]) -> None:
+    """A13: R33, D31: a recorded current version is accepted, its run naming it; nothing is kept, so each task reads
+    the name's row and its current version's files again, and a new current version is read at the next task."""
     v1 = await record_playbook(api.store, 'recorded', SAMPLE_FILES)
     assert v1 == load_playbook(SAMPLE).version
     for _ in range(2):
         response = await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})
         assert response.status_code == 201
         assert api.cluster.spec(RUNS, UUID(response.json()['id']))['playbook'] == 'recorded'
-    assert versions(loads) == [('recorded', v1)]
     v2 = await record_playbook(api.store, 'recorded', CHANGED_FILES)
     assert v2 != v1
     for _ in range(2):
         assert (await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})).status_code == 201
-    assert versions(loads) == [('recorded', v1), ('recorded', v2)]
-    loaded = ['get_playbook recorded', 'get_playbook_version recorded']  # a version's files, read once
-    assert reads == [*loaded, 'get_playbook recorded', *loaded, 'get_playbook recorded']
+    assert reads == ['get_playbook recorded', 'get_playbook_version recorded'] * 4
 
 
 @pytest.mark.parametrize('case', ['deleted', 'never recorded'])
-async def test_a_name_without_a_current_version_gets_r5s_422(
-    api: Api, loads: Loads, reads: list[str], case: str
-) -> None:
+async def test_a_name_without_a_current_version_gets_r5s_422(api: Api, reads: list[str], case: str) -> None:
     """A13: R33, R5: a deleted playbook (its row without a current version, orchestrator R61) and a name never
     recorded; the reason names the built-ins and the names with a current version."""
     await record_playbook(api.store, 'other', SAMPLE_FILES)
@@ -2185,7 +2252,6 @@ async def test_a_name_without_a_current_version_gets_r5s_422(
     response = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
     assert (response.status_code, response.json()['detail']) == (422, unknown('gone', 'other'))
     assert reads == ['get_playbook gone', 'current_playbooks']
-    assert loads == []
     assert api.cluster.calls == []
 
 
@@ -2201,31 +2267,89 @@ async def test_a_name_outside_r1s_pattern_reads_no_row(api: Api, reads: list[str
     assert reads == ['current_playbooks', 'get_playbook other', 'get_playbook_version other']
 
 
-async def test_a_recorded_version_that_fails_is_refused_and_loaded_again(
-    api: Api, loads: Loads, reads: list[str]
+@pytest.mark.parametrize(('files', 'body'), LOADER_REFUSES)
+async def test_a_version_the_loader_refuses_is_taken_when_its_front_matter_reads(
+    api: Api, files: dict[str, str], body: dict[str, Any]
 ) -> None:
-    """A13: R33: a recorded version that fails the playbook checks gets 422 saying so, with the loader's first failure;
-    it isn't kept, so the next task naming it loads it again; an unknown name's 422 then names it (R33)."""
-    await record_playbook(api.store, 'broken', BROKEN_FILES, BROKEN_VERSION)
-    detail = f"playbook 'broken': its recorded version {BROKEN_VERSION} fails its checks: {BROKEN_TEXT}"
-    for _ in range(2):
-        response = await api.client.post('/tasks', json=NOTE | {'playbook': 'broken'})
-        assert (response.status_code, response.json()['detail']) == (422, detail)
-    assert versions(loads) == [('broken', BROKEN_TEXT), ('broken', BROKEN_TEXT)]
-    refused = await api.client.post('/tasks', json=NOTE | {'playbook': 'gone'})
-    assert (refused.status_code, refused.json()['detail']) == (422, unknown('gone', 'broken'))
-    assert reads == [
-        *['get_playbook broken', 'get_playbook_version broken'] * 2,
-        'get_playbook gone',
-        'current_playbooks',
-    ]
+    """A13: R33, D31: the API reads only a recorded version's `task_template`, so a version this image's loader
+    refuses, whose front matter reads, is no 422: the run is created, with a template when the front matter says
+    `task_template`; the orchestrator's check at the run call decides (orchestrator R48)."""
+    assert isinstance(check_playbook_files('recorded', files), str)
+    await record_playbook(api.store, 'recorded', files, BROKEN_VERSION)
+    response = await api.client.post('/tasks', json=body | {'playbook': 'recorded'})
+    assert response.status_code == 201, response.text
+    spec = api.cluster.spec(RUNS, UUID(response.json()['id']))
+    assert spec['playbook'] == 'recorded'
+    assert ('template' in spec) == ('result_schema' in body)
+
+
+@pytest.mark.parametrize(('files', 'problem'), UNREADABLE)
+async def test_an_unreadable_front_matter_gets_422_naming_the_playbook(
+    api: Api, reads: list[str], files: dict[str, str], problem: str
+) -> None:
+    """A13: R33, R5, D31: a recorded current version of a name that isn't a built-in's, whose `playbook.md` front
+    matter can't be read, gets 422 naming the playbook, its version and the problem; no other name is read, and
+    nothing is created."""
+    await record_playbook(api.store, 'recorded', files, BROKEN_VERSION)
+    response = await api.client.post('/tasks', json=NOTE | {'playbook': 'recorded'})
+    assert response.status_code == 422
+    detail = response.json()['detail']
+    prefix = f"playbook 'recorded': the front matter of its recorded version {BROKEN_VERSION} can't be read: "
+    assert detail.startswith(prefix + problem)  # the YAML case: the parser's message after it
+    assert reads == ['get_playbook recorded', 'get_playbook_version recorded']
     assert api.cluster.calls == []
 
 
-async def test_sample_is_the_records_alone(api: Api, loads: Loads, reads: list[str]) -> None:
+@pytest.mark.parametrize(('files', 'problem'), UNREADABLE)
+async def test_an_unreadable_front_matter_of_a_builtins_name_takes_the_images_copy(
+    api: Api, reads: list[str], files: dict[str, str], problem: str
+) -> None:
+    """A13: R33, D31: under a built-in's name, a recorded current version whose front matter can't be read gives way
+    to the image's copy, named or the default."""
+    for name in ('question', 'job'):
+        await record_playbook(api.store, name, files, BROKEN_VERSION)
+    for body in (NOTE, NOTE | {'playbook': 'question'}, JOB):
+        response = await api.client.post('/tasks', json=body)
+        assert response.status_code == 201, (problem, response.text)
+        assert ('template' in api.cluster.spec(RUNS, UUID(response.json()['id']))) == (body is JOB)
+    assert 'current_playbooks' not in reads
+
+
+async def test_a_builtins_name_follows_the_records_current_version(api: Api, reads: list[str]) -> None:
+    """A13: R33, D31: for a built-in's name, named or the default, the record's current version decides whether a task
+    carries a template, also where the image's copy says otherwise; without one (no row, or deleted), the image's copy
+    decides. A built-in's name never reads the recorded names."""
+
+    async def answer(body: dict[str, Any]) -> tuple[int, bool | str]:
+        """The status, and whether the run carries a template, or the 422's detail."""
+        response = await api.client.post('/tasks', json=body)
+        if response.status_code != 201:
+            return response.status_code, response.json()['detail']
+        return 201, 'template' in api.cluster.spec(RUNS, UUID(response.json()['id']))
+
+    images = [(TEMPLATE_ALONE | {'playbook': 'job'}, (201, True)), (NOTE, (201, False))]
+    for body, expected in images:  # no row
+        assert await answer(body) == expected
+    await record_playbook(api.store, 'question', JOB_FILES)  # the record's `question` takes a template
+    await record_playbook(api.store, 'job', SAMPLE_FILES)  # and its `job` none
+    assert await answer(TEMPLATE_ALONE) == (201, True)  # the default playbook
+    assert await answer(TEMPLATE_ALONE | {'playbook': 'question'}) == (201, True)
+    status, detail = await answer(NOTE)
+    assert (status, str(detail).startswith('the job template does not validate')) == (422, True)
+    assert await answer(NOTE | {'playbook': 'job'}) == (201, False)
+    status, detail = await answer(TEMPLATE_ALONE | {'playbook': 'job'})
+    assert (status, str(detail).startswith('playbook job declares its templates')) == (422, True)
+    for name in ('question', 'job'):
+        await delete_playbook(api.store, name)
+    for body, expected in images:  # deleted
+        assert await answer(body) == expected
+    assert 'current_playbooks' not in reads
+
+
+async def test_sample_is_the_records_alone(api: Api, reads: list[str]) -> None:
     """A13: R33, R5, D31: `sample`, whose folder the fixture conf directory holds, is no playbook until recorded;
     recorded with the `job` playbook's files (a task's template, playbooks R4), it is those; deleted, no playbook again;
-    recorded with files that fail, refused naming the loader's first failure."""
+    recorded with files whose front matter can't be read, refused naming the problem."""
 
     async def answers() -> tuple[int, str, int, str]:
         """The answers to a task with a template and to one without, each its status and its detail."""
@@ -2245,32 +2369,14 @@ async def test_sample_is_the_records_alone(api: Api, loads: Loads, reads: list[s
     await delete_playbook(api.store, 'sample')
     assert await answers() == none
     await record_playbook(api.store, 'sample', BROKEN_FILES, BROKEN_VERSION)
-    broken = f"playbook 'sample': its recorded version {BROKEN_VERSION} fails its checks: {BROKEN_TEXT}"
-    assert await answers() == (422, broken, 422, broken)
-    # the job playbook's files once; the broken ones at each task that named them
-    assert versions(loads) == [
-        ('sample', version_of_files(JOB_FILES)),
-        ('sample', BROKEN_TEXT),
-        ('sample', BROKEN_TEXT),
-    ]
+    broken = f"playbook 'sample': the front matter of its recorded version {BROKEN_VERSION} can't be read: "
+    assert await answers() == (422, broken + BROKEN_TEXT, 422, broken + BROKEN_TEXT)
     assert reads.count('current_playbooks') == 4  # each task naming `sample` without a current version
 
 
-async def test_a_builtin_playbook_reads_nothing_of_the_record(api: Api, loads: Loads) -> None:
-    """A13: R33, D31: a built-in's name, named or the default, reads no transaction, even with rows of its name in the
-    record (which the orchestrator writes for a `Playbook` of a built-in's name, orchestrator D55)."""
-    for name in ('question', 'job'):
-        await record_playbook(api.store, name, SAMPLE_FILES)
-    api.log.clear()
-    for body in (NOTE, NOTE | {'playbook': 'question'}, JOB):
-        assert (await api.client.post('/tasks', json=body)).status_code == 201
-    assert api.log == []
-    assert loads == []
-
-
-async def test_the_start_reads_no_playbook_of_the_record(monkeypatch: pytest.MonkeyPatch, loads: Loads) -> None:
+async def test_the_start_reads_no_playbook_of_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
     """A13: R2, D31: a recorded version that fails its checks, and one under a built-in's name, don't stop the start,
-    which opens no transaction and loads none of them."""
+    which opens no transaction."""
     store = MemoryStore()
     await record_playbook(store, 'broken', BROKEN_FILES, BROKEN_VERSION)
     await record_playbook(store, 'question', SAMPLE_FILES)
@@ -2279,7 +2385,6 @@ async def test_the_start_reads_no_playbook_of_the_record(monkeypatch: pytest.Mon
     await start.run(START_ENV)
     assert start.steps == ['serve']
     assert store.log == []
-    assert loads == []
 
 
 async def test_a_default_only_the_record_holds_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2293,23 +2398,10 @@ async def test_a_default_only_the_record_holds_stops_the_start(monkeypatch: pyte
     assert start.steps == []
 
 
-@pytest.mark.parametrize('failure', ['database', 'file system'])
-async def test_a_failure_of_r33s_read_or_load_answers_500(
-    api: Api, monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
-    """A13: R33 (decision 10: a database failure is answered as R25's read, unhandled; decision 6: so is the loader's
-    `RuntimeError`, orchestrator R58): 500, and nothing created."""
-    from shibui_runtime.factory.api import app as app_module
-
+async def test_a_failure_of_r33s_read_answers_500(api: Api) -> None:
+    """A13: R33: a database failure is answered as R25's read, unhandled: 500, and nothing created."""
     await record_playbook(api.store, 'recorded', SAMPLE_FILES)
-    if failure == 'database':
-        api.store.unavailable = StoreUnavailableError('down')
-    else:
-
-        def failing(name: str, files: Any) -> Playbook | str:
-            raise RuntimeError(f'the files of the playbook {name} could not be written and read: No space left')
-
-        monkeypatch.setattr(app_module, 'check_playbook_files', failing)
+    api.store.unavailable = StoreUnavailableError('down')
     transport = httpx.ASGITransport(app=api.app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url='http://api', headers=AUTH) as client:
         response = await client.post('/tasks', json=NOTE | {'playbook': 'recorded'})

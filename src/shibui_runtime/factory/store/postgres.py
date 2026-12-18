@@ -118,17 +118,6 @@ class PgTx:
     async def jobs_of_task(self, task_id: UUID) -> list[JobRow]:
         return await self._jobs('task_id = $1', task_id)
 
-    async def latest_jobs(self, task_ids: Sequence[UUID]) -> dict[UUID, JobRow]:
-        records = await self.conn.fetch(
-            """
-            SELECT DISTINCT ON (task_id) * FROM jobs
-            WHERE task_id = ANY($1::uuid[])
-            ORDER BY task_id, created_at DESC, id DESC
-            """,
-            list(task_ids),
-        )
-        return {r['task_id']: JobRow.model_validate(dict(r)) for r in records}
-
     # --- messages ---
 
     async def insert_message(self, row: MessageRow) -> None:

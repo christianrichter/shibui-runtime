@@ -730,14 +730,16 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   by the same model, validates as that body does: the body is the spec's fields but `files` and `template`,
   `linearIssue` as `linear_issue`, and beside them the `template`'s fields that are [api](api.md) R4's template fields
   (`repo`, `ref`, `prompt`, `result_schema`, `tools`, `model`, `effort`, `limits`, `pool`), as the body carries them,
-  the spec's own `repo`, `ref` and `prompt` over the template's, and the template's other keys ignored; a null field
-  counts as an absent one; the body's defaults apply (`ref` `master`), but `source` is `kubectl` when the spec names
-  none, and there is no default playbook (an empty `playbook` names none loaded). So a run without a `repo` or a
-  `prompt`, or with a `ref` the body's pattern refuses, is refused with the validation's reason. The spec then passes
+  the spec's own `repo`, `ref` and `prompt` over the template's; a `template` key that isn't one of them is refused,
+  whatever its value, `null` included ([api](api.md) D35); a known field that is null counts as an absent one; the
+  body's defaults apply (`ref` `master`), but `source` is `kubectl` when the spec names none, and there is no default
+  playbook (an empty `playbook` names none loaded). So a run without a `repo` or a `prompt`, or with a `ref` the
+  body's pattern refuses, is refused with the validation's reason. The spec then passes
   the checks [api](api.md) R5 makes of `POST /tasks`, run by the same code: the playbook loaded (the ones it decides
   with, from M10 the record's current versions among them, R59, R61; from D55, in its place, a playbook missing for now
   answers the call 503, with nothing written, R47, while one deleted or unknown is refused at once); the repo known;
-  for a playbook with `task_template` the template's checks, for another a prompt of at most 64 KiB of UTF-8 and no
+  for a playbook with `task_template` the template's checks, an unknown field of its `tools` or `limits` refused with
+  its path among them ([api](api.md) D35), for another a prompt of at most 64 KiB of UTF-8 and no
   template (refused with [api](api.md) R4's 422 for a template's field, or as "a template for a playbook without
   `task_template`" when it holds none of them); a `linear_issue` of [api](api.md) R5's pattern; a `source` that is
   one of the contracts' `Source` values; and its files' references as [inputs](inputs.md) R23 checks them, without S3
@@ -769,11 +771,13 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
     one of the contracts' values, `approved` only for an approval, and without its files' rows, so that the timeline
     shows it and `srt reply --follow` ends ([clients](clients.md) R2);
   - any other is recorded as a message of the task: its ID the name, its kind the `type` (`reply`, `approval` or
-    `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none), and a reply's
-    `inputs` rows ([inputs](inputs.md) R8). Then a reply is taken as R8 takes a `message`, an approval as R9, a cancel
-    as R10 with R55, each on the task as the unit has it at that point. One they refuse is marked refused
-    (R6a), its verdict `refused` with a reason naming the condition it failed (the task's state, a job queued or
-    running, a decision due, a question that names no job); every other one is `accepted`.
+    `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none). Then a reply is
+    taken as R8 takes a `message`, an approval as R9, a cancel as R10 with R55, each on the task as the unit has it at
+    that point. One they refuse is marked refused (R6a), its verdict `refused` with a reason naming the condition it
+    failed (the task's state, a job queued or running, a decision due, a question that names no job); every other one
+    is `accepted`. A reply's `inputs` rows ([inputs](inputs.md) R8) are written once R8 has taken it, in the same unit,
+    and a reply R8 refuses gets none, so its names stay free and its files count towards no limit of the task
+    ([inputs](inputs.md) D5, D7) (Christian, Dec 18 2026).
 - **R51** (D45) The `FactoryJob`s the call lists ([contracts](contracts.md) R22): a `queued` job of the task whose
   current attempt's `FactoryJob`, `<job id>-a<attempt>`, is listed gets its publication (`published_at`,
   [store](store.md) R7), once; one listed with `refused`, the API server's message for a create it refused
@@ -949,7 +953,8 @@ M7's:
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
-- **I1** A task to `done`: `srt submit` with M1's I1 job (read a file, a code word) as its template; the job goes from
+- **I1** A task to `done`: `srt submit` with M1's I1 job (read a file, a code word) as its template, without its
+  `session`, which a template doesn't take ([api](api.md) D35); the job goes from
   `queued` to `finished`, the record holds its run's task once, and the status events come in order, `seq` from 0.
 - **I2** A reply resumes: `srt reply` to I1's task gives a second job that resumes the first's session; the model
   recalls the code word; the task is `done` again.
@@ -995,7 +1000,8 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
   changed in a worktree ("complete after count"), the decision after `count` differs.
 - **I19** Removed (Nov 18 2026) with the workspace pin (D20); the workspace file's run is [worker](worker.md) I9.
 - **I20** The small playbooks: `srt submit runtime '<a question>'` answers on Sonnet 5.5 and the task is `done`; `srt
-  reply` resumes it; `srt submit --template` with M1's I1 job runs it through `job` to `done`.
+  reply` resumes it; `srt submit --template` with M1's I1 job, without its `session` (I1), runs it through `job` to
+  `done`.
 
 M3's first acceptance line is [playbooks](playbooks.md) I2.
 

@@ -628,10 +628,11 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   its folder's files by name. The orchestrator writes them into a folder named after the playbook and runs this spec's
   loader on it unchanged: the format (R1 to R4), the checks (R5) and the version (R6) are the same as a folder's
   ([orchestrator](orchestrator.md) R58, which refuses a text holding a NUL besides, since the record can't hold one),
-  and it records the version with its files ([store](store.md) R37); the API loads a recorded version the same way
-  ([api](api.md) R33). The orchestrator and the API read no conf directory's `playbooks/` ([contracts](contracts.md)
-  D32) (Christian, Dec 15 2026). Why: one loader and one home for the checks, and the same version for the same content,
-  so a playbook moved from a folder to a `Playbook` keeps its version and its tests.
+  and it records the version with its files ([store](store.md) R37); the API reads only a recorded version's
+  `task_template`, from its `playbook.md`'s front matter ([api](api.md) R33). The orchestrator and the API read no conf
+  directory's `playbooks/` ([contracts](contracts.md) D32) (Christian, Dec 15 2026). Why: one loader and one home for
+  the checks, and the same version for the same content, so a playbook moved from a folder to a `Playbook` keeps its
+  version and its tests.
 
 ## Requirements
 
@@ -651,8 +652,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     the orchestrator checks each one's files and records its versions ([orchestrator](orchestrator.md) R58, R59), loads
     the recorded ones at its start ([orchestrator](orchestrator.md) R62), and the API reads them from the record
     ([api](api.md) R33); neither reads a folder of them. A `Playbook` with a built-in playbook's name takes the
-    built-in's place in the orchestrator ([orchestrator](orchestrator.md) D55); a deployment copies a built-in playbook
-    under a new name instead.
+    built-in's place in the orchestrator and the API ([orchestrator](orchestrator.md) D55, [api](api.md) R33); a
+    deployment copies a built-in playbook under a new name instead.
 
   The orchestrator and the API at their start, which list the built-in directory, and `srt conf check`, which lists a
   workspace's, skip a folder whose name starts with a dot or an underscore, which no playbook's name does; `srt replay`
@@ -702,7 +703,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   start is skipped, [orchestrator](orchestrator.md) R62):
   - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook (only
     the readers R1 names look in a workspace's directory; a `Playbook` of a built-in's name takes the built-in's place
-    in the orchestrator, [orchestrator](orchestrator.md) D55);
+    in the orchestrator and the API, [orchestrator](orchestrator.md) D55, [api](api.md) R33);
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
     not among `templates`;
