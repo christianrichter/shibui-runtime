@@ -266,8 +266,7 @@ def folder_entries(folder: Path) -> Iterator[Path]:
 def read_folder(folder: Path) -> dict[str, str]:
     """R1, R5 (D61): a folder's files as names and texts, for `load_files`: each of `folder_entries`, its bytes read as
     UTF-8 with no newline translation, so that the texts give the folder's version (R6). An entry that isn't a regular
-    file raises PlaybookError naming it (R1), and so does a regular file whose bytes can't be read or aren't UTF-8; an
-    entry whose kind the file system won't tell (its folder not searchable) raises the file system's error."""
+    file raises PlaybookError naming it (R1), and so does a regular file whose bytes can't be read or aren't UTF-8."""
     files: dict[str, str] = {}
     for path in folder_entries(folder):
         if not path.is_file():
