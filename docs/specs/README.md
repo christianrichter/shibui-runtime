@@ -65,15 +65,15 @@ paths of its Code line.
 
 | Spec | Milestone | Status |
 |---|---|---|
-| [contracts.md](contracts.md) | every milestone, first used by M1; M11 (no broker) | agreed |
-| [worker.md](worker.md) | M1; M3 (the cancel, the workspace rules); M5 (the worker as a k8s Job); M11 (the live output as log lines) | agreed |
+| [contracts.md](contracts.md) | every milestone, first used by M1; M11 (no broker) | implemented |
+| [worker.md](worker.md) | M1; M3 (the cancel, the workspace rules); M5 (the worker as a k8s Job); M11 (the live output as log lines) | implemented |
 | [store.md](store.md) | M2; M3 (migration 0002); M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password) | implemented |
-| [api.md](api.md) | M2; M3 (playbooks, decisions); M4 (a task's Linear issue); M5 (the token); M11 (no broker, the status events alone) | agreed |
+| [api.md](api.md) | M2; M3 (playbooks, decisions); M4 (a task's Linear issue); M5 (the token); M11 (no broker, the status events alone) | implemented |
 | [orchestrator.md](orchestrator.md) | M2; M3 (the router, the guards); M4 (a task's Linear issue); M5 (k8s, Postgres's password) | implemented |
-| [clients.md](clients.md) | M2; M3 (playbooks, `srt replay`); M4 (a task's Linear issue); M5 (the API's token); M11 (no TUI) | agreed |
+| [clients.md](clients.md) | M2; M3 (playbooks, `srt replay`); M4 (a task's Linear issue); M5 (the API's token); M11 (no TUI) | implemented |
 | [playbooks.md](playbooks.md) | M3; M4 (a task's Linear issue) | implemented |
 | [linear.md](linear.md) | M4; M5 (the API's token, k8s) | implemented |
-| [k8s.md](k8s.md) | M5; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, the starter's spec, store.md and worker.md, named in each one's Milestone line; M11 (no broker) | agreed |
+| [k8s.md](k8s.md) | M5; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, the starter's spec, store.md and worker.md, named in each one's Milestone line; M11 (no broker) | implemented |
 | [inputs.md](inputs.md) | none | implemented |
 | [operator.md](operator.md) | M7, M8, M8b, M9, M10; with M7's, M8's, M8b's, M9's and M10's parts of api.md, clients.md, contracts.md, inputs.md, k8s.md, linear.md, orchestrator.md, playbooks.md, store.md and worker.md, named in each one's Milestone line | implemented |
 
