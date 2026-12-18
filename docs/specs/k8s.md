@@ -407,10 +407,10 @@ Christian's, Dec 15 2026, with M10's spec:
   D32; D35, R3); a values file that still sets either renders as one without it, as one that still sets `api.runs` does
   (D46), since the chart has no values schema (Christian, Dec 15 2026). The playbooks' ConfigMaps, `factory-playbook-*`,
   that a deployment made for an earlier chart aren't the release's, so Helm leaves them, and the deployment deletes them
-  by hand once this chart is deployed ([RUNTIME.md](../RUNTIME.md)). Why: a workspace's playbooks are `Playbook`s, which
-  the orchestrator records and the API reads from the record ([orchestrator](orchestrator.md) D51, [api](api.md) D31),
-  so a change needs no restart; and a deploy that still passes the checksum keeps working until the deployment changes
-  it.
+  by hand once this chart is deployed ([RUNTIME.md](../RUNTIME.md) at commit `79c032b`). Why: a workspace's playbooks
+  are `Playbook`s, which the orchestrator records and the API reads from the record ([orchestrator](orchestrator.md)
+  D51, [api](api.md) D31), so a change needs no restart; and a deploy that still passes the checksum keeps working until
+  the deployment changes it.
 
 Christian's, Dec 17 2026, with M11's spec:
 
@@ -422,10 +422,10 @@ Christian's, Dec 17 2026, with M11's spec:
   upgraded deployment keeps two things of the broker: the claim `data-rabbitmq-0`, which Kubernetes leaves when Helm
   deletes the StatefulSet whose claim template made it, and `factory-env`'s key `FACTORY_RABBITMQ_PASSWORD` (R9), which
   the chart no longer names; the deployment deletes the claim and removes the key, and its line in `docker/.env`, after
-  the cleanup's deploy ([RUNTIME.md](../RUNTIME.md)). Why: the workers' live output is their log lines
-  ([worker](worker.md) D52) and the API streams the record's status alone ([api](api.md) D33), so nothing uses the
-  broker; and a deploy whose values still set `rabbitmq` keeps working until the deployment changes them. It replaces
-  D19.
+  the cleanup's deploy ([RUNTIME.md](../RUNTIME.md) at commit `79c032b`). Why: the workers' live output is their log
+  lines ([worker](worker.md) D52) and the API streams the record's status alone ([api](api.md) D33), so nothing uses
+  the broker; and a deploy whose values still set `rabbitmq` keeps working until the deployment changes them. It
+  replaces D19.
 
 Christian's, Dec 17 and 18 2026:
 
@@ -470,8 +470,9 @@ Christian's, Dec 17 and 18 2026:
     image holds no playbooks, and the three `Playbook`s are the only copy of the built-in playbooks a deployment has
     ([orchestrator](orchestrator.md) D55, [api](api.md) D36). Taking it back goes to 0.9.0, whose image has the copies
     again. A deployment goes through the chart 0.9.0 first, and upgrades to 0.10.0 only once its three `Playbook`s are
-    `Ready` ([RUNTIME.md](../RUNTIME.md)): one that skips 0.9.0 has none of them recorded, so its running tasks ask at
-    their next decision, and the API refuses new tasks, until the operator has delivered them, usually within seconds.
+    `Ready` ([RUNTIME.md](../RUNTIME.md) at commit `79c032b`): one that skips 0.9.0 has none of them recorded, so its
+    running tasks ask at their next decision, and the API refuses new tasks, until the operator has delivered them,
+    usually within seconds.
 
 ## Requirements
 

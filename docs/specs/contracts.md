@@ -121,7 +121,7 @@ when they are acknowledged, how they may change.
      `FactoryJob` with its finalizer ([orchestrator](orchestrator.md) R20), and an end without an outcome makes a job
      lost at once ([orchestrator](orchestrator.md) R44); after its deploy
      `factory.results` and `factory.results-in` are deleted by hand, as M7's empty jobs queue was, with the commands
-     the cleanup writes into RUNTIME.md.
+     the cleanup wrote into RUNTIME.md, which its git history keeps.
 
   Until the cleanup, the worker still publishes `started`, its heartbeats and its final message, and the orchestrator
   still keeps the lease, as the items marked so say. Steps 1 to 3 deploy while jobs run: each takes what the step before
@@ -238,19 +238,20 @@ when they are acknowledged, how they may change.
   quiet moment: a task in flight finishes on that path, its inputs through the outbox; and `api.runs` turned off again
   goes back, until the cleanup, as [api](api.md) D30 says. The cleanup is merged after step 5, and only when no task
   without a run is `running` or `waiting` and no job of such a task is `queued` or `running` (two queries of the
-  record's `tasks.run_uid` and `jobs`, which RUNTIME.md gives), and `factory.commands` holds no message (`srt queues`)
-  (Christian, Dec 10 and 11 2026); its MR's description gives the commands that check it, and they run again after its
-  deploy. Why: after it nothing takes the inputs of a task without a run or creates its `FactoryJob`s, so one that runs
-  or waits would stay so, while a `done` or `failed` one only refuses a reply ([api](api.md) D24); and a cancelled task
-  without a run can keep a `queued` job or a `Pending` `FactoryJob`, whose worker no repeated `cancelled` stops after
-  the cleanup ([orchestrator](orchestrator.md) R44), so it would run its whole job. Accepted (Christian, Dec 11 2026): a
-  reply to a `done` task without a run sent between the merge and the end of its deploy goes through the old API's
-  outbox, and its task's next job can stay `queued` for good, which the check after the deploy shows; a `FactoryJob` of
-  such a task that runs is stopped by deleting it by hand ([operator](operator.md) R15b). After its deploy
-  `factory.commands` is deleted by hand, as M7's jobs queue and M8's results queues were, with the commands in
-  RUNTIME.md. Why this order: nothing goes through the new paths before step 5, so each step builds on the one before it
-  (the orchestrator's call on the operator's shapes, the API's stream on the orchestrator's table), and the chart's
-  parts go with the step that needs them, as M8b's did (D24).
+  record's `tasks.run_uid` and `jobs`, which RUNTIME.md at commit `79c032b` gives), and `factory.commands` holds no
+  message (`srt queues`) (Christian, Dec 10 and 11 2026); its MR's description gives the commands that check it, and
+  they run again after its deploy. Why: after it nothing takes the inputs of a task without a run or creates its
+  `FactoryJob`s, so one that runs or waits would stay so, while a `done` or `failed` one only refuses a reply
+  ([api](api.md) D24); and a cancelled task without a run can keep a `queued` job or a `Pending` `FactoryJob`, whose
+  worker no repeated `cancelled` stops after the cleanup ([orchestrator](orchestrator.md) R44), so it would run its
+  whole job. Accepted (Christian, Dec 11 2026): a reply to a `done` task without a run sent between the merge and the
+  end of its deploy goes through the old API's outbox, and its task's next job can stay `queued` for good, which the
+  check after the deploy shows; a `FactoryJob` of such a task that runs is stopped by deleting it by hand
+  ([operator](operator.md) R15b). After its deploy
+  `factory.commands` is deleted by hand, as M7's jobs queue and M8's results queues were, with the commands RUNTIME.md
+  held, which its git history keeps. Why this order: nothing goes through the new paths before step 5, so each step
+  builds on the one before it (the orchestrator's call on the operator's shapes, the API's stream on the orchestrator's
+  table), and the chart's parts go with the step that needs them, as M8b's did (D24).
 - **D29** (M9) What goes at M9's cleanup, D28's step 6 (Christian, Dec 10 2026): the commands `TaskCreated`,
   `UserMessage`, `Approval` and `Cancel`, their queue `factory.commands` (R1), the API's outbox ([api](api.md) R13) and
   the orchestrator's consumer ([orchestrator](orchestrator.md) R1); the status events on the broker, which the
@@ -295,12 +296,12 @@ when they are acknowledged, how they may change.
   the `Playbook`'s version at its next decision, which is its folder's version when the files are the same
   ([playbooks](playbooks.md) R6). The cleanup is merged after step 4, and only when every name in the deployment's
   `workspace.playbooks` has a `Playbook` that is `Ready` and holds its folder's files, so its folder's version
-  (the commands in [RUNTIME.md](../RUNTIME.md)) (Christian, Dec 15 2026). After its deploy the deployment's
-  playbook ConfigMaps, `factory-playbook-<name>`, are deleted by hand, with the commands in RUNTIME.md. Why: after the
-  cleanup the orchestrator and the API take a workspace's playbook only from the record, so a folder without its
-  `Playbook` would go out of use at its deploy; and the ConfigMaps aren't the release's ([k8s](k8s.md) D35), so Helm
-  leaves them. Why this order: each step builds on the one before it (the orchestrator's call on the operator's shapes,
-  the API's read on the orchestrator's tables), as M9's did (D28).
+  (the commands in [RUNTIME.md](../RUNTIME.md) at commit `79c032b`) (Christian, Dec 15 2026). After its deploy the
+  deployment's playbook ConfigMaps, `factory-playbook-<name>`, are deleted by hand, with the commands in RUNTIME.md at
+  that commit. Why: after the cleanup the orchestrator and the API take a workspace's playbook only from the record, so
+  a folder without its `Playbook` would go out of use at its deploy; and the ConfigMaps aren't the release's
+  ([k8s](k8s.md) D35), so Helm leaves them. Why this order: each step builds on the one before it (the orchestrator's
+  call on the operator's shapes, the API's read on the orchestrator's tables), as M9's did (D28).
 - **D32** (M10) What goes at M10's cleanup, D31's step 5 (Christian, Dec 15 2026): the chart's values
   `workspace.playbooks` and `workspace.playbooksChecksum`, the mounts of the playbooks' ConfigMaps and the annotation
   `checksum/playbooks` of `api` and `orchestrator` ([k8s](k8s.md) D49); the workspace's playbook directory in the
@@ -337,13 +338,13 @@ when they are acknowledged, how they may change.
      `version` raised to 0.8.0, and every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until
      M11's cleanup.
 
-  After step 4's deploy, by hand on a deployment, with the commands in RUNTIME.md: its values' `rabbitmq` and its
-  Secret's `FACTORY_RABBITMQ_PASSWORD` are removed (the chart names that key until step 4, so it goes only after the
-  deploy), and the claim `data-rabbitmq-0`, which a StatefulSet's removal leaves, is deleted. Each step deploys while
-  jobs run: after step 1 no worker publishes, after step 3 nothing connects to RabbitMQ, and step 4 removes it once no
-  image in use needs it, so no worker of an older image starts without its broker. Why: one release would have
-  worked, an older worker only losing its live events, but four steps keep each MR small and leave nothing to the
-  order within a deploy.
+  After step 4's deploy, by hand on a deployment, with the commands in RUNTIME.md at commit `79c032b`: its values'
+  `rabbitmq` and its Secret's `FACTORY_RABBITMQ_PASSWORD` are removed (the chart names that key until step 4, so it goes
+  only after the deploy), and the claim `data-rabbitmq-0`, which a StatefulSet's removal leaves, is deleted. Each step
+  deploys while jobs run: after step 1 no worker publishes, after step 3 nothing connects to RabbitMQ, and step 4
+  removes it once no image in use needs it, so no worker of an older image starts without its broker. Why: one release
+  would have worked, an older worker only losing its live events, but four steps keep each MR small and leave nothing
+  to the order within a deploy.
 
 ## Requirements
 
