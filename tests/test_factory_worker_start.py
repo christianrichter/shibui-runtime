@@ -338,7 +338,7 @@ def test_invalid_values(override: dict[str, str]) -> None:
 
 def test_claude_env_drops_the_workers_credentials() -> None:
     """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add; R39's FACTORY_RESULT_DIR; R1's
-    AMQP_URL (M11), which isn't the worker's own (D18)."""
+    AMQP_URL still set (M11), which is none of D18's `AWS_*` and `FACTORY_*` variables."""
     env = {
         **ENV,
         'AMQP_URL': 'amqp://test/',  # R1, D18 (M11)

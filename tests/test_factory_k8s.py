@@ -1311,7 +1311,8 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
 def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
     """k8s A6: R10 (A12: `orchestrator` without `factory-env-docker`), the sync call's token by key and not optional
     (D40), and no Secret in the chart (R9, D35);
-    docker/.env, the file of `factory-env`'s passwords and tokens, stays out of the image (R9)."""
+    docker/.env, the file of `factory-env`'s passwords and tokens, stays out of the image's build context through
+    `.dockerignore` (R9)."""
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name
     for path in CHART.rglob('*'):

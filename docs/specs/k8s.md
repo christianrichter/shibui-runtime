@@ -593,7 +593,7 @@ Christian's, Dec 17 2026, with M11's spec:
   `docs/RUNTIME.md`'s commands ("The Secrets") or a secret manager; neither the chart nor this repo holds one:
   - `factory-env` holds exactly `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23), `FACTORY_API_TOKEN`
     ([api](api.md) R24) and from M7 `FACTORY_OPERATOR_TOKEN` (the sync call's, D40), the three variables of
-    `docker/.env`, which stays out of the image (`.dockerignore` lists `docker/.env*`);
+    `docker/.env`, which never enters the image's build context;
   - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, of
     whose keys `api` reads the bucket's and, when the Secret holds them, the workers' AWS keys and their role
     ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s keys;
