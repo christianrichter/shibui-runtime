@@ -2085,7 +2085,7 @@ def unknown(name: str, recorded: str = 'none') -> str:
 
 def version_of_files(files: dict[str, str], name: str = 'recorded') -> str:
     """The version orchestrator R58's check gives the files."""
-    loaded = check_playbook_files(name, files, ())
+    loaded = check_playbook_files(name, files)
     assert isinstance(loaded, Playbook), loaded
     return loaded.version
 
@@ -2114,8 +2114,8 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> Loads:
     real = app_module.check_playbook_files
     found: Loads = []
 
-    def recording(name: str, files: Any, builtins: Any) -> Playbook | str:
-        loaded = real(name, files, builtins)
+    def recording(name: str, files: Any) -> Playbook | str:
+        loaded = real(name, files)
         found.append((name, loaded))
         return loaded
 
@@ -2258,7 +2258,7 @@ async def test_sample_is_the_records_alone(api: Api, loads: Loads, reads: list[s
 
 async def test_a_builtin_playbook_reads_nothing_of_the_record(api: Api, loads: Loads) -> None:
     """A13: R33, D31: a built-in's name, named or the default, reads no transaction, even with rows of its name in the
-    record (which orchestrator R58 never writes)."""
+    record (which the orchestrator writes for a `Playbook` of a built-in's name, orchestrator D55)."""
     for name in ('question', 'job'):
         await record_playbook(api.store, name, SAMPLE_FILES)
     api.log.clear()
@@ -2306,7 +2306,7 @@ async def test_a_failure_of_r33s_read_or_load_answers_500(
         api.store.unavailable = StoreUnavailableError('down')
     else:
 
-        def failing(name: str, files: Any, builtins: Any) -> Playbook | str:
+        def failing(name: str, files: Any) -> Playbook | str:
             raise RuntimeError(f'the files of the playbook {name} could not be written and read: No space left')
 
         monkeypatch.setattr(app_module, 'check_playbook_files', failing)

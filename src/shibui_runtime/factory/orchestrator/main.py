@@ -113,10 +113,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             claude_version=version,
             linear_keys=config.linear_keys,
         )
-        try:
-            await orchestrator.load_record()  # R62: the playbooks' versions, then the record's playbooks
-        except PlaybookError as e:  # D52: a recorded current version whose name is a built-in's
-            raise SystemExit(f'a playbook fails its checks: {e}') from None
+        await orchestrator.load_record()  # R62: the playbooks' versions, then the record's playbooks
         await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
         log.info('a sweep every %.0f s', config.sweep_s)

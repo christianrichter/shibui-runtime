@@ -636,9 +636,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   required, an object whose keys are file names and whose values are strings, each a file's text; the definition gives
   them these JSON types and no other rule (D32), and the spec may change after the `Playbook`'s creation. Its status,
   which only the operator writes (R35): `version`, the version of the playbook ([playbooks](playbooks.md) R6) the
-  orchestrator decides with for its name, absent when none and for a built-in's name
-  ([orchestrator](orchestrator.md) R60); `observedGeneration`, the `generation` of the spec the answer it holds was
-  given for; and `conditions`, `Ready`. A `Playbook` has no status before its first answer.
+  orchestrator decides with for its name, absent when none, and for a built-in's name the record's version or else the
+  image's copy's ([orchestrator](orchestrator.md) R60, D55); `observedGeneration`, the `generation` of the spec the
+  answer it holds was given for; and `conditions`, `Ready`. A `Playbook` has no status before its first answer.
 - **R33** (D33) The `Playbook` controller reconciles a `Playbook` at its creation, at each change of its spec (a new
   `generation`), at its deletion, at the operator's start and a Lease's handover, and at least every 10 minutes (D35);
   a write of its own status makes no reconcile. A reconcile, in this order, each step to its end before the next:
@@ -809,8 +809,9 @@ M10's ([contracts](contracts.md) D31), after its third step:
 - **I25** A broken change to it (a template's `user_field` naming a field its schema doesn't have): `Ready` `False`
   `Invalid`, its message the check's text naming the file, a Warning event, and `version` still the earlier one; the
   change undone, `Ready` `True` again with that version.
-- **I26** A `Playbook` named `question`, a built-in playbook's name: `Ready` `False`, its message saying that a
-  workspace doesn't override a built-in playbook, and no `version`.
+- **I26** A `Playbook` named `question`, a built-in playbook's name ([orchestrator](orchestrator.md) D55): `Ready`
+  `True` with its `version`, and a new task of `question` uses it; once it is deleted, the next task uses the image's
+  copy.
 - **I27** A `Playbook` deleted: its finalizer holds it until its call with `deleted` is answered, then it goes, and a
   new task naming it is refused ([orchestrator](orchestrator.md) R61).
 - **I28** The orchestrator stopped (its StatefulSet scaled to 0): a change to a `Playbook` waits, its call retried at

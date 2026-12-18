@@ -2133,7 +2133,7 @@ def test_a_folder_written_from_a_playbooks_files_gives_its_playbook_and_version(
     folders = [*(PLAYBOOKS / name for name in sorted(books)), sample, crlf, mounted]
     for folder in folders:
         files = folder_files(folder)
-        written = check_playbook_files(folder.name, files, ())
+        written = check_playbook_files(folder.name, files)
         assert isinstance(written, Playbook), written
         loaded = load_playbook(folder)
         assert written.version == version_of(folder) == loaded.version, folder

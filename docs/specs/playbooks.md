@@ -37,7 +37,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   `session_restore` and goes to the router (proposed with this spec; Christian, Nov 3 2026).
 - **D5** A task's phase is its newest job's template's `phase`; its spec is the newest value of the result field a
   template names as `spec_field`, and its first message until there is one (proposed with this spec; Christian, Nov 3
-  2026).
+  2026). From [orchestrator](orchestrator.md) D55 each decision takes the spec before the router's call, not a job's
+  end: the newest value is that of the task's newest finished job, in its job order, that has one in the playbook the
+  decision holds (Christian, Dec 18 2026).
 - **D6** A template of several steps says not to end the turn before the last one, and its result schema asks what
   each step did (proposed with this spec; Christian, Nov 3 2026): a job can end after its first step with a result that
   passes its schema and hides the rest.
@@ -648,7 +650,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     deployment's workspace playbooks are `Playbook` resources ([operator](operator.md) R32), each made from its folder:
     the orchestrator checks each one's files and records its versions ([orchestrator](orchestrator.md) R58, R59), loads
     the recorded ones at its start ([orchestrator](orchestrator.md) R62), and the API reads them from the record
-    ([api](api.md) R33); neither reads a folder of them.
+    ([api](api.md) R33); neither reads a folder of them. A `Playbook` with a built-in playbook's name takes the
+    built-in's place in the orchestrator ([orchestrator](orchestrator.md) D55); a deployment copies a built-in playbook
+    under a new name instead.
 
   The orchestrator and the API at their start, which list the built-in directory, and `srt conf check`, which lists a
   workspace's, skip a folder whose name starts with a dot or an underscore, which no playbook's name does; `srt replay`
@@ -695,10 +699,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   in neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops the
   start, with an error naming its file and the check (M10: a built-in one; a `Playbook` that fails one is `Ready` false
   and changes nothing, [orchestrator](orchestrator.md) R58, R60, and a recorded one that fails at the orchestrator's
-  start is skipped, but one whose name a new image gives a built-in stops it, [orchestrator](orchestrator.md) R62):
+  start is skipped, [orchestrator](orchestrator.md) R62):
   - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook (only
-    the readers R1 names look in a workspace's directory; a `Playbook` of a built-in's name is refused,
-    [orchestrator](orchestrator.md) R58);
+    the readers R1 names look in a workspace's directory; a `Playbook` of a built-in's name takes the built-in's place
+    in the orchestrator, [orchestrator](orchestrator.md) D55);
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
     not among `templates`;
@@ -755,10 +759,11 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   job wrote it last (implement resumes "the plan's session", which holds every implement and fix since). For
   `{fork: chosen}`, the decision's `source_job`, an ended job of the task (`finished` or `failed`) that reported a
   session, forked into a new session ID. The new job records the job it resumes or forks.
-- **R10** The phase and the spec (D5): when a job is created, the task's phase becomes its template's `phase`; when a
-  job of a template with `spec_field` finishes, the task's spec becomes that field's value (a string; JSON otherwise),
-  unless a newer job of the task finished with a value of a `spec_field` (D5's newest value; a lost job's late result,
-  [orchestrator](orchestrator.md) R15).
+- **R10** The phase and the spec (D5): when a job is created, the task's phase becomes its template's `phase`; at each
+  decision, before the router's call ([orchestrator](orchestrator.md) R30, D55), the task's spec becomes the value of
+  the `spec_field` (a string; JSON otherwise) of the task's newest finished job whose template has one and whose result
+  a value there, so a lost job's late result never puts back an older value (D5's newest value,
+  [orchestrator](orchestrator.md) R15); a spec is never cleared.
 
 ### The playbooks of M3
 

@@ -15,9 +15,13 @@ broker nor Kubernetes (D49).
 From M10 the operator's playbook call (R57 to R61, D51 to D53) brings each `Playbook`'s files, which R58's check
 (`check_playbook_files`, in `playbooks/files.py`, which the API shares, api R33) writes into a temporary folder and
 loads with the playbooks' loader, unchanged; a valid version is recorded with its files and made current, and the
-playbooks it decides with follow the record from the next unit on: the built-in ones and the record's current versions
-alone. At the start it records every built-in playbook's version and loads the record's current ones (R62,
-`load_record`). Each task and each job records the version of its playbook (R63).
+playbooks it decides with follow the record from the next unit on: the record's current versions, and for a built-in's
+name without one that loads, the image's copy (D55). At the start it records every built-in playbook's version and
+loads the record's current ones (R62, `load_record`). Each task and each job records the version of its playbook (R63).
+For `PLAYBOOK_WAIT` after its start, a playbook whose recorded current version it doesn't hold is missing for now
+(D55): a new run of it, and the end report of its lost job that a retry could follow, raise `PlaybookMissingError`,
+which rolls their unit back and is answered 503, and its decision due stays due. Each decision takes the task's spec
+before the router's call (R30, D55; playbooks D5).
 
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
 (orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
@@ -36,6 +40,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from typing import cast
@@ -55,13 +60,11 @@ from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
 from shibui_runtime.factory.orchestrator.questions import refused_question
 from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.playbooks import Playbook
-from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import Template
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks import validation_errors
-from shibui_runtime.factory.playbooks.files import BUILTIN_NAME
 from shibui_runtime.factory.playbooks.files import check_playbook_files
 from shibui_runtime.factory.playbooks.files import kept_files
 from shibui_runtime.factory.playbooks.render import short
@@ -112,10 +115,21 @@ _UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 _JOB_NAME = re.compile(rf'({_UUID})-a([1-9][0-9]*)')
 _NAME = re.compile(_UUID)
 SOURCES = frozenset(get_args(c.Source))
+# D55: how long after the start a playbook whose recorded current version isn't held is missing for now, a constant
+PLAYBOOK_WAIT = timedelta(minutes=15)
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+class PlaybookMissingError(Exception):
+    """D55: the record holds a current version of the playbook that the orchestrator doesn't hold, within
+    `PLAYBOOK_WAIT` of its start; the call's unit rolls back, and the call is answered 503 (R43, R47), so the operator
+    calls again (operator R17, R27)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"the orchestrator doesn't hold the recorded version of the playbook {name} yet")
 
 
 def name_id(name: str) -> UUID | None:
@@ -191,13 +205,14 @@ class Orchestrator:
     ) -> None:
         self.store = store
         self.builtins = dict(builtins)  # the image's (playbooks R1)
-        # what it decides with: the built-in ones, and each workspace playbook's current version (R57, R62)
+        # what it decides with: each name's current version in the record, or else a built-in's image copy (R57, R62)
         self.playbooks = dict(self.builtins)
         self.call = call
         self.claude_version = claude_version
         self.frame_version = frame_version()
         self.linear_keys = tuple(linear_keys)
         self.now = now
+        self.started_at = now()  # D55: the wait for a playbook missing for now counts from here
         self.is_db_failure = is_db_failure or default_db_failure
         self.lock = asyncio.Lock()
 
@@ -283,7 +298,7 @@ class Orchestrator:
                 'job %s: its FactoryJob was deleted, its task cancelled, the job fails: %s', job.id, report.message
             )
             fields = {'failure_reason': 'cancelled', 'failure_detail': report.message}
-            await self._end(tx, task, job, 'failed', fields, None, None)
+            await self._end(tx, task, job, 'failed', fields, None)
             return True
         if reason is not None:  # D42: its job file, its restarts or its delete; no retry
             # D42: a delete is someone's deliberate act, a warning; a bad job file or too many restarts, an error
@@ -292,7 +307,7 @@ class Orchestrator:
                 level, 'job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message
             )
             fields = {'failure_reason': reason, 'failure_detail': report.message}
-            await self._end(tx, task, job, 'failed', fields, None, None)
+            await self._end(tx, task, job, 'failed', fields, None)
             return True
         await self._lose(tx, task, job, name, report)
         return True
@@ -314,7 +329,12 @@ class Orchestrator:
         """R44's end without an outcome of a job that may have run (D42): the job, `queued` or `running`, is `lost` at
         once, with `<reason>, exit <code>: <message>` as its detail; then, unless its task is `cancelled` or
         `waiting`, attempt 1 of a `fresh` or `resume` template is retried (R29), and any other lost job is the trigger
-        of a decision (R30), marked due in this unit and taken after it (R38)."""
+        of a decision (R30), marked due in this unit and taken after it (R38). Attempt 1 of a `running` task whose
+        playbook is missing for now raises `PlaybookMissingError` first (D55), which rolls the whole unit back, the
+        report's start fields too, so that the operator reports it again and the retry follows once the playbook is
+        held."""
+        if job.attempt == 1 and task.state == 'running' and await self._missing_for_now(tx, task.playbook):
+            raise PlaybookMissingError(task.playbook)
         code = '' if report.exit_code is None else f', exit {report.exit_code}'
         detail = f'{report.reason}{code}: {report.message}'
         log.warning('the report of %s (%s): the job is lost: %s', name, report.reason, detail)
@@ -339,7 +359,6 @@ class Orchestrator:
         fields = self._end_fields(outcome)
         if outcome.claude_version is not None:
             fields['claude_version'] = outcome.claude_version
-        result = None
         checked = check_result(outcome, text) if outcome.state == 'finished' else None
         if outcome.state == 'failed':
             state: c.JobState = 'failed'
@@ -350,14 +369,13 @@ class Orchestrator:
             fields |= {'failure_reason': 'result_mismatch', 'failure_detail': checked}
         else:
             state = 'finished'
-            result = checked
             fields |= {
                 'result': checked,
                 'num_turns': outcome.num_turns,
                 'duration_s': outcome.duration_s,
                 'warnings': list(outcome.warnings),
             }
-        await self._end(tx, task, job, state, fields, outcome.own_cost_usd, result)
+        await self._end(tx, task, job, state, fields, outcome.own_cost_usd)
         return state
 
     # --- M9: the run call (R47 to R56; D45 to D50) ---
@@ -416,7 +434,8 @@ class Orchestrator:
         as `POST /tasks`'s body and checked as the API checks one, its files' references as inputs R23 checks them, the
         first failure's reason returned and nothing written; otherwise its task, `running`, with its uid, its prompt
         message under the task's ID and its files' rows (inputs D18), then R7's first job, recorded as the prompt's,
-        which gets no `FactoryJob` from the orchestrator (R56). Every row takes the orchestrator's clock."""
+        which gets no `FactoryJob` from the orchestrator (R56). Every row takes the orchestrator's clock. A playbook
+        missing for now raises `PlaybookMissingError` where the check of the playbook is (D55)."""
         task_id = name_id(name)
         if task_id is None:
             return f'the name {name} is not a UUID in lower case'
@@ -424,6 +443,8 @@ class Orchestrator:
             return f'the name {name} is the ID of a recorded message'
         try:
             new = checks.run_task(spec)
+            if await self._missing_for_now(tx, new.playbook or ''):
+                raise PlaybookMissingError(new.playbook or '')
             playbook, template = checks.check_task(
                 new, self.playbooks, default=None, loader='the orchestrator', run_template=spec.template
             )
@@ -593,9 +614,10 @@ class Orchestrator:
         """R57 (D51): the call of the `Playbook` `name`, as one unit (R2) under the lock: for a call that doesn't say
         `deleted`, R58's check, then R59 or R60; for one that does, R61; its reads and writes in one transaction. Once
         that has committed, the playbook it decides with under the name follows the record (`_follow_record`), then the
-        answer. A database failure changes nothing in memory, and is logged and raised (D9)."""
+        answer, whose `playbook_version` is that playbook's, for a built-in's name too (D55). A database failure changes
+        nothing in memory, and is logged and raised (D9)."""
         async with self.lock:
-            checked = None if observed.deleted else check_playbook_files(name, observed.files, self.builtins)
+            checked = None if observed.deleted else check_playbook_files(name, observed.files)
             try:
                 async with self.store.transaction() as tx:
                     current, files = await self._playbook_unit(tx, name, observed, checked)
@@ -604,7 +626,7 @@ class Orchestrator:
                     log.error('the playbook call of %s hit a database failure: %r', name, e)
                 raise
             self._follow_record(name, current, files, checked)
-            held = self.playbooks.get(name) if name not in self.builtins else None
+            held = self.playbooks.get(name)
             version = held.version if held is not None else None
         if isinstance(checked, Playbook):  # R59
             return c.PlaybookAnswer(ready=True, playbook_version=checked.version)
@@ -645,11 +667,10 @@ class Orchestrator:
     def _follow_record(
         self, name: str, current: str | None, files: Mapping[str, str] | None, checked: Playbook | str | None
     ) -> None:
-        """R57: once the unit has committed, the playbook it decides with under `name`, unless the name is a
-        built-in's, is the record's current version: the one the call checked (R59), the one memory holds already, or
-        one loaded from its recorded files as R62 loads one; without one, or when that load fails, none."""
-        if name in self.builtins:
-            return
+        """R57 (D55): once the unit has committed, the playbook it decides with under `name` is the record's current
+        version: the one the call checked (R59), the one memory holds already, or one loaded from its recorded files as
+        R62 loads one; without one, or when that load fails, the image's copy for a built-in's name, and none for any
+        other."""
         held = self.playbooks.get(name)
         playbook: Playbook | None = None
         if isinstance(checked, Playbook) and checked.version == current:
@@ -659,6 +680,8 @@ class Orchestrator:
         elif current is not None and files is not None:
             playbook = self._recorded(name, current, files)
         if playbook is None:
+            playbook = self.builtins.get(name)
+        if playbook is None:
             self.playbooks.pop(name, None)
         else:
             self.playbooks[name] = playbook
@@ -666,7 +689,7 @@ class Orchestrator:
     def _recorded(self, name: str, version: str, files: Mapping[str, str]) -> Playbook | None:
         """R62, R57: a recorded version checked and loaded as R58 checks a call's files; one that fails is skipped,
         logged as a WARNING naming the playbook, its version and the check."""
-        loaded = check_playbook_files(name, files, self.builtins)
+        loaded = check_playbook_files(name, files)
         if isinstance(loaded, str):
             log.warning(
                 "the playbook %s: the record's current version %s fails its checks and is skipped: %s",
@@ -678,12 +701,12 @@ class Orchestrator:
         return loaded
 
     async def load_record(self) -> None:
-        """R62 (D52): in one transaction, each built-in playbook, the image's, recorded under its name and version when
-        that pair isn't there yet, its files as its folder holds them but the entries R58 leaves out (store R37); then
-        each row of `playbooks` with a current version and its files. A recorded one whose name is a built-in's raises
-        `PlaybookError` naming its recorded version and the built-in's folder, which stops the start (D52); each other
-        is checked and loaded as R58 checks a call's (`_recorded`), skipped when it fails, and else held under its
-        name. Then a log line names each playbook it decides with and where it came from."""
+        """R62 (D52, D55): in one transaction, each built-in playbook, the image's, recorded under its name and version
+        when that pair isn't there yet, its files as its folder holds them but the entries R58 leaves out (store R37);
+        then each row of `playbooks` with a current version and its files. Each, a built-in's name included, is checked
+        and loaded as R58 checks a call's (`_recorded`), skipped when it fails (a built-in's name then keeps the image's
+        copy), and else held under its name. Then a log line names each playbook it decides with and where it came
+        from."""
         now = self.now()
         async with self.store.transaction() as tx:
             for loaded in self.builtins.values():
@@ -698,14 +721,6 @@ class Orchestrator:
                 assert version is not None  # 0014's foreign key
                 recorded.append(version)
         for version in recorded:
-            builtin = self.builtins.get(version.name)
-            if builtin is not None:
-                raise PlaybookError(
-                    builtin.path,
-                    f"the record's current version {version.version} of the playbook {version.name} has a built-in's "
-                    f'name: {BUILTIN_NAME}',
-                )
-        for version in recorded:
             playbook = self._recorded(version.name, version.version, version.files)
             if playbook is not None:
                 self.playbooks[version.name] = playbook
@@ -713,8 +728,20 @@ class Orchestrator:
         log.info('deciding with the playbooks %s', sources)
 
     def _source(self, name: str) -> str:
-        """R62's log line: where the playbook it decides with under `name` came from."""
-        return 'the image' if name in self.builtins else 'the record'
+        """R62's log line: where the playbook it decides with under `name` came from, judged per playbook (D55)."""
+        return 'the image' if self.playbooks[name] is self.builtins.get(name) else 'the record'
+
+    async def _missing_for_now(self, tx: Tx, name: str) -> bool:
+        """D55: whether the playbook `name` is missing for now: memory doesn't hold it (a built-in's name it always
+        holds, R57, R62), `PLAYBOOK_WAIT` hasn't passed since the start, and the name's row of `playbooks`, read in the
+        unit's transaction, has a current version. A row without one (a deleted `Playbook`, R61) and no row (an unknown
+        name, or one that isn't playbooks R1's pattern, which has none, R58) aren't."""
+        if name in self.playbooks or not c.NAME_PATTERN.fullmatch(name):
+            return False
+        if self.now() >= self.started_at + PLAYBOOK_WAIT:
+            return False
+        row = await tx.get_playbook(name)
+        return row is not None and row.version is not None
 
     # --- events (R22, R54) ---
 
@@ -955,36 +982,20 @@ class Orchestrator:
         state: c.JobState,
         fields: dict[str, Any],
         own_cost: float | None,
-        result: dict[str, Any] | None,
     ) -> None:
-        """R15, R16, and R44's outcome and failed `FactoryJob`: the job's end with `fields`, and its own cost (R18);
-        from a finished job's `result`, the task's spec by a `spec_field`, unless a newer job of the task gave one
-        already (playbooks D5, R10: the newest value, so a lost job's late result never puts back an older spec); a
+        """R15, R16, and R44's outcome and failed `FactoryJob`: the job's end with `fields`, and its own cost (R18); a
         decision due when the job is the task's newest and the task is running, or waiting for another reason than a
-        second worker of this job (one started twice before M8's cleanup, store R33)."""
+        second worker of this job (one started twice before M8's cleanup, store R33). The task's spec is left to the
+        next decision (R30, D55)."""
         now = self.now()
-        jobs = await tx.jobs_of_task(task.id)  # read for their order and the newer jobs, which the update doesn't write
+        jobs = await tx.jobs_of_task(task.id)  # read for their order, which the update doesn't change
         await tx.update_job(job.id, state=state, ended_at=now, **fields)
         await self._job_status(tx, job, state)
         newest = jobs[-1].id == job.id
         task = await self._add_cost(tx, task, own_cost)  # R18; a cost alone is a change too (store R6)
-        template = self._template(task, job)
-        newer = jobs[[j.id for j in jobs].index(job.id) + 1 :]
-        if result is not None and template is not None and not self._gave_spec(task, newer):
-            spec = template.spec_of(result)
-            if spec is not None:
-                task = await self._set_task(tx, task, spec=spec)  # R15, playbooks R10
         if newest and (task.state == 'running' or (task.state == 'waiting' and job.second_worker is None)):
             trigger = Trigger(kind='result', job_id=job.id, attempt=job.attempt)
             await self._mark_due(tx, task, trigger)
-
-    def _gave_spec(self, task: TaskRow, jobs: Sequence[JobRow]) -> bool:
-        """playbooks D5: whether one of these jobs finished with a value of its template's `spec_field`."""
-        for job in jobs:
-            template = self._template(task, job)
-            if job.state == 'finished' and template is not None and template.spec_of(job.result) is not None:
-                return True
-        return False
 
     # --- a lost job's retry (R29) ---
 
@@ -1048,20 +1059,42 @@ class Orchestrator:
             return False
         return not busy(jobs)
 
+    async def _take_spec(self, tx: Tx, task: TaskRow, playbook: Playbook, jobs: Sequence[JobRow]) -> TaskRow:
+        """R30, D55 (playbooks D5, R10): the task's spec, taken by each decision before the router's call: the value of
+        the newest finished job, in the task's job order, whose template in `playbook` has a `spec_field` and whose
+        result has a value there; a job whose template the playbook doesn't have is skipped. Written only when it
+        differs from the task's spec, and never cleared; no `TaskStatus` (R22). Returns the task as it is now."""
+        for job in reversed(jobs):
+            template = playbook.templates.get(job.template or '')
+            spec = template.spec_of(job.result) if job.state == 'finished' and template is not None else None
+            if spec is not None:
+                return task if spec == task.spec else await self._set_task(tx, task, spec=spec)
+        return task
+
     async def _decide(self, task_id: UUID) -> None:
+        """R30, R38 (D55): its first transaction reads the task, checks that its decision is still due and that its
+        playbook is held, and takes the task's spec (`_take_spec`), so the router's input and every job the decision
+        renders use it. A playbook missing for now leaves the decision due, logged as a WARNING; any other that isn't
+        held fails the decision (R30's question)."""
         async with self.store.transaction() as tx:
             task = await tx.get_task(task_id)
             jobs = await tx.jobs_of_task(task_id)
+            if not self._still_due(task, jobs):
+                log.info('task %s: no decision is due any more', short(task_id))
+                return
+            assert task is not None
+            playbook = self.playbooks.get(task.playbook)
+            if playbook is None:
+                if await self._missing_for_now(tx, task.playbook):
+                    log.warning(
+                        'task %s: its decision stays due: %s', short(task_id), PlaybookMissingError(task.playbook)
+                    )
+                    return
+                raise LookupError(f'playbook {task.playbook} is not loaded')
+            task = await self._take_spec(tx, task, playbook, jobs)
             messages = await tx.messages_of_task(task_id)
             decisions = await tx.decisions_of_task(task_id)
             inputs = await tx.inputs_of_task(task_id)  # inputs R10, R11
-        if not self._still_due(task, jobs):
-            log.info('task %s: no decision is due any more', short(task_id))
-            return
-        assert task is not None
-        playbook = self.playbooks.get(task.playbook)
-        if playbook is None:
-            raise LookupError(f'playbook {task.playbook} is not loaded')
         trigger = task.decision_trigger
         assert trigger is not None  # R30: marked with the decision due
         mr = mr_verdict(playbook, jobs, self.linear_keys, task.linear_issue)  # R36: the task's own issue, linear R42

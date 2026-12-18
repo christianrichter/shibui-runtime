@@ -61,7 +61,8 @@ workspace:
     - **Name a source for every claim.** A fact in a result, a commit message or an MR names the file, the issue or the
       page it comes from.
   # The workspace's own playbooks aren't values: the factory takes them beside its built-in ones, and a workspace
-  # doesn't override a built-in playbook (playbooks R1, R5, D61). A deployment applies each as a `Playbook` resource in
-  # the release's namespace, printed from its folder, here examples/playbooks/summarize/ (one template, `summary`):
+  # copies a built-in playbook under a new name rather than override it (playbooks R1, R5, D61; orchestrator D55). A
+  # deployment applies each as a `Playbook` resource in the release's namespace, printed from its folder, here
+  # examples/playbooks/summarize/ (one template, `summary`):
   #
   #   srt playbook render examples/playbooks/summarize | kubectl -n factory apply --server-side -f -
