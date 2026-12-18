@@ -254,10 +254,15 @@ def alive_task_pending() -> bool:
 
 
 async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A24, R37, R2, R5: at each step of the start, through the job file's read (here one that doesn't validate)."""
+    """A24, R37, R2, R5: at each step of the start, from the configuration's read through the job file's (here one
+    that doesn't validate)."""
     seen: list[tuple[str, bool]] = []
     s3, runner = FakeS3(), FakeRunner()
-    check, read_job = Storage.check, Worker.read_job
+    from_env, check, read_job = Config.from_env, Storage.check, Worker.read_job
+
+    def configuring(env: Any = None) -> Config:
+        seen.append(('the configuration', alive_task_pending()))
+        return from_env(env)
 
     def storage(cfg: Config) -> Storage:
         seen.append(('the S3 client', alive_task_pending()))
@@ -275,6 +280,7 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
         seen.append(('the job file', alive_task_pending()))
         return read_job(self, path)
 
+    monkeypatch.setattr(Config, 'from_env', configuring)
     monkeypatch.setattr(Storage, 'check', checked)
     monkeypatch.setattr(Worker, 'read_job', reading)
     job_file = tmp_path / 'job.json'
@@ -282,7 +288,7 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     env = {**ENV, 'FACTORY_JOB_FILE': str(job_file)}
     code = await run_worker(env, storage_factory=storage, runner=run, paths=paths(tmp_path))  # type: ignore[arg-type]
     assert code == EXIT_INVALID
-    steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the job file']
+    steps = ['the configuration', 'the S3 client', 'the bucket check', 'claude --version', 'git config', 'the job file']
     assert list(dict.fromkeys(step for step, _ in seen)) == steps
     assert all(pending for _, pending in seen), seen
     assert not alive_task_pending()
