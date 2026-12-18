@@ -620,11 +620,17 @@ async def test_resume_restores_keys_into_the_project_dir(tmp_path: Path) -> None
 
 
 async def test_a_missing_transcript_fails_with_session_restore(tmp_path: Path) -> None:
-    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(uuid4())})
+    """R12, orchestrator R8a."""
+    source = uuid4()
+    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
     code, _, _ = await run(tmp_path, spec, write_transcript=False)
     assert code == EXIT_FAILED
-    assert outcome_of(tmp_path).reason == 'session_restore'
-    assert outcome_of(tmp_path).session_id is None
+    failed = outcome_of(tmp_path)
+    assert (failed.reason, failed.detail) == (
+        'session_restore',
+        f's3://factory-test/{c.session_key(source)} does not exist',
+    )
+    assert failed.session_id is None
 
 
 async def test_another_storage_error_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
@@ -635,9 +641,10 @@ async def test_another_storage_error_of_the_restore_fails_with_setup(tmp_path: P
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
     code, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
-    assert outcome_of(tmp_path).reason == 'setup'
-    assert 'restoring the session' in outcome_of(tmp_path).detail
-    assert outcome_of(tmp_path).session_id is None
+    failed = outcome_of(tmp_path)
+    detail = f'restoring the session: downloading s3://factory-test/{c.session_key(source)}: An error occurred (500)'
+    assert (failed.reason, failed.detail) == ('setup', detail)
+    assert failed.session_id is None
 
 
 async def test_a_failing_listing_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
@@ -648,9 +655,9 @@ async def test_a_failing_listing_of_the_restore_fails_with_setup(tmp_path: Path)
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
     code, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
-    assert outcome_of(tmp_path).reason == 'setup'
     prefix = c.session_dir_prefix(source)
-    assert outcome_of(tmp_path).detail.startswith(f'restoring the session: listing s3://factory-test/{prefix}: ')
+    detail = f'restoring the session: listing s3://factory-test/{prefix}: An error occurred (500)'
+    assert (outcome_of(tmp_path).reason, outcome_of(tmp_path).detail) == ('setup', detail)
 
 
 async def test_a_failing_session_file_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
@@ -662,8 +669,8 @@ async def test_a_failing_session_file_of_the_restore_fails_with_setup(tmp_path: 
     spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
     code, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
-    assert outcome_of(tmp_path).reason == 'setup'
-    assert outcome_of(tmp_path).detail.startswith(f'restoring the session: downloading s3://factory-test/{key}: ')
+    detail = f'restoring the session: downloading s3://factory-test/{key}: An error occurred (500)'
+    assert (outcome_of(tmp_path).reason, outcome_of(tmp_path).detail) == ('setup', detail)
 
 
 class RaisingS3(FakeS3):
@@ -698,8 +705,7 @@ def named_errors() -> list[Exception]:
 @pytest.mark.parametrize('error', named_errors(), ids=lambda e: type(e).__name__)
 @pytest.mark.parametrize('where', ['transcript', 'session file'])
 async def test_the_restore_wraps_the_named_errors(tmp_path: Path, error: Exception, where: str) -> None:
-    """clients D11: S3's, AWS's, the network's and the disk's failures become RestoreError, a StorageError, with
-    the files written before."""
+    """clients D11: S3's, AWS's, the network's and the disk's failures become RestoreError, a StorageError."""
     from shibui_runtime.factory.storage import RestoreError
 
     source = uuid4()
@@ -710,7 +716,6 @@ async def test_the_restore_wraps_the_named_errors(tmp_path: Path, error: Excepti
     with pytest.raises(RestoreError, match=f'downloading s3://bucket/{key}: ') as raised:
         await Storage(s3, 'bucket').restore_session(source, proj)
     assert raised.value.__cause__ is error
-    assert raised.value.written == ([] if where == 'transcript' else [proj / f'{source}.jsonl'])
 
 
 @pytest.mark.parametrize('where', ['transcript', 'session file'])
@@ -872,10 +877,9 @@ async def test_a_resume_restores_the_redacted_session(tmp_path: Path, monkeypatc
     restored: list[str] = []
     restore = Storage.restore_session
 
-    async def recording(self: Storage, session_id: UUID, proj: Path) -> list[Path]:
-        written = await restore(self, session_id, proj)
+    async def recording(self: Storage, session_id: UUID, proj: Path) -> None:
+        await restore(self, session_id, proj)
         restored.append((proj / f'{session_id}.jsonl').read_text())
-        return written
 
     monkeypatch.setattr(Storage, 'restore_session', recording)
     resume = job_spec(session={'mode': 'resume', 'source_session_id': session})

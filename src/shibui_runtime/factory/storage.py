@@ -47,11 +47,7 @@ class InputMismatchError(StorageError):
 
 
 class RestoreError(StorageError):
-    """R12: the restore failed on S3 or on the disk; `written` are the files it wrote before, left in place."""
-
-    def __init__(self, message: str, written: list[Path]) -> None:
-        super().__init__(message)
-        self.written = written
+    """R12: the restore failed on S3 or on the disk; the files it wrote before stay in place."""
 
 
 class SessionObject(NamedTuple):
@@ -175,12 +171,11 @@ class Storage:
         path.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(self.client.download_file, self.bucket, key, str(path))
 
-    async def restore_session(self, session_id: UUID, project_dir: Path) -> list[Path]:
+    async def restore_session(self, session_id: UUID, project_dir: Path) -> None:
         """R12: the transcript and every object under the session's directory, into `project_dir`.
 
         A missing transcript raises MissingObjectError (`session_restore`). Any other failure of S3, AWS or the disk
-        raises RestoreError with the files written before it; anything else, a bug, is not wrapped. Returns the files
-        written.
+        raises RestoreError; anything else, a bug, is not wrapped.
         """
         errors = _s3_errors()
         transcript = project_dir / f'{session_id}.jsonl'
@@ -189,14 +184,13 @@ class Storage:
         except errors as e:
             if _is_missing(e):
                 raise MissingObjectError(f's3://{self.bucket}/{session_key(session_id)} does not exist') from e
-            raise RestoreError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}', []) from e
-        written = [transcript]
+            raise RestoreError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}') from e
         prefix = session_dir_prefix(session_id)
         session_dir = (project_dir / str(session_id)).resolve()
         try:
             keys = await self._list(prefix)
         except errors as e:
-            raise RestoreError(f'listing s3://{self.bucket}/{prefix}: {e}', list(written)) from e
+            raise RestoreError(f'listing s3://{self.bucket}/{prefix}: {e}') from e
         for key in keys:
             relative = key[len(prefix) :]
             path = (session_dir / relative).resolve()
@@ -206,9 +200,7 @@ class Storage:
             try:
                 await self._download(key, path)
             except errors as e:
-                raise RestoreError(f'downloading s3://{self.bucket}/{key}: {e}', list(written)) from e
-            written.append(path)
-        return written
+                raise RestoreError(f'downloading s3://{self.bucket}/{key}: {e}') from e
 
     async def session_files(self, session_id: UUID) -> list[SessionObject]:
         """api R26: the session's files as R12 restores them, from one listing: the transcript first, as
