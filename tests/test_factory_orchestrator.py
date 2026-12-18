@@ -978,9 +978,8 @@ async def test_the_spec_follows_the_spec_field(world: World) -> None:
 
 @ON_BOTH_STORES
 async def test_a_run_to_its_end_with_a_result_and_a_spec(world: World) -> None:
-    """R7, R15, R18, R30, R54, D55, playbooks R10 (store I2): a software-change run's shape job, its stored spec a
-    `ClaudeJob`, ends with its result; the decision takes the result's `spec` as the task's before the router's call,
-    and the router's `fail` ends the task; its rows and status events read back from the store."""
+    """A2: R7, R15, R18, R30, R54, D55, playbooks R10, store I2: software-change's shape job, then the router's
+    `fail`."""
     task_id, shape = await world.submit('software-change', 'Make srt session pull fail cleanly.')
     spec = c.ClaudeJob.model_validate(shape.spec)
     assert (spec.job_id, spec.task_id, spec.attempt, shape.template) == (shape.id, task_id, 1, 'shape')
@@ -1267,8 +1266,7 @@ async def test_retry_none_goes_to_the_router(world: World) -> None:
 async def test_a_retrys_factoryjob_is_attempt_1s_claudejob_with_attempt_2s_fields(
     world: World, playbook: str, text: str, mode: str
 ) -> None:
-    """R29, R53, R56 (store I2): the `FactoryJob` the next run call names is attempt 1's `ClaudeJob` with attempt 2's
-    `attempt`, `created_at` and session, and nothing else changed."""
+    """A10: R29, R53, R56, store I2: a `fresh` and a `resume` retry."""
     task_id, job = await world.submit(playbook, text)
     old = c.ClaudeJob.model_validate(job.spec)
     world.clock.advance(60)
@@ -1378,9 +1376,7 @@ async def test_a_stored_spec_that_no_longer_validates_fails_without_a_question(
 
 @ON_BOTH_STORES
 async def test_a_lost_first_attempt_whose_stored_spec_no_longer_validates_is_retried_then_failed(world: World) -> None:
-    """R29, R44, R53, R21a (store I2): the loss of a first attempt whose stored spec no longer validates is recorded:
-    attempt 2, `queued`, its stored spec kept but for the three keys R29 replaces, with its `JobStatus`; the next run
-    call names no `FactoryJob` for it and fails it `invalid_spec`, and the task waits with R21a's question."""
+    """A10: R29, R44, R53, R21a, store I2: test-flow's `count` (`retry: fresh`), its stored spec of contract version 2."""
     task_id, count = await world.submit('test-flow')  # `count`: a fresh retry
     await stored_by_an_older_image(world, count)
     await lose(world, count)
@@ -2534,9 +2530,8 @@ OWL = '\U0001f989'  # a whole emoji, which the JSON escapes as a pair and `json.
 
 @ON_BOTH_STORES
 async def test_a_result_with_a_lone_surrogate_ends_the_job_finished_with_u_fffd(world: World) -> None:
-    """R46, R15, R30, store R12a (store I2): a result whose JSON holds a lone surrogate, in a value and in a key, passes
-    R46's check; the report is recorded, the job `finished` with U+FFFD in each one's place and the whole emoji kept,
-    and the decision's input holds the result as stored."""
+    """A21: R46, R15, R30, store R12a, I2: a lone surrogate in a value and in a key, and a whole emoji, in the result's
+    JSON escapes."""
     task_id, job = await world.submit('question')
     sent = {'answer': f'A {HIGH} heron {OWL}', LOW: 'k'}
     assert '\\ud83d' in result_text(sent)  # the escape, as a worker's result.json holds it

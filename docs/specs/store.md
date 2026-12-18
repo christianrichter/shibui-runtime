@@ -125,9 +125,11 @@ express.
   asyncpg pool. The worker never gets it (worker R25). (D19) Every connection of the pool limits each statement,
   `BEGIN`, `COMMIT` and `ROLLBACK` included, to 60 seconds (asyncpg's `command_timeout`, `STATEMENT_TIMEOUT_S` in
   `database.py`, a constant that no setting or variable changes): a statement without an answer by then fails with a
-  `TimeoutError`, a database failure ([orchestrator](orchestrator.md) D9), and asyncpg drops its connection, so the
-  next transaction gets a new one. The migrations (R1 to R3) run on a connection of their own without the limit, made
-  with the pool within R4's 60 seconds and closed after them: neither a migration nor the wait for its lock has one.
+  `TimeoutError`, a database failure ([orchestrator](orchestrator.md) D9), and asyncpg asks Postgres to cancel it. A
+  statement the cancel ends keeps its connection; when the cancel fails or gets no answer within the limit either (a
+  connection gone silent), asyncpg drops the connection, so the next transaction gets a new one. The migrations (R1 to
+  R3) run on a connection of their own without the limit, made with the pool within R4's 60 seconds and closed after
+  them: neither a migration nor the wait for its lock has one.
 
 ### The tables
 

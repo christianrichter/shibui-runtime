@@ -460,7 +460,7 @@ HIGH, LOW = chr(0xD83D), chr(0xDC00)  # each a lone surrogate, which neither UTF
 
 
 async def test_a_lone_surrogate_is_replaced(both: tuple[Store, LinearRecord]) -> None:
-    """store R12a: every text, before it is written, on both backends; a whole emoji stays."""
+    """store R12a: on insert and on update."""
     store, record = both
     task = await add_task(store)
     session = session_row(request=f'wait{HIGH}', issue_identifier=f'ENG{LOW}-1')
@@ -871,9 +871,8 @@ class OwnConnection(RecordingConnection):
 
 
 async def test_connect_runs_the_stores_migrations(monkeypatch: pytest.MonkeyPatch) -> None:
-    """linear R2, store R4, R5, D19: once the database answers, a pool with the store's codec and the statement limit,
-    and the store's runner on a connection of its own without the limit, closed after it; a failed migration, or that
-    connection refused, closes the pool and fails the start."""
+    """linear R2, store R4, R5, D19, with asyncpg's pool and connection faked: a start, a failed migration and a
+    refused connection."""
     from shibui_runtime.factory.linear.record import postgres
     from shibui_runtime.factory.store import database
     from shibui_runtime.factory.store.database import init_connection

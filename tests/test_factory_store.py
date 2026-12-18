@@ -891,8 +891,7 @@ OWL = '\U0001f989'  # a whole emoji, one character, as `json.loads` gives an esc
 
 
 async def test_a_lone_surrogate_is_replaced_before_it_is_written(store: Store) -> None:
-    """store R12a: a lone surrogate in a text, a JSON value or a JSON key becomes U+FFFD, on insert and on update; two
-    next to each other in one text become two; a whole emoji is written as it is."""
+    """store R12a, A3: on insert and on update."""
     task = await add_task(store, question=f'why{HIGH}', template={f'prompt{LOW}': f'a{HIGH}b', 'owl': OWL})
     job = job_row(task, result={f'k{HIGH}': [f'v{LOW}', OWL]}, warnings=[f'w{HIGH}'])
     async with store.transaction() as tx:
@@ -1179,8 +1178,8 @@ async def test_a_json_column_reads_back_as_postgres_gives_it(store: Store) -> No
 
 
 async def test_a_json_objects_keys_come_back_in_jsonbs_order(store: Store) -> None:
-    """store R26: an object's keys come back as `jsonb` orders them, the shorter first by its length in UTF-8 bytes,
-    then by its bytes, at every depth, on insert and on update."""
+    """store R26, A3: keys of different lengths and beyond ASCII, at two depths and in a list, on insert and on
+    update."""
     nested = {'é': 1, 'zz': 2, 'y': 3}
     value = {'ccc': nested, 'é': 4, 'zz': 5, 'bb': 6, 'ab': [{'b': 1, 'a': 2}], 'b': 7, 'a': 8}
     task = await add_task(store)
@@ -1396,9 +1395,8 @@ def through(url: str, port: int) -> str:
 async def test_a_statement_without_an_answer_fails_and_the_next_transaction_gets_a_new_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """store R5, D19, orchestrator D9, I2: with the limit shortened, a transaction on a pool whose connection went
-    silent fails within a few limits with an error `is_db_failure` counts, and the next transaction works on another
-    connection. It commits nothing."""
+    """store R5, D19, A3, I2, orchestrator D9: the limit shortened, the pool's link silenced by `SilentProxy`; it
+    commits nothing."""
     from shibui_runtime.factory.store import database
     from shibui_runtime.factory.store.postgres import PgStore
     from shibui_runtime.factory.store.postgres import is_db_failure
@@ -1430,8 +1428,8 @@ async def test_a_statement_without_an_answer_fails_and_the_next_transaction_gets
 
 
 async def test_the_migrations_and_the_wait_for_their_lock_have_no_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """store R2, R4, R5, D19: with the limit shortened, a start whose runner waits for the advisory lock longer than
-    the limit still succeeds, while a statement on the pool past the limit fails. It commits nothing."""
+    """store R2, R4, R5, D19, A3, I2: the limit shortened, the runner's lock held by another connection for a second;
+    it commits nothing."""
     import asyncpg
 
     from shibui_runtime.factory.store import database
