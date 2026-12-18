@@ -179,8 +179,8 @@ M3's decisions:
     budget and `srt replay`'s `left`;
   - a stint's jobs are those created at or after its start: R8 takes a message only while no job is queued or running,
     so the start splits them, and no cost of an earlier job arrives after it: each has ended by then, and an ended job
-    takes no later outcome (R44), so a lost job's cost, which no outcome brought, is in no stint and not in the task's
-    total (R18); the stint's cost is the total less the cost at its start.
+    takes no later outcome (R44), which alone brings a job's cost (R18); the stint's cost is the total less the cost at
+    its start.
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
