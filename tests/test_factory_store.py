@@ -1455,10 +1455,14 @@ async def test_the_migrations_and_the_wait_for_their_lock_have_no_limit(monkeypa
         await holder.close()
     try:
         assert waited >= 1
+        async with store.transaction() as tx:
+            before = await tx.conn.fetchval('SELECT pg_backend_pid()')
         with pytest.raises(TimeoutError) as raised:
             async with store.transaction() as tx:
                 await tx.conn.execute('SELECT pg_sleep(1)')
         assert is_db_failure(raised.value)
+        async with store.transaction() as tx:
+            assert await tx.conn.fetchval('SELECT pg_backend_pid()') == before
     finally:
         await store.close()
 

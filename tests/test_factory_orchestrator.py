@@ -1376,7 +1376,8 @@ async def test_a_stored_spec_that_no_longer_validates_fails_without_a_question(
 
 @ON_BOTH_STORES
 async def test_a_lost_first_attempt_whose_stored_spec_no_longer_validates_is_retried_then_failed(world: World) -> None:
-    """A10: R29, R44, R53, R21a, store I2: test-flow's `count` (`retry: fresh`), its stored spec of contract version 2."""
+    """A10: R29, R44, R53, R21a, store I2: test-flow's `count` (`retry: fresh`), its stored spec of contract version
+    2."""
     task_id, count = await world.submit('test-flow')  # `count`: a fresh retry
     await stored_by_an_older_image(world, count)
     await lose(world, count)
