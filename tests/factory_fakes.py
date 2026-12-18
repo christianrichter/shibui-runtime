@@ -555,7 +555,7 @@ def sigterm_at_the_uploads(monkeypatch: pytest.MonkeyPatch, count: int = 1) -> N
     """`count` SIGTERMs as the end's uploads start (worker R20, R41)."""
     upload = job_module.JobRun.upload
 
-    async def uploading(self: job_module.JobRun) -> tuple[list[str], list[str]]:
+    async def uploading(self: job_module.JobRun) -> list[str]:
         sigterm(count)
         return await upload(self)
 

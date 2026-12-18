@@ -108,7 +108,6 @@ def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'cost_usd': None,
         'num_turns': None,
         'duration_s': None,
-        'artifact_keys': [],
         'warnings': [],
         'second_worker': None,
     }
@@ -2253,7 +2252,6 @@ def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
         'cost_usd': None,
         'num_turns': None,
         'duration_s': None,
-        'artifact_keys': [],
         'warnings': [],
         'second_worker': None,
     }

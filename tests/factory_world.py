@@ -233,7 +233,6 @@ class World:
             'session_id': job.session_id,
             'cost_usd': 0.03,
             'own_cost_usd': 0.02,
-            'artifact_keys': ('artifacts/x/y/result.json',),
             'claude_version': '2.1.400',
         }
         if state == 'finished':

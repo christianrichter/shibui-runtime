@@ -223,7 +223,6 @@ def finished(**overrides: object) -> c.JobOutcome:
         'own_cost_usd': 0.01,
         'num_turns': 3,
         'duration_s': 4.2,
-        'artifact_keys': ('artifacts/t/j/result.json',),
         'warnings': ('a warning',),
         'claude_version': '2.1.316',
         'result_sha256': SHA256,
@@ -354,7 +353,6 @@ async def test_a_result_json_whose_upload_failed_is_still_handed_over(tmp_path: 
     finished = outcome_of(tmp_path)
     assert (finished.state, finished.result_sha256) == ('finished', sha256(body))
     assert finished.warnings == (f'upload of {key} failed 3 times: An error occurred (500)',)
-    assert key not in finished.artifact_keys
     assert body == (paths(tmp_path).scratch / 'artifacts' / 'result.json').read_bytes()
 
 

@@ -838,12 +838,7 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
         job.session_id,
         0.25,
     )
-    assert (row.num_turns, row.duration_s, row.artifact_keys, row.warnings) == (
-        3,
-        4.2,
-        ['artifacts/x/y/result.json'],
-        ['w'],
-    )
+    assert (row.num_turns, row.duration_s, row.warnings) == (3, 4.2, ['w'])
     assert row.session_cost_usd == 0.25  # R18: a new session's own cost is its total, as before
     task = await world.task(task_id)
     assert (task.state, task.cost_usd) == ('done', pytest.approx(0.25 + ROUTER))  # the router's `complete`
@@ -2421,12 +2416,7 @@ async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, sta
     assert await world.orch.observe(fj(job), ended(outcome, result=text)) is True
     row = await world.job(job.id)
     assert (row.state, row.result, row.reported_session_id) == ('finished', {'answer': 'kestrel'}, job.session_id)
-    assert (row.num_turns, row.duration_s, row.warnings, row.artifact_keys) == (
-        3,
-        4.2,
-        ['w'],
-        ['artifacts/x/y/result.json'],
-    )
+    assert (row.num_turns, row.duration_s, row.warnings) == (3, 4.2, ['w'])
     assert (row.claude_version, row.cost_usd, row.session_cost_usd) == ('2.1.400', 0.02, 0.03)
     assert row.ended_at is not None
     assert (row.started_at is not None, row.worker) == (started, 'w1' if started else None)
@@ -2451,13 +2441,7 @@ async def test_a_failed_outcome_ignores_the_result(world: World) -> None:
         'error_max_turns',
         job.session_id,
     )
-    assert (row.cost_usd, row.session_cost_usd, row.artifact_keys, row.claude_version, row.result) == (
-        0.02,
-        0.03,
-        ['artifacts/x/y/result.json'],
-        '2.1.400',
-        None,
-    )
+    assert (row.cost_usd, row.session_cost_usd, row.claude_version, row.result) == (0.02, 0.03, '2.1.400', None)
     assert (await world.task(task_id)).decision_due_at is not None
 
 
@@ -2515,11 +2499,10 @@ async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: 
     row = await world.job(job.id)
     expected = detail.format(sha=sha, given=given)
     assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'result_mismatch', expected)
-    assert (row.reported_session_id, row.cost_usd, row.session_cost_usd, row.artifact_keys, row.result) == (
+    assert (row.reported_session_id, row.cost_usd, row.session_cost_usd, row.result) == (
         job.session_id,
         0.02,
         0.03,
-        ['artifacts/x/y/result.json'],
         None,
     )
     assert row.claude_version == '2.1.400'
@@ -2764,6 +2747,21 @@ async def test_a_database_failure_of_a_finished_report_is_answered_503_and_the_n
     assert response.status_code == 200
     row = await world.job(job.id)
     assert (row.state, row.result) == ('finished', {'answer': 'heron'})
+
+
+async def test_an_older_workers_outcome_with_artifact_keys_is_taken(world: World) -> None:
+    """A21: R43, R44, R15; contracts R9, D19: the `finished` outcome of a worker from before the keys went, which still
+    holds `artifact_keys`, is taken, and the job's row leaves the column empty (store R7)."""
+    _task_id, job = await world.submit()
+    await world.started(job)
+    text = result_text()
+    body = ended(world.outcome(job, result_sha256=sha256_of(text)), result=text).model_dump(mode='json')
+    body['outcome']['artifact_keys'] = [c.artifact_key(job.task_id, job.id, 'result.json')]
+    async with sync_client(world) as client:
+        response = await client.post(f'/jobs/{fj(job)}/observed', json=body, headers=BEARER)
+    assert (response.status_code, response.json()) == (200, {'version': 1, 'recorded': True})
+    row = await world.job(job.id)
+    assert (row.state, row.result, row.artifact_keys) == ('finished', {'answer': 'heron'}, [])
 
 
 @pytest.mark.parametrize(

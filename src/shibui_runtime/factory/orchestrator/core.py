@@ -356,8 +356,8 @@ class Orchestrator:
     ) -> c.JobState:
         """R44's end with an outcome (D42): R15 for a `finished` one whose result passes R46's check (D44), the report's
         `result` its text; R16 for a `failed` one, which ignores `text`, and for a `finished` one whose result fails
-        the check, as `result_mismatch`; each with the outcome's session ID, costs (R18), artifact keys and Claude Code
-        version. A `queued` job ends as a `running` one does. Returns the job's state."""
+        the check, as `result_mismatch`; each with the outcome's session ID, costs (R18) and Claude Code version. A
+        `queued` job ends as a `running` one does. Returns the job's state."""
         fields = self._end_fields(outcome)
         if outcome.claude_version is not None:
             fields['claude_version'] = outcome.claude_version
@@ -971,9 +971,8 @@ class Orchestrator:
 
     @staticmethod
     def _end_fields(end: c.JobOutcome) -> dict[str, Any]:
-        """R15, R16, R18: what every end records from its outcome (R44): the session ID, the artifact keys, and the
-        costs it carries."""
-        fields: dict[str, Any] = {'reported_session_id': end.session_id, 'artifact_keys': list(end.artifact_keys)}
+        """R15, R16, R18: what every end records from its outcome (R44): the session ID and the costs it carries."""
+        fields: dict[str, Any] = {'reported_session_id': end.session_id}
         if end.cost_usd is not None:
             fields['session_cost_usd'] = end.cost_usd  # R18: the session's running total
         if end.own_cost_usd is not None:  # R18: an outcome without it records no cost

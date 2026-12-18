@@ -172,7 +172,6 @@ class JobView(BaseModel):
     cost_usd: float | None
     num_turns: int | None
     duration_s: float | None
-    artifact_keys: list[str]
     warnings: list[str]
     second_worker: str | None
 

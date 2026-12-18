@@ -354,11 +354,11 @@ class JobRun:
             self.result_sha256 = hashlib.sha256(result).hexdigest()
         return files
 
-    async def upload(self) -> tuple[list[str], list[str]]:
+    async def upload(self) -> list[str]:
         """R20: the artifacts and the job's own session, its files redacted (D33), never the source of a fork. Returns
-        (keys, problems), a failed write of the artifacts the first problem; `result.json`'s hash is the write's, whether
-        or not its upload succeeds (R36, D48)."""
-        keys, problems = [], []
+        the problems, a failed write of the artifacts the first; `result.json`'s hash is the write's, whether or not its
+        upload succeeds (R36, D48)."""
+        problems = []
         try:
             files = self.write_artifacts()
         except OSError as e:
@@ -369,12 +369,10 @@ class JobRun:
             problem = await self.storage.upload(path, key)
             if problem:
                 problems.append(problem)
-            else:
-                keys.append(key)
         session_id = self.own_session_id()
         if session_id is not None:
             problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
-        return keys, problems
+        return problems
 
     async def prepare_unless_terminated(self) -> Path | None:
         """R41: a SIGTERM during the preparation kills the setup command that runs (the runner kills its process group),
@@ -438,7 +436,7 @@ class JobRun:
             log.exception('the job crashed in %s', stage)
             outcome = Outcome('setup' if stage == 'setup' else 'claude_error', f'{stage} crashed: {e!r}')
 
-        keys, problems = await self.upload()
+        problems = await self.upload()
         if outcome is None:  # R41, D50: no handover (R39) and no outcome
             return None
         if outcome.finished and self.result_bytes is None:  # R20, D48: artifacts not written fail a `finished`
@@ -466,7 +464,6 @@ class JobRun:
                 own_cost_usd=own_cost,
                 num_turns=max(0, int(result_event.get('num_turns') or 0)),
                 duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
-                artifact_keys=tuple(keys),
                 warnings=tuple(warnings),
                 claude_version=self.claude_version,
                 result_sha256=self.result_sha256,  # R36, D48: of `result.json` as the worker wrote it
@@ -482,7 +479,6 @@ class JobRun:
             session_id=session_id if transcript_exists else None,
             cost_usd=cost,
             own_cost_usd=own_cost,
-            artifact_keys=tuple(keys),
             claude_version=self.claude_version,
         )
 

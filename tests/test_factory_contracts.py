@@ -164,7 +164,6 @@ def outcome(**overrides: object) -> dict:
         'own_cost_usd': 0.01,
         'num_turns': 3,
         'duration_s': 4.2,
-        'artifact_keys': ['artifacts/t/j/result.json'],
         'warnings': ['a warning'],
         'claude_version': '2.1.316',
         'result_sha256': SHA256,
@@ -172,7 +171,8 @@ def outcome(**overrides: object) -> dict:
 
 
 def test_a_job_outcome_round_trips() -> None:
-    """contracts A4, D19: a `finished`'s and a `failed`'s outcome through JSON; an unknown field is ignored."""
+    """contracts A4, D19, R9: a `finished`'s and a `failed`'s outcome through JSON; an unknown field is ignored, and
+    so is the `artifact_keys` an older worker's outcome holds."""
     given = outcome()
     finished = c.JobOutcome.model_validate(given)
     failed = c.JobOutcome.model_validate(
@@ -182,6 +182,8 @@ def test_a_job_outcome_round_trips() -> None:
         assert c.JobOutcome.model_validate_json(each.model_dump_json()) == each
     assert (failed.session_id, failed.warnings, failed.result_sha256) == (None, (), None)
     assert c.JobOutcome.model_validate({**given, 'added_later': 'x'}) == finished
+    assert c.JobOutcome.model_validate({**given, 'artifact_keys': ['artifacts/t/j/result.json']}) == finished
+    assert 'artifact_keys' not in finished.model_dump()
 
 
 @pytest.mark.parametrize(

@@ -2,14 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "`finished`'s and `failed`'s fields but the message's own and `result`, which stays in `result.json`; a consumer\nchecks that it has its state's fields (contracts D19). Its JSON is at most 3,072 bytes (worker R36).",
   "properties": {
-    "artifact_keys": {
-      "default": [],
-      "items": {
-        "type": "string"
-      },
-      "title": "Artifact Keys",
-      "type": "array"
-    },
     "claude_version": {
       "anyOf": [
         {

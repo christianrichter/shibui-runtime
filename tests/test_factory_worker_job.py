@@ -113,7 +113,7 @@ async def test_recorded_stream_gives_live_lines_and_result(
     assert finished.cost_usd == pytest.approx(0.0062941)
     assert finished.duration_s == pytest.approx(4.795)
     assert finished.warnings == ()
-    assert finished.artifact_keys == tuple(c.artifact_key(task, job, name) for name in job_module.ARTIFACTS)
+    assert [name for name in job_module.ARTIFACTS if c.artifact_key(task, job, name) not in s3.objects] == []
     assert s3.objects[c.artifact_key(task, job, 'stream.jsonl')] == ''.join(f'{line}\n' for line in lines).encode()
     assert c.session_key(FIXTURE_SESSION) in s3.objects
 
@@ -470,7 +470,6 @@ async def test_stream_jsonl_keeps_the_lines_read_before_a_crash(
     key = {name: c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), name) for name in ARTIFACTS}
     assert s3.objects[key['stream.jsonl']].decode().splitlines() == lines
     assert key['stderr.log'] not in s3.objects
-    assert key['stream.jsonl'] in failed.artifact_keys
 
 
 async def test_unexpected_session_id_fails_and_stops_the_run(tmp_path: Path) -> None:
@@ -768,7 +767,7 @@ async def test_a_failing_upload_becomes_a_warning(tmp_path: Path) -> None:
     assert code == EXIT_FINISHED
     finished = outcome_of(tmp_path)
     assert finished.warnings == (f'upload of {key} failed 3 times: An error occurred (500)',)
-    assert key not in finished.artifact_keys
+    assert key not in s3.objects
     assert s3.uploaded().count(key) == 3
 
 
@@ -1244,7 +1243,6 @@ async def test_a_finished_writes_its_outcome(tmp_path: Path) -> None:
     sid = spec['session']['session_id']
     code, s3, _ = await run(tmp_path, spec, lines=success(sid))
     assert code == EXIT_FINISHED
-    task, job = UUID(spec['task_id']), UUID(spec['job_id'])
     assert outcome_of(tmp_path).model_dump() == {
         'version': 1,
         'state': 'finished',
@@ -1255,7 +1253,6 @@ async def test_a_finished_writes_its_outcome(tmp_path: Path) -> None:
         'own_cost_usd': None,
         'num_turns': 3,
         'duration_s': 4.2,
-        'artifact_keys': tuple(c.artifact_key(task, job, name) for name in ARTIFACTS),
         'warnings': (),
         'claude_version': '2.1.316',
         'result_sha256': hashlib.sha256(s3.objects[result_key(spec)]).hexdigest(),
@@ -1365,13 +1362,13 @@ async def test_artifacts_that_are_not_written_fail_with_upload(
     assert (failed.state, failed.reason, failed.detail, failed.result_sha256) == ('failed', 'upload', error, None)
     assert (artifacts / 'result.json').is_file() == (where == 'after result.json')
     assert (failed.session_id, failed.cost_usd) == (UUID(sid), 0.0062)
-    assert failed.artifact_keys == ()
+    assert not [key for key in s3.objects if key.startswith('artifacts/')]
     assert c.session_key(UUID(sid)) in s3.objects
 
 
 async def test_a_result_json_whose_upload_fails_is_a_warning(tmp_path: Path) -> None:
     """A24, R20, R36, D48: result.json's upload failing three times leaves the `finished`, with the failure among its
-    warnings, its key not among the artifact keys, and the hash of the bytes the worker wrote; exit 0."""
+    warnings, the other artifacts in S3, and the hash of the bytes the worker wrote; exit 0."""
     spec = job_spec()
     sid = spec['session']['session_id']
     s3 = FakeS3()
@@ -1385,9 +1382,8 @@ async def test_a_result_json_whose_upload_fails_is_a_warning(tmp_path: Path) -> 
     body = (paths(tmp_path).scratch / 'artifacts' / 'result.json').read_bytes()
     assert finished.result_sha256 == hashlib.sha256(body).hexdigest()
     assert s3.uploaded().count(key) == 3
-    assert key not in s3.objects
-    assert key not in finished.artifact_keys
-    assert len(finished.artifact_keys) == len(ARTIFACTS) - 1
+    task, job = UUID(spec['task_id']), UUID(spec['job_id'])
+    assert [name for name in ARTIFACTS if c.artifact_key(task, job, name) not in s3.objects] == ['result.json']
 
 
 async def test_the_outcome_is_written_after_the_uploads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

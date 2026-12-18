@@ -488,9 +488,13 @@ async def test_a_repeat_of_a_write_the_old_api_took_gets_its_first_answer(api: A
 
 
 async def test_the_task_list_and_the_timeline(api: Api) -> None:
+    """R7, R8: a job's row holding artifact keys from before they went (store R7) reads without them."""
     first = await api.task(id=UUID('abcd0000-0000-4000-8000-000000000001'), state='done', cost_usd=0.5)
     second = await api.task(id=UUID('abce0000-0000-4000-8000-000000000002'))
-    await api.job(first, state='finished', attempt=1, reported_session_id=uuid4(), result={'answer': '42'})
+    keys = ['artifacts/x/y/result.json']
+    await api.job(
+        first, state='finished', attempt=1, reported_session_id=uuid4(), result={'answer': '42'}, artifact_keys=keys
+    )
     listed = (await api.client.get('/tasks')).json()
     assert [t['id'] for t in listed] == [str(second), str(first)]
     assert set(listed[1]) == {  # R7: the task's fields, without its latest job
@@ -509,6 +513,7 @@ async def test_the_task_list_and_the_timeline(api: Api) -> None:
     assert job['result'] == {'answer': '42'}
     assert job['reported_session_id'] is not None
     assert 'spec' not in job
+    assert 'artifact_keys' not in job
     assert detail['messages'] == []
 
 

@@ -253,7 +253,6 @@ class JobOutcome(_Model):
     own_cost_usd: float | None = Field(default=None, ge=0, description=_OWN_COST_DESCRIPTION)
     num_turns: int | None = Field(default=None, ge=0)
     duration_s: float | None = Field(default=None, ge=0)
-    artifact_keys: tuple[str, ...] = ()
     warnings: tuple[str, ...] = Field(default=(), description="A `finished`'s warnings, the last dropped to fit.")
     claude_version: str | None = Field(default=None, description="The worker's Claude Code version.")
     result_sha256: str | None = Field(
