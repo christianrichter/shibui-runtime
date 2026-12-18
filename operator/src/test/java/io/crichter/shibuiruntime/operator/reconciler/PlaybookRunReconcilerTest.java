@@ -345,16 +345,72 @@ class PlaybookRunReconcilerTest {
     }
 
     /**
-     * R26: no call for an ended run without a message without a verdict, until a new message comes; none for a Refused
-     * run, whose new message becomes Refused with the run's message, with its event.
+     * R25, R27, decision 10: two runs in one namespace, each with its messages and a FactoryJob it owns: each run's
+     * call carries its own and none of the other's.
      */
     @Test
-    void anEndedRunIsCalledOnlyForANewMessageAndARefusedRunNever() {
+    void aRunSeesItsOwnMessagesAndFactoryJobsOnly() {
         try (MockCluster cluster = MockCluster.stopped(4)) {
+            PlaybookRun first = cluster.createRun(1);
+            PlaybookRun second = cluster.createRun(2);
+            String one = first.getMetadata().getName();
+            String two = second.getMetadata().getName();
+            String older = cluster.createMessage(1, one, RunMessageType.reply)
+                    .getMetadata()
+                    .getName();
+            String newer = cluster.createMessage(2, one, RunMessageType.approval)
+                    .getMetadata()
+                    .getName();
+            String others = cluster.createMessage(3, two, RunMessageType.reply)
+                    .getMetadata()
+                    .getName();
+            String firstJob = ownedReported(cluster, first, 1, FactoryJobPhase.Succeeded);
+            String secondJob = ownedReported(cluster, second, 2, FactoryJobPhase.Failed);
+            cluster.start();
+
+            StubOrchestrator.Request call = awaitCalls(cluster, one, 1).getFirst();
+            assertEquals(List.of(older, newer), carried(call));
+            assertEquals(
+                    json("[{\"name\": \"%s\", \"phase\": \"Succeeded\"}]".formatted(firstJob)),
+                    json(call.body()).path("factory_jobs"));
+            StubOrchestrator.Request otherCall = awaitCalls(cluster, two, 1).getFirst();
+            assertEquals(List.of(others), carried(otherCall));
+            assertEquals(
+                    json("[{\"name\": \"%s\", \"phase\": \"Failed\"}]".formatted(secondJob)),
+                    json(otherCall.body()).path("factory_jobs"));
+        }
+    }
+
+    /** The reads of the run `name` from the API server, a reconcile's first step (R26). */
+    static long reads(MockCluster cluster, String name) {
+        return cluster.received("GET").stream()
+                .filter((MockCluster.PLAYBOOKRUNS + "/" + name)::equals)
+                .count();
+    }
+
+    static void awaitReads(MockCluster cluster, String name, long count) {
+        MockCluster.await(
+                count + " reads of " + name, MockCluster.WAIT, () -> reads(cluster, name), seen -> seen >= count);
+    }
+
+    /**
+     * R26: no call for an ended run without a message without a verdict, nor for a Refused run: each is read once, and
+     * not again within the run controller's maximum interval (here 1 second) while its day isn't over; a new message to
+     * the ended run is called for at once; the Refused run's new message becomes Refused with the run's message, with
+     * its event, and no call.
+     */
+    @Test
+    void anEndedRunIsCalledOnlyForANewMessageAndARefusedRunNever() throws InterruptedException {
+        assertEquals(Duration.ofDays(1), PlaybookRunReconciler.ENDED_INTERVAL);
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            cluster.runIntervals(Duration.ofSeconds(1), PlaybookRunReconciler.ENDED_INTERVAL);
             String done = found(cluster, 1, "Done", null);
             String refused = found(cluster, 2, PlaybookRunReconciler.REFUSED, "no playbook named x");
             cluster.start();
-            afterARecheck();
+            awaitReads(cluster, done, 1);
+            awaitReads(cluster, refused, 1);
+            Thread.sleep(3_000);
+            assertEquals(List.of(1L, 1L), List.of(reads(cluster, done), reads(cluster, refused)));
             assertEquals(List.of(), cluster.orchestrator.runCalls());
 
             String reply = cluster.createMessage(1, done, RunMessageType.reply)
@@ -372,6 +428,44 @@ class PlaybookRunReconcilerTest {
             afterARecheck();
             assertEquals(List.of(), calls(cluster, refused));
             assertEquals(PlaybookRunReconciler.REFUSED, cluster.runPhase(refused));
+        }
+    }
+
+    /** R26: an ended run and a Refused run, never called, are read again once their day (here 5 seconds) is over. */
+    @Test
+    void anEndedRunIsReadAgainAfterItsDay() throws InterruptedException {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            cluster.runIntervals(Duration.ofSeconds(1), Duration.ofSeconds(5));
+            String done = found(cluster, 1, "Done", null);
+            String refused = found(cluster, 2, PlaybookRunReconciler.REFUSED, "no playbook named x");
+            cluster.start();
+            awaitReads(cluster, done, 1);
+            awaitReads(cluster, refused, 1);
+            Thread.sleep(2_500);
+            assertEquals(List.of(1L, 1L), List.of(reads(cluster, done), reads(cluster, refused)));
+            awaitReads(cluster, done, 2);
+            awaitReads(cluster, refused, 2);
+            assertEquals(List.of(), cluster.orchestrator.runCalls());
+        }
+    }
+
+    /**
+     * R27: a run without a change, whose answer says no decision is due, isn't called again before the run
+     * controller's maximum interval (10 minutes, here 4 seconds) is over, and is once it is.
+     */
+    @Test
+    void anOpenRunIsCalledAgainOnlyAfterItsInterval() throws InterruptedException {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            cluster.runIntervals(Duration.ofSeconds(4), PlaybookRunReconciler.ENDED_INTERVAL);
+            cluster.orchestrator.runs(request -> Answer.of(200, "{\"recorded\": true, \"state\": \"running\"}"));
+            cluster.start();
+            String run = cluster.createRun(1).getMetadata().getName();
+            awaitCalls(cluster, run, 1);
+            Thread.sleep(2_500);
+            assertEquals(1, calls(cluster, run).size());
+            List<StubOrchestrator.Request> calls = awaitCalls(cluster, run, 2);
+            long apart = Duration.between(calls.get(0).at(), calls.get(1).at()).toMillis();
+            assertTrue(apart >= 3_500, apart + " ms");
         }
     }
 
@@ -673,9 +767,12 @@ class PlaybookRunReconcilerTest {
         }
     }
 
-    /** R27, decision 13: the run controller's retry and maximum interval are the FactoryJob controller's. */
+    /**
+     * R27: the run controller's retry and namespace are the FactoryJob controller's, its maximum interval 10 minutes.
+     */
     @Test
     void itIsRetriedAsTheFactoryJobController() {
+        assertEquals(Duration.ofMinutes(10), PlaybookRunReconciler.MAX_INTERVAL);
         try (MockCluster cluster = MockCluster.started(4)) {
             RetryExecution runs = cluster.runConfiguration().getRetry().initExecution();
             RetryExecution jobs = cluster.configuration().getRetry().initExecution();
@@ -684,10 +781,7 @@ class PlaybookRunReconcilerTest {
             }
             assertEquals(Optional.of(60_000L), runs.nextDelay());
             assertEquals(
-                    cluster.configuration().maxReconciliationInterval(),
-                    cluster.runConfiguration().maxReconciliationInterval());
-            assertEquals(
-                    Optional.of(Duration.ofMinutes(1)),
+                    Optional.of(Duration.ofMinutes(10)),
                     cluster.runConfiguration().maxReconciliationInterval());
             assertEquals(
                     cluster.configuration().getEffectiveNamespaces(),

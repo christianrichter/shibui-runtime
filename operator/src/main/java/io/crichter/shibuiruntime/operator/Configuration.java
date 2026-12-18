@@ -62,7 +62,7 @@ record Configuration(Settings settings, SyncCall syncCall) {
         String workerImage = required(environment, WORKER_IMAGE);
         String templatePath = required(environment, JOB_TEMPLATE);
         String orchestratorUrl = required(environment, ORCHESTRATOR_URL);
-        String token = required(environment, TOKEN);
+        String token = headerValue(environment, TOKEN);
         int maxRunning = positive(environment, MAX_RUNNING, DEFAULT_MAX_RUNNING);
         int deadlineSeconds = positive(environment, DEADLINE, DEFAULT_DEADLINE_S);
         Job template = template(templatePath);
@@ -74,6 +74,17 @@ record Configuration(Settings settings, SyncCall syncCall) {
         String value = environment.get(name);
         if (value == null || value.isEmpty()) {
             throw new Invalid(name + " is missing or empty");
+        }
+        return value;
+    }
+
+    // R1, R20: a value an HTTP header can hold, visible ASCII alone (U+0021 to U+007E); the message names the variable,
+    // never the value
+    private static String headerValue(Map<String, String> environment, String name) throws Invalid {
+        String value = required(environment, name);
+        if (!value.chars().allMatch(c -> c >= '!' && c <= '~')) {
+            throw new Invalid(name + " holds a character an HTTP header can't hold: only visible ASCII, U+0021 to"
+                    + " U+007E, is allowed");
         }
         return value;
     }

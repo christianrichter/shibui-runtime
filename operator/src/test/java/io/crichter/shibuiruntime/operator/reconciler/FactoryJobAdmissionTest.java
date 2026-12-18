@@ -11,18 +11,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
+import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.resource.JobResult;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.informers.ResourceEventHandler;
 import io.fabric8.kubernetes.client.informers.SharedIndexInformer;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -219,29 +223,52 @@ class FactoryJobAdmissionTest {
         }
     }
 
+    /**
+     * Operator R10, R7, R16: once refused, the FactoryJob is Pending, `restarts` 1, `reason` Refused, `message` what
+     * was refused and why, without an exit code or an outcome, with the events Refused and Paused, and no Restarting.
+     */
+    private static void assertRefused(MockCluster cluster, String name, String message) {
+        cluster.awaitEvents(name, "Refused", "Paused");
+        FactoryJobStatus status = cluster.read(name).getStatus();
+        assertEquals(
+                Arrays.asList(FactoryJobPhase.Pending, 1, FactoryJobReconciler.REFUSED, message, null, null),
+                Arrays.asList(
+                        status.getPhase(),
+                        status.getRestarts(),
+                        status.getReason(),
+                        status.getMessage(),
+                        status.getExitCode(),
+                        status.getOutcome()));
+        List<String> events = cluster.eventsOn(name).stream()
+                .filter(event -> !"Queued".equals(event.getReason()))
+                .map(event -> event.getType() + " " + event.getReason() + " " + event.getMessage())
+                .sorted()
+                .toList();
+        assertEquals(2, events.size(), events.toString());
+        assertTrue(
+                events.get(0).startsWith("Warning Paused no Job is created for any FactoryJob until ")
+                        && events.get(0).endsWith(", after " + message),
+                events.toString());
+        assertEquals("Warning Refused " + message, events.get(1));
+    }
+
     /** Operator R10, R7 and R16: the JobResult's create answered 403. */
     @Test
     void aRefusedJobResultLeavesItPendingAndPauses() {
         try (MockCluster cluster = MockCluster.started(4)) {
             cluster.answerNextCreate(MockCluster.JOBRESULTS, 403, "Forbidden");
             String name = cluster.create(1).getMetadata().getName();
-            cluster.awaitEvents(name, "Refused", "Paused");
-            List<String> refusals =
-                    cluster.client.v1().events().inNamespace(MockCluster.NAMESPACE).list().getItems().stream()
-                            .filter(event -> "Refused".equals(event.getReason()))
-                            .map(event -> event.getType() + " " + event.getMessage())
-                            .toList();
-            assertEquals(
-                    List.of("Warning the cluster refused to create the JobResult " + name
-                            + ": 403 the test answers 403"),
-                    refusals);
+            assertRefused(
+                    cluster,
+                    name,
+                    "the cluster refused to create the JobResult " + name + ": 403 the test answers 403");
             afterARecheck();
             assertEquals(FactoryJobPhase.Pending, cluster.read(name).getStatus().getPhase());
             assertTrue(cluster.jobs().isEmpty());
             assertNull(cluster.jobResult(name));
 
             cluster.clock.advance(Duration.ofSeconds(61));
-            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 0), FIVE_SECONDS);
+            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 1), FIVE_SECONDS);
             assertNotNull(cluster.jobResult(name));
         }
     }
@@ -280,7 +307,10 @@ class FactoryJobAdmissionTest {
         try (MockCluster cluster = MockCluster.started(4)) {
             cluster.answerNextCreate(MockCluster.CONFIGMAPS, 403, "Forbidden");
             String name = cluster.create(1).getMetadata().getName();
-            cluster.awaitEvents(name, "Refused", "Paused");
+            assertRefused(
+                    cluster,
+                    name,
+                    "the cluster refused to create the ConfigMap " + name + ": 403 the test answers 403");
             String other = cluster.create(2).getMetadata().getName();
             cluster.awaitPhase(other, FactoryJobPhase.Pending);
             // 55 s on the clock and the recheck's wait stay within the pause
@@ -292,25 +322,103 @@ class FactoryJobAdmissionTest {
             assertTrue(cluster.jobs().isEmpty());
 
             cluster.clock.advance(Duration.ofSeconds(6));
-            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 0), FIVE_SECONDS);
+            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 1), FIVE_SECONDS);
             cluster.awaitJob(WorkerJob.jobName(cluster.read(other), 0), FIVE_SECONDS);
             assertFalse(cluster.events(other).contains("Refused"));
         }
     }
 
-    /** Operator R10 and R7: the Job's create answered 422. */
+    /** Operator R10 and R7: the Job's create answered 422; the next start makes the Job of `restarts` 1 (R9). */
     @Test
     void aRefusedJobLeavesItPendingAndPauses() {
         try (MockCluster cluster = MockCluster.started(4)) {
             cluster.answerNextCreate(MockCluster.JOBS, 422, "Invalid");
             String name = cluster.create(1).getMetadata().getName();
-            cluster.awaitEvents(name, "Refused", "Paused");
+            assertRefused(
+                    cluster,
+                    name,
+                    "the cluster refused to create the Job " + WorkerJob.jobName(cluster.read(name), 0)
+                            + ": 422 the test answers 422");
             afterARecheck();
             assertEquals(FactoryJobPhase.Pending, cluster.read(name).getStatus().getPhase());
             assertTrue(cluster.jobs().isEmpty());
 
             cluster.clock.advance(Duration.ofSeconds(61));
-            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 0), FIVE_SECONDS);
+            cluster.awaitJob(WorkerJob.jobName(cluster.read(name), 1), FIVE_SECONDS);
+            FactoryJob started = cluster.awaitPhase(name, FactoryJobPhase.Starting);
+            assertEquals(1, started.getStatus().getRestarts());
+            assertNull(started.getStatus().getReason());
+            assertEquals(1, cluster.jobs().size());
+        }
+    }
+
+    /**
+     * Operator R10: a refusal of a FactoryJob without a status, on the reconciler itself, since its reconcile gives
+     * every FactoryJob a status before its start.
+     */
+    @Test
+    void aRefusalOfAFactoryJobWithoutAStatusCountsFromZero() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            FactoryJob bare = cluster.read(name);
+            assertNull(bare.getStatus());
+            FactoryJobReconciler reconciler = new FactoryJobReconciler(
+                    cluster.settings(),
+                    new SyncCall(cluster.orchestrator.url(), StubOrchestrator.TOKEN),
+                    cluster.clock);
+            reconciler.refused(
+                    cluster.client,
+                    bare,
+                    "the ConfigMap " + name,
+                    new KubernetesClientException(new StatusBuilder()
+                            .withCode(403)
+                            .withMessage("the test answers 403")
+                            .build()));
+            assertRefused(
+                    cluster,
+                    name,
+                    "the cluster refused to create the ConfigMap " + name + ": 403 the test answers 403");
+        }
+    }
+
+    /**
+     * Operator R10, R13, D7, R16, R17: a refusal with 10 restarts behind it fails the FactoryJob, `TooManyRestarts`,
+     * its `message` the refusal's `reason` and `message`, with the API server's; its end is reported.
+     */
+    @Test
+    void theEleventhRefusalFails() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            cluster.seed(name, FactoryJobPhase.Pending, 10);
+            cluster.answerNextCreate(MockCluster.JOBS, 422, "Invalid");
+            cluster.start();
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Failed).getStatus();
+            String message =
+                    "the cluster refused to create the Job factory-worker-" + name + "-10: 422 the test answers 422";
+            assertEquals(
+                    List.of("TooManyRestarts", "Refused: " + message, 10),
+                    List.of(status.getReason(), status.getMessage(), status.getRestarts()));
+            assertNotNull(status.getFinishedAt());
+            cluster.awaitEvents(name, "Refused", "Failed", "Paused");
+            assertTrue(
+                    cluster.eventsOn(name).stream()
+                            .anyMatch(event -> "Failed".equals(event.getReason())
+                                    && "TooManyRestarts after Refused".equals(event.getMessage())),
+                    cluster.events(name).toString());
+            assertFalse(cluster.events(name).contains("Restarting"));
+            cluster.awaitReported(name);
+            List<StubOrchestrator.Request> reports = cluster.orchestrator.requests();
+            assertEquals(1, reports.size());
+            JsonNode report = SERIALIZATION.unmarshal(reports.getFirst().body(), JsonNode.class);
+            assertEquals(
+                    List.of("Failed", "TooManyRestarts", "Refused: " + message, 10),
+                    List.of(
+                            report.path("phase").asString(),
+                            report.path("reason").asString(),
+                            report.path("message").asString(),
+                            report.path("restarts").asInt()));
+            assertTrue(cluster.jobs().isEmpty());
         }
     }
 

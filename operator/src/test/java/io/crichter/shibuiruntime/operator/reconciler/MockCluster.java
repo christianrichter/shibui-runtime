@@ -71,8 +71,9 @@ import tools.jackson.databind.node.ObjectNode;
  * FactoryJob, JobResult, PlaybookRun, RunMessage and Playbook applied, so the `status` subresources behave as on a
  * cluster (the definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync
  * call, run call and playbook call stubbed, and the operator on it, the three controllers registered as it runs
- * (FactoryJobReconciler.register, PlaybookRunReconciler.register, PlaybookReconciler.register, the last with the
- * maximum interval a test may set), with JOSDK's default concurrency and no leader election. Nothing runs Jobs or pods,
+ * (FactoryJobReconciler.register, PlaybookRunReconciler.register, PlaybookReconciler.register, the last two with the
+ * maximum intervals a test may set, the run controller with the ended run's day a test may set too), with JOSDK's
+ * default concurrency and no leader election. Nothing runs Jobs or pods,
  * and no garbage collector deletes what an owner reference names: the tests play the Job controller and the kubelet.
  */
 public final class MockCluster implements AutoCloseable {
@@ -112,6 +113,9 @@ public final class MockCluster implements AutoCloseable {
     private RegisteredController<PlaybookRun> runs;
     private RegisteredController<Playbook> playbooks;
     private Duration playbookInterval = PlaybookReconciler.MAX_INTERVAL;
+    private Duration runInterval = PlaybookRunReconciler.MAX_INTERVAL;
+    private Duration runDay = PlaybookRunReconciler.ENDED_INTERVAL;
+    private String token = StubOrchestrator.TOKEN;
     private volatile boolean leaseRights = true;
     private volatile Review review = Review.NOT_ALLOWED;
 
@@ -234,9 +238,9 @@ public final class MockCluster implements AutoCloseable {
     /** A new operator, with new reconcilers: what an operator's restart forgets is forgotten. */
     void start() {
         operator = new Operator(o -> o.withKubernetesClient(client).withCloseClientOnStop(false));
-        SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
+        SyncCall call = new SyncCall(orchestrator.url(), token);
         registered = FactoryJobReconciler.register(operator, new FactoryJobReconciler(settings, call, clock));
-        runs = PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(call, clock));
+        runs = PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(call, clock, runDay), runInterval);
         playbooks = PlaybookReconciler.register(operator, new PlaybookReconciler(call, clock), playbookInterval);
         operator.start();
     }
@@ -244,6 +248,20 @@ public final class MockCluster implements AutoCloseable {
     /** The playbook controller's maximum interval (D35) for the operator's next start, shorter in a test of it. */
     void playbookInterval(Duration interval) {
         playbookInterval = interval;
+    }
+
+    /**
+     * The run controller's maximum interval and an ended or Refused run's day (R26, R27) for the operator's next start,
+     * shorter in a test of them.
+     */
+    void runIntervals(Duration maxInterval, Duration day) {
+        runInterval = maxInterval;
+        runDay = day;
+    }
+
+    /** The sync call's token for the operator's next start, one an HTTP header can't hold in a test of R20. */
+    void token(String value) {
+        token = value;
     }
 
     void stop() {

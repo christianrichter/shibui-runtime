@@ -97,6 +97,32 @@ class ConfigurationTest {
         }
     }
 
+    /**
+     * Operator R1, R20: a token with a character an HTTP header can't hold fails the start, naming the variable and
+     * never the token; visible ASCII passes.
+     */
+    @Test
+    void aTokenAnHttpHeaderCantHoldFails() throws Exception {
+        for (String token : List.of(
+                TOKEN + "\n",
+                TOKEN + "\r",
+                "s3cret\r\noperator-token",
+                TOKEN + "é",
+                TOKEN + "\t",
+                " " + TOKEN,
+                TOKEN + (char) 0x7f)) {
+            Map<String, String> environment = environment();
+            environment.put(Configuration.TOKEN, token);
+            assertEquals(
+                    Configuration.TOKEN + " holds a character an HTTP header can't hold: only visible ASCII, U+0021 to"
+                            + " U+007E, is allowed",
+                    failure(environment));
+        }
+        Map<String, String> environment = environment();
+        environment.put(Configuration.TOKEN, "!" + TOKEN + "~");
+        Configuration.read(environment);
+    }
+
     /** Operator R1: a limit or a deadline that isn't a positive integer fails the start, naming it. */
     @Test
     void aNumberThatIsntPositiveFails() throws Exception {
