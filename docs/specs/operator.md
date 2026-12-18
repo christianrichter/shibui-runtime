@@ -38,8 +38,8 @@ From M10 a workspace's playbook is a `Playbook`, which a deployment applies with
 reconciles each one: it sends its files to the orchestrator through the playbook call, whose answer says whether they
 pass the playbook checks and which version is in use; it writes that into the `Playbook`'s `Ready` condition and
 status, and holds each `Playbook` with a finalizer until the orchestrator has recorded its deletion. The checks and
-the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the built-in playbooks stay in the image,
-and the chart installs some of them as `Playbook`s too ([k8s](k8s.md) D51).
+the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the image holds no playbooks, and the chart
+installs the built-in `question`, `job` and `software-change` as `Playbook`s ([k8s](k8s.md) D51).
 
 ## Kubernetes, JOSDK and fabric8 as found
 
@@ -310,8 +310,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `Ready` false, not refused at its creation (Christian, Dec 15 2026). Why: the checks keep one home, in Python, where
   the loader, `srt conf check` and the playbooks' tests use them; the largest playbook folder is 76 KB (Dec 15 2026), a
   small object for the API server (as found: a merge patch of about 100 KB answered in 48 milliseconds). The built-in
-  playbooks stay in the image; those the chart installs as `Playbook`s ([k8s](k8s.md) D51) are reconciled like any
-  other (D33).
+  playbooks the chart installs as `Playbook`s ([k8s](k8s.md) D51) are reconciled like any other (D33); the image holds
+  none.
 - **D33** (M10) A third controller reconciles each `Playbook` (R33) and sends its files to the orchestrator through a
   call of its own, `POST /playbooks/<name>/sync` (R34; [orchestrator](orchestrator.md) R57), beside the per-job call
   and the run call; it writes the answer into the `Playbook`'s `Ready` condition and status (R35), and a call that
@@ -675,8 +675,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   required, an object whose keys are file names and whose values are strings, each a file's text; the definition gives
   them these JSON types and no other rule (D32), and the spec may change after the `Playbook`'s creation. Its status,
   which only the operator writes (R35): `version`, the version of the playbook ([playbooks](playbooks.md) R6) the
-  orchestrator decides with for its name, absent when none, and for a built-in's name the record's version or else the
-  image's copy's ([orchestrator](orchestrator.md) R60, D55); `observedGeneration`, the `generation` of the spec the
+  orchestrator decides with for its name, absent when none, whatever the name ([orchestrator](orchestrator.md) R60,
+  D55); `observedGeneration`, the `generation` of the spec the
   answer it holds was given for; and `conditions`, `Ready`. A `Playbook` has no status before its first answer.
 - **R33** (D33) The `Playbook` controller reconciles a `Playbook` at its creation, at each change of its spec (a new
   `generation`), at its deletion, at the operator's start and a Lease's handover, and at least every 10 minutes (D35);
@@ -849,8 +849,9 @@ M10's ([contracts](contracts.md) D31), after its third step:
   `Invalid`, its message the check's text naming the file, a Warning event, and `version` still the earlier one; the
   change undone, `Ready` `True` again with that version.
 - **I26** A `Playbook` named `question`, a built-in playbook's name ([orchestrator](orchestrator.md) D55): `Ready`
-  `True` with its `version`, and a new task of `question` uses it; once it is deleted, the next task uses the image's
-  copy.
+  `True` with its `version`, and a new task of `question` uses it; once it is deleted, a new task of `question` is
+  refused, until the next upgrade with Helm makes the chart's `Playbook` again (until Dec 18 2026 the next task used
+  the image's copy instead).
 - **I27** A `Playbook` deleted: its finalizer holds it until its call with `deleted` is answered, then it goes, and a
   new task naming it is refused ([orchestrator](orchestrator.md) R61).
 - **I28** The orchestrator stopped (its StatefulSet scaled to 0): a change to a `Playbook` waits, its call retried at

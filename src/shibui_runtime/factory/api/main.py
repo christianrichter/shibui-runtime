@@ -1,11 +1,11 @@
-"""The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then it serves. M5: before all of
-them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the bucket is required
-too (a task's inputs, and the sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or
-the role FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or STS. M9: the
-Kubernetes client (R32) is made without a call, and a missing token file fails its calls, not the start. M10 (R2, D31,
-D32): the start loads the image's playbooks alone, and reads none of the record's, which `POST /tasks` reads (R33). M11
-(R1, R2, D33): no broker; AMQP_URL, RABBITMQ_MANAGEMENT_URL and FACTORY_WORKER_AMQP_URL aren't read, and a value still
-set is ignored."""
+"""The API's start (api R1, R2): the store's migrations, then it serves. M5: before them, the token's check (api R24):
+FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the bucket is required too (a task's inputs, and the
+sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or the role FACTORY_AWS_ROLE_ARN
+names (worker D41), and the S3 client is made without any call to S3 or STS. M9: the Kubernetes client (R32) is made
+without a call, and a missing token file fails its calls, not the start. M10 (R2, D31, D36): the start reads no
+playbook; `POST /tasks` reads the record's (R33), and the default is `question`, which no setting changes. M11 (R1, R2,
+D33): no broker; AMQP_URL, RABBITMQ_MANAGEMENT_URL and FACTORY_WORKER_AMQP_URL aren't read, and a value still set is
+ignored."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -26,11 +25,6 @@ import uvicorn
 from shibui_runtime.factory.api.app import Deps
 from shibui_runtime.factory.api.app import create_app
 from shibui_runtime.factory.api.k8s import K8sCluster
-from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
-from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
-from shibui_runtime.factory.playbooks import Playbook
-from shibui_runtime.factory.playbooks import PlaybookError
-from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import s3_client
 
@@ -48,15 +42,14 @@ def now() -> datetime:
 @dataclass(frozen=True)
 class Config:
     """R1: the API's settings, from its environment. The token and the database's URL, which holds its password, stay
-    out of its repr. A variable it doesn't read, such as the switch an older chart set (D30) or (M11, D33) the broker's
-    variables an older chart set, is ignored."""
+    out of its repr. A variable it doesn't read, such as the switch an older chart set (D30), (M11, D33) the broker's
+    variables an older chart set, or (D36) the playbooks' directory and the default playbook an older API read, is
+    ignored."""
 
     database_url: str = field(repr=False)
     token: str = field(repr=False)  # R24 (M5)
     bucket: str  # inputs R2
     port: int = 8000
-    playbooks_dir: Path = PLAYBOOKS_DIR  # R2 (M3)
-    default_playbook: str = DEFAULT_PLAYBOOK  # R4 (M3)
     region: str = DEFAULT_REGION  # inputs R2: AWS_REGION
 
     @classmethod
@@ -74,44 +67,19 @@ class Config:
             token=env[TOKEN_VARIABLE],
             bucket=env['FACTORY_S3_BUCKET'],
             port=int(env.get('FACTORY_API_PORT') or 8000),
-            playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
-            default_playbook=env.get('FACTORY_DEFAULT_PLAYBOOK') or DEFAULT_PLAYBOOK,
             region=env.get('AWS_REGION') or DEFAULT_REGION,
         )
 
 
-def playbooks_of(config: Config) -> dict[str, Playbook]:
-    """R2 (M3; M10, D31, D32): the built-in playbooks (playbooks R1), each checked (playbooks R5); one that fails, or a
-    default that names none of them, stops the start. It reads nothing of the record, so a default that names a
-    playbook only the record holds stops the start too."""
-    try:
-        playbooks = load_playbooks(config.playbooks_dir)
-    except PlaybookError as e:
-        raise SystemExit(f'a playbook fails its checks: {e}') from None
-    if config.default_playbook not in playbooks:
-        raise SystemExit(
-            f'FACTORY_DEFAULT_PLAYBOOK names {config.default_playbook!r}, not one of {", ".join(sorted(playbooks))}'
-        )
-    return playbooks
-
-
 async def run(env: Mapping[str, str] | None = None) -> None:
-    """R2 (D33): the store and its migrations, the playbooks, then it serves; no broker."""
+    """R2 (D33, D36): the store and its migrations, then it serves; no broker, and no playbook read."""
     from shibui_runtime.factory.store.postgres import PgStore
 
     config = Config.from_env(os.environ if env is None else env)  # R24: before the store is reached
     storage = Storage(s3_client(config.region), config.bucket)  # inputs R2: a client, no call to S3
     store = await PgStore.connect(config.database_url)  # store R4
     try:
-        builtins = playbooks_of(config)  # R2
-        deps = Deps(
-            store,
-            now,
-            builtins,
-            config.default_playbook,
-            storage=storage,
-            cluster=K8sCluster(),  # R32: no call before the first request's
-        )
+        deps = Deps(store, now, storage=storage, cluster=K8sCluster())  # R32: no call before the first request's
         await server(create_app(deps, token=config.token), config.port).serve()
     finally:
         await store.close()

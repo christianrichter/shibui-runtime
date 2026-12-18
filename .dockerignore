@@ -3,7 +3,6 @@
 *
 !docker
 docker/.env*
-!playbooks
 !pyproject.toml
 !README.md
 !src

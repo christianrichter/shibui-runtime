@@ -497,24 +497,43 @@ kubectl -n factory get pb
 The operator sends it to the orchestrator, which checks it, records its version and uses it from the next decision, with
 no pod restarted. `Ready` true with its `version` once checked; `Ready` false with the check's text in its message when
 it fails, and the version before it, if any, stays in use. Deleted, it is refused for new tasks, and a task on it waits
-at its next decision; one with a built-in playbook's name gives way to the image's copy instead (below).
+at its next decision, whatever its name.
 
-A `Playbook` named like a built-in playbook takes the built-in's place: the orchestrator decides with its version, and
-with the image's copy again once it is deleted, or while the record has no version of it that this image loads
-([specs/orchestrator.md](specs/orchestrator.md) D55). Don't change a built-in playbook so: copy its folder under a new
-name and change the copy (`srt conf check` refuses a workspace folder with a built-in's name). Before going back to a
-release from before orchestrator D55, delete every `Playbook` with a built-in's name while the orchestrator runs (the
-delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36): an older orchestrator stops at
-its start while the record holds a current version under a built-in's name.
+The orchestrator and the API know only the record's playbooks, a built-in playbook's name like any other
+([specs/orchestrator.md](specs/orchestrator.md) D55, [specs/api.md](specs/api.md) D36): the image holds none. Don't
+change a built-in playbook through a `Playbook` of its name: copy its folder under a new name and change the copy. A
+built-in playbook's `Playbook` that someone deletes by hand is out of use like any other: new tasks of it are refused,
+and its running tasks ask at their next decision, until the next upgrade with Helm makes it again.
 
 From the chart 0.9.0 the chart installs the built-in `question`, `job` and `software-change` as `Playbook`s in the
 release's namespace, each with its folder's files, so `kubectl get pb` lists them beside the workspace's own
-([specs/k8s.md](specs/k8s.md) D51); the image keeps its copies as the fallback. Before the upgrade to it, delete a
-`Playbook` of the deployment's own with one of these names, while the orchestrator runs:
-`kubectl -n factory delete pb question`, for one. Otherwise Helm refuses the upgrade before it changes anything, since
-its release didn't make that `Playbook`. A later change to one of the three reaches a deployment that installs the
-chart from a checkout with its next deploy, and one that installs the published chart with the next raised chart
-version ("CI and releases", below).
+([specs/k8s.md](specs/k8s.md) D51). Before the upgrade to it, delete a `Playbook` of the deployment's own with one of
+these names, while the orchestrator runs: `kubectl -n factory delete pb question`, for one. Otherwise Helm refuses the
+upgrade before it changes anything, since its release didn't make that `Playbook`. A later change to one of the three
+reaches a deployment that installs the chart from a checkout with its next deploy, and one that installs the published
+chart with the next raised chart version ("CI and releases", below).
+
+From the chart 0.10.0 the image holds no playbooks, so these three `Playbook`s are a deployment's only copy of them
+([specs/k8s.md](specs/k8s.md) D51). Go through the chart 0.9.0 first, and upgrade to 0.10.0 only once its three
+`Playbook`s are `Ready`, each with its folder's version:
+
+```bash
+kubectl -n factory get pb question job software-change
+```
+
+A deployment that skips 0.9.0 has none of them recorded: its running tasks ask at their next decision, and the API
+refuses new tasks (422), until the operator has delivered them, usually within seconds of its start; a fresh install
+refuses tasks for those seconds too. Going back from 0.10.0 means 0.9.0, whose image has its copies again. Before going
+back to a release from before orchestrator D55, delete every `Playbook` with a built-in's name while the orchestrator
+runs (the delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36): an older orchestrator
+stops at its start while the record holds a current version under a built-in's name.
+
+The chart doesn't install `test-flow` and `test-guards`; whoever runs the integration checks applies them from a
+checkout ([specs/orchestrator.md](specs/orchestrator.md)'s integration runs):
+
+```bash
+srt playbook render playbooks/test-flow playbooks/test-guards | kubectl -n factory apply --server-side -f -
+```
 
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
@@ -615,10 +634,10 @@ make build                  # docker build -t shibui-runtime ...
 
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
-The build also copies the built-in playbooks (`playbooks/`) and the factory's workspace file `docker/workspace.md` to
-`/opt/factory/`, and no workspace's files: a deployment mounts its workspace's files through the chart
-`charts/factory/` ([specs/k8s.md](specs/k8s.md) D35; worker R23, D29), and applies its playbooks as `Playbook`s ("A
-workspace's playbooks", above). The
+The build also copies the factory's workspace file `docker/workspace.md` to `/opt/factory/`, and no playbooks and no
+workspace's files: a deployment mounts its workspace's files through the chart `charts/factory/`
+([specs/k8s.md](specs/k8s.md) D35; worker R23, D29), and gets its playbooks as `Playbook`s, the chart's and its own
+("A workspace's playbooks", above). The
 `shibui-runtime` package is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s
 versions, the ones CI tested: the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with
 `--no-deps`, without a uv cache. The build reads no secret and clones no repo, and a job's `make init` downloads its
@@ -707,7 +726,7 @@ kubectl -n factory delete fj --all
 ## Installed tooling
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
-- Under `/opt/factory/` the built-in playbooks and the factory's workspace file `workspace.md`; no workspace's files
+- Under `/opt/factory/` the factory's workspace file `workspace.md`; no playbooks and no workspace's files
   (`/opt/factory/conf/` holds only what a deployment mounts)
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator and `srt`)
 - Python 3.12+ with pip, venv, dev headers

@@ -169,7 +169,7 @@ that runs on the host; from M11 there is no TUI (D21).
     opens it on the host is untested. `FACTORY_WORK_ROOT` is found as D14 finds the token. Its failures end with R4's
     codes (D11).
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
-  - `srt conf check <dir> [--values <file>] [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the
+  - `srt conf check <dir> [--values <file>]` (`conf_check.py`): a workspace's files checked as the
     factory reads them ([worker](worker.md) D29), by hand. `repos.toml` is there, parses, has a `repos` table with at
     least one repo, gives each repo a `url`, and passes `load_repos`'s checks (every `context` entry a repo of the file,
     none naming its own repo, in `load_repos`'s words); each repo's name matches the contracts' `NAME_PATTERN`, and its
@@ -178,12 +178,13 @@ that runs on the host; from M11 there is no TUI (D21).
     `workspace.md` is there and is a bullet list without a heading ([worker](worker.md) R31, D35): not empty, its first
     non-blank line starts with `- `, every other non-blank line with `- ` or white space, and no line with `#`. When
     `<dir>/playbooks/` is there, each folder in it, but those [playbooks](playbooks.md) R1 skips, passes
-    [playbooks](playbooks.md) R5's checks and has no built-in playbook's name, both through the playbooks loader,
-    against `--playbooks` (default the checkout's `playbooks/`, as `srt replay` finds them). Other files of `<dir>` are
-    ignored. Every check runs, and one whose input failed to load is skipped (the forges when `repos.toml` doesn't
-    parse). Each failure is one line on stdout, `<file>: <check>`, the file's path under `<dir>`, a workspace playbook
-    once per folder with the loader's first failure; a pass prints `<dir>: every check passed`. A `<dir>` or a
-    `--playbooks` that isn't a directory is a usage error. It doesn't call the API (R13).
+    [playbooks](playbooks.md) R5's checks through the playbooks loader, each loaded alone and compared with no other
+    playbook, so a folder may have a built-in playbook's name (Christian, Dec 18 2026: the option `--playbooks`, the
+    built-in playbooks it compared them with, went with the image's playbooks, and passing it is argparse's usage
+    error). Other files of `<dir>` are ignored. Every check runs, and one whose input failed to load is skipped (the
+    forges when `repos.toml` doesn't parse). Each failure is one line on stdout, `<file>: <check>`, the file's path
+    under `<dir>`, a workspace playbook once per folder with the loader's first failure; a pass prints
+    `<dir>: every check passed`. A `<dir>` that isn't a directory is a usage error. It doesn't call the API (R13).
 
     With `--values <file>`, a values file for the chart ([k8s](k8s.md) D35), it checks the values' `workspace` as the
     chart renders it, in Python, without helm, and `<dir>` holds only the playbooks: the file is YAML with a mapping
@@ -222,11 +223,11 @@ that runs on the host; from M11 there is no TUI (D21).
 
 - **R12** `srt replay <id>... [--playbooks <dir>] [--model <model>]` (D9): for each task, its decisions with their
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
-  limits, the approvals) taken from the playbook of the same name in `<dir>`, the built-in playbooks (default: the
+  limits, the approvals) taken from the playbook of the same name in `<dir>`, the checkout's playbooks (default: the
   checkout's `playbooks/`, the one `srt` is installed from), or in the workspace's directory,
   `$FACTORY_CONF_DIR/playbooks` when that variable is set and not empty, else none ([playbooks](playbooks.md) R1; a
   missing one holds none; a name in both is refused, naming both folders, as [playbooks](playbooks.md) R5 refuses it,
-  and a name in neither names the directories looked in, the built-in one alone without a workspace directory), the
+  and a name in neither names the directories looked in, the checkout's alone without a workspace directory), the
   task's `left` computed again from that playbook's limits and the stored input alone, per stint
   ([orchestrator](orchestrator.md) R41; for an input without a stint's start, the whole history and the task's
   `cost_usd`), its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, and its newest result's

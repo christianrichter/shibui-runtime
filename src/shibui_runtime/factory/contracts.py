@@ -469,7 +469,6 @@ class PlaybookAnswer(_Message):
     playbook_version: str | None = Field(
         default=None,
         description='The version of the playbook (playbooks R6) the orchestrator decides with for its name after the '
-        "unit; for a built-in's name the record's current version when it loads, else the image's copy's "
-        '(orchestrator D55); none when none.',
+        'unit, whatever the name (orchestrator D55); none when none.',
     )
     message: str | None = Field(default=None, description="The failed check's text; none when `ready` is true.")

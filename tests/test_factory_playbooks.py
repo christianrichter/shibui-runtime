@@ -1,15 +1,17 @@
 """The playbooks (docs/specs/playbooks.md A1 to A10): every playbook in `playbooks/` loads, each check of R5 refuses a
-playbook built in a temporary directory, rendering (R7 to R9) gives the job specs software-change's loop needs, with
-the repo's MCP servers (D43), the version (R6) follows the files, and a folder written from a playbook's files gives
-its playbook and version (D61). A prompt's wording is its playbook file's: the
+playbook built in a temporary directory, from its folder and from its names and texts, rendering (R7 to R9) gives the
+job specs software-change's loop needs, with the repo's MCP servers (D43), the version (R6) follows the files, and a
+folder's names and texts give its playbook and version (D61). A prompt's wording is its playbook file's: the
 tests check the properties a playbook keeps by facts, a field, a value, a command or the order of named items, never
 by a whole sentence (D46)."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -20,7 +22,6 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.orchestrator.core import folder_files
 from shibui_runtime.factory.playbooks import NOTES_HEADING
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
@@ -30,6 +31,10 @@ from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks.files import check_playbook_files
+from shibui_runtime.factory.playbooks.load import NEITHER
+from shibui_runtime.factory.playbooks.load import files_version
+from shibui_runtime.factory.playbooks.load import load_files
+from shibui_runtime.factory.playbooks.load import read_folder
 from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import ForgeError
@@ -42,6 +47,7 @@ from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.testing import RESTATED
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import Clock
+from shibui_runtime.factory.testing import Story
 from shibui_runtime.factory.testing import allows
 from shibui_runtime.factory.testing import flat
 from shibui_runtime.factory.testing import job_row
@@ -299,17 +305,54 @@ REFUSALS: list[tuple[str, str, Any]] = [
 
 @pytest.mark.parametrize(('file', 'check', 'change'), REFUSALS, ids=[f'{r[0]}:{r[1]}' for r in REFUSALS])
 def test_each_check_refuses_naming_its_file(tmp_path: Path, file: str, check: str, change: Any) -> None:
+    """R5, D61, orchestrator R58: from a folder, the error names the file's path; from the folder's names and texts,
+    `check_playbook_files` names the file by its name, with the same check."""
     folder = write_playbook(tmp_path, **change(_tiny(tmp_path)))
     with pytest.raises(PlaybookError) as raised:
         load_playbook(folder)
-    assert raised.value.path.name == file
-    assert check in str(raised.value)
-    assert str(raised.value).startswith(str(folder / file))
+    assert raised.value.path == folder / file
+    assert check in raised.value.check
+    assert str(raised.value) == f'{folder / file}: {raised.value.check}'
+    assert check_playbook_files('tiny', read_folder(folder)) == f'{file}: {raised.value.check}'
 
 
 def test_a_playbook_name_is_checked(tmp_path: Path) -> None:
     with pytest.raises(PlaybookError, match='lower case'):
         load_playbook(write_playbook(tmp_path, name='Tiny'))
+
+
+@pytest.mark.parametrize('entry', ['a subdirectory', 'a link to a directory', 'a broken link', 'a FIFO'])
+def test_an_entry_that_isnt_a_file_is_refused_naming_it(tmp_path: Path, entry: str) -> None:
+    """R1, R5, D60, D61: reading a folder refuses an entry that isn't a regular file, named as a template's prompt
+    would be, with R1's text; a dot entry is left out, and a link to a file is followed (A5's ConfigMap volume)."""
+    folder = write_playbook(tmp_path / 'p')
+    (folder / '.hidden').mkdir()
+    path = folder / 'sub.md'
+    makers: dict[str, Callable[[], Any]] = {
+        'a subdirectory': path.mkdir,
+        'a link to a directory': lambda: path.symlink_to(tmp_path),
+        'a broken link': lambda: path.symlink_to(tmp_path / 'missing'),
+        'a FIFO': lambda: os.mkfifo(path),
+    }
+    makers[entry]()
+    for read in (load_playbook, version_of, read_folder):
+        with pytest.raises(PlaybookError) as raised:
+            read(folder)
+        assert (raised.value.path, raised.value.check) == (path, NEITHER), read
+
+
+def test_a_file_that_isnt_utf_8_or_a_missing_folder_is_refused(tmp_path: Path) -> None:
+    """R1, R5, D61: a folder's file that isn't UTF-8 is refused naming it; a folder that isn't there has no
+    `playbook.md`."""
+    folder = write_playbook(tmp_path)
+    (folder / 'one.md').write_bytes(b'\xff\xfe')
+    for read in (load_playbook, version_of):
+        with pytest.raises(PlaybookError, match='not UTF-8: ') as raised:
+            read(folder)
+        assert raised.value.path == folder / 'one.md'
+    with pytest.raises(PlaybookError) as raised:
+        load_playbook(tmp_path / 'gone')
+    assert (raised.value.path, raised.value.check) == (tmp_path / 'gone' / 'playbook.md', 'missing')
 
 
 def test_a_listed_directory_skips_a_folder_named_with_a_dot_or_an_underscore(tmp_path: Path) -> None:
@@ -338,7 +381,7 @@ def test_load_playbooks_from_the_built_in_and_the_workspace_directory(
     all and named."""
     both = load_playbooks(PLAYBOOKS, workspace=WORKSPACE)
     assert sorted(both) == sorted([*books, 'sample'])
-    assert both['sample'].path == WORKSPACE / 'sample'
+    assert both['sample'].version == version_of(WORKSPACE / 'sample')
     assert sorted(load_playbooks(PLAYBOOKS, workspace=tmp_path / 'nowhere')) == sorted(books)
     assert list(load_playbooks(PLAYBOOKS, ['sample', 'question'], workspace=WORKSPACE)) == [
         'sample',
@@ -2078,6 +2121,37 @@ def test_a_resumed_plan_after_a_failed_one_names_its_reason_and_holds_the_spec_a
 
 # --- A5: the version (R6) ---
 
+SAMPLE = WORKSPACE / 'sample'
+# R6, R7, D61: the fixture's `sample`, its files as they are and with each `\n` written `\r\n`: their versions, and the
+# prompt its `note` renders from either, as master's folder loader gave them on Dec 18 2026, before the loader took a
+# playbook's names and texts
+SAMPLE_VERSION = '95416a58fad4a36c177c62091275d7c30cf531b3ccb625a1b9272d6986b97e7d'
+SAMPLE_CRLF_VERSION = '18332ddde39c1e62b1a20a615b7f326f1d9a7ce53e045a383e66d50877550855'
+NOTE_PROMPT = 'Return a one-line `note` about alpha right away, without using a tool.\n'
+
+
+def crlf_copy(folder: Path, root: Path, end: bytes = b'\r\n') -> Path:
+    """`folder` copied into `root`, each `\\n` of its files written `end`, `\\r\\n` by default."""
+    copied = root / folder.name
+    shutil.copytree(folder, copied)
+    for path in copied.iterdir():
+        path.write_bytes(path.read_bytes().replace(b'\n', end))
+    return copied
+
+
+def test_samples_version_and_prompt_are_pinned(tmp_path: Path) -> None:
+    """R6, R7, D61: the same files give the same version and the same prompt, with Windows line ends too, from the
+    folder and from its names and texts."""
+    crlf = crlf_copy(SAMPLE, tmp_path)
+    for folder, version in ((SAMPLE, SAMPLE_VERSION), (crlf, SAMPLE_CRLF_VERSION)):
+        assert version_of(folder) == version, f'{folder}: {version_of(folder)}'
+        files = read_folder(folder)
+        assert files_version(files) == version, folder
+        for book in (load_playbook(folder), load_files('sample', files), check_playbook_files('sample', files)):
+            assert isinstance(book, Playbook), book
+            assert book.version == version, folder
+            assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, folder
+
 
 def test_the_version_follows_the_files(tmp_path: Path) -> None:
     folder = write_playbook(tmp_path)
@@ -2114,37 +2188,48 @@ def test_a_playbook_mounted_from_a_configmap_loads_with_its_plain_version(tmp_pa
     assert version_of(again) == version_of(plain)
 
 
-# --- A10 (M10): a folder written from a playbook's files (D61) ---
+# --- A10 (M10): a folder's names and texts (D61) ---
 
 
-def test_a_folder_written_from_a_playbooks_files_gives_its_playbook_and_version(
-    tmp_path: Path, books: dict[str, Playbook]
-) -> None:
-    """A10: D61, R5, R6 (orchestrator R58, R62): every built-in folder, the fixture workspace's, one with `\\r\\n`
-    line endings, and one mounted from a ConfigMap."""
-    sample = WORKSPACE / 'sample'
-    crlf = tmp_path / 'crlf' / 'sample'
-    shutil.copytree(sample, crlf)
-    for path in crlf.iterdir():
-        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+def parts(playbook: Playbook) -> dict[str, Any]:
+    return {n: (t.front, t.schema, t.params, t.tools, t.limits) for n, t in playbook.templates.items()}
+
+
+def test_a_folders_names_and_texts_give_its_playbook_and_version(tmp_path: Path, books: dict[str, Playbook]) -> None:
+    """A10: D61, R5, R6 (orchestrator R58, R62): every folder of `playbooks/`, the fixture workspace's, one with
+    `\\r\\n` line endings, and one mounted from a ConfigMap: the folder's names and texts, through `load_files` and
+    through `check_playbook_files`, give the folder's playbook and version."""
+    crlf = crlf_copy(SAMPLE, tmp_path / 'crlf')
     mounted = configmap_volume(
         write_playbook(tmp_path / 'plain'), tmp_path / 'mounted', '2026_12_16_10_00_00.000000001'
     )
-    folders = [*(PLAYBOOKS / name for name in sorted(books)), sample, crlf, mounted]
+    folders = [*(PLAYBOOKS / name for name in sorted(books)), SAMPLE, crlf, mounted]
     for folder in folders:
-        files = folder_files(folder)
-        written = check_playbook_files(folder.name, files)
-        assert isinstance(written, Playbook), written
+        files = read_folder(folder)
         loaded = load_playbook(folder)
-        assert written.version == version_of(folder) == loaded.version, folder
-        assert (written.name, written.front, written.prose) == (loaded.name, loaded.front, loaded.prose), folder
+        assert files_version(files) == version_of(folder) == loaded.version, folder
+        for written in (load_files(folder.name, files), check_playbook_files(folder.name, files)):
+            assert isinstance(written, Playbook), written
+            assert written.version == loaded.version, folder
+            assert (written.name, written.front, written.prose) == (loaded.name, loaded.front, loaded.prose), folder
+            assert parts(written) == parts(loaded), folder
+    assert read_folder(crlf)['playbook.md'].endswith('\r\n')
+    assert '..data' not in read_folder(mounted)
 
-        def parts(playbook: Playbook) -> dict[str, Any]:
-            return {n: (t.front, t.schema, t.params, t.tools, t.limits) for n, t in playbook.templates.items()}
 
-        assert parts(written) == parts(loaded), folder
-    assert folder_files(crlf)['playbook.md'].endswith('\r\n')
-    assert '..data' not in folder_files(mounted)
+def test_a_lone_cr_is_a_line_break_to_the_loader_and_not_to_the_version(tmp_path: Path) -> None:
+    """R6, D61: a lone `\\r`, as `\\r\\n`, is a line break to the loader, as a file read in text mode gives it, so the
+    fixture workspace's `sample` with either line end loads as with `\\n` and renders the same prompt; its version is
+    that of its texts as they are."""
+    plain = load_playbook(SAMPLE)
+    for label, end in (('cr', b'\r'), ('crlf', b'\r\n')):
+        folder = crlf_copy(SAMPLE, tmp_path / label, end)
+        files = read_folder(folder)
+        assert files['playbook.md'].endswith(end.decode()), label
+        for book in (load_playbook(folder), load_files('sample', files)):
+            assert (book.front, book.prose, parts(book)) == (plain.front, plain.prose, parts(plain)), label
+            assert book.version == files_version(files) != plain.version, label
+            assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, label
 
 
 # --- principle 7: the code names no playbook and no template ---
@@ -2153,7 +2238,7 @@ def test_a_folder_written_from_a_playbooks_files_gives_its_playbook_and_version(
 def test_the_code_names_no_template_of_the_playbooks(books: dict[str, Playbook]) -> None:
     """DESIGN.md principle 7 (orchestrator Stops): no orchestrator, router, API or store code names a playbook or a
     template. Three names are left out, since the code uses them as words of its own: `job` and `question` (a
-    message's kind, store R8; the API's default playbook, a setting, playbooks R1) and `mr` (guard 6's name, orchestrator
+    message's kind, store R8; the default playbook, playbooks R1, api D36) and `mr` (guard 6's name, orchestrator
     R33, which test-guards' template is named after)."""
     names = {name for book in books.values() for name in (book.name, *book.templates)} - {'job', 'question', 'mr'}
     code = [

@@ -463,9 +463,15 @@ Christian's, Dec 17 and 18 2026:
     checkout with its next deploy, and one that installs the published chart with the next raised chart version (D37);
     no check in CI asks for a raised version.
   - It is the second of three releases: the first let the record's version of a built-in's name win over the image's
-    copy ([orchestrator](orchestrator.md) D55); the third, a later task, removes the image's copies. Until then the
-    image keeps them as the fallback, so this release can be taken back: Helm deletes the three `Playbook`s, and the
-    orchestrator uses the image's copies again.
+    copy ([orchestrator](orchestrator.md) D55); the third removes the image's copies. Until then the image kept them as
+    the fallback, so this release could be taken back: Helm deletes the three `Playbook`s, and the orchestrator uses
+    the image's copies again.
+  - The third release, the chart 0.10.0, so that the published chart brings its image (Christian, Dec 18 2026): the
+    image holds no playbooks, and the three `Playbook`s are the only copy of the built-in playbooks a deployment has
+    ([orchestrator](orchestrator.md) D55, [api](api.md) D36). Taking it back goes to 0.9.0, whose image has the copies
+    again. A deployment goes through the chart 0.9.0 first, and upgrades to 0.10.0 only once its three `Playbook`s are
+    `Ready` ([RUNTIME.md](../RUNTIME.md)): one that skips 0.9.0 has none of them recorded, so its running tasks ask at
+    their next decision, and the API refuses new tasks, until the operator has delivered them, usually within seconds.
 
 ## Requirements
 
@@ -852,7 +858,7 @@ chart's tests fail, naming it.
   `workspace.playbooksChecksum` rendered the same as values without them, offline.
 - **A15** (M11) `tests/test_factory_k8s.py`: D50: no object of `rabbitmq`, no broker variable in `api` and no `AMQP_URL`
   in the workers' Job template, values that still set `rabbitmq` rendered the same as values without them, and the
-  chart's version 0.9.0, offline.
+  chart's version, 0.10.0 from D51's third release, offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

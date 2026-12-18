@@ -127,9 +127,7 @@ RUN uv export --project /tmp/runtime-pkg --frozen --no-dev --no-emit-project --n
 COPY --chown=factory:factory docker/settings.json /home/factory/.claude/settings.json
 COPY --chown=factory:factory docker/claude.json /home/factory/.claude.json
 
-# The playbooks (playbooks R1, worker R23), which the orchestrator and the API load, and the factory's workspace file,
-# which a worker writes above every job's repo (worker R31)
-COPY --chown=factory:factory playbooks /opt/factory/playbooks
+# The factory's workspace file, which a worker writes above every job's repo (worker R31)
 COPY --chown=factory:factory docker/workspace.md /opt/factory/workspace.md
 
 WORKDIR /home/factory

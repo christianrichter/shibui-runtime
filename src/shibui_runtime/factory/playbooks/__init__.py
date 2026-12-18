@@ -1,12 +1,12 @@
-"""The playbooks (docs/specs/playbooks.md): loading and checking the built-in `playbooks/<name>/` and a workspace's own,
-its conf directory's `playbooks/<name>/` (R1 to R6), and rendering a template into a job spec (R7 to R10); from M10
-`files.py`, a `Playbook`'s files checked and loaded with the loader (D61, orchestrator R58), and a recorded version's
-`task_template` read for the API (api R33). Used by the orchestrator, the API and `srt replay`; none of them names a
-playbook, a template or a result field (DESIGN.md principle 7). The one name here is R1's setting's default,
-`DEFAULT_PLAYBOOK`, which the API reads from this package so that it names none."""
+"""The playbooks (docs/specs/playbooks.md): loading and checking a playbook from its files' names and texts, a
+`Playbook`'s or a folder's read into that form (R1 to R6, D61), and rendering a template into a job spec (R7 to R10);
+from M10 `files.py`, a `Playbook`'s files checked and loaded with the loader (orchestrator R58), and a recorded
+version's `task_template` read for the API (api R33). Used by the orchestrator, the API, `srt replay`, `srt conf check`
+and `srt playbook render`; none of them names a playbook, a template or a result field (DESIGN.md principle 7). The one
+name here is the default playbook, `DEFAULT_PLAYBOOK` (api D36), which the API reads from this package so that it names
+none."""
 
 from shibui_runtime.factory.playbooks.load import DEFAULT_PLAYBOOK
-from shibui_runtime.factory.playbooks.load import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import PlaybookError
 from shibui_runtime.factory.playbooks.load import Resume

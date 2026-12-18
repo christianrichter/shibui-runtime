@@ -13,11 +13,10 @@ makes it lost at once, retried or decided as its template says (R29, R30). Each 
 broker nor Kubernetes (D49).
 
 From M10 the operator's playbook call (R57 to R61, D51 to D53) brings each `Playbook`'s files, which R58's check
-(`check_playbook_files`, in `playbooks/files.py`) writes into a temporary folder and loads with the playbooks' loader,
-unchanged; a valid version is recorded with its files and made current, and the playbooks it decides with follow the
-record from the next unit on: the record's current versions, and for a built-in's name without one that loads, the
-image's copy (D55). At the start it records every built-in playbook's version and loads the record's current ones (R62,
-`load_record`). Each task and each job records the version of its playbook (R63).
+(`check_playbook_files`, in `playbooks/files.py`) loads with the playbooks' loader, on their names and texts; a valid
+version is recorded with its files and made current, and the playbooks it decides with follow the record from the next
+unit on: the record's current versions alone, whatever their names (D55). At the start it loads the record's current
+versions and records none (R62, `load_record`). Each task and each job records the version of its playbook (R63).
 For `PLAYBOOK_WAIT` after its start, a playbook whose recorded current version it doesn't hold is missing for now
 (D55): a new run of it, and the end report of its lost job that a retry could follow, raise `PlaybookMissingError`,
 which rolls their unit back and is answered 503, and its decision due stays due. Each decision takes the task's spec
@@ -41,7 +40,6 @@ from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 from typing import cast
 from typing import get_args
@@ -179,26 +177,11 @@ def check_result(outcome: c.JobOutcome, text: str | None) -> dict[str, Any] | st
     return result
 
 
-# --- M10: a playbook's files (R58, R62; playbooks D61); R58's check is `playbooks/files.py`'s ---
-
-
-def folder_files(folder: Path) -> dict[str, str]:
-    """R62, store R37: a loaded playbook's files as its folder holds them, each file's bytes decoded as UTF-8 with no
-    newline translation, the entries R58 leaves out left out, so that its recorded files give its version again
-    (playbooks R6). The loader takes no other entry (playbooks R1, R5)."""
-    return {
-        path.name: path.read_bytes().decode()
-        for path in sorted(folder.iterdir())
-        if path.is_file() and not path.name.startswith('.')
-    }
-
-
 class Orchestrator:
     def __init__(
         self,
         store: Store,
         *,
-        builtins: Mapping[str, Playbook],
         call: Call,
         claude_version: str = 'unknown',
         linear_keys: Sequence[str] = (),
@@ -206,9 +189,8 @@ class Orchestrator:
         is_db_failure: Callable[[BaseException], bool] | None = None,
     ) -> None:
         self.store = store
-        self.builtins = dict(builtins)  # the image's (playbooks R1)
-        # what it decides with: each name's current version in the record, or else a built-in's image copy (R57, R62)
-        self.playbooks = dict(self.builtins)
+        # what it decides with: each name's current version in the record that loads (R57, R62; D55)
+        self.playbooks: dict[str, Playbook] = {}
         self.call = call
         self.claude_version = claude_version
         self.frame_version = frame_version()
@@ -620,7 +602,7 @@ class Orchestrator:
         """R57 (D51): the call of the `Playbook` `name`, as one unit (R2) under the lock: for a call that doesn't say
         `deleted`, R58's check, then R59 or R60; for one that does, R61; its reads and writes in one transaction. Once
         that has committed, the playbook it decides with under the name follows the record (`_follow_record`), then the
-        answer, whose `playbook_version` is that playbook's, for a built-in's name too (D55). A database failure changes
+        answer, whose `playbook_version` is that playbook's, none when it holds none (D55). A database failure changes
         nothing in memory, and is logged and raised (D9)."""
         async with self.lock:
             checked = None if observed.deleted else check_playbook_files(name, observed.files)
@@ -675,8 +657,7 @@ class Orchestrator:
     ) -> None:
         """R57 (D55): once the unit has committed, the playbook it decides with under `name` is the record's current
         version: the one the call checked (R59), the one memory holds already, or one loaded from its recorded files as
-        R62 loads one; without one, or when that load fails, the image's copy for a built-in's name, and none for any
-        other."""
+        R62 loads one; without one, or when that load fails, none, whatever the name."""
         held = self.playbooks.get(name)
         playbook: Playbook | None = None
         if isinstance(checked, Playbook) and checked.version == current:
@@ -685,8 +666,6 @@ class Orchestrator:
             playbook = held
         elif current is not None and files is not None:
             playbook = self._recorded(name, current, files)
-        if playbook is None:
-            playbook = self.builtins.get(name)
         if playbook is None:
             self.playbooks.pop(name, None)
         else:
@@ -707,19 +686,11 @@ class Orchestrator:
         return loaded
 
     async def load_record(self) -> None:
-        """R62 (D52, D55): in one transaction, each built-in playbook, the image's, recorded under its name and version
-        when that pair isn't there yet, its files as its folder holds them but the entries R58 leaves out (store R37);
-        then each row of `playbooks` with a current version and its files. Each, a built-in's name included, is checked
-        and loaded as R58 checks a call's (`_recorded`), skipped when it fails (a built-in's name then keeps the image's
-        copy), and else held under its name. Then a log line names each playbook it decides with and where it came
-        from."""
-        now = self.now()
-        async with self.store.transaction() as tx:
-            for loaded in self.builtins.values():
-                row = PlaybookVersionRow(
-                    name=loaded.name, version=loaded.version, files=folder_files(loaded.path), recorded_at=now
-                )
-                await tx.insert_playbook_version(row)
+        """R62 (D52, D55): in one read-only transaction, each row of `playbooks` with a current version and its files;
+        nothing is recorded. Each, whatever its name, is checked and loaded as R58 checks a call's (`_recorded`),
+        skipped when it fails (it is then missing for now, D55), and else held under its name. Then a log line names
+        the playbooks it decides with, or says there is none."""
+        async with self.store.transaction(read_only=True) as tx:
             recorded = []
             for current in await tx.current_playbooks():
                 assert current.version is not None
@@ -730,17 +701,15 @@ class Orchestrator:
             playbook = self._recorded(version.name, version.version, version.files)
             if playbook is not None:
                 self.playbooks[version.name] = playbook
-        sources = ', '.join(f'{name} ({self._source(name)})' for name in sorted(self.playbooks))
-        log.info('deciding with the playbooks %s', sources)
-
-    def _source(self, name: str) -> str:
-        """R62's log line: where the playbook it decides with under `name` came from, judged per playbook (D55)."""
-        return 'the image' if self.playbooks[name] is self.builtins.get(name) else 'the record'
+        if self.playbooks:
+            log.info('deciding with the playbooks %s', ', '.join(sorted(self.playbooks)))
+        else:
+            log.info('deciding with no playbook')
 
     async def _missing_for_now(self, tx: Tx, name: str) -> bool:
-        """D55: whether the playbook `name` is missing for now: memory doesn't hold it (a built-in's name it always
-        holds, R57, R62), `PLAYBOOK_WAIT` hasn't passed since the start, and the name's row of `playbooks`, read in the
-        unit's transaction, has a current version. A row without one (a deleted `Playbook`, R61) and no row (an unknown
+        """D55: whether the playbook `name` is missing for now: memory doesn't hold it (R57, R62), `PLAYBOOK_WAIT`
+        hasn't passed since the start, and the name's row of `playbooks`, read in the unit's transaction, has a current
+        version. A row without one (a deleted `Playbook`, R61) and no row (an unknown
         name, or one that isn't playbooks R1's pattern, which has none, R58) aren't."""
         if name in self.playbooks or not c.NAME_PATTERN.fullmatch(name):
             return False

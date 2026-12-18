@@ -4,7 +4,9 @@ without the API's token."""
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -130,12 +132,6 @@ def unknown_field(conf: Path) -> str:
     return 'playbooks/sample/note.md: front matter: colour: not a field it takes'
 
 
-def builtin_name(conf: Path) -> str:
-    (conf / 'playbooks' / 'sample').rename(conf / 'playbooks' / 'question')
-    builtin = CHECKOUT / 'playbooks' / 'question'
-    return f"playbooks/question: the built-in {builtin} has the same name: a workspace doesn't override a built-in playbook"
-
-
 BROKEN: list[Callable[[Path], str]] = [
     unknown_context,
     own_context,
@@ -152,7 +148,6 @@ BROKEN: list[Callable[[Path], str]] = [
     heading,
     plain_line,
     unknown_field,
-    builtin_name,
 ]
 
 
@@ -186,15 +181,47 @@ async def test_every_failure_is_reported_and_a_check_skips_when_its_input_failed
     assert lines[1] == 'workspace.md: line 1 is a heading: the rules are a bullet list without one'
 
 
-async def test_a_dir_or_playbooks_that_is_not_a_directory_is_a_usage_error(tmp_path: Path) -> None:
-    """R2, R4: a `<dir>` or a `--playbooks` that isn't a directory."""
+async def test_a_dir_that_is_not_a_directory_is_a_usage_error(tmp_path: Path) -> None:
+    """R2, R4: a `<dir>` that isn't a directory."""
     missing = tmp_path / 'missing'
     assert await conf_check(tmp_path, str(missing)) == (2, '', f'srt: {missing} is not a directory\n')
     a_file = tmp_path / 'file'
     a_file.write_text('')
     assert await conf_check(tmp_path, str(a_file)) == (2, '', f'srt: {a_file} is not a directory\n')
-    code, out, err = await conf_check(tmp_path, str(FIXTURE), '--playbooks', str(missing))
-    assert (code, out, err) == (2, '', f'srt: --playbooks {missing} is not a directory\n')
+
+
+async def test_playbooks_is_no_option(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """R2, R4: `--playbooks`, an option of `srt conf check` until the image's playbooks went, is argparse's usage
+    error, which argparse prints on stderr."""
+    argv = [str(FIXTURE), '--playbooks', str(CHECKOUT / 'playbooks')]
+    assert await conf_check(tmp_path, *argv) == (2, '', '')
+    assert f'unrecognized arguments: --playbooks {CHECKOUT / "playbooks"}' in capsys.readouterr().err
+
+
+async def test_a_workspace_playbook_named_question_passes(tmp_path: Path) -> None:
+    """R2: each workspace playbook is loaded alone, compared with no other, so a folder named `question` passes."""
+    conf = copy(tmp_path)
+    (conf / 'playbooks' / 'sample').rename(conf / 'playbooks' / 'question')
+    assert await conf_check(tmp_path, str(conf)) == (0, f'{conf}: every check passed\n', '')
+
+
+async def test_an_unreadable_file_of_a_playbook_is_a_failure_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2, R4, playbooks R1, R5: a workspace playbook's regular file whose bytes can't be read, a stray one as a
+    template's, is its folder's one failure, named under `<dir>`, and the other checks still run; not a traceback."""
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == 'notes.txt':
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real(self)
+
+    conf = copy(tmp_path)
+    (conf / 'playbooks' / 'sample' / 'notes.txt').write_text('x')
+    monkeypatch.setattr(Path, 'read_bytes', read_bytes)
+    line = f'playbooks/sample/notes.txt: unreadable: {os.strerror(errno.EACCES)}\n'
+    assert await conf_check(tmp_path, str(conf)) == (11, line, '')
 
 
 # --- `--values`: a values file for the chart, its playbooks' folders in <dir>/playbooks/ (k8s D35) ---

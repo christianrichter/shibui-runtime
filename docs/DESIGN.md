@@ -399,8 +399,8 @@ fails too, the task waits for Christian.
 
 ### Playbooks
 
-Markdown in this repo (`playbooks/<name>/`), versioned, built into the factory's image and, for `question`, `job` and
-`software-change`, installed by the chart as `Playbook`s ([specs/k8s.md](specs/k8s.md) D51):
+Markdown in this repo (`playbooks/<name>/`), versioned, and for `question`, `job` and `software-change` installed by
+the chart as `Playbook`s ([specs/k8s.md](specs/k8s.md) D51); the factory's image holds none:
 
 - `playbook.md`: the phases, the templates each phase uses, when to stop and when to ask, in prose for the router. Its
   front matter holds what the guards enforce: the templates the playbook allows and the limits per template.
