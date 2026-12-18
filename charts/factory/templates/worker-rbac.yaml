@@ -1,7 +1,7 @@
 # The workers' ServiceAccount, which every worker's pod runs as (k8s R2, R4, D42; worker D49): only its result sidecar
-# mounts its token. With `serviceAccount.enabled` it carries `serviceAccount.annotations`, so that the workers' AWS role
-# reaches them (k8s D35; worker D41), as factory-api does (api-rbac.yaml); otherwise it has none. The Role says what the sidecar needs: `jobresults` patch,
-# and nothing else; one for all the workers, not one per job (D42).
+# mounts its token. It carries `serviceAccount.annotations` whenever they hold any, so that the workers' AWS role
+# reaches them (k8s D35; worker D41), as factory-api does (api-rbac.yaml). The Role says what the sidecar needs:
+# `jobresults` patch, and nothing else; one for all the workers, not one per job (D42).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -9,11 +9,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "factory.labels" "factory-worker" | nindent 4 }}
-  {{- if .Values.serviceAccount.enabled }}
   {{- with .Values.serviceAccount.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
-  {{- end }}
   {{- end }}
 automountServiceAccountToken: false
 ---

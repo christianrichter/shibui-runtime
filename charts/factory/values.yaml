@@ -29,13 +29,13 @@ git:
   name: ''
   email: ''
 
-# The annotations of the ServiceAccounts of api, factory-api (k8s D43), and of the workers, factory-worker (k8s D42),
-# off by default. On EKS they carry the workers' AWS role: IRSA's `eks.amazonaws.com/role-arn: <the role's ARN>` in
-# `annotations`, or no annotation and an EKS Pod Identity association of the role with the release's namespace and each
-# ServiceAccount's name (docs/RUNTIME.md, "The S3 bucket and the workers' identity"; worker D41). On, both carry
-# `annotations`; the role's trust or associations name both. The chart names no ServiceAccount made outside it.
+# The annotations of the ServiceAccounts of api, factory-api (k8s D43), and of the workers, factory-worker (k8s D42):
+# both carry `annotations` whenever it holds any, and none by default. On EKS they carry the workers' AWS role: IRSA's
+# `eks.amazonaws.com/role-arn: <the role's ARN>` in `annotations`, or no annotation and an EKS Pod Identity association
+# of the role with the release's namespace and each ServiceAccount's name (docs/RUNTIME.md, "The S3 bucket and the
+# workers' identity"; worker D41); the role's trust or associations name both. The chart names no ServiceAccount made
+# outside it.
 serviceAccount:
-  enabled: false
   annotations: {}
 
 # The names of the Secrets of k8s R9, which the chart doesn't make; their keys are fixed (k8s R10). Only the Linear

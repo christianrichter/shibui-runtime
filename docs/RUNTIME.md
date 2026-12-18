@@ -137,9 +137,10 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
 - **EKS:** the role holds the policy above and reaches the pods of `api` (until M9's step 3) and, until M8b's step 2,
   the workers through the chart's ServiceAccount, from M8b's step 2 the workers' through theirs, `factory-worker`, and
   from M9's step 3 the API's through its own, `factory-api` ([specs/k8s.md](specs/k8s.md) D43); each carries the same
-  `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, the chart's
-  own named `serviceAccount.name` (default `factory`) until M9's step 3, which removes it and that value (k8s D43), in
-  the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
+  `serviceAccount.annotations` from the deployment's values whenever they hold any (k8s D35, D42; until the chart
+  0.11.0 only with a switch on, which is gone), the chart's own named `serviceAccount.name` (default `factory`) until
+  M9's step 3, which removes it and that value (k8s D43), in the release's namespace (k8s D35). `.env.docker` holds no
+  AWS key and no
   `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
