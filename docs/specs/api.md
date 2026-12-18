@@ -133,8 +133,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
   later; a write sent again is R25's repeat, and `srt reply --follow` waits for `taken_at` anyway ([clients](clients.md)
   R2), while merging the run's messages would cost a Kubernetes list on every timeline read. A run the orchestrator
   refuses after the API's 201 (their checks are advisory, D24, and may disagree during a deploy) is never recorded: the
-  Linear adapter, whose link to a task waits for the task's record and repeats its write until then ([linear](linear.md)
-  D30), then gets R25's 422 and shows the refusal, and `srt` R30's close.
+  Linear adapter, which links the task at the 201 ([linear](linear.md) D31), shows the refusal from the task's 404
+  (R29), and `srt` R30's close.
 - **D27** (M9) The status stream comes from Postgres: the API sends a followed task's rows of `status_events`
   ([store](store.md) R34), which the orchestrator writes in the transaction of the change each reports
   ([orchestrator](orchestrator.md) D47), read at least once a second; until M11 the job events came from RabbitMQ
