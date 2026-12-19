@@ -28,7 +28,6 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
-from asyncpg.exceptions._base import DataError as ClientDataError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
@@ -1349,7 +1348,7 @@ async def test_each_unit_writes_its_events_in_its_transaction_in_seq_order(world
         (asyncpg.exceptions.QueryCanceledError('cancelled'), False),  # 57014: not one of D9's
         (asyncpg.exceptions.UntranslatableCharacterError('NUL'), False),  # class 22
         (asyncpg.exceptions.UniqueViolationError('duplicate'), False),  # class 23
-        (ClientDataError('a parameter it cannot encode'), False),  # asyncpg's own, a ValueError
+        (asyncpg.exceptions.DataError('invalid input for query argument $1'), False),  # 22000, class 22
         (ValueError('x'), False),
     ],
 )
