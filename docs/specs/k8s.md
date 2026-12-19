@@ -57,12 +57,12 @@ Proposed with this spec:
 - **D8** No ServiceAccount token in any pod of the factory but the operator's, a worker's sidecar's and the API's
   (below; `automountServiceAccountToken: false`, also on the namespace's `default` ServiceAccount and in the workers'
   Job template). On a cluster whose authorization allows everything, a token is the whole cluster, every Secret
-  included. The operator's token is its means to start workers and create the `FactoryJob`s ([operator](operator.md)
-  D3, D26), and is root over everything it runs on (M7, Christian, Dec 6 2026: it replaces the starter's token, the
-  only one before). The workers still get none; from M8b each worker's pod gets one in its sidecar alone, with `patch`
-  on `jobresults` and nothing else (D42). From M9 the API's pod mounts its token, to create runs and messages (D43),
-  and since M9's cleanup the orchestrator's mounts none: it creates no `FactoryJob` ([orchestrator](orchestrator.md)
-  D49).
+  included. The operator's token is its means to start workers ([operator](operator.md) D3), and is root over everything
+  it runs on (M7, Christian, Dec 6 2026: it replaces the starter's token, the only one before); from M9 the operator
+  also creates the `FactoryJob`s with it ([operator](operator.md) D26). The workers still get none; from M8b each
+  worker's pod gets one in its sidecar alone, with `patch` on `jobresults` and nothing else (D42). From M9 the API's pod
+  mounts its token, to create runs and messages (D43), and since M9's cleanup the orchestrator's mounts none: it creates
+  no `FactoryJob` ([orchestrator](orchestrator.md) D49).
 - **D9** The image is CI's build of a master commit, `ghcr.io/christianrichter/shibui-runtime:<commit hash>`,
   deployed by that tag, and CI triggers the deploy of every merge to master (Christian, Nov 10 2026; the deploy of every
   merge kept, Nov 11 2026; the workflow and ghcr.io since Dec 4 2026, D37):
