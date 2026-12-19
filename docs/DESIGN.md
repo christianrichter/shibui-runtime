@@ -455,7 +455,8 @@ The `software-change` playbook's templates:
   to the code the tests wouldn't catch and runs up to three, and one that survives is a `test` finding
   ([specs/playbooks.md](specs/playbooks.md) D37).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. They stay in the job's
-  result, which `srt show` prints as JSON; nothing else in the factory reads them.
+  result, which `srt show` prints as JSON and the router sees whole while the job is the task's newest
+  ([specs/orchestrator.md](specs/orchestrator.md) D33); no code reads `proposals` or acts on them.
 - **`ask` is the data project's "asking the previous session":** a question to the session that did earlier work, on
   a copy of it, with no tools.
 

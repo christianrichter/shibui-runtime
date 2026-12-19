@@ -114,14 +114,13 @@ when they are acknowledged, how they may change.
   3. the operator sends them, and holds each `FactoryJob` with a finalizer until its end is reported
      ([operator](operator.md) D21 to D23, R5, R15, R15b, R17 to R17b), with the changed definition applied by
      hand before its deploy ([operator](operator.md) D15);
-  4. the cleanup: the worker no longer publishes `started`, `heartbeat`, `finished` or `failed`, the orchestrator
-     takes a job's start from the operator's start report and no longer consumes `factory.results`, and every
-     item these specs, DESIGN.md and OVERVIEW.md mark as holding until the cleanup goes, and the cleanup's MR
-     description gives the commands that check the merge condition below; the orchestrator creates each
-     `FactoryJob` with its finalizer ([orchestrator](orchestrator.md) R20), and an end without an outcome makes a job
-     lost at once ([orchestrator](orchestrator.md) R44); after its deploy
-     `factory.results` and `factory.results-in` are deleted by hand, as M7's empty jobs queue was, with the commands
-     the cleanup wrote into RUNTIME.md, which its git history keeps.
+  4. the cleanup: the worker no longer publishes `started`, `heartbeat`, `finished` or `failed`, the orchestrator takes
+     a job's start from the operator's start report and no longer consumes `factory.results`, and every item these
+     specs, DESIGN.md and OVERVIEW.md mark as holding until the cleanup goes, and the cleanup's MR description gives the
+     commands that check the merge condition below; the orchestrator creates each `FactoryJob` with its finalizer, and
+     an end without an outcome makes a job lost at once ([orchestrator](orchestrator.md) R44); after its deploy
+     `factory.results` and `factory.results-in` are deleted by hand, as M7's empty jobs queue was, with the commands the
+     cleanup wrote into RUNTIME.md, which its git history keeps.
 
   Until the cleanup, the worker still publishes `started`, its heartbeats and its final message, and the orchestrator
   still keeps the lease, as the items marked so say. Steps 1 to 3 deploy while jobs run: each takes what the step before

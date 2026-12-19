@@ -521,10 +521,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   outcome. A 200 whose answer says `recorded` sets the condition `StartReported` true; anything else is tried
   again as R17 says. It is sent once per `FactoryJob`, and not once the `FactoryJob` has ended: its end report
   (R17), which names the pod and its start too, takes its place.
-- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: the operator creates every `FactoryJob` with
-  it (R28), removes it once the `FactoryJob` is `Reported` (R17), and never adds it to one that exists. A `FactoryJob`
-  without it (made by hand with `kubectl`) runs to its end and is reported as any other, and gets none; it is gone as
-  soon as it is deleted, so a delete before its end isn't reported `Deleted` (R15b).
+- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: every `FactoryJob` the operator creates has it
+  (R28); the operator removes it once the `FactoryJob` is `Reported` (R17), and never adds it to one that exists. A
+  `FactoryJob` without it (made by hand with `kubectl`) runs to its end and is reported as any other, and gets none; it
+  is gone as soon as it is deleted, so a delete before its end isn't reported `Deleted` (R15b).
 
 ### Cleanup
 

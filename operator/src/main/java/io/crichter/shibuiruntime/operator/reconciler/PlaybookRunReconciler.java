@@ -473,9 +473,9 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R28: each FactoryJob the answer names that the run doesn't own yet, created as orchestrator R20 has the
-     * orchestrator create one, with `fieldValidation=Strict`. "Already exists" counts as created; a 400 or 422 is held
-     * for the next call; any other failure fails the reconcile.
+     * R28: each FactoryJob the answer names that the run doesn't own yet, created with `fieldValidation=Strict`.
+     * "Already exists" counts as created; a 400 or 422 is held for the next call; any other failure fails the
+     * reconcile.
      */
     private void create(
             KubernetesClient client,
@@ -516,8 +516,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R28, orchestrator R20: the name; `spec.job` the answer's `job` as the JSON tree it came as, and beside it its
-     * `task_id`, `job_id`, `attempt`, `repo` and `pool`; the report's finalizer (R17b); the owner reference to the run.
+     * R28: the name; `spec.job` the answer's `job` as the JSON tree it came as, and beside it its `task_id`, `job_id`,
+     * `attempt`, `repo` and `pool`; the report's finalizer (R17b); the owner reference to the run.
      */
     static FactoryJob factoryJob(PlaybookRun run, RunReply.ToCreate create) {
         ObjectNode job = create.job();

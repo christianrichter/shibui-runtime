@@ -37,9 +37,9 @@ REQUIRED = ('DATABASE_URL', 'FACTORY_ENV_FILE', 'FACTORY_OPERATOR_TOKEN')
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the orchestrator's settings, from its environment. The operator's token stays out of its repr; the
-    database's URL, which holds a password too, is in it. A variable it doesn't read, such as the playbooks' directory an
-    older image read (R1), is ignored."""
+    """R1: the orchestrator's settings, from its environment. The operator's token stays out of its repr; the database's
+    URL, which holds a password too, is in it. A variable it doesn't read, such as the playbooks' directory an older
+    image read (R1), is ignored."""
 
     database_url: str
     env_file: Path
