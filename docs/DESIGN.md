@@ -456,8 +456,9 @@ The `software-change` playbook's templates:
   ([specs/playbooks.md](specs/playbooks.md) D37).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. They stay in the job's
   result, which `srt show` prints as JSON and which is in the router's input while the job is the task's newest,
-  within the input's size cap ([specs/orchestrator.md](specs/orchestrator.md) D14, R31); no code reads `proposals` or
-  acts on them.
+  within the input's size cap ([specs/orchestrator.md](specs/orchestrator.md) D14, R31), and the report's note on the
+  MR, and so its comment on the Linear issue, lists those of the task's finished implement jobs
+  ([specs/playbooks.md](specs/playbooks.md) D62); no code acts on them.
 - **`ask` is the data project's "asking the previous session":** a question to the session that did earlier work, on
   a copy of it, with no tools.
 
@@ -484,10 +485,10 @@ The `software-change` playbook's templates:
    - after round 5: the task waits for Christian;
    - the next round's "Not findings", written by the `review` template from the spec and the earlier `fix` results:
      the spec's decisions, the rejected findings with their evidence, the suggestions left as follow-ups.
-6. **Done.** A report on the MR (and a comment on the Linear issue): per round the findings fixed, rejected and open,
-   the commits, the cost and the session IDs. The MR, a draft since implement opened it, is marked ready by the report,
-   except in the cases that [specs/playbooks.md](specs/playbooks.md) D54 numbers for the report note's `MR:` line.
-   Christian merges.
+6. **Done.** A report on the MR (and a comment on the Linear issue): the implement jobs' suggestions, per round the
+   findings fixed, rejected and open, the commits, the cost and the session IDs. The MR, a draft since implement opened
+   it, is marked ready by the report, except in the cases that [specs/playbooks.md](specs/playbooks.md) D54 numbers for
+   the report note's `MR:` line. Christian merges.
 
 ## Clients
 
