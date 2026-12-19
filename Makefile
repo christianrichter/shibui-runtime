@@ -30,7 +30,7 @@ format-check:
 typecheck:
 	uv run mypy src
 
-# the reports are for GitLab (the test job's artifacts: the MR's test summary and coverage of the changed lines)
+# the test results as JUnit XML and the coverage as XML, into reports/, for a tool that reads them; CI reads neither
 .PHONY: test
 test:
 	uv run pytest --junitxml=reports/junit.xml --cov-report=xml:reports/coverage.xml

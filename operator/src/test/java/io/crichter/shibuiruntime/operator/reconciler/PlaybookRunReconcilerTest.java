@@ -34,9 +34,9 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Operator A7: the run controller (R23 to R29, D26 to D28, decision 6's phases), the run call's server stubbed: a run's
- * finalizer and Pending, its messages' label and owner reference, the call and when it is made, the FactoryJobs the
- * answer names, the statuses, `deciding` and a failed call.
+ * Operator A7: the run controller (R23 to R29, D26 to D28), the run call's server stubbed: a run's finalizer and
+ * Pending, its messages' label and owner reference, the call and when it is made, the FactoryJobs the answer names, the
+ * statuses, `deciding` and a failed call.
  */
 class PlaybookRunReconcilerTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
@@ -199,7 +199,7 @@ class PlaybookRunReconcilerTest {
         }
     }
 
-    /** R25, decision 12: a message with only one of the label and the owner reference gets the other. */
+    /** R25: a message with only one of the label and the owner reference gets the other. */
     @Test
     void aMessageWithOneOfThemGetsTheOther() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -345,8 +345,8 @@ class PlaybookRunReconcilerTest {
     }
 
     /**
-     * R25, R27, decision 10: two runs in one namespace, each with its messages and a FactoryJob it owns: each run's
-     * call carries its own and none of the other's.
+     * R25, R27: two runs in one namespace, each with its messages and a FactoryJob it owns: each run's call carries its
+     * own and none of the other's.
      */
     @Test
     void aRunSeesItsOwnMessagesAndFactoryJobsOnly() {

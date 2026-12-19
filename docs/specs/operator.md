@@ -157,9 +157,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   reads it.
 - **D9** A job's deadline is its Job's `activeDeadlineSeconds`, 4.5 hours by default, which Kubernetes enforces
   (Christian, Dec 6 2026; replaces the starter's D8, before M7: its stop of its own with a backstop 5 minutes later).
-  Why 4.5: the API refuses a job longer than 3 hours ([api](api.md) R5), so a job fits even at every limit: five setup
-  commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods, the uploads' retries and
-  the handover's 630 seconds ([worker](worker.md) R39) come to about 4 hours 28 minutes.
+  Why 4.5: the API refuses a job longer than 3 hours ([api](api.md) R5), so a job in a repo without context repos fits
+  even at every limit: its five setup commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace
+  periods, the uploads' retries and the handover's 630 seconds ([worker](worker.md) R39) come to about 4 hours 28
+  minutes; each context repo's setup commands ([worker](worker.md) R33) add to that sum.
 - **D10** At most `operator.maxRunning` `FactoryJob`s of a pool are `Starting` or `Running`, 4 by default, the
   starter's limit before it ([k8s](k8s.md) D35); the oldest `Pending` one takes the next slot (Christian, Dec 6 2026).
   Only the pool `default` exists until M6.
@@ -520,11 +521,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   outcome. A 200 whose answer says `recorded` sets the condition `StartReported` true; anything else is tried
   again as R17 says. It is sent once per `FactoryJob`, and not once the `FactoryJob` has ended: its end report
   (R17), which names the pod and its start too, takes its place.
-- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: from M8's cleanup the orchestrator creates each
-  `FactoryJob` with it ([orchestrator](orchestrator.md) R20), and from M9 the operator each of a run's (R28); the
-  operator removes it once the `FactoryJob` is `Reported` (R17), and never adds it. A `FactoryJob` without it (made by
-  hand with `kubectl`) runs to its end and is reported as any other, and gets none; it is gone as soon as it is
-  deleted, so a delete before its end isn't reported `Deleted` (R15b).
+- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: every `FactoryJob` the operator creates has it
+  (R28); the operator removes it once the `FactoryJob` is `Reported` (R17), and never adds it to one that exists. A
+  `FactoryJob` without it (made by hand with `kubectl`) runs to its end and is reported as any other, and gets none; it
+  is gone as soon as it is deleted, so a delete before its end isn't reported `Deleted` (R15b).
 
 ### Cleanup
 
@@ -635,14 +635,13 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   (its reported end), a decision due (`deciding`, R26), a refused create held (R28), a failed call (above)
   (Christian, Dec 18 2026).
 - **R28** (D26) For each `FactoryJob` the answer names that doesn't exist, unless the run is being deleted or has a
-  `cancel` message that isn't `Refused` (R30), the operator creates it as [orchestrator](orchestrator.md) R20 has the
-  orchestrator create one: the name, `spec.job` the answer's `job` copied as the JSON tree it came as
-  ([contracts](contracts.md) R22), `taskId`, `jobId`, `attempt`, `repo` and `pool` from it, the finalizer
-  `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to the run, with
-  `controller: true` and without `blockOwnerDeletion`, as the owner references of R8's and R9's objects are. "Already
-  exists" counts as created. A 400 or 422 is a refused create, which the operator holds in its memory and sends with the
-  next call (R27); a restarted operator creates it again. Any other failure fails the reconcile. A `FactoryJob` that
-  exists and that the answer doesn't name is left as it is.
+  `cancel` message that isn't `Refused` (R30), the operator creates it: the name, `spec.job` the answer's `job` copied
+  as the JSON tree it came as ([contracts](contracts.md) R22), `taskId`, `jobId`, `attempt`, `repo` and `pool` from it,
+  the finalizer `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to
+  the run, with `controller: true` and without `blockOwnerDeletion`, as the owner references of R8's and R9's objects
+  are. "Already exists" counts as created. A 400 or 422 is a refused create, which the operator holds in its memory and
+  sends with the next call (R27); a restarted operator creates it again. Any other failure fails the reconcile. A
+  `FactoryJob` that exists and that the answer doesn't name is left as it is.
 - **R29** From each 200 the operator writes the run's status first: `phase` from the answer's `state` (`running` gives
   `Running`, and so on), or `Refused`, with `reason` `Refused` and the answer's `refused` as `message`, when the answer
   has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`; `Recorded`
@@ -801,7 +800,8 @@ I11 can run after its third step:
 - **I11** A `FactoryJob` deleted by hand while its worker runs: its Job is deleted, it ends `Failed` with `Deleted`,
   is reported, then goes; its job is `failed` with `deleted`.
 - **I12** A cancel before the start: a `job` task cancelled while its `FactoryJob` is `Pending` or `Starting`: its
-  worker, once ready, gets the repeated `cancelled` and stops, and the job ends `failed` with `cancelled`.
+  `FactoryJob` is deleted at once (R30), a `Starting` one's worker stops on the SIGTERM ([worker](worker.md) R41), and
+  the job ends `failed` with `cancelled`.
 - **I13** After the cleanup: neither `factory.results` nor `factory.results-in` is on the broker once they were
   deleted by hand, a `job` task's job goes `running` at its start report and ends from its outcome, and its pod
   published no `started`.

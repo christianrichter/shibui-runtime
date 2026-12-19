@@ -514,7 +514,7 @@ def test_a_secret_is_redacted_before_the_output_is_cut() -> None:
 
 
 async def test_the_runner_kills_its_process_group_when_cancelled(tmp_path: Path) -> None:
-    """R30 with D19's runner: the setup command that runs is killed with what it started."""
+    """R41 with D19's runner: the setup command that runs is killed with what it started."""
     pid_file = tmp_path / 'child.pid'
     try:
         task = asyncio.create_task(Runner()(['sh', '-c', f'sleep 30 & echo $! > {pid_file}; wait'], timeout_s=60))

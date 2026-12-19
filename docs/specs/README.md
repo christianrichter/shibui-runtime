@@ -17,6 +17,9 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 
 - **A spec stays true.** When an implementation has to deviate from its spec, the same MR changes the spec. A spec
   describes what is built or about to be built, never what was once planned.
+- **An item a change touches loses its history.** The change states it as it holds afterwards, without what held before
+  or the milestone step that brought it; git and the MR descriptions keep the history. A decision's line naming what it
+  replaced, and a removed item's stub, stay.
 - **Requirements have numbers,** and commits, tests and reviews cite them: "worker R9".
 - **A decision is its rule, who decided it and when, and one line of why.** When it replaces an earlier decision, that
   line names the old one and why it was replaced ("reverses D4: …").

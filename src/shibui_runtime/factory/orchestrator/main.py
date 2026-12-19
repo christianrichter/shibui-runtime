@@ -1,8 +1,8 @@
 """The orchestrator's start (R1, R62): the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call
 (R32), then the store's migrations, then the record's playbooks (R62), then the sync calls' server (R43, R47, R57).
 Once it listens, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29), then takes the decisions
-due, and every `FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres and the router's call: no broker,
-no Kubernetes API, no S3 (D44, D49) and no folder of playbooks (R1)."""
+due, and every `FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres and the router's call: no
+Kubernetes API, no S3 (D44, D49) and no folder of playbooks (R1)."""
 
 from __future__ import annotations
 
@@ -37,9 +37,9 @@ REQUIRED = ('DATABASE_URL', 'FACTORY_ENV_FILE', 'FACTORY_OPERATOR_TOKEN')
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the orchestrator's settings, from its environment. The operator's token stays out of its repr; the
-    database's URL, which holds a password too, is in it. A variable it doesn't read, such as a broker's URL an older
-    chart set (D49) or the playbooks' directory an older image read (R1), is ignored."""
+    """R1: the orchestrator's settings, from its environment. The operator's token stays out of its repr; the database's
+    URL, which holds a password too, is in it. A variable it doesn't read, such as the playbooks' directory an older
+    image read (R1), is ignored."""
 
     database_url: str
     env_file: Path

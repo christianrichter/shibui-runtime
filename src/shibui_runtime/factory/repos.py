@@ -16,10 +16,10 @@ from urllib.parse import urlsplit
 # The factory's own root for a job's repos, not the host's (D7).
 WORK_ROOT = Path('/home/factory/work')
 
-# The workspace's files (D29, R14, R31): repos.toml, the MCP catalog, the workspace's rules and its own playbooks
-# (playbooks R1), which a deployment mounts here (k8s D34; the image holds none, worker R23). The tests set
-# FACTORY_CONF_DIR for their fixture (tests/__init__.py), and `srt replay` reads it on the host (clients R12): the
-# image, k8s and the env files don't set it.
+# The workspace's files (D29, R14, R31): repos.toml, the MCP catalog and the workspace's rules, which a deployment
+# mounts here (k8s D34; the image holds none, worker R23), and on the host its own playbooks (playbooks R1), which only
+# `srt replay` reads from here. The tests set FACTORY_CONF_DIR for their fixture (tests/__init__.py), and `srt replay`
+# reads it on the host (clients R12): the image, k8s and the env files don't set it.
 DEFAULT_CONF_DIR = Path('/opt/factory/conf')
 CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', str(DEFAULT_CONF_DIR)))
 

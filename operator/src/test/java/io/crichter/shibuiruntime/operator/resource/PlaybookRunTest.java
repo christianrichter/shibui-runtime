@@ -115,7 +115,7 @@ class PlaybookRunTest {
                     List.of(PlaybookRun.SPEC_RULE),
                     rules(schema.getProperties().get("spec").getXKubernetesValidations()),
                     file);
-            // decision 7: no enum on a status phase
+            // no enum on a status phase
             assertEquals(
                     List.of(),
                     schema.getProperties()

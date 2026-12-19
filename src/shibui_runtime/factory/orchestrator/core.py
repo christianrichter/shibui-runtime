@@ -9,8 +9,7 @@ each `FactoryJob`'s start and end (R43, R44, D42): the start report makes a `que
 worker's outcome ends the job as the outcome says, a `finished` one's result taken from the report and checked against
 the outcome's hash in the unit (R46, D44); an end without one fails the job (its job file, its restarts, its delete) or
 makes it lost at once, retried or decided as its template says (R29, R30). Each status event is written into
-`status_events` in its unit's transaction (R54, D47); nothing is published, and the orchestrator reaches neither the
-broker nor Kubernetes (D49).
+`status_events` in its unit's transaction (R54, D47), and the orchestrator reaches no Kubernetes API (D49).
 
 From M10 the operator's playbook call (R57 to R61, D51 to D53) brings each `Playbook`'s files, which R58's check
 (`check_playbook_files`, in `playbooks/files.py`) loads with the playbooks' loader, on their names and texts; a valid

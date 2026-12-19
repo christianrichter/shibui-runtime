@@ -272,10 +272,10 @@ class PlaybookRunCancelTest {
     }
 
     /**
-     * R17's M9 paragraph, R25, decision 9: the end report waits for its own run's cancel without a verdict, one made
-     * with `kubectl` before the run's reconcile has labelled it and after, and one made with the label; not for another
-     * run's cancel, labelled or not; and, as accepted, not for one to its run labelled with another run. The messages
-     * are read from the API server by two label selectors, the unlabelled ones first.
+     * R17's M9 paragraph, R25: the end report waits for its own run's cancel without a verdict, one made with `kubectl`
+     * before the run's reconcile has labelled it and after, and one made with the label; not for another run's cancel,
+     * labelled or not; and, as accepted, not for one to its run labelled with another run. The messages are read from
+     * the API server by two label selectors, the unlabelled ones first.
      */
     @Test
     void theEndReportWaitsForItsOwnRunsCancelOnly() {

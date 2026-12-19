@@ -17,6 +17,18 @@
   5433:5432`, then, with the URL built from `docker/.env` by the shell (store I2):
   `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
   The suites refuse every database but `factory_test`.
-- A factory job has no Postgres, so without a URL the Postgres side skips there and runs in CI. A job can still run it:
-  install `pgserver` (PyPI, a Postgres bundled in the wheel) into a venv under `local_state/`, start it, and point
-  `FACTORY_TEST_DATABASE_URL` at a `factory_test` database on it (jobs did so on Nov 15 2026, 0 tests skipped).
+- A factory job has no Postgres, so without a URL the Postgres side skips there and runs in CI. A job runs it on a
+  Postgres of its own, `pgserver` (PyPI, a Postgres bundled in the wheel), everything under `local_state/`, from the
+  clone's root:
+
+  ```bash
+  uv venv local_state/pgvenv
+  uv pip install --python local_state/pgvenv/bin/python pgserver
+  # the server's data and socket in local_state/pg, its lock file in local_state/run; it outlives the command
+  XDG_RUNTIME_DIR="$PWD/local_state/run" uv run --no-project --python local_state/pgvenv/bin/python python -c "import pgserver; pgserver.get_server('$PWD/local_state/pg', cleanup_mode=None).psql('CREATE DATABASE factory_test;')"
+  # CI runs the deselected test: it reaches Postgres over TCP, and this server has only a Unix socket
+  FACTORY_TEST_DATABASE_URL="postgresql://postgres@/factory_test?host=$PWD/local_state/pg" uv run pytest -vv --deselect tests/test_factory_store.py::test_a_statement_without_an_answer_fails_and_the_next_transaction_gets_a_new_connection
+  local_state/pgvenv/lib/python3*/site-packages/pgserver/pginstall/bin/pg_ctl -D local_state/pg stop -m fast
+  ```
+
+  The run ends with `1 deselected` and no test skipped; the last line stops the server.

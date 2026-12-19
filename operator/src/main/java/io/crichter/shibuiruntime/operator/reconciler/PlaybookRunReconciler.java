@@ -196,7 +196,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
             run = finalizers(client, run, plus(run.getMetadata().getFinalizers(), RECORD));
             log.info("{}: the finalizer {} added", name, RECORD);
         }
-        // decision 6: Pending at the first reconcile, after the finalizer and before the first call
+        // R23: Pending at the first reconcile, after the finalizer and before the first call
         if (!deleted && phase(run) == null) {
             run = pending(client, run);
         }
@@ -334,7 +334,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                 .patch(PatchContext.of(PatchType.JSON), SERIALIZATION.asJson(operations));
     }
 
-    // decision 6, R29: a new run is Pending, with its event
+    // R23, R29: a new run is Pending, with its event
     private PlaybookRun pending(KubernetesClient client, PlaybookRun run) {
         PlaybookRunStatus status = Objects.requireNonNullElseGet(run.getStatus(), PlaybookRunStatus::new);
         status.setPhase(PENDING);
@@ -473,9 +473,9 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R28: each FactoryJob the answer names that the run doesn't own yet, created as orchestrator R20 has the
-     * orchestrator create one, with `fieldValidation=Strict`. "Already exists" counts as created; a 400 or 422 is held
-     * for the next call; any other failure fails the reconcile.
+     * R28: each FactoryJob the answer names that the run doesn't own yet, created with `fieldValidation=Strict`.
+     * "Already exists" counts as created; a 400 or 422 is held for the next call; any other failure fails the
+     * reconcile.
      */
     private void create(
             KubernetesClient client,
@@ -516,8 +516,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R28, orchestrator R20: the name; `spec.job` the answer's `job` as the JSON tree it came as, and beside it its
-     * `task_id`, `job_id`, `attempt`, `repo` and `pool`; the report's finalizer (R17b); the owner reference to the run.
+     * R28: the name; `spec.job` the answer's `job` as the JSON tree it came as, and beside it its `task_id`, `job_id`,
+     * `attempt`, `repo` and `pool`; the report's finalizer (R17b); the owner reference to the run.
      */
     static FactoryJob factoryJob(PlaybookRun run, RunReply.ToCreate create) {
         ObjectNode job = create.job();

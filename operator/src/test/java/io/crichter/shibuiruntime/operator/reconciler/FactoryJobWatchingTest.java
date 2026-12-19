@@ -307,7 +307,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R5 (decision 11): the operator has seen the pod, which a Starting FactoryJob's status names. */
+    /** Operator R5: the operator has seen the pod, which a Starting FactoryJob's status names. */
     private static void podSeen(MockCluster cluster, String name) {
         MockCluster.await(
                 "the pod of " + name,
@@ -582,7 +582,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15 (decision 8): a terminated container on a Job without a condition, then DeadlineExceeded. */
+    /** Operator R15: a terminated container on a Job without a condition, then DeadlineExceeded. */
     @Test
     void aTerminatedContainerIsNoEndBeforeTheJobsCondition() throws InterruptedException {
         try (MockCluster cluster = MockCluster.started(4)) {
