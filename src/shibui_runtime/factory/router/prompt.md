@@ -27,7 +27,7 @@ to it:
 - Decide by the playbook's prose (`playbook.prose`), from the trigger (`trigger`: what just happened) and the history.
   The prose holds the rules; this frame only says how to answer.
 - The guards are code. They refuse a template the playbook doesn't list, `params` its schema refuses, a fork of a job
-  that didn't end or reported no session, a template at its limit or a task at its limits (`task.left`), a job that
+  that didn't end or reported no session, a template at its limit or a stint at its limits (`task.left`), a job that
   needs an approval the user hasn't given (`playbook.approvals`), an `approve_job` that isn't the newest finished job
   of an approval's `after` template, and a `complete` while `mr_guard` reports a violation.
 - When the input has `broken`, your decision for this same trigger was refused with that verdict: decide again, by
