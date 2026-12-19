@@ -45,8 +45,8 @@ router_fields: [posted]
 {%- set head = (commits | last).result.head if commits else '' -%}
 {%- set newest = (made | last) if made else none -%}
 {%- set failing = (commits | last).result.checks | rejectattr('exit_code', 'equalto', 0) | list if commits else [] -%}
-{%- set suggested = namespace(all=[]) -%}
-{%- for j in jobs if j.template == 'implement' and j.state == 'finished' %}{% set suggested.all = suggested.all + (j.result.proposals | default([])) %}{% endfor -%}
+{%- set suggested = commits | selectattr('template', 'equalto', 'implement')
+    | map(attribute='result.proposals', default=[]) | sum(start=[]) -%}
 {%- macro oneline(text) %}{{ text.split() | join(' ') | replace('FACTORY_PIPELINE', 'FACTORY\\_PIPELINE') | replace('FACTORY_MR', 'FACTORY\\_MR') }}{% endmacro -%}
 {%- set ready = false -%}
 {%- if newest and newest.state != 'finished' -%}
@@ -149,10 +149,10 @@ Pipeline: not read, since no implement or fix job reported a head.
 {%- endif %}
 
 MR: {{ mr }}
-{%- if suggested.all %}
+{%- if suggested %}
 
 ### Suggestions
-{% for p in suggested.all %}
+{% for p in suggested %}
 - {{ oneline(p.proposal) }} (reason: {{ oneline(p.reason) }})
 {%- endfor %}
 {%- endif %}

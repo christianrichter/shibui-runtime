@@ -2038,9 +2038,8 @@ def after_mr_line(prompt: str) -> str:
 
 
 def test_the_report_lists_every_finished_implements_suggestions(books: dict[str, Playbook]) -> None:
-    """D62, R17 (report): every finished implement's `proposals`, oldest job first and in each result's order, follow
-    the `MR:` line and come before the first round; without any (`proposals` empty or missing, no finished implement),
-    the prompt has no section."""
+    """D62, R17 (report): two finished implements around a failed one; `proposals` empty, and missing; no implement, and
+    only a failed one."""
     first, second, third = ('Name the exit codes', 'srt has eight'), ('Link the spec', 'it moved'), ('Drop D3', 'D9')
     prompt = report_after(books, proposed(first, second), None, proposed(third))
     section = suggestions(first, second, third)
@@ -2055,12 +2054,34 @@ def test_the_report_lists_every_finished_implements_suggestions(books: dict[str,
         assert ('### Suggestions' in prompt, after_mr_line(prompt).startswith('\n\n### Round 1')) == (False, True)
 
 
+def test_the_report_lists_no_other_jobs_suggestions(books: dict[str, Playbook]) -> None:
+    """D62, R17 (report): a failed and a lost implement whose rows hold a result with `proposals`, and a finished fix
+    and review whose results hold them, beside a finished implement without any."""
+    held = proposed(('Name the exit codes', 'srt has eight'))
+    story = Story(
+        books['software-change'], 'alpha', prompt='Make it so.', results=sample, spec='## The task\nMake it so.'
+    )
+    story.add('implement', result=proposed())
+    for state in ('failed', 'lost'):
+        job = story.add('implement', state)
+        story.jobs[-1] = job.model_copy(update={'result': held})
+    story.add('fix', result=fix_result() | {'proposals': held['proposals']})
+    story.add('review', result=review_result('f' * 40, []) | {'proposals': held['proposals']})
+    assert [(j.template, j.state, 'proposals' in (j.result or {})) for j in story.jobs] == [
+        ('implement', 'finished', True),
+        ('implement', 'failed', True),
+        ('implement', 'lost', True),
+        ('fix', 'finished', True),
+        ('review', 'finished', True),
+    ]
+    assert '### Suggestions' not in story.render('report')
+
+
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_every_report_case_with_a_finished_implement_lists_its_suggestions(
     books: dict[str, Playbook], repo: str
 ) -> None:
-    """D62, R17 (report), D54: the cases with a finished implement, whether the MR is marked ready or not, list the
-    sample's suggestion right after the `MR:` line; the case without one has no section."""
+    """D62, R17 (report), D54: report's four cases, on both forges."""
     cases = prompt_cases(books, repo)
     (item,) = sample('implement')['proposals']
     section = suggestions((item['proposal'], item['reason']))
@@ -2085,9 +2106,8 @@ HOSTILE_BULLET = (
 
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_a_suggestion_stays_in_its_bullet(books: dict[str, Playbook], repo: str) -> None:
-    """D62, R17 (report): a suggestion with line breaks, backticks, a heading, a `---` line, a code fence and the
-    tokens is one bullet line, with its whitespace collapsed and the tokens escaped; the prompt but for that line is the
-    one without it, so the tokens' counts, the steps before the prompt's `---` and the blocks of commands are too."""
+    """D62, R17 (report): a suggestion holding line breaks, backticks, headings, a `---` line, a code fence and both
+    tokens, on both forges."""
     prompt = report_after(books, proposed(HOSTILE), repo=repo)
     plain = report_after(books, proposed(), repo=repo)
     assert after_mr_line(prompt).startswith(f'\n\n### Suggestions\n\n{HOSTILE_BULLET}\n\n### Round 1')
