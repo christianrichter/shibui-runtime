@@ -1,7 +1,6 @@
 """The worker's start: from M8 the alive file, touched from the very start until the worker exits (worker R37, D46),
 the configuration check (R1 to R4), then one job, from its job file (R5 to R22, D42); from M9 the SIGTERM's handler,
-from the very start (R41, D50), which ends the worker with 143 before the job is read, and otherwise stops the job;
-from M11 no broker (R1, R2, D52)."""
+from the very start (R41, D50), which ends the worker with 143 before the job is read, and otherwise stops the job."""
 
 from __future__ import annotations
 
@@ -99,7 +98,7 @@ async def check_configuration(
     runner: Runner,
     claude_bin: str,
 ) -> tuple[Config, Storage, str] | int:
-    """R2: every check; a failure gives 3. From M11 no broker is checked (D52)."""
+    """R2: every check; a failure gives 3."""
     try:
         config = Config.from_env(env)
         storage = storage_factory(config)

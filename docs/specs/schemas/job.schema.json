@@ -158,7 +158,7 @@
         },
         "mcp_servers": {
           "default": [],
-          "description": "MCP servers from the image's catalog the run may use; no others (--strict-mcp-config).",
+          "description": "MCP servers from the workspace's catalog the run may use; no others (--strict-mcp-config).",
           "items": {
             "type": "string"
           },

@@ -224,9 +224,11 @@ M7's decisions:
   delete is someone's deliberate act, and the pre-start ends fail it as in M7 (`invalid_spec`, `setup`), logged as an
   ERROR. The start report makes a `queued` job `running`. A report that finds its job ended changes nothing and is
   logged at INFO (R44). Accepted, as D37 accepted it: a job lost before it wrote its session, whose template retries
-  with `resume` (R29), fails attempt 2 with `session_restore` (R8a), and the router decides. Why: a job's end has one
-  source; a job at its deadline or ended by its liveness probe is lost at once instead of after a lease (5 minutes by
-  default before M8's cleanup), and a normal end logs no WARNING.
+  with `resume` (R29), fails attempt 2 with `session_restore` (R8a) when its session was new, and the router decides;
+  when its session resumed an earlier job's, which keeps its ID, attempt 2 starts again from the copy the earlier job
+  left in S3 ([playbooks](playbooks.md) D4). Why: a job's end has one source; a job at its deadline or ended by its
+  liveness probe is lost at once instead of after a lease (5 minutes by default before M8's cleanup), and a normal end
+  logs no WARNING.
 - **D43** Replaced by D44 (M8b's cleanup, Dec 10 2026).
 - **D44** (M8b) The orchestrator takes a `finished` job's structured result from the operator's end report,
   `JobObserved`'s `result` ([contracts](contracts.md) D23), checks it against the outcome's `result_sha256` (R46), and

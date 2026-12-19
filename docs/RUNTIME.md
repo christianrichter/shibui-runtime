@@ -7,7 +7,8 @@ which the operator mounts (worker D42), then it exits. The workloads `api`, `lin
 deployment's cluster run the same image with their own entrypoints, and the workload `operator` runs its own
 ([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md) R21, [specs/linear.md](specs/linear.md) R45,
 [specs/orchestrator.md](specs/orchestrator.md) R23, [specs/operator.md](specs/operator.md) R1; "Run", below). How to
-run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type".
+run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type". The steps for a deployment older than the chart
+0.10.0, its upgrades and the ways back, are in this file at commit `79c032b`.
 
 ## Environment variables
 
@@ -70,14 +71,6 @@ file, whose Postgres password the database's volume already holds:
 (set -e; umask 077; p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); o=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\nFACTORY_OPERATOR_TOKEN=%s\n' "$p" "$t" "$o" > docker/.env)
 ```
 
-A deployment from before M7 has a file without `FACTORY_OPERATOR_TOKEN`: this command adds it alone to it. It refuses a
-file that holds the key already, and writes nothing when `openssl` fails; the blank line it writes first keeps a last
-line without a line break whole:
-
-```bash
-(set -e; test -f docker/.env || { echo 'there is no docker/.env' >&2; exit 1; }; if grep -q '^FACTORY_OPERATOR_TOKEN=' docker/.env; then echo 'docker/.env holds FACTORY_OPERATOR_TOKEN already' >&2; exit 1; fi; o=$(openssl rand -hex 32); printf '\nFACTORY_OPERATOR_TOKEN=%s\n' "$o" >> docker/.env)
-```
-
 No command here prints a value or reads one back to check it.
 
 ## The S3 bucket and the workers' identity
@@ -134,19 +127,13 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
   }
   ```
 
-- **EKS:** the role holds the policy above and reaches the pods of `api` (until M9's step 3) and, until M8b's step 2,
-  the workers through the chart's ServiceAccount, from M8b's step 2 the workers' through theirs, `factory-worker`, and
-  from M9's step 3 the API's through its own, `factory-api` ([specs/k8s.md](specs/k8s.md) D43); each carries the same
-  `serviceAccount.annotations` from the deployment's values whenever they hold any (k8s D35, D42; until the chart
-  0.11.0 only with a switch on, which is gone), the chart's own named `serviceAccount.name` (default `factory`) until
-  M9's step 3, which removes it and that value (k8s D43), in the release's namespace (k8s D35). `.env.docker` holds no
-  AWS key and no
-  `FACTORY_AWS_ROLE_ARN`. Either:
+- **EKS:** the role holds the policy above and reaches the workers' pods through their ServiceAccount,
+  `factory-worker`, and the API's through its own, `factory-api` ([specs/k8s.md](specs/k8s.md) D42, D43), both in the
+  release's namespace; each carries the same `serviceAccount.annotations` from the deployment's values whenever they
+  hold any (k8s D35). `.env.docker` holds no AWS key and no `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
-    and the ServiceAccount, `NAMESPACE` and `NAME` (the `sub` condition a list of every ServiceAccount above:
-    `system:serviceaccount:NAMESPACE:NAME` until M9's step 3, `system:serviceaccount:NAMESPACE:factory-worker` from
-    M8b's step 2, and `system:serviceaccount:NAMESPACE:factory-api` from M9's step 3, each added before its deploy):
+    and both ServiceAccounts in the release's namespace, `NAMESPACE` (the `sub` condition a list of the two):
 
     ```json
     {
@@ -157,8 +144,7 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
         "Action": "sts:AssumeRoleWithWebIdentity",
         "Condition": {"StringEquals": {
           "OIDC_PROVIDER:aud": "sts.amazonaws.com",
-          "OIDC_PROVIDER:sub": ["system:serviceaccount:NAMESPACE:NAME",
-                                "system:serviceaccount:NAMESPACE:factory-worker",
+          "OIDC_PROVIDER:sub": ["system:serviceaccount:NAMESPACE:factory-worker",
                                 "system:serviceaccount:NAMESPACE:factory-api"]
         }}
       }]
@@ -166,10 +152,9 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
     ```
 
   - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
-    release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
-    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, until M9's step 3, from M8b's step 2 a second
-    one with `--service-account factory-worker`, and from M9's step 3 a third with `--service-account factory-api`,
-    each made before its deploy), and the role's trust policy:
+    release's namespace and each ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account factory-worker`, and a second one with
+    `--service-account factory-api`), and the role's trust policy:
 
     ```json
     {
@@ -183,8 +168,8 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
     ```
 
   The factory relies on EKS mounting its AWS token into a pod that mounts no ServiceAccount token
-  (`automountServiceAccountToken: false`, k8s D8; from M8b a worker's pod mounts one into its sidecar alone, k8s D42,
-  and from M9's step 3 the API's pod mounts its own, for the Kubernetes API, k8s D43): that token's audience,
+  (`automountServiceAccountToken: false`, k8s D8; a worker's pod mounts one into its sidecar alone, k8s D42, and the
+  API's pod mounts its own, for the Kubernetes API, k8s D43): that token's audience,
   `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for Pod Identity, isn't the Kubernetes API's. This is
   unverified on a live cluster as of Dec 3 2026. The trust policies follow AWS's EKS user guide as read on Dec 3 2026.
 
@@ -373,11 +358,6 @@ kubectl -n factory rollout restart statefulset/postgres deployment/api statefuls
 A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `srt` reads the API's token from
 `docker/.env`.
 
-Before the deploy that brings the operator, which a deployment from before M7 hasn't run yet, `FACTORY_OPERATOR_TOKEN`
-is in `docker/.env` ("Environment variables", above, adds it) and `factory-env` is made again with its line above. No
-restart is needed then: that deploy starts the operator and replaces the orchestrator's pod, and both take the key
-(k8s R11, D40). Without it neither of them starts.
-
 ## The chart's definitions
 
 The chart's `crds/` holds the definitions of the factory's five resources, `FactoryJob`, `JobResult`, `PlaybookRun`,
@@ -414,41 +394,23 @@ The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `
 job the orchestrator names in its answer to the run call ([specs/operator.md](specs/operator.md) D26,
 [specs/orchestrator.md](specs/orchestrator.md) R53).
 
-Before the deploy that brings the operator (k8s R11, D40):
+It starts only on a cluster whose authorization limits each token to its Role, RBAC: it refuses to start when it may
+read the Secrets of its namespace, which its Role doesn't grant (operator D25, R2a), since each worker's pod holds a
+token in its sidecar (k8s D42). Where RBAC is off, turn it on before the install (on microk8s
+`microk8s enable rbac`), and check that the cluster's own parts still work: each kubelet, add-on and controller then
+needs rights of its own, which differ per cluster.
 
-- the definition of `FactoryJob` is applied, the one of the commit that deploy runs ("The chart's definitions",
-  above);
-- `factory-env` holds `FACTORY_OPERATOR_TOKEN` ("The Secrets", above).
-
-From M8b the operator starts only on a cluster whose authorization limits each token to its Role, RBAC: it refuses to
-start when it may read the Secrets of its namespace, which its Role doesn't grant (operator D25, R2a), since each
-worker's pod then holds a token in its sidecar (k8s D42). Where RBAC is off, turn it on before the deploy of M8b's
-step 1 (on microk8s `microk8s enable rbac`), and check that the cluster's own parts still work: each kubelet, add-on
-and controller then needs rights of its own, which differ per cluster.
-
-After it, the operator's pod is ready:
+After a deploy, the operator's pod is ready:
 
 ```bash
 kubectl -n factory rollout status deployment/operator
 ```
 
-Once, after the deploy of M7's cleanup, which removes the starter: remove `orchestrator.jobDelivery` and `starter` from
-the deployment's values, which the chart no longer reads.
-
-After the deploy of M8b's cleanup ([specs/contracts.md](specs/contracts.md) D24), the orchestrator uses no AWS
-identity: on EKS, IRSA's trust policy may drop `factory-orchestrator`, and Pod Identity's association with it may be
-deleted (above, "The S3 bucket and the workers' identity"). Its mounted `.env.docker` still holds the workers' AWS
-keys where they use keys (orchestrator D44).
-
 ## Runs and messages
 
-From M9 a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage` (DESIGN.md "Runs and messages"),
-deployed in six steps ([specs/contracts.md](specs/contracts.md) D28). Before the deploy of its step 1, both
-definitions are applied ("The chart's definitions", above).
-
-Every new task is a `PlaybookRun`, and a reply, an approval or a cancel a `RunMessage`; a task from before M9 has no
-run and takes no input (the API answers 409, [specs/api.md](specs/api.md) R28). The tasks on the cluster, and the
-input each run took:
+A task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage` (DESIGN.md "Runs and messages"). A task
+the record holds without a run takes no input (the API answers 409, [specs/api.md](specs/api.md) R28). The tasks on
+the cluster, and the input each run took:
 
 ```bash
 kubectl -n factory get pbr
@@ -459,35 +421,14 @@ A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case)
 ([specs/operator.md](specs/operator.md) R23); a `RunMessage` whose `spec.run` names the run, of `type` `reply`,
 `approval` or `cancel`, is a reply, an approval or a cancel (operator R24). Neither can be changed once created.
 
-Before M9's cleanup is merged, and again after its deploy, no task without a run is `running` or `waiting` and no
-job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): both queries print no row (a task
-with a run has its `run_uid`, which exists from M9's step 2):
-
-```bash
-kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT id, state FROM tasks WHERE run_uid IS NULL AND state IN ('running', 'waiting')"
-kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT j.task_id, j.id, j.state FROM jobs j JOIN tasks t ON t.id = j.task_id WHERE t.run_uid IS NULL AND j.state IN ('queued', 'running')"
-```
-
-Don't reply to a task from before M9 between the cleanup's merge and the end of its deploy: the old API still takes
-the reply, and its task's next job may never start. A `FactoryJob` of a task without a run that still runs after the
-deploy is stopped by deleting it (`kubectl -n factory delete fj NAME`).
-
-Once, after the deploy of M9's cleanup: remove `api.runs` from the deployment's values, which the chart no longer
-reads.
-
-From then on the orchestrator's pod holds no ServiceAccount token, and a task from before M9 takes no reply, approval
-or cancel (the API answers 409; [specs/api.md](specs/api.md) R28).
-
 ## A workspace's playbooks
 
-From M10 a workspace's own playbook is a `Playbook` in the release's namespace, named like the playbook, whose
-`spec.files` holds its folder's files (DESIGN.md "Playbooks"; [specs/operator.md](specs/operator.md) R32), deployed in
-five steps ([specs/contracts.md](specs/contracts.md) D31). Before the deploy of its step 1, its definition is applied
-("The chart's definitions", above). `srt playbook render` prints a folder as one
-([specs/clients.md](specs/clients.md) R14), and `srt conf check` checks the folders first. Apply it server-side: a
-client-side apply copies the whole object into an annotation, and an object's annotations may hold 256 KiB in all, as
-far as I know Kubernetes' validation (not checked on a cluster), while the largest playbook folder is 76 KB (Dec 15
-2026).
+A workspace's own playbook is a `Playbook` in the release's namespace, named like the playbook, whose `spec.files`
+holds its folder's files (DESIGN.md "Playbooks"; [specs/operator.md](specs/operator.md) R32). `srt playbook render`
+prints a folder as one ([specs/clients.md](specs/clients.md) R14), and `srt conf check` checks the folders first.
+Apply it server-side: a client-side apply copies the whole object into an annotation, and an object's annotations may
+hold 256 KiB in all, as far as I know Kubernetes' validation (not checked on a cluster), while the largest playbook
+folder is 76 KB (Dec 15 2026).
 
 ```bash
 srt conf check --values values.yaml conf/
@@ -500,34 +441,22 @@ no pod restarted. `Ready` true with its `version` once checked; `Ready` false wi
 it fails, and the version before it, if any, stays in use. Deleted, it is refused for new tasks, and a task on it waits
 at its next decision, whatever its name.
 
-The orchestrator and the API know only the record's playbooks, a built-in playbook's name like any other
-([specs/orchestrator.md](specs/orchestrator.md) D55, [specs/api.md](specs/api.md) D36): the image holds none. Don't
-change a built-in playbook through a `Playbook` of its name: copy its folder under a new name and change the copy. A
-built-in playbook's `Playbook` that someone deletes by hand is out of use like any other: new tasks of it are refused,
-and its running tasks ask at their next decision, until the next upgrade with Helm makes it again.
-
-From the chart 0.9.0 the chart installs the built-in `question`, `job` and `software-change` as `Playbook`s in the
-release's namespace, each with its folder's files, so `kubectl get pb` lists them beside the workspace's own
-([specs/k8s.md](specs/k8s.md) D51). Before the upgrade to it, delete a `Playbook` of the deployment's own with one of
-these names, while the orchestrator runs: `kubectl -n factory delete pb question`, for one. Otherwise Helm refuses the
-upgrade before it changes anything, since its release didn't make that `Playbook`. A later change to one of the three
+The chart installs the built-in `question`, `job` and `software-change` as `Playbook`s in the release's namespace,
+each with its folder's files, so `kubectl get pb` lists them beside the workspace's own ([specs/k8s.md](specs/k8s.md)
+D51). The image holds no playbooks, so these three `Playbook`s are a deployment's only copy of them: the orchestrator
+and the API know only the record's playbooks, a built-in playbook's name like any other
+([specs/orchestrator.md](specs/orchestrator.md) D55, [specs/api.md](specs/api.md) D36). A fresh install refuses tasks
+(422) until the operator has delivered them, usually within seconds of its start. A later change to one of the three
 reaches a deployment that installs the chart from a checkout with its next deploy, and one that installs the published
 chart with the next raised chart version ("CI and releases", below).
 
-From the chart 0.10.0 the image holds no playbooks, so these three `Playbook`s are a deployment's only copy of them
-([specs/k8s.md](specs/k8s.md) D51). Go through the chart 0.9.0 first, and upgrade to 0.10.0 only once its three
-`Playbook`s are `Ready`, each with its folder's version:
-
-```bash
-kubectl -n factory get pb question job software-change
-```
-
-A deployment that skips 0.9.0 has none of them recorded: its running tasks ask at their next decision, and the API
-refuses new tasks (422), until the operator has delivered them, usually within seconds of its start; a fresh install
-refuses tasks for those seconds too. Going back from 0.10.0 means 0.9.0, whose image has its copies again. Before going
-back to a release from before orchestrator D55, delete every `Playbook` with a built-in's name while the orchestrator
-runs (the delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36): an older orchestrator
-stops at its start while the record holds a current version under a built-in's name.
+Don't change a built-in playbook through a `Playbook` of its name: copy its folder under a new name and change the
+copy. Helm refuses an install or an upgrade, before it changes anything, while the release's namespace holds a
+`Playbook` named `question`, `job` or `software-change` that its release didn't make: delete that one first, while the
+orchestrator runs (the delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36):
+`kubectl -n factory delete pb question`, for one. A built-in playbook's `Playbook` that someone deletes by hand is out
+of use like any other: new tasks of it are refused, and its running tasks ask at their next decision, until the next
+upgrade with Helm makes it again.
 
 The chart doesn't install `test-flow` and `test-guards`; whoever runs the integration checks applies them from a
 checkout ([specs/orchestrator.md](specs/orchestrator.md)'s integration runs):
@@ -539,93 +468,6 @@ srt playbook render playbooks/test-flow playbooks/test-guards | kubectl -n facto
 Who may create or change a `Playbook` programs the factory's jobs: their prompts, their tools and, through a template's
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
 D47). The chart grants it only to the operator.
-
-A deployment that moves to this release from one before it may still mount its playbooks as ConfigMaps,
-`factory-playbook-<name>`, through `workspace.playbooks`, which this release's chart no longer reads
-([specs/k8s.md](specs/k8s.md) D49): the orchestrator and the API take a workspace's playbook from the record alone, so a
-folder without its `Playbook` goes out of use at the deploy ([specs/contracts.md](specs/contracts.md) D31, D32). Before
-deploying this release, apply each of `workspace.playbooks` as a `Playbook` from the folder its ConfigMap was made
-from, and check that it is `Ready` with its folder's version ([specs/playbooks.md](specs/playbooks.md) R6): the two
-lines below print the same version, the first the `Playbook`'s, the second the folder's, from the playbooks' loader.
-
-```bash
-kubectl -n factory get pb summarize -o jsonpath='{.status.version}{"\n"}'
-uv run python -c 'import sys, pathlib; from shibui_runtime.factory.playbooks.load import version_of; print(version_of(pathlib.Path(sys.argv[1])))' conf/playbooks/summarize
-```
-
-Once, after this release is deployed: remove `workspace.playbooks` and `workspace.playbooksChecksum` from the
-deployment's values (the chart no longer reads them) and delete the playbooks' ConfigMaps:
-
-```bash
-kubectl -n factory delete configmap factory-playbook-<name>
-```
-
-## Without a broker (M11)
-
-From M11 the factory runs no broker ([specs/contracts.md](specs/contracts.md) D33, D34): a running job's live output
-is its pod's log, and the API streams a task's status from Postgres. The chart 0.8.0 has no RabbitMQ: no StatefulSet
-`rabbitmq`, no Services `rabbitmq` and `rabbitmq-pods`, and no value `rabbitmq`; values that still set it render as
-without it ([specs/k8s.md](specs/k8s.md) D50).
-
-A deployment that upgrades to it keeps two things of the broker: the claim `data-rabbitmq-0`, which Kubernetes leaves
-when Helm deletes the StatefulSet, and `factory-env`'s key `FACTORY_RABBITMQ_PASSWORD`. Both go by hand, and the key
-only after the deploy: the chart before it names the key, and its `api` and `rabbitmq` don't start without it. Once
-the deploy has passed, in this order:
-
-1. No `rabbitmq` StatefulSet or pod is left: the command answers `No resources found`.
-
-   ```bash
-   kubectl -n factory get statefulsets,pods -l app.kubernetes.io/name=rabbitmq
-   ```
-
-2. Delete the claim, with RabbitMQ's data; the queues and the exchange on it go with it.
-
-   ```bash
-   kubectl -n factory delete pvc data-rabbitmq-0
-   ```
-
-3. Remove the key's line from `docker/.env`, the file staying mode 600:
-
-   ```bash
-   (set -e; umask 077; grep -v '^FACTORY_RABBITMQ_PASSWORD=' docker/.env > docker/.env.new; mv docker/.env.new docker/.env)
-   ```
-
-4. Make `factory-env` again from the file ("The Secrets", above), and check its keys: `FACTORY_POSTGRES_PASSWORD`,
-   `FACTORY_API_TOKEN` and `FACTORY_OPERATOR_TOKEN`, and no `FACTORY_RABBITMQ_PASSWORD`.
-
-   ```bash
-   kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
-   kubectl -n factory describe secret factory-env
-   ```
-
-A pod reads the Secret only when it is recreated ("The Secrets", above); no workload reads the key any more, so none
-needs a restart for it. Remove `rabbitmq` from the deployment's values too: the chart no longer reads it.
-
-To go back to a release before this one, which runs RabbitMQ again: the published chart 0.7.0 runs, by default, the
-image of the commit that published it (M10's cleanup); to run a later commit before this step, set `image.tag` to it.
-
-1. First, if step 3 above removed it, put `FACTORY_RABBITMQ_PASSWORD` back into `docker/.env`, and make `factory-env`
-   again with step 4's first line: that release's `api` and `rabbitmq` take the key by a reference that isn't
-   optional, and neither starts without it. The command refuses a file that holds the key already. A new value is
-   right here: step 2 deleted the claim before step 3 removed the key, so RabbitMQ starts on a new claim and takes it
-   at its first start.
-
-   ```bash
-   (set -e; test -f docker/.env || { echo 'there is no docker/.env' >&2; exit 1; }; if grep -q '^FACTORY_RABBITMQ_PASSWORD=' docker/.env; then echo 'docker/.env holds FACTORY_RABBITMQ_PASSWORD already' >&2; exit 1; fi; r=$(openssl rand -hex 32); printf '\nFACTORY_RABBITMQ_PASSWORD=%s\n' "$r" >> docker/.env)
-   ```
-
-2. If the deployment removed `rabbitmq` from its values, put back the settings it wants, its `nodeSelector` for one:
-   the chart 0.7.0's default names no node.
-
-3. Deploy it, for example:
-
-   ```bash
-   helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version 0.7.0 -n factory -f values.yaml
-   ```
-
-Its RabbitMQ starts on a new claim when the old one was deleted. An API from before M11's step 3, such as the image
-0.7.0 runs by default, makes the exchange, the dead letters and the workers' account again at its start; from step 3
-on, the API uses none of them.
 
 ## Build
 

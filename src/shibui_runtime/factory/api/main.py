@@ -3,9 +3,7 @@ FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the bucket is requi
 sessions, api R26, D21); the workers' AWS credentials come from boto3's default chain, or the role FACTORY_AWS_ROLE_ARN
 names (worker D41), and the S3 client is made without any call to S3 or STS. M9: the Kubernetes client (R32) is made
 without a call, and a missing token file fails its calls, not the start. M10 (R2, D31, D36): the start reads no
-playbook; `POST /tasks` reads the record's (R33), and the default is `question`, which no setting changes. M11 (R1, R2,
-D33): no broker; AMQP_URL, RABBITMQ_MANAGEMENT_URL and FACTORY_WORKER_AMQP_URL aren't read, and a value still set is
-ignored."""
+playbook; `POST /tasks` reads the record's (R33), and the default is `question`, which no setting changes."""
 
 from __future__ import annotations
 
@@ -42,9 +40,8 @@ def now() -> datetime:
 @dataclass(frozen=True)
 class Config:
     """R1: the API's settings, from its environment. The token and the database's URL, which holds its password, stay
-    out of its repr. A variable it doesn't read, such as the switch an older chart set (D30), (M11, D33) the broker's
-    variables an older chart set, or (D36) the playbooks' directory and the default playbook an older API read, is
-    ignored."""
+    out of its repr. A variable it doesn't read, such as the switch an older chart set (D30), or (D36) the playbooks'
+    directory and the default playbook an older API read, is ignored."""
 
     database_url: str = field(repr=False)
     token: str = field(repr=False)  # R24 (M5)
@@ -72,7 +69,7 @@ class Config:
 
 
 async def run(env: Mapping[str, str] | None = None) -> None:
-    """R2 (D33, D36): the store and its migrations, then it serves; no broker, and no playbook read."""
+    """R2 (D36): the store and its migrations, then it serves; no playbook read."""
     from shibui_runtime.factory.store.postgres import PgStore
 
     config = Config.from_env(os.environ if env is None else env)  # R24: before the store is reached

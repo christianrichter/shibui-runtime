@@ -1,5 +1,5 @@
-"""Claude Code's stream-json output: lines in, the run's state and from M11 the live lines out (worker R16, R17, R42);
-ported from the old pipeline (945bbc7)."""
+"""Claude Code's stream-json output: lines in, the run's state and from M11 the live lines out (worker R16, R17,
+R42)."""
 
 from __future__ import annotations
 

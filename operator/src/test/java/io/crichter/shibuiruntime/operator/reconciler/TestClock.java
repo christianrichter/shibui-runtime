@@ -7,7 +7,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** The system's time plus an offset a test moves forward, for R7's and R12's durations (decision 5). */
+/** The system's time plus an offset a test moves forward, for R7's and R12's durations. */
 final class TestClock extends Clock {
     private final AtomicReference<Duration> offset = new AtomicReference<>(Duration.ZERO);
 

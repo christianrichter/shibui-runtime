@@ -1,4 +1,4 @@
-"""A command in its own process group (worker D19, R30, R41): `Runner`, for the worker's setup commands, and `spawn` and
+"""A command in its own process group (worker D19, R41): `Runner`, for the worker's setup commands, and `spawn` and
 `supervise`, which `Runner` shares with the router's call (orchestrator R32). `send_signal` and `wait_exit` are
 `run_claude`'s too (worker R18, R19)."""
 
@@ -18,7 +18,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# A setup command that hangs would keep its job alive on its alive file forever (D19, R37).
+# A setup command that hangs would keep its job alive on its alive file until its Job's deadline (D19, R37;
+# operator D9).
 SETUP_TIMEOUT_S = 900.0
 KILL_WAIT_S = 10.0  # for the exit, or the pipes' end, after a SIGKILL to the group
 PIPE_WAIT_S = 10.0  # for the pipes' end after the exit, before the group is killed
@@ -97,7 +98,7 @@ async def supervise(
       once, without the output.
     - After the exit: up to `pipe_wait_s` for the pipes' end, then SIGKILL to the process group (logged with the
       command's `name` when given), and with `rewait_s` up to that long again.
-    - A cancel kills the process group (R30; R41's SIGTERM) and is raised again. The readers and the writer are always
+    - A cancel kills the process group (R41's SIGTERM) and is raised again. The readers and the writer are always
       cleaned up.
     """
     assert proc.stdout is not None
@@ -136,7 +137,7 @@ async def supervise(
             if rewait_s is not None:
                 await asyncio.wait(pending, timeout=rewait_s)
     except asyncio.CancelledError:
-        # R30: a cancel ends the command with what it started (D19's process group)
+        # R41: a cancel ends the command with what it started (D19's process group)
         send_signal(proc, signal.SIGKILL, group=True)
         raise
     finally:
@@ -176,7 +177,7 @@ class Runner:
             exited = await supervise(
                 proc, timeout_s=timeout_s, on_timeout=kill, pipe_wait_s=PIPE_WAIT_S, rewait_s=KILL_WAIT_S, name=args[0]
             )
-        except asyncio.CancelledError:  # R30's cancel, R41's SIGTERM: the log names what was stopped
+        except asyncio.CancelledError:  # R41's SIGTERM: the log names what was stopped
             log.warning('%s stopped: its process group killed', ' '.join(args[:2]))
             raise
         if exited.returncode is None:

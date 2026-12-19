@@ -1,14 +1,13 @@
-# The orchestrator (k8s R3; orchestrator R23, R40): a StatefulSet of one, `Parallel` (D23), so that a replacement
-# starts only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret `secrets.envDockerFile`,
-# mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). Postgres's password
-# and the sync call's token come from `secrets.env` by key, before the URL (R10); nothing of `secrets.envDocker`, and
-# no AWS_REGION: it uses no S3 (R10; orchestrator D44). It reaches neither the broker nor the Kubernetes API
-# (orchestrator D49): its pod runs as factory-orchestrator without its token (R2, D8), and gets no broker variable;
-# the sync calls listen on 8020, behind the Service orchestrator (R3; orchestrator R43, R47). FACTORY_LINEAR_KEYS only
-# when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
+# The orchestrator (k8s R3; orchestrator R23, R40): a StatefulSet of one, `Parallel` (D23), so that a replacement starts
+# only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret `secrets.envDockerFile`, mounted
+# at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). Postgres's password and the
+# sync call's token come from `secrets.env` by key, before the URL (R10); nothing of `secrets.envDocker`, and no
+# AWS_REGION: it uses no S3 (R10; orchestrator D44). It reaches no Kubernetes API (orchestrator D49): its pod runs as
+# factory-orchestrator without its token (R2, D8); the sync calls listen on 8020, behind the Service orchestrator (R3;
+# orchestrator R43, R47). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
 # which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's
-# repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum restarts it
-# when it changes.
+# repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum restarts it when
+# it changes.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

@@ -1,6 +1,5 @@
 """The worker's configuration, from the environment (worker R1), with from M8b `FACTORY_RESULT_DIR` (R39), required
-from the cleanup of Dec 18 2026 (R2), and from M11 no broker (R1, D52); and the environment Claude Code runs in (R3,
-R15)."""
+from the cleanup of Dec 18 2026 (R2); and the environment Claude Code runs in (R3, R15)."""
 
 from __future__ import annotations
 

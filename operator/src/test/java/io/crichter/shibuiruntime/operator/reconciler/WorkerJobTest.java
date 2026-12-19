@@ -40,7 +40,7 @@ class WorkerJobTest {
         return factoryJob;
     }
 
-    /** Operator R9 (decision 6): the Job made from the template. */
+    /** Operator R9: the Job made from the template. */
     @Test
     void theJobIsTheTemplateWithItsEdits() {
         String before = SERIALIZATION.asJson(SETTINGS.template());
@@ -170,7 +170,7 @@ class WorkerJobTest {
                 .build();
     }
 
-    /** Operator R5 (decision 7): container states with and without a startedAt, the zero time of 1970 among them. */
+    /** Operator R5: container states with and without a startedAt, the zero time of 1970 among them. */
     @Test
     void aStartIsAStartedAtAfter1970() {
         Instant start = Instant.parse("2026-12-07T10:00:00Z");
