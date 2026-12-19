@@ -204,8 +204,9 @@ A task's text is a Linear issue's title and description, or the text you give `s
   is always "A change the spec doesn't describe: stop and ask. A line this change makes untrue, because it restates
   or cites what changes, isn't such a change: update it and name it in the MR's description."
 - **No other issue's ID.** The text names no Linear issue but the task's own: the MR guard refuses to complete a task
-  whose MR names another ([specs/orchestrator.md](specs/orchestrator.md) D16, R36). A task started with `srt submit`
-  has no issue of its own, so for it any Linear issue ID is refused.
+  whose MR names another issue of the deployment's Linear keys (the chart's `orchestrator.linearKeys`,
+  `FACTORY_LINEAR_KEYS`), and refuses none when there are no keys ([specs/orchestrator.md](specs/orchestrator.md) D16,
+  R36, D34). A task started with `srt submit` has no issue of its own, so for it every ID of those keys is refused.
 
 ## From Linear
 

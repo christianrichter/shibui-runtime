@@ -33,7 +33,7 @@ exception: a workspace's playbook may leave the merge to its repo's CI, on a lab
   orchestrator code.
 - It works with GitLab and GitHub repos alike: an MR on GitLab, a pull request on GitHub, each forge's commands chosen
   by the host of the repo's URL ([specs/playbooks.md](specs/playbooks.md) D32).
-- It runs on a k8s cluster, with its own S3 bucket and user ([specs/k8s.md](specs/k8s.md)).
+- It runs on a k8s cluster, with its own S3 bucket and AWS identity ([specs/k8s.md](specs/k8s.md)).
 
 ## Principles
 

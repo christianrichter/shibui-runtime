@@ -26,7 +26,9 @@ delegated to the factory into a task.
 - **A change under `operator/` runs `make operator-check` before pushing:** CI's `operator` job runs it (operator D16,
   D19), with the JDK 25 on `PATH` (the image's, worker D44). A change to the classes of the `FactoryJob`, `JobResult`,
   `PlaybookRun`, `RunMessage` or `Playbook` resource runs `make operator-crd` and commits the definitions it writes into
-  `charts/factory/crds/`; `make operator-check` fails while one is stale (operator R22).
+  `charts/factory/crds/`; `make operator-check` fails while one is stale (operator R22). Its first run in a job's
+  container downloads and compiles everything (6 min 38 s on Dec 18 2026, 7 s run again), and a foreground command
+  ends after 10 minutes at most, so a job runs it once, early.
 - **The suite stays offline:** no S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`tests/CLAUDE.md`), through `tests/factory_pg.py`.
@@ -112,8 +114,11 @@ make operator-crd           # charts/factory/crds/ from the operator's classes (
 uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)
 make build                  # the factory's image: shibui-runtime + christianrichter/shibui-runtime:<commit> (Docker)
 make operator-build         # the operator's image (operator/Dockerfile), tagged as make build tags its own (Docker)
+                            # no Docker in a job: both run in CI or on a host; its PR first builds a changed Dockerfile
 make operator-upload        # pushes it to ghcr.io/christianrichter/shibui-runtime-operator:<commit> (CI's login)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init; docs.yml)
+                            # run before pushing docs/, website/ or zensical.toml; its output must say No issues found
+                            # no PR builds the site (docs.yml: a push to master only), and a dead link fails no build
 make docs-serve             # the docs site's preview on localhost:8000
 ```
 

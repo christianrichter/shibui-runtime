@@ -98,6 +98,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - fabric8 8.0.0's mock server, in CRUD mode, appends to an array on a JSON merge patch, where the API server replaces
   it (RFC 7386), so a merge patch that empties `finalizers` leaves them there; the operator writes a run's
   finalizers with a JSON Patch that replaces the list whole instead (R25, Dec 14 2026).
+- fabric8 8.0.0's mock server gives a new object the `generation` 1 and raises it on a change of the spec, not on a
+  write of the status or of the metadata, such as the finalizers (`PlaybookReconcilerTest`, Dec 19 2026).
+- fabric8 8.0.0's client reads an object before it patches it from a text (`patch(PatchContext, String)`), so a test
+  that counts an object's reads counts around its own patches (`FactoryJobReportTest`'s `patchReads`, Dec 19 2026).
 - jsonschema2pojo 1.3.3's command line drops the fields a schema doesn't name, unlike its Maven plugin, unless it runs
   with `--enable-additional-properties`, which the build passes so that `RunAnswer` keeps each `job` whole (R22,
   Dec 14 2026).
@@ -113,6 +117,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   its status, makes no reconcile (R33).
 - A `rescheduleAfter` that a reconcile returns replaces the maximum interval for its resource
   (`EventProcessor.reScheduleExecutionIfInstructed`, JOSDK 5.7.0's sources, Dec 18 2026); R26 rests on it.
+- JOSDK 5.7 sends a resource that is being deleted to a plain reconciler only when that reconciler is called on every
+  event (`withTriggerReconcilerOnAllEvents(true)`, which all three reconcilers' `register` use); otherwise only a
+  `Cleaner` gets it, and JOSDK adds the `Cleaner`'s finalizer to every resource (`FactoryJobReconciler.register`, and
+  `FactoryJobFinalizerTest`: a `FactoryJob` made without the finalizer keeps none, Dec 19 2026). R15b, R17b, D23, R31
+  and R36 rest on it.
 
 ## Decisions
 

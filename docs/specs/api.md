@@ -315,8 +315,8 @@ job's live output is its worker's log, which the API doesn't read (D33).
 - **R21** The Deployment `api` ([k8s](k8s.md) R3, D28): the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.api`, the port 8000, `DATABASE_URL` with Postgres's password ([store](store.md) R23) and
   `FACTORY_API_TOKEN` (R24), the password and the token from the Secret `factory-env` ([k8s](k8s.md) R10), ready once
-  its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of its variables by key from
-  `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2), for a task's inputs and the sessions (R26). (M9) Its
+  its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); the variables [inputs](inputs.md) R2 takes by key from
+  `factory-env-docker`, and `AWS_REGION`, for a task's inputs and the sessions (R26). (M9) Its
   pod runs as the ServiceAccount `factory-api` and mounts its token ([k8s](k8s.md) D43, R2).
 - **R22** Removed (Nov 15 2026); the ports and the names are [k8s](k8s.md) R3's and R8's.
 

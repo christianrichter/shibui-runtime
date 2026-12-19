@@ -14,6 +14,7 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 | Scope and order | The Linear issue. It points to the spec and repeats none of it. |
 | A spec's status | Its row in the table below: the status; the spec's header points to the row |
 | How it was built: what was built when, the measurements, the runs, the costs | git and the MR descriptions |
+| The history of [DESIGN.md](../DESIGN.md), [OVERVIEW.md](../OVERVIEW.md) and [RUNTIME.md](../RUNTIME.md), which say only what holds now | DESIGN.md's table "Milestones"; RUNTIME.md keeps no one-time upgrade step once the release that needs it is deployed |
 
 - **A spec stays true.** When an implementation has to deviate from its spec, the same MR changes the spec. A spec
   describes what is built or about to be built, never what was once planned.

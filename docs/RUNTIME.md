@@ -22,7 +22,7 @@ R40), and `srt replay` reads the checkout's copy on the host (or `FACTORY_ENV_FI
 
 | Variable | Source | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | GitHub PAT | A job: git, through its credential helper, which reads it from the environment, and `gh` for GitHub (worker R4, D32) |
+| `GITHUB_TOKEN` | A GitHub PAT; a classic one needs the scopes `repo`, and `workflow` for a job that changes a file under `.github/workflows/`: GitHub refuses that push without it | A job: git, through its credential helper, which reads it from the environment, and `gh` for GitHub (worker R4, D32) |
 | `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
 | `ANTHROPIC_API_KEY` | An API key from the Claude Console | Claude Code auth, the jobs' and the router's: this or `CLAUDE_CODE_OAUTH_TOKEN` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude setup-token`, on a Claude subscription | Claude Code auth, the jobs' and the router's: this or `ANTHROPIC_API_KEY` |
@@ -541,6 +541,10 @@ chart of a clone, `charts/factory/`, with a values file, `helm upgrade --install
 ([specs/k8s.md](specs/k8s.md) D35, D37; `examples/values.yaml` is an example). The operator runs a worker for each
 `FactoryJob`, a Job named `factory-worker-<job id>-a<attempt>-<restarts>` (operator R9; "The operator", above). A
 worker reads its job file and exits with worker R22's code.
+
+The chart's `git.name` and `git.email` are the name and e-mail every job's commits are authored with
+([specs/worker.md](specs/worker.md) D40): a forge links a commit to an account by its e-mail, and the default is
+`Claude` and `claude@localhost`.
 
 ```bash
 docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
