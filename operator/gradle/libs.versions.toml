@@ -1,8 +1,11 @@
 # Every version of the operator's build, each fixed (operator R21, k8s A10): no `+`, no `latest.*`, no range, no
 # `-SNAPSHOT`. fabric8 is the version JOSDK's release builds on, and its CRD generator the same. A change here is
-# followed by `./gradlew dependencies buildEnvironment --write-locks` and
-# `./gradlew --write-verification-metadata sha256 check writeCrd spotlessApply` (the lockfiles and
-# gradle/verification-metadata.xml)
+# followed by this run in operator/, which writes the lockfiles and gradle/verification-metadata.xml from an empty
+# Gradle home, as CI's build starts from one. From a filled home some checksums are missing (earlier jobs saw a
+# `.module` file and parent POMs missing), and a build from scratch, as CI's is, then fails; `--write-locks` without
+# `--write-verification-metadata sha256` failed from an empty home:
+#   GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-locks --write-verification-metadata sha256 \
+#     dependencies buildEnvironment check writeCrd spotlessApply
 
 [versions]
 josdk = "5.7.0"
