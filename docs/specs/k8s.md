@@ -19,8 +19,8 @@
 ## The task
 
 The factory runs on a k8s cluster, and only there: one image, its entrypoints, its environment variables and its
-credentials, from the env files on the host, with the deployment's own S3 bucket and user. It doesn't rely on the
-cluster's NetworkPolicies, and runs on a cluster whose network plugin enforces none; until M8b it didn't rely on its
+credentials, from the env files on the host, with the deployment's own S3 bucket and AWS identity. It doesn't rely on
+the cluster's NetworkPolicies, and runs on a cluster whose network plugin enforces none; until M8b it didn't rely on its
 authorization either, and from M8b it needs one that limits each token to its Role (RBAC), since each worker's pod
 holds a token in its sidecar (D1, D42). So the factory keeps jobs away from what they mustn't use with credentials, not
 with networks: a token for the API, a password for Postgres, and no ServiceAccount token in any of its pods but the

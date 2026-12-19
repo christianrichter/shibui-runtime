@@ -358,8 +358,10 @@ when they are acknowledged, how they may change.
   stamp; the API takes the status events from the record ([api](api.md) R30).
 - **R5** S3: the bucket named by `FACTORY_S3_BUCKET` (eu-central-1). The keys are `sessions/<session id>.jsonl`,
   `sessions/<session id>/…`, `artifacts/<task id>/<job id>/<name>` and `inputs/<task id>/<message id>/<name>`, built by
-  `session_key`, `session_dir_prefix`, `artifact_key` and `input_key` ([inputs](inputs.md) R6). `project_dir_name`
-  gives the directory under `~/.claude/projects/` that a session started in a working directory belongs to.
+  `session_key`, `session_dir_prefix`, `artifact_key` and `input_key` ([inputs](inputs.md) R6); `session_path` gives
+  the path of a file of a session's directory, `<session id>/<relative>` normalised, or none for an empty path, one
+  ending in `/` or one outside `<session id>/`. `project_dir_name` gives the directory under `~/.claude/projects/` that
+  a session started in a working directory belongs to.
 - **R5a** Removed (M11, D33): `contracts.py` holds no broker account.
 
 ### Messages

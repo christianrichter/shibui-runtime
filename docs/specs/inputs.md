@@ -22,7 +22,7 @@
     workspace file's content;
   - [clients](clients.md) R2's commands and [clients](clients.md) D15's timeouts of a request;
   - [k8s](k8s.md) R9's `factory-env-docker` ("for the workers' `envFrom`") and [k8s](k8s.md) R10's row for `api`,
-    which gains R2's three keys of that Secret;
+    which gains R2's keys of that Secret;
   - [linear](linear.md) D1's and [linear](linear.md) R15's 10 seconds, [linear](linear.md) R7's 5 seconds,
     [linear](linear.md) D15's "up to 5 seconds of lag" and [linear](linear.md) R34's "every 10 minutes",
     [linear](linear.md) D25's one accepted gap and [linear](linear.md) R10's next try, which sends the same write,
