@@ -20,6 +20,9 @@ context repos and one naming its MCP servers, when it has them. What holds for e
 - **A long text goes by file.** Claude Code refuses a Bash command it can't parse, and a long text inside a command (an
   MR's description, a note) fails that check: write it with the Write tool to a file under `local_state/`, and pass
   that file to the command.
+- **An escape typed into Edit or Write is its character.** A `\uXXXX` escape in the input of Edit or Write reaches the
+  file as the character itself. Where the escape itself is wanted, for example for U+2028 or U+FEFF, the code writes
+  it another way (`\N{NAME}`, `chr(0x2028)`), and the file is checked with `grep -P`.
 - **A read-only job writes nothing,** `local_state/` included.
 - **No memory.** Claude Code's memory is off; nothing from earlier sessions is loaded, and nothing is saved for later
   ones.

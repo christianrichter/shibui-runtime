@@ -718,10 +718,11 @@ sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches n
   directly, another repo named in the repo's docs at the path the context repos' line gives when it is a context repo
   and absent otherwise, the instructions for interactive sessions that don't apply, the worker creating `local_state/`
   in the clone (R9, D24), empty but for the task's inputs, and the manifest that lists them ([inputs](inputs.md) R15),
-  and a job's scratch files going there, never under `/tmp`, a long text passed to its command by a file there, a
-  read-only job writing nothing, no memory, the result through the schema, proposals instead of memory writes, nobody
-  answering questions during the job, and the principle *Build the least that meets the spec*, D27), its trailing white
-  space cut and one newline added; then the workspace's rules, `/opt/factory/conf/workspace.md` (the workspace's
+  and a job's scratch files going there, never under `/tmp`, a long text passed to its command by a file there, an
+  escape typed into Edit or Write reaching the file as its character, a read-only job writing nothing, no memory, the
+  result through the schema, proposals instead of memory writes, nobody answering questions during the job, and the
+  principle *Build the least that meets the spec*, D27), its trailing white space cut and one newline added; then the
+  workspace's rules, `/opt/factory/conf/workspace.md` (the workspace's
   `workspace.md`, D29, D35: the rules of sessions on Christian's host that don't apply, the host's `local_state/` and
   `.local/` absent, `uv run <tool>`, a pipeline's exit code, the `pgrep -f` pitfall, claims verified before the result
   states them, and where another rule goes), its trailing white space cut and one newline added. The factory's file
