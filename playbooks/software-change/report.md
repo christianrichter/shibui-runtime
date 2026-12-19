@@ -23,14 +23,15 @@ limits:
   max_turns: 20
 router_fields: [posted]
 ---
-{#- playbooks R16, R17, D12, D19, D30, D32, D36, D47, D52, D54: report, rendered from the jobs; finished jobs give
+{#- playbooks R16, R17, D12, D19, D30, D32, D36, D47, D52, D54, D62: report, rendered from the jobs; finished jobs give
     their results, failed ones their reason. The pipeline is read once, for the head of the newest finished implement
     or fix, without waiting; without one, not at all (D19). The note is written to a file in `local_state/` and posted
     from that file, not inside the command (D30). On GitHub (D32) the pipeline is the head's checks, read with `gh pr
     view`, and the note a `gh pr comment`. D36: the counts line names the five kinds; a review result from before them,
     without `counts.precision`, renders 0. D52: a finished round's `suppressed` entries follow its counts line. D54:
     the note's `MR:` line, the first case that fits; only in the last does a step mark the MR ready. linear D29: the
-    result's `ready`, true only when the ready command ran and succeeded, which the Linear adapter reads. -#}
+    result's `ready`, true only when the ready command ran and succeeded, which the Linear adapter reads. D62: after
+    the `MR:` line, the `proposals` of every finished implement, one line each, the tokens escaped; none, no section. -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set github = task.forge == 'github' -%}
 {%- set poster = 'gh pr comment' if github else 'glab mr note create' -%}
@@ -44,6 +45,9 @@ router_fields: [posted]
 {%- set head = (commits | last).result.head if commits else '' -%}
 {%- set newest = (made | last) if made else none -%}
 {%- set failing = (commits | last).result.checks | rejectattr('exit_code', 'equalto', 0) | list if commits else [] -%}
+{%- set suggested = namespace(all=[]) -%}
+{%- for j in jobs if j.template == 'implement' and j.state == 'finished' %}{% set suggested.all = suggested.all + (j.result.proposals | default([])) %}{% endfor -%}
+{%- macro oneline(text) %}{{ text.split() | join(' ') | replace('FACTORY_PIPELINE', 'FACTORY\\_PIPELINE') | replace('FACTORY_MR', 'FACTORY\\_MR') }}{% endmacro -%}
 {%- set ready = false -%}
 {%- if newest and newest.state != 'finished' -%}
 {%- set mr = 'not marked ready: ' ~ newest.template ~ ' ' ~ newest.id[:8] ~ ' ' ~ newest.state -%}
@@ -145,6 +149,13 @@ Pipeline: not read, since no implement or fix job reported a head.
 {%- endif %}
 
 MR: {{ mr }}
+{%- if suggested.all %}
+
+### Suggestions
+{% for p in suggested.all %}
+- {{ oneline(p.proposal) }} (reason: {{ oneline(p.reason) }})
+{%- endfor %}
+{%- endif %}
 {%- set round = namespace(n=0) %}
 {%- for r in jobs if r.template == 'review' %}
 {%- set round.n = round.n + 1 %}

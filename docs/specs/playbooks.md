@@ -642,6 +642,26 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   playbook they know is the record's (Christian, Dec 18 2026); the loader takes the names and texts without writing
   them into a temporary folder, which only the image's copies' way needed, so a name no file system takes (one above
   255 bytes) is a file's name like any other.
+- **D62** The report's note lists the suggestions of the task's implement jobs (Christian, Dec 19 2026), an addition
+  to the note as D52's suppressed findings are: an implement's `proposals` were only in its raw result, so nobody saw
+  them; of 131 results, 93 held some, 146 in all.
+  - The section stands right after the note's `MR:` line and before the first round, so that it is seen before the
+    merge: a blank line, the heading `### Suggestions`, a blank line, then one bullet per suggestion,
+    `` - <proposal> (reason: <reason>) ``; the rounds follow as before. The template renders it from `jobs`, inside the
+    note; the job copies it and judges nothing.
+  - It lists the `proposals` of every finished implement job of the task, oldest job first, and within a job in the
+    result's order. Failed and lost jobs have no result and are passed over; a result without the key `proposals` has
+    none; fix has no `proposals`. Without any, the section isn't there, and the prompt is byte for byte what it was
+    before this decision.
+  - A suggestion can't change what the job does. In each `proposal` and `reason`, every run of whitespace (line breaks,
+    `\r`, tabs, spaces) is one space, and leading and trailing whitespace is dropped, so each bullet is one line and no
+    suggestion starts a line of its own: no heading, no `## The factory's report`, no `---`, no "The note:", no code
+    fence. Every `FACTORY_PIPELINE` and `FACTORY_MR` in it is `FACTORY\_PIPELINE` and `FACTORY\_MR`, so the tokens
+    stand only where the template puts them. Backticks and every other character stay as they are. The job's steps,
+    everything before the prompt's `---`, are the same as without the section.
+  - Nothing acts on them: Christian takes one by a reply, in a later task or by hand, and no state is kept of which
+    were taken. What a job may suggest stays as it is: only implement has the field, its prompt and its schema don't
+    change, and there is no limit on their number.
 
 ## Requirements
 
@@ -916,9 +936,11 @@ matter's (D46).
     written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30, D32). The note's
     `MR:` line holds the first of D54's cases that fits; only in the last, with a head and the newest implement or fix
     finished with passing final checks, does step 2 hold the ready command, in a flush-left block, before the step
-    that posts, and the line the token `FACTORY_MR` (D54). Every command in a block is one report's tools allow. The
-    step that posts sets `ready` to whether step 2's ready command succeeded when that step is rendered; in the other
-    cases with a head, and in the paragraph without one, to false; on both forges alike ([linear](linear.md) D29).
+    that posts, and the line the token `FACTORY_MR` (D54). After the `MR:` line, the `proposals` of every finished
+    implement, oldest first, each one bullet on one line with its reason and the tokens escaped, and no section
+    without any (D62). Every command in a block is one report's tools allow. The step that posts sets `ready` to
+    whether step 2's ready command succeeded when that step is rendered; in the other cases with a head, and in the
+    paragraph without one, to false; on both forges alike ([linear](linear.md) D29).
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
   a data project's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are
   checked with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that
@@ -974,7 +996,7 @@ Offline, in CI:
 - **A2** `tests/test_factory_playbooks.py`: R4, R7 and R8, offline.
 - **A3** `tests/test_factory_playbooks.py`: R9 and D18, offline.
 - **A4** `tests/test_factory_playbooks.py`: R15 to R18, D6, D18, D19, D21, D28, D30 to D32, D34, D36, D40, D46 to D52,
-  D54 to D56, D59, [worker](worker.md) D29 and [linear](linear.md) D29, offline.
+  D54 to D56, D59, D62, [worker](worker.md) D29 and [linear](linear.md) D29, offline.
 - **A5** `tests/test_factory_playbooks.py`: R6 and D60, offline.
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
