@@ -78,7 +78,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   by the spec check, Nov 3 2026); and the skill's arguments state the round's scope (the staged diff; earlier commits
   for context only), since the job's clone has no upstream (Christian, Nov 3 2026). Since D37 the job's Bash also edits:
   it applies the mutations of step 4 and undoes each, its only edits, so a deny rule for edits through Bash would
-  disable that step.
+  disable that step. On 2.1.353 (Dec 20 2026, two review rounds of an earlier task run again in the image) the skill
+  kept to the staged diff in both rounds, the second one to the fix's commit, and its findings came in the Skill tool's
+  result text (`extraction` `text`). It marks a minor finding "nit", and from 2.1.328 on it reports bugs and CLAUDE.md
+  violations, not cleanups.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's level by round (D31), review's limit of rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with
   a data project's in M6 (Christian, Nov 3 2026).
