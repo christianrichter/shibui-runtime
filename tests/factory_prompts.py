@@ -1,7 +1,7 @@
 """Every prompt the built-in playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34,
 linear R43), for a task of a GitLab repo (the fixture workspace's alpha) or a GitHub repo (its beta), with a Linear
 issue or without one, through the package's `Story` (playbooks R19), to which software-change's stories pass its spec
-and its sample results. The `job` playbook runs its task's template unrendered and has no case. The tests of linear R43
+and its sample results, and small-change's its text alone (D63). The `job` playbook runs its task's template unrendered and has no case. The tests of linear R43
 render these histories. And the router's prompt, the frame and software-change's prose with its input (playbooks A7,
 orchestrator R25, R31)."""
 
@@ -15,6 +15,7 @@ from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.testing import Story
 from tests.factory_samples import disposition
+from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
@@ -31,7 +32,16 @@ MR_CASES = {
     'software-change/fix-no-review-new': 4,
     'software-change/fix-no-review-resumed': 4,
     'software-change/fix-second-round': 4,
+    'small-change/implement-new': 5,
+    'small-change/implement-resumed': 5,
+    'small-change/fix-review-new': 4,
+    'small-change/fix-review-resumed': 4,
+    'small-change/fix-no-review-new': 4,
+    'small-change/fix-no-review-resumed': 4,
+    'small-change/fix-after-the-end': 4,
 }
+TEXT = 'Make `srt session pull` exit with 3 when the session is missing.'  # small-change's task: its text, its spec
+ASKED = 'Exit 3 or 4 for a missing session?'  # implement's question in small-change's stories
 
 
 def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any], attached: bool) -> dict[str, str]:
@@ -122,6 +132,59 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any], att
     return cases
 
 
+def _small_change(book: Playbook, repo: str, task_fields: dict[str, Any], attached: bool) -> dict[str, str]:
+    """playbooks D63's paths: implement new and after its question's reply, the two reviews, fix with its review and
+    without, new and resumed, a fix after the end, ask, and the report with the second review's findings open and
+    without a head."""
+    cases: dict[str, str] = {}
+
+    def story() -> Story:
+        """A task as it starts: its text, and no spec of a `spec_field` (playbooks D5)."""
+        return Story(book, repo, prompt=TEXT, attached=attached, results=sample, **task_fields)
+
+    def asked() -> Story:
+        """implement asked, and the user replied."""
+        s = story()
+        s.add('implement', result=sample('implement') | {'mr_url': '', 'questions': [ASKED]})
+        s.say('question', f'implement asks:\n\n{ASKED}', source='factory')
+        s.say('reply', 'Exit 3.')
+        return s
+
+    cases['implement-new'] = story().render('implement')
+    cases['implement-resumed'] = asked().render('implement')
+    s = asked()
+    implement = s.add('implement', cost_usd=3.5)
+    cases['review-round-1'] = s.render('review')
+    cases['ask'] = s.render('ask', params={'question': 'Why exit 3?'}, source_job=implement.id)
+    r1 = s.add('review', result=review_result('1' * 40))
+    fixed = [disposition('fix'), disposition('reject', file='src/b.py', finding='a broad except')]
+    s.add('fix', result=fix_result(str(r1.id), fixed, commit='e' * 40, head='e' * 40))
+    cases['review-second'] = s.render('review')
+    open_ = [
+        finding('src/b.py', 'test', 'no test of the exit code'),
+        finding('docs/cli.md', 'docs', 'exit 3 is unnamed'),
+    ]
+    s.add('review', result=review_result('e' * 40, open_), cost_usd=0.75)
+    cases['report-with-an-open-finding'] = s.render('report')
+    s.add('report')
+    s.say('reply', 'Add the test.')
+    cases['fix-after-the-end'] = s.render('fix')
+
+    for review in (True, False):
+        for resumed in (False, True):
+            s = story()
+            s.add('implement', reported=resumed, cost_usd=3.5)
+            if review:
+                s.add('review', result=review_result('c' * 40), cost_usd=1.25)
+            name = f'fix-{"review" if review else "no-review"}-{"resumed" if resumed else "new"}'
+            cases[name] = s.render('fix')
+
+    s = story()
+    s.add('implement', 'failed', failure_reason='max_turns', reported=False)
+    cases['report-without-a-head'] = s.render('report')
+    return cases
+
+
 def prompt_cases(
     books: dict[str, Playbook], repo: str, *, attached: bool = False, **task_fields: Any
 ) -> dict[str, str]:
@@ -129,6 +192,8 @@ def prompt_cases(
     `attached`, every message comes with a file (inputs R10)."""
     software_change = _software_change(books['software-change'], repo, task_fields, attached)
     cases = {f'software-change/{k}': v for k, v in software_change.items()}
+    small_change = _small_change(books['small-change'], repo, task_fields, attached)
+    cases |= {f'small-change/{k}': v for k, v in small_change.items()}
 
     s = Story(books['question'], repo, prompt=PROMPT, attached=attached, **task_fields)
     cases['question/answer-new'] = s.render('answer')

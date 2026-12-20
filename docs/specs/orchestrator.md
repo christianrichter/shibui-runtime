@@ -329,9 +329,9 @@ M10's decisions:
   still be rolled back to this one. Until the third of those releases, the image's copy of a built-in was used
   whenever the record had no version of its name that loaded. From the chart 0.10.0 the image holds no playbooks
   (Christian, Dec 18 2026; [k8s](k8s.md) D51): no name is special, and the rules above hold for every name, `question`,
-  `job` and `software-change` too, whose `Playbook`s the chart installs. The orchestrator starts with the record's
-  current versions alone, and with none when the record has none; a deleted built-in playbook is out of use like any
-  other, until the next upgrade with Helm makes its `Playbook` again.
+  `job`, `software-change` and `small-change` too, whose `Playbook`s the chart installs. The orchestrator starts with
+  the record's current versions alone, and with none when the record has none; a deleted built-in playbook is out of
+  use like any other, until the next upgrade with Helm makes its `Playbook` again.
 
 ## Requirements
 

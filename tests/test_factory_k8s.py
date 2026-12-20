@@ -127,9 +127,10 @@ OBJECTS = {
     ('Ingress', 'factory-api'): 'api',
     ('Playbook', 'job'): 'factory',
     ('Playbook', 'question'): 'factory',
+    ('Playbook', 'small-change'): 'factory',
     ('Playbook', 'software-change'): 'factory',
 }
-BUILT_IN = ('job', 'question', 'software-change')  # D51: the built-in playbooks the chart renders
+BUILT_IN = ('job', 'question', 'small-change', 'software-change')  # D51: the built-in playbooks the chart renders
 
 # R10
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
@@ -342,13 +343,13 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`, and D35: no `serviceAccount.enabled`; D46: no `api.runs` from M9's
     cleanup; A14: D49: no `workspace.playbooks` or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the
-    chart's version, 0.11.0."""
+    chart's version, 0.12.0."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.11.0'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.12.0'
 
 
 @pytest.mark.parametrize('enabled', [True, False])
@@ -1636,7 +1637,7 @@ NO_PLAYBOOK = ('no built-in playbook was found under playbooks/', 'an upgrade wo
 def test_the_chart_renders_the_built_in_playbooks_as_srt_playbook_render_prints_them(
     rendered: list[dict[str, Any]],
 ) -> None:
-    """k8s A9: D51, R1: exactly the three built-in playbooks, each as `srt playbook render` prints its folder
+    """k8s A9: D51, R1: exactly the four built-in playbooks, each as `srt playbook render` prints its folder
     (clients R14), in the release's namespace with R1's labels and no annotation."""
     playbooks = by_kind(rendered, 'Playbook')
     assert sorted(playbooks) == list(BUILT_IN)

@@ -10,8 +10,9 @@
 
 ## The task
 
-An issue delegated to the factory's Linear app becomes a `software-change` task. The conversation runs in Linear's agent
-session, the chat next to the issue: the factory's questions, Christian's answers, his approvals and his stop. Each
+An issue delegated to the factory's Linear app becomes a `software-change` task, or a task of the playbook that a
+`playbook:<name>` label on the issue names (D32). The conversation runs in Linear's agent session, the chat next to
+the issue: the factory's questions, Christian's answers, his approvals and his stop. Each
 job's result becomes a comment on the issue, and the MR names the issue, so that his merge closes it. The workload
 `linear` is the only part of the factory that talks to Linear: it answers Linear's webhook, calls the API over
 HTTP as `srt` does, and keeps a small record of its own: which session holds which task, and what it has posted.
@@ -27,9 +28,9 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   one addition.
 - **D2** A sweep at start, on the cluster, where the Tailscale operator creates the Funnel by itself. The sweep finds
   sessions with no task, since Linear gives up after 3 retries over about 7 hours and may disable the webhook.
-- **D3** A delegation starts `software-change`, with the issue's title and description as the task text, and only
-  sessions Christian started count. The repo comes from a `repo:<name>` label, else a choice of the target repos with
-  buttons. A `question` playbook can come later.
+- **D3** A delegation starts `software-change`, or the playbook a `playbook:<name>` label names (D32), with the issue's
+  title and description as the task text, and only sessions Christian started count. The repo comes from a
+  `repo:<name>` label, else a choice of the target repos with buttons.
 - **D4** Replaced by D24 (Nov 13 2026).
 - **D5** A reply while a job runs is answered and dropped: a short note such as "a job is running, I'll ask when it's
   done". The API refuses it with a 409 anyway ([api](api.md) R9); no queue. Linear holds such a reply until the
@@ -262,6 +263,17 @@ Christian's, Dec 18 2026:
   and lost or misjudged. Accepted, as with every migration: an image before 0015 doesn't start on the migrated database
   ([store](store.md) R3, [k8s](k8s.md) D9).
 
+Christian's, Nov 10 and Dec 19 2026:
+
+- **D32 A label chooses the playbook** (amends D3). A label `playbook:<name>` on the issue chooses the playbook of a
+  task started from the issue, such as `small-change` ([playbooks](playbooks.md) D63); without one it is
+  `software-change`. It is read each time a task is started from the issue, first or follow-up, whatever the earlier
+  tasks' playbooks; a reply forwarded to an existing task doesn't read it, and a task that runs keeps its playbook.
+  With two or more, no task starts, and the chat says to leave one and send the request again: nothing waits and
+  nothing is stored. The adapter knows no list of playbooks: the API refuses a name that isn't one ([api](api.md) R5),
+  and the chat shows its reason, as for any refused start (R21). Why: a task whose text already says what to change
+  needs no spec and no plan, and whoever sets the label judges whether it suits the lighter playbook (R22a).
+
 ## Requirements
 
 Words: a **prompt** is an `agentActivity` of content type `prompt`, which is what Christian's delegation, mention, reply
@@ -475,7 +487,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 
 ### Starting a task
 
-- **R21** A task is started with `POST /tasks`: `playbook` `software-change`, `repo`, `ref` `master`, `prompt`,
+- **R21** A task is started with `POST /tasks`: `playbook` R22a's, `repo`, `ref` `master`, `prompt`,
   `linear_issue` the issue's identifier, `source` `linear`, and the uploads of the description and the request as files
   ([inputs](inputs.md) R18 to R22). The repo is R17's when the prompt chose one, or else the issue's newest task's
   (D24), or else R22's. The answer's ID is linked in the record in the transaction that writes the prompt's outcome,
@@ -495,6 +507,20 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `elicitation`, "Which repo?", goes out with `signal` `select` and `signalMetadata`
   `{"options": [{"label": <name>, "value": <name>}, ...]}`, one option per name of `REPO_URLS`, sorted, the prompt
   `noted`.
+- **R22a** The playbook (D32), read in R21's start from the issue as R21 reads it, right after that read: before R22's
+  repo, so that no wait for a repo begins, and before the uploads are fetched ([inputs](inputs.md) R19). A label whose
+  name starts with `playbook:`, in any case, names the rest of its name, in lower case; a label of exactly `playbook:`
+  names nothing. A label in a group comes back by its own name, so the label is one of its own named
+  `playbook:<name>`, as a repo label is (R22). The distinct names named:
+  - none: `software-change`;
+  - one: that name, as `playbook` in `POST /tasks`, sent as it is, so that a name that isn't a playbook is the API's
+    4xx, refused as R21 says;
+  - two or more: no `POST /tasks`, and R21's refusal: an `error` activity naming the labels and saying to leave one and
+    send the request again, the prompt `refused`; a session that waits for a repo stops waiting, and its stored request
+    goes, in the transaction that writes the outcome.
+
+  It is read for every task started from the issue, first or follow-up, whatever the earlier tasks' playbooks; a reply
+  forwarded to an existing task (R19) doesn't read it.
 - **R23** The prompt, for a task with a task of the issue before it, or without (D3, D24). The request is the body of
   the prompt that starts the task, or the one R22 stored:
   - a first task's: the issue's title, its description, its identifier and URL, and the request, which for a mention
@@ -732,7 +758,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 
 ## Not in scope
 
-- `question` tasks from Linear (D3), a label or the project choosing the playbook.
+- The project or a router choosing the playbook (D32), and changing the playbook of a task that runs.
+- How a result of another playbook's own templates looks in Linear: R29's per-template mapping (D9) stays as it is.
 - **A task started outside Linear that pulls an issue** ("pull linear issue GAM-…", Christian's idea, Nov 6 2026): a job
   has no Linear token and its MCP catalog holds no Linear server, so shape couldn't read the issue. It would need a
   client that reads the issue and sets `linear_issue` (`srt submit --linear-issue`), or a read-only Linear server in the
@@ -776,7 +803,9 @@ against the in-memory record in CI and against Postgres in I1.
 - **A3** `tests/test_factory_linear_prompts.py`, `tests/test_factory_linear_follow.py`,
   `tests/test_factory_linear_released.py`: R11 to R20, R22, R26, D6, D21, D22, D24 and D27, offline.
 - **A4** `tests/test_factory_linear_start.py`, `tests/test_factory_linear_prompts.py`: R17 and R21 to R23, and D31: a
-  start whose task isn't recorded yet, a task the API answers 404, the wait and the notice, offline.
+  start whose task isn't recorded yet, a task the API answers 404, the wait and the notice; R22a and D32: no playbook
+  label, one, one in capitals, one beside a `repo:` label, two (also while the session waits for a repo), an unknown
+  name, and a second task of the issue; offline.
 - **A5** `test_factory_linear_client.py`, `test_factory_linear_follow.py`, `test_factory_linear_prompts.py` and
   `test_factory_linear_service.py` in `tests/`: R24 to R27, offline.
 - **A6** `tests/test_factory_linear_render.py`, `tests/test_factory_linear_follow.py`,

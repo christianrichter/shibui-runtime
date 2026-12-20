@@ -16,8 +16,9 @@
 A playbook is a kind of work: its phases, the templates it may start, when to stop and when to ask, in prose for the
 router, and in front matter what the guards enforce (DESIGN.md "Playbooks", principle 7). A template is one job's
 prompt, result schema, session mode, tools, model and limits. This spec says how a playbook is written, checked and
-rendered into job specs, and what M3's three playbooks hold: `question` (a plain prompt), `job` (M2's job template) and
-`software-change` (from spec to MR through the review loop), plus two small test playbooks for the integration runs.
+rendered into job specs, and what the built-in playbooks hold: M3's `question` (a plain prompt), `job` (M2's job
+template) and `software-change` (from spec to MR through the review loop), `small-change` (from the task's text straight
+to an MR, D63), and two small test playbooks for the integration runs.
 The orchestrator's code knows none of them. A workspace may add playbooks of its own in this format, each with its own
 spec, as `Playbook` resources, whose files the orchestrator checks and records (R1, D61).
 
@@ -477,7 +478,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 
 - **D48** Replaced by D54: for software-change on Nov 23 2026, and for a workspace's playbook, by D54's GitHub commands,
   on Nov 24 2026, so no playbook uses its `Draft: ` title. Its rule that stands: no prompt of a built-in
-  playbook outside software-change names `--draft`, `--ready`, `gh pr ready` or `isDraft`.
+  playbook outside software-change and small-change (D63) names `--draft`, `--ready`, `gh pr ready` or `isDraft`.
 - **D49** implement and fix run their final checks in the foreground, with a Bash timeout long enough for them (at
   most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026): in a job, ending
   the turn while a command runs in the background makes Claude Code demand its result at once, so the check never
@@ -636,8 +637,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   version's `task_template`, from its `playbook.md`'s front matter ([api](api.md) R33). The orchestrator and the API
   read no conf directory's `playbooks/` ([contracts](contracts.md) D32) (Christian, Dec 15 2026). Why: one loader and
   one home for the checks, and the same version for the same content, so a playbook moved from a folder to a `Playbook`
-  keeps its version and its tests. The built-in `question`, `job` and `software-change` are also `Playbook`s, which the
-  chart installs from runtime's `playbooks/` with their folders' files ([k8s](k8s.md) D51; Christian, Dec 18 2026).
+  keeps its version and its tests. The built-in `question`, `job`, `software-change` and `small-change` (D63) are also
+  `Playbook`s, which the chart installs from runtime's `playbooks/` with their folders' files ([k8s](k8s.md) D51;
+  Christian, Dec 18 2026).
   From Dec 18 2026 the image holds no playbooks, and the orchestrator and the API read no folder of them: every
   playbook they know is the record's (Christian, Dec 18 2026); the loader takes the names and texts without writing
   them into a temporary folder, which only the image's copies' way needed, so a name no file system takes (one above
@@ -662,6 +664,29 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - Nothing acts on them: Christian takes one by a reply, in a later task or by hand, and no state is kept of which
     were taken. What a job may suggest stays as it is: only implement has the field, its prompt and its schema don't
     change, and there is no limit on their number.
+- **D63** `small-change` is a second built-in playbook for a change whose text already says what to change: implement,
+  review, at most one fix, a second review of that fix's commit, and the report, with no spec, no plan and no approval
+  (Christian, Nov 10 and Dec 19 2026; R20 to R23). Christian's review of the MR is the gate, and whoever sets the label
+  that chooses it ([linear](linear.md) D32) judges whether a task suits it. Why: on the cheapest quarter of 127 finished
+  tasks, the spec and the plan took 36 % of the cost, with two interruptions for approvals.
+  - The task's text is the spec: no template has a `spec_field`, so `task.spec` is the task's first message (D5). When
+    the text leaves a decision open, implement stops and asks, and goes on in its own session after the reply.
+  - At most two reviews and one fix per stint, and the second review sees only the fix's commit (R17's base). What it
+    finds is listed in the report as open, and no job fixes it by itself; a reply does. So no commit is left
+    unreviewed.
+  - The limits per stint are Christian's: implement 1, review 2, fix 1, ask 3, report 1, 10 jobs in all and $25. A test
+    pins them (A11), the one exception to D46's rule that no test copies a value of the front matter.
+  - Its files are copies of software-change's, not links, so that each playbook can be changed without the other; no
+    test holds them equal, and software-change's files don't change for it.
+  - review and fix see Christian's replies, each after the factory's question it answers (D56), as software-change's
+    review sees those after the plan's approval (D51); what a reply decided is no finding.
+  - The chart installs it as a `Playbook`, as it does the other built-in playbooks ([k8s](k8s.md) D51).
+  - Two rules of its prose are Christian's, from the plan's approval (Dec 19 2026). After a fix without a commit, the
+    report starts only when a review whose `extraction` isn't `lost` has finished after the newest implement and the
+    newest fix with a commit, and a review starts otherwise, so that no work stays unreviewed (a fix that only changed
+    the MR's title before the first review, for example). When findings are still open at the end, the closing summary
+    says how many there are and that the report lists them.
+  - It is data alone: the orchestrator, the router's frame, the guards and this spec's package have no code for it.
 
 ## Requirements
 
@@ -672,8 +697,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   name starts with a dot (D60), in one of two directories:
   - the built-in playbooks, runtime's `playbooks/`, which `srt replay` reads as the directory its `--playbooks` names
     (default the checkout's `playbooks/`). The image holds none of them (Dec 18 2026): the chart installs `question`,
-    `job` and `software-change` as `Playbook`s ([k8s](k8s.md) D51), and whoever runs the integration checks applies
-    `test-flow` and `test-guards` with `srt playbook render` ([orchestrator](orchestrator.md)'s integration runs);
+    `job`, `software-change` and `small-change` as `Playbook`s ([k8s](k8s.md) D51), and whoever runs the integration
+    checks applies `test-flow` and `test-guards` with `srt playbook render` ([orchestrator](orchestrator.md)'s
+    integration runs);
   - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29), which `srt replay` reads
     as `$FACTORY_CONF_DIR/playbooks` when that variable is set, else none ([clients](clients.md) R12), and
     `srt conf check` as `<dir>/playbooks/` ([clients](clients.md) R2). The directory is optional: without it, the
@@ -971,6 +997,60 @@ matter's (D46).
   outside the package's runtime dependencies (no pytest), so a repo that only installs the package can import it, and no
   module of the package imports it (`tests/test_factory_imports.py`). runtime's own suites use it too.
 
+### small-change
+
+- **R20** `playbook.md`'s front matter (D63): `first: implement`; `templates`: implement, review, fix, ask, report;
+  `limits`: the stint's jobs and cost, and each template's jobs, all per stint, D63's values; no `approvals` and no
+  `task_template`.
+- **R21** The templates (D63). Each one's model, effort, tools and limits are its front matter's (D46), and its result
+  is its `<template>.schema.json`, with software-change's fields, so the Linear adapter's per-template mapping
+  ([linear](linear.md) D9) shows it and reads report's `ready` ([linear](linear.md) D29):
+
+  | Template | Phase | Session | Retry | Credentials | `router_fields` | `user_field` | `mr_fields` |
+  |---|---|---|---|---|---|---|---|
+  | `implement` | implement | resume implement | resume | yes | `mr_url`, `head`, `checks`, `questions` | `questions` | `branch`, `mr_title`, `mr_description` |
+  | `review` | review | new | fresh | no | `counts`, `extraction`, `head` | | |
+  | `fix` | review | resume implement, fix | resume | yes | `review`, `outcome`, `commit`, `questions` | `questions` | `branch`, `mr_title`, `mr_description` |
+  | `ask` | ask | fork chosen | none | yes | `answer` | `answer` | |
+  | `report` | report | new | fresh | yes | `posted` | | |
+
+  - No `spec_field` (D5). `params`: ask's `{"question": string}`, the others none.
+  - implement's session is new for the first implement, and the newest implement's for a later one (R9). With `retry:
+    resume`, a lost first implement, whose session was new, fails with `session_restore` and goes to the failure rule
+    (D4).
+  - What the tools let a job do, and each template's `ref`, are as R16 says of software-change's templates of the same
+    names.
+- **R22** What the prompts keep (D63): R17's items for implement, review, fix and report, but those about a plan and an
+  approval, and:
+  - no prompt names a plan or an approval;
+  - implement: in a new session, the task's text (`task.spec`) before its steps; resumed, nothing of it (the session
+    holds it, and the router's notes carry the reply); step 2 implements what the text asks, with D38's pointer; it
+    stops and asks in `questions` at a decision the text leaves open;
+  - review: after the task's spec, every message of kind `reply`, oldest first, each after the factory's question it
+    answers (D56), else alone; the first item of "Not findings" names the decisions of the task's text and of those
+    replies;
+  - fix: after the task's spec, the same replies; in the sort, a reply's decision counts as one of the task's
+    decisions, and a finding that asks to change what a reply decided is `reject`, its `evidence` naming the reply; the
+    over-building `ask` has no clause on an approved plan;
+  - report: a finished review round with findings, its `extraction` not `lost`, that no finished fix names as its
+    `review` lists each finding, its `file`, its `kind` and its `summary`, with a line that they are open: no job fixes
+    them by itself, and a reply does;
+  - ask: as software-change's.
+- **R23** The prose (`playbook.md`'s body, D63): numbered rules in the order they apply, the first that fits winning,
+  from 1 without a gap, and every "rule `<n>`" names one of them; the caps (by `task.left`) and ask, checked before
+  every `start_job`, stand outside them and name no value the front matter holds. It never sets `approve_job` and names
+  no approval. What it keeps:
+  - the MR guard's rule first, naming a Linear issue other than the task's own ([linear](linear.md) R44);
+  - the rule for a reply that only asks a question before implement's, its `source_job` for a question about the
+    task's text the newest finished `implement`;
+  - after a review with findings, a fix, or the report once the stint's fix jobs have reached fix's limit: the one
+    exception to the caps' question at a template's limit;
+  - after a fix, its `questions` ask the user; then `outcome` `ask` asks the user; then a fix with a `commit` gets a
+    review; then a fix without one gets the report when a review whose `extraction` isn't `lost` has finished after
+    the newest implement and the newest fix with a commit, and a review otherwise;
+  - the closing summary names the task's total cost, `task.cost_usd` ([linear](linear.md) R29), and, when findings are
+    still open, how many there are and that the report lists them.
+
 ## Not in scope
 
 - `.factory/` (D11; M6), command jobs (contracts D5; M6), the Linear adapter and asking in Linear (M4).
@@ -1006,6 +1086,10 @@ Offline, in CI:
   [orchestrator](orchestrator.md) R58's check, give the folder's playbook and version; the fixture workspace's
   `sample`, with its line ends and with Windows ones, keeps the version and the prompt master's folder loader gave it on
   Dec 18 2026), offline.
+- **A11** `tests/test_factory_playbooks.py`, `tests/test_factory_orchestrator.py`: R20 to R23 and D63 (the front matter
+  and its limits, the templates, every template's prompt on both forges with a Linear issue and without one, the prose;
+  the walks from the text to the report with the second review's finding open, implement's question and the resumed
+  implement, a reply after the end, and a fix without a commit before the first review), offline.
 
 Integration runs, on the image on a deployment, recorded at the time with their evidence. I1 and I2 ran on Compose;
 their records are in their MR's description:
