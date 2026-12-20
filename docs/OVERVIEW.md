@@ -246,9 +246,8 @@ How to write the issue's description: "Writing a task", above.
 | **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same merge |
 
 The orchestrator's and the API's code name no playbook but the default, `question`; of the clients, the Linear adapter
-starts `software-change` unless a `playbook:<name>` label names another, and `srt submit --template` the `job`
-playbook. A new kind of work (a backfill, a QA run) is a
-new folder, not new code.
+starts `software-change` unless a `playbook:<name>` label names another, and `srt submit --template` the `job` playbook.
+A new kind of work (a backfill, a QA run) is a new folder, not new code.
 
 ## Flexible
 

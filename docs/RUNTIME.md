@@ -453,13 +453,13 @@ of them: the orchestrator and the API know only the record's playbooks, a built-
 reaches a deployment that installs the chart from a checkout with its next deploy, and one that installs the published
 chart with the next raised chart version ("CI and releases", below).
 
-Don't change a built-in playbook through a `Playbook` of its name: copy its folder under a new name and change the
-copy. Helm refuses an install or an upgrade, before it changes anything, while the release's namespace holds a
-`Playbook` named `question`, `job`, `software-change` or `small-change` (the chart 0.12.0 installs it) that its
-release didn't make: delete that one first, while the orchestrator runs (the delete waits for a running orchestrator,
-[specs/operator.md](specs/operator.md) R36): `kubectl -n factory delete pb question`, for one. A built-in playbook's `Playbook` that someone deletes by hand is out
-of use like any other: new tasks of it are refused, and its running tasks ask at their next decision, until the next
-upgrade with Helm makes it again.
+Don't change a built-in playbook through a `Playbook` of its name: copy its folder under a new name and change the copy.
+Helm refuses an install or an upgrade, before it changes anything, while the release's namespace holds a `Playbook`
+named `question`, `job`, `software-change` or `small-change` (the chart 0.12.0 installs it) that its release didn't
+make: delete that one first, while the orchestrator runs (the delete waits for a running orchestrator,
+[specs/operator.md](specs/operator.md) R36): `kubectl -n factory delete pb question`, for one. A built-in playbook's
+`Playbook` that someone deletes by hand is out of use like any other: new tasks of it are refused, and its running tasks
+ask at their next decision, until the next upgrade with Helm makes it again.
 
 The chart doesn't install `test-flow` and `test-guards`; whoever runs the integration checks applies them from a
 checkout ([specs/orchestrator.md](specs/orchestrator.md)'s integration runs):
