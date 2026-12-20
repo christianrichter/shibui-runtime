@@ -104,7 +104,7 @@ USER factory
 
 # Install Claude Code (native installer), at a pinned version with auto-update off (factory worker R23): a session
 # resumes reliably only on the version that wrote it. The build fails if the installed version isn't the pinned one
-ARG CLAUDE_CODE_VERSION=2.1.316
+ARG CLAUDE_CODE_VERSION=2.1.353
 ENV PATH="/home/factory/.local/bin:$PATH" DISABLE_AUTOUPDATER=1
 RUN curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}" && \
     { claude --version | grep -q "^${CLAUDE_CODE_VERSION} " || \
