@@ -50,8 +50,8 @@ import tools.jackson.databind.node.ObjectNode;
  * JobResult, follows the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes
  * the status and the events, reports the worker's start and its end, the end with the worker's outcome and its
  * JobResult's text, to the orchestrator, from M9 the end of a run's FactoryJob once its run's cancel or deletion is
- * recorded, ends one deleted before its end as `Deleted`, and deletes the FactoryJob a day after its end was reported.
- * Its status is written from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the
+ * recorded, and ends one deleted before its end as `Deleted`; it never deletes a FactoryJob for its age (R18). Its
+ * status is written from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the
  * reconcile is retried; what follows a write (the pause, an event, a delete, the finalizer's removal) runs only once it
  * has succeeded.
  */
@@ -60,8 +60,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     // R17 (register): JOSDK's default retry gives up after 5 attempts, about 25 seconds, and its reconcile then waits
     // for the maximum reconciliation interval, 10 hours by default. So a reconcile that keeps failing (an end the
     // orchestrator didn't record, an outage of the API server) is retried at growing intervals of at most a minute,
-    // without end, and every FactoryJob is reconciled at least once a minute, which also deletes a reported one within
-    // about a minute of its day (R18)
+    // without end, and every FactoryJob is reconciled at least once a minute
     static final Duration RETRY_FIRST = Duration.ofSeconds(2);
     static final double RETRY_GROWTH = 2;
     static final Duration RETRY_LONGEST = Duration.ofMinutes(1);
@@ -69,7 +68,6 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final String REPORTED = "Reported";
     static final String START_REPORTED = "StartReported";
     static final String FINALIZER = "shibui-runtime.crichter.io/report";
-    static final Duration KEPT = Duration.ofDays(1);
     static final Duration NOT_STARTED_AFTER = Duration.ofMinutes(5);
     static final int MAX_RESTARTS = 10;
     static final String NOT_STARTED = "NotStarted";
@@ -96,7 +94,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         this(settings, syncCall, Clock.systemUTC());
     }
 
-    /** With a clock of its own, which only the tests give (R7's, R12's and R18's durations). */
+    /** With a clock of its own, which only the tests give (R7's and R12's durations). */
     FactoryJobReconciler(Settings settings, SyncCall syncCall, Clock clock) {
         this.clock = clock;
         this.workerJob = new WorkerJob(settings);
@@ -185,21 +183,15 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     /**
      * R17, R17b, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, each try with its
      * JobResult's text read afresh when its outcome is a `finished` with `result_sha256`, then its finalizer is removed,
-     * and a day after that it is deleted, its ConfigMap, its JobResult and remaining Jobs with it by their owner
-     * references. One not yet reported stays; one the API server shows reported, though the cache doesn't yet, isn't
-     * reported again. From M9 the report of a run's FactoryJob waits while its run's cancel or deletion isn't recorded
-     * (held).
+     * and it is otherwise left alone: it goes with its run (D36). One the API server shows reported, though the cache
+     * doesn't yet, isn't reported again. From M9 the report of a run's FactoryJob waits while its run's cancel or
+     * deletion isn't recorded (held).
      */
     UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
         String name = cached.getMetadata().getName();
-        Optional<Instant> reported = reported(cached);
-        if (reported.isPresent()) {
+        if (reported(cached).isPresent()) {
             // R17b: a Reported FactoryJob found with the finalizer, which an earlier reconcile didn't remove
             release(client, cached);
-            if (!clock.instant().isBefore(reported.get().plus(KEPT))) {
-                client.resource(cached).delete();
-                log.info("{}: deleted, a day after its end was reported", name);
-            }
             return UpdateControl.noUpdate();
         }
         FactoryJob factoryJob = client.resource(cached).get();

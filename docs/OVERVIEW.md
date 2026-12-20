@@ -174,7 +174,7 @@ them), and `srt playbook render <dir>` (a playbook's folder as a `Playbook` to a
 `srt approve <id> [text]` approves the job the question names, and the text goes to the next job as notes; `srt reject
 <id> [text]` rejects it, and the same phase runs again with your reason; `srt cancel <id> [reason]` ends the task, and
 a running job is stopped. Approvals work only while the task is `waiting`; a reply also reaches a task that is `done`
-or `failed`. `srt approve` works only on a question that names a job (it says "/approve approves `<template>` job
+or `failed`, for 7 days after its end. `srt approve` works only on a question that names a job (it says "/approve approves `<template>` job
 `<8 hex>`"). A reply can do more than answer: "start the review", "go to the report", "end the task" (once an MR
 exists).
 
@@ -233,9 +233,10 @@ How to write the issue's description: "Writing a task", above.
   ended job and a running line in the chat, the MR in the session's header, and the task's end. Once a task ends whose
   report marked the MR ready, the issue moves to the team's In Review state, and a later reply leaves it there. The
   MR's description ends with `Closes <the issue>`, so your merge closes the issue; the factory never moves it to Done.
-- **After the end:** while the issue is open, a reply in the same session goes on with a done or failed task, on its
-  branch and MR. `/new <request>` starts a new task from master, with its own branch and MR, and so does a reply once
-  the issue is closed, or after a stop.
+- **After the end:** for 7 days, while the issue is open, a reply in the same session goes on with a done or failed
+  task, on its branch and MR; after them the task's run is gone, and the factory refuses the reply. `/new <request>`
+  starts a new task from master, with its own branch and MR, and so does a reply once the issue is closed, or after a
+  stop.
 
 ## Three layers: what changes how
 
@@ -298,4 +299,17 @@ A new kind of work (a backfill, a QA run) is a new folder, not new code.
   [specs/worker.md](specs/worker.md) R42), kept until its Job goes, an hour after it ends
   ([specs/operator.md](specs/operator.md) D8); after that, its `stream.jsonl` in S3.
 - A job's work: its `stream.jsonl` in S3, or its transcript through `srt session pull`.
+- In k9s, Enter on a run opens its `FactoryJob`s, which carry the label `shibui-runtime.crichter.io/run`, and Enter on
+  a `FactoryJob` its pods, with this in `~/.config/k9s/jumps.yaml` (written for k9s 0.60). A job's pod is there until
+  an hour after its end ([specs/operator.md](specs/operator.md) D8).
+
+  ```yaml
+  jumps:
+    "shibui-runtime.crichter.io/v1alpha1/playbookruns":
+      targetGVR: "shibui-runtime.crichter.io/v1alpha1/factoryjobs"
+      labelSelector: "shibui-runtime.crichter.io/run={{.metadata.name}}"
+    "shibui-runtime.crichter.io/v1alpha1/factoryjobs":
+      targetGVR: "v1/pods"
+      labelSelector: "shibui-runtime.crichter.io/factoryjob={{.metadata.name}}"
+  ```
 - The design and the rules: [DESIGN.md](DESIGN.md), [specs/](specs/README.md).

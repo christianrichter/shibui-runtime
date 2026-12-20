@@ -23,16 +23,18 @@ orchestrator created it after it recorded the job. The operator reconciles each 
 it starts a worker's Job for it within a limit per pool, delivers the job to the worker as a file, makes a new pod for
 a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its start and its end to the
 orchestrator, the end with the worker's outcome (M8) and the result its worker's sidecar wrote into the job's
-`JobResult`, which the operator creates (M8b), holds it with the finalizer it was created with until its end is
-reported (M8), and deletes it a day later. The `FactoryJob`s waiting for a slot are the job queue (`kubectl get fj`).
+`JobResult`, which the operator creates (M8b), and holds it with the finalizer it was created with until its end is
+reported (M8); it then stays as long as its run (D36). The `FactoryJob`s waiting for a slot are the job queue
+(`kubectl get fj`).
 It replaces the starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 
 From M9 a task is a `PlaybookRun`, and each reply, approval or cancel a `RunMessage`, which the API or `kubectl`
 creates. The operator reconciles each run: it sends the run's spec and its messages not yet recorded to the
 orchestrator through the run call, whose answer says what should exist; it creates the run's `FactoryJob`s, owned by
-the run, writes the run's and its messages' status, deletes a cancelled run's `FactoryJob`s at once, and holds each run
-with a finalizer until its deletion is recorded. The orchestrator stays the only writer of the record, and the
-operator the only writer of the resources' status.
+the run, writes the run's and its messages' status, deletes a cancelled run's `FactoryJob`s at once, holds each run
+with a finalizer until its deletion is recorded, and deletes each run 7 days after its last end, with all it owns
+(D36). The orchestrator stays the only writer of the record, and the operator the only writer of the resources'
+status.
 
 From M10 a workspace's playbook is a `Playbook`, which a deployment applies with `kubectl` or GitOps. The operator
 reconciles each one: it sends its files to the orchestrator through the playbook call, whose answer says whether they
@@ -205,8 +207,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **D17** Unit tests of the reconciler against fabric8's mock server, in its CRUD mode, in M7; an end-to-end test on a
   kind cluster later (Christian, Dec 6 2026). Why: the mock server runs in CI's job without a cluster, as the Python
   suite runs offline; a kind cluster in CI is more than M7 needs.
-- **D18** A `FactoryJob` is deleted a day after its end was reported, with what it owns (proposed with the design;
-  Christian, Dec 7 2026). The record stays in Postgres; `kubectl get fj` shows the last day's jobs.
+- **D18** Replaced by D36 (Dec 20 2026).
 - **D19** `./gradlew check` runs the operator's static checks beside its tests, each tool at a fixed version: Spotless
   with palantir-java-format at 120 columns, javac's `-Xlint:all -Werror`, Error Prone with its default checks, a JaCoCo
   report without a threshold, Gradle's dependency locking and its dependency verification by SHA-256
@@ -252,8 +253,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   the subscription went at M9's cleanup ([worker](worker.md) D51).
 - **D23** (M8) A finalizer holds each `FactoryJob` until its end is reported; a `FactoryJob` deleted before its end has
   its Job deleted and is reported `Deleted`, and its job fails without a retry ([orchestrator](orchestrator.md) R44). No
-  finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand, by its cleanup or, from
-  M9, with its run, still reaches the record; a finalizer on the pod would keep the message a worker writes at its
+  finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand or, from M9, with its
+  run, still reaches the record; a finalizer on the pod would keep the message a worker writes at its
   deadline (as found), at the price of a second finalizer to remove on every path, and the Job's `DeadlineExceeded` says
   enough. From Dec 18 2026 the finalizer holds each `FactoryJob` the operator creates (R28), and the operator no longer
   adds it to one without it (Christian): one made by hand without it isn't held (R17b).
@@ -308,10 +309,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   cancels the task ([orchestrator](orchestrator.md) R52) (Christian, Dec 10 2026). Why: without it a deleted run's
   task would stay `running` or `waiting` in the record for good, and a decision due could start a job whose
   `FactoryJob` nobody creates; D23 holds a `FactoryJob` the same way.
-- **D31** (M9) A `PlaybookRun` and its `RunMessage`s stay until someone deletes them; the operator deletes neither
-  (Christian, Dec 10 2026). Its `FactoryJob`s and their `JobResult`s still go a day after their report (R18). Why: a
-  `done` or `failed` task takes a reply ([orchestrator](orchestrator.md) R8), whose `RunMessage` needs the run as its
-  owner; deleting runs would need the API to make a run again from the record, which M9 leaves out.
+- **D31** Replaced by D36 (Dec 20 2026).
 - **D32** (M10) A workspace's playbook is a `Playbook`, namespaced, short name `pb`, in `FactoryJob`'s group and
   version (D4), named like the playbook; its spec, `files`, maps each file name of the playbook's folder to its text
   ([playbooks](playbooks.md) R1), and may change, each change raising its `generation` (R32). The definition puts no
@@ -338,6 +336,21 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   record's playbooks again at its start and skips one that its new image refuses by a check made stricter
   ([orchestrator](orchestrator.md) R62); the next call brings `Ready` false within 10 minutes, at one call per
   `Playbook` every 10 minutes.
+- **D36** (M9) A run and all it owns have one lifetime: the operator deletes a `PlaybookRun` 7 days after its last end,
+  whether `Done`, `Failed`, `Cancelled` or `Refused`, which its condition `Ended` holds (R29), and Kubernetes deletes
+  its `RunMessage`s and `FactoryJob`s by their owner references, each `FactoryJob` with its ConfigMap and its
+  `JobResult` (R18, R26, R31). A `FactoryJob` has no lifetime of its own; a worker's Job still goes an hour after its
+  end (D8). A reply that sets the run going again restarts the 7 days, which count from its next end; only an ended run
+  is deleted, and one that waits for an answer stays, however old; a run that ended before Dec 20 2026, whose end the
+  cluster doesn't hold, counts from the first reconcile that finds it ended. The 7 days are fixed in the operator's
+  code, without a chart value. The record in Postgres stays for every task; once the run is gone, the API refuses a
+  reply ([api](api.md) R28), and a new task is the way on. A reply the API creates in the moment the operator deletes
+  the run is accepted as lost: the deletion's call brings it, and the orchestrator takes it and then records the task
+  `cancelled` ([orchestrator](orchestrator.md) R52). A cancelled run's `FactoryJob`s still go at the cancel (R30), and
+  one made by hand without a run the operator never deletes (Christian, Dec 20 2026). It replaces D18, a `FactoryJob`
+  deleted a day after its report, and D31, under which the operator deleted no run or message. Why: 56 ended runs had
+  piled up in a deployment in six days (Dec 20 2026), and the factory is to clean up after itself; the race needs a
+  reply in the same seconds, 7 days after the end.
 
 ## Requirements
 
@@ -537,8 +550,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 
 ### Cleanup
 
-- **R18** A `FactoryJob` that has been `Reported` (R17) for 24 hours is deleted, and with it, by their owner
-  references, its ConfigMap, from M8b its `JobResult`, and the Jobs still left (D18). One not yet `Reported` stays.
+- **R18** The operator deletes no `FactoryJob` for its age (D36): a `Reported` one (R17) loses its finalizer (R17b) and
+  is otherwise left alone. A run's `FactoryJob` goes with its run, by its owner reference, and with it, by their owner
+  references, its ConfigMap, from M8b its `JobResult`, and the Jobs still left; a cancelled run's go at the cancel
+  (R30).
 
 ### Leader election
 
@@ -598,7 +613,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   R22). Its status, which only the operator writes (R29): `phase`, `Pending` from the run's first reconcile, after its
   finalizer and before its first call (R26), until the task is recorded, then the task's state, `Running`, `Waiting`,
   `Done`, `Failed` or `Cancelled`, or `Refused` for a run the orchestrator refused; `playbookPhase`, `question` and
-  `costUsd`; `reason` and `message`, a refusal's; `observedGeneration`; and `conditions`, `Recorded` and `Deciding`.
+  `costUsd`; `reason` and `message`, a refusal's; `observedGeneration`; and `conditions`, `Recorded`, `Deciding` and
+  `Ended` (D36).
 - **R24** (D27) A `RunMessage` has the `status` subresource, the short name `rmsg` and the printer columns Run, Type,
   Phase and Age. Its name is a UUID in its lower-case form, the message's ID, and the definition refuses another name
   and any change of the spec after the message's creation (O5). Its spec: `run`, the run's name, and `type`, one of
@@ -623,9 +639,12 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
      at the operator's start or a Lease's handover call only for the runs that have something; such a run's status
      keeps its last answer (a late job's cost isn't shown there, only in the record). A `Refused` run that isn't being
      deleted is never called: its messages without a `phase` become `Refused` with the run's `message` (R29). Either
-     run is reconciled again a day later, in place of the maximum interval (R27; as found), or at its next event: a new
-     message, a change of one of its `FactoryJob`s, its deletion, the operator's start or a Lease's handover
-     (Christian, Dec 18 2026);
+     run found without the condition `Ended` true gets it, with the time of this reconcile (R29; D36: a run that ended
+     before it). Once `Ended` has been true for 7 days, the run is deleted, with a log line, by a delete that names the
+     `resourceVersion` the reconcile read, so that a run changed since then stays; from there its deletion goes as R31
+     says (D36). Until then either run is reconciled again when its 7 days are over, in place of the maximum interval
+     (R27; as found), or at its next event: a new message, a change of one of its `FactoryJob`s, its deletion, the
+     operator's start or a Lease's handover (Christian, Dec 18 2026);
   5. the answer made real: R28's creates, then R29's statuses;
   6. while the answer says `deciding`, or a refused create is held (R28), the run is reconciled again after 2
      seconds.
@@ -646,7 +665,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R28** (D26) For each `FactoryJob` the answer names that doesn't exist, unless the run is being deleted or has a
   `cancel` message that isn't `Refused` (R30), the operator creates it: the name, `spec.job` the answer's `job` copied
   as the JSON tree it came as ([contracts](contracts.md) R22), `taskId`, `jobId`, `attempt`, `repo` and `pool` from it,
-  the finalizer `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to
+  the finalizer `shibui-runtime.crichter.io/report` (R17b), the label `shibui-runtime.crichter.io/run`, the run's name,
+  as a message's (R24), with `fieldValidation=Strict`; and an owner reference to
   the run, with `controller: true` and without `blockOwnerDeletion`, as the owner references of R8's and R9's objects
   are. "Already exists" counts as created. A 400 or 422 is a refused create, which the operator holds in its memory and
   sends with the next call (R27); a restarted operator creates it again. Any other failure fails the reconcile. A
@@ -654,8 +674,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R29** From each 200 the operator writes the run's status first: `phase` from the answer's `state` (`running` gives
   `Running`, and so on), or `Refused`, with `reason` `Refused` and the answer's `refused` as `message`, when the answer
   has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`; `Recorded`
-  true once an answer says `recorded`; `Deciding` as `deciding` says; a condition's `lastTransitionTime` changes only
-  when its status does. Then, once that write has succeeded, each message
+  true once an answer says `recorded`; `Deciding` as `deciding` says; `Ended` true while the `phase` is `Done`,
+  `Failed`, `Cancelled` or `Refused`, else false, so that its `lastTransitionTime` is the time of the run's last end
+  (D36); a condition's `lastTransitionTime` changes only when its status does. Then, once that write has succeeded,
+  each message
   the answer names becomes `Accepted` or `Refused` with its `reason`, and for a refused answer each of the run's
   messages without a `phase` becomes `Refused` with the run's `message`; a message has no `phase` before its verdict,
   and keeps its `phase`: it never changes after that. So a message without a `phase` always means that its run's call
@@ -728,7 +750,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - (M8b) A ServiceAccount, Role or admission policy per job that limits a sidecar to its own `JobResult`
   ([k8s](k8s.md) D42); checking a `JobResult`'s text, which the orchestrator does
   ([orchestrator](orchestrator.md) R46); deleting a `JobResult` before its `FactoryJob` (R18).
-- (M9) Deleting runs and their messages, which stay until deleted by hand (D31); files a `kubectl` user names beyond
+- (M9) Ending a run that waits for an answer, which stays however old (D36); deleting anything in Postgres or S3 with a
+  run; making a run again from the record for a reply that comes after its deletion; labelling the `FactoryJob`s made
+  before Dec 20 2026, which go with their runs (D36); files a `kubectl` user names beyond
   references to objects already in the bucket, which the operator passes on as it finds them; a message whose run
   doesn't exist, which waits without a status (R25); a kind per message type, for Kubernetes' RBAC per type (D27).
 - (M9) A worker's pod deleted alone, by hand or by a node's drain, in its job's last seconds: its Job's `Failed`
@@ -762,9 +786,9 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
   D23, with the sync call's server stubbed, offline.
 - **A6** (M8b) `operator/src/test/`: R2's token check, R2a and R3's readiness after it, R7, R8 and R10's `JobResult`,
   R9's image on the sidecar, R17's `result` and R18, D24 and D25, with the sync call's server stubbed, offline.
-- **A7** (M9) `operator/src/test/`: R23 to R31 and D26 to D31, R17's held end report, R19's and R20's M9 parts (both
-  controllers only in the Lease's holder, the two routes with one token), with the run call's server stubbed, and the
-  rules of R23 and R24 in the generated definitions (the mock server doesn't run them), offline.
+- **A7** (M9) `operator/src/test/`: R23 to R31, D26 to D30 and D36, R17's held end report, R19's and R20's M9 parts
+  (both controllers only in the Lease's holder, the two routes with one token), with the run call's server stubbed, and
+  the rules of R23 and R24 in the generated definitions (the mock server doesn't run them), offline.
 - **A8** (M10) `operator/src/test/`: R32 to R36 and D32 to D35, R19's and R20's M10 parts (the three controllers only
   in the Lease's holder, the three routes with one token), with the playbook call's server stubbed, offline.
 
@@ -822,7 +846,7 @@ M8b's ([contracts](contracts.md) D24):
   job ends as before.
 - **I15** After step 2: a `job` task's `JobResult` holds a text whose SHA-256 is its `FactoryJob`'s
   `status.outcome.result_sha256`, the worker's pod ended `Succeeded` with its sidecar's container `Completed`, and the
-  `JobResult` goes with its `FactoryJob` (R18). And O4: I3a again.
+  `JobResult` goes with its `FactoryJob`, from Dec 20 2026 with its run (R18, D36). And O4: I3a again.
 
 M9's ([contracts](contracts.md) D28), I16 after its second step, the rest after the switch:
 

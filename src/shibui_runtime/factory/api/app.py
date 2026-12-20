@@ -440,7 +440,7 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         if not recorded:
             run_answer(task.id, run)  # R29's 404, for a run refused or gone
         elif run is None or (run.get('metadata') or {}).get('uid') != str(task.run_uid):
-            raise HTTPException(409, f'the run of task {task.id} is gone')
+            raise HTTPException(409, f'the run of task {task.id} is gone, so it takes no more input: start a new task')
         assert run is not None
         body = run_message(message_id, run, dict(spec) | {'type': kind, 'files': file_refs(rows) or None})
         await create(MESSAGES, body, lambda: message_repeat(message_id, task.id, kind))

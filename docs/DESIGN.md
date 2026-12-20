@@ -281,8 +281,9 @@ The job's own path, its start, end and result, stays the per-job report of "A jo
 answers a task the orchestrator hasn't recorded yet from its run, so a read right after a write finds it. The status
 stream comes from Postgres, where the orchestrator writes each status event with its change; `srt` and the Linear
 adapter call the API, and the adapter links a new task at the API's answer, before it is recorded
-([specs/linear.md](specs/linear.md) D31). Runs stay until deleted by hand; a task the record holds without a run takes
-no input ([specs/api.md](specs/api.md) R28).
+([specs/linear.md](specs/linear.md) D31). A run, with its messages and `FactoryJob`s, goes 7 days after its task's
+last end, and the record stays; a task the record holds without a run takes no input
+([specs/operator.md](specs/operator.md) D36, [specs/api.md](specs/api.md) R28).
 
 ### Checking the state
 

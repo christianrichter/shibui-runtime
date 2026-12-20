@@ -343,13 +343,13 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`, and D35: no `serviceAccount.enabled`; D46: no `api.runs` from M9's
     cleanup; A14: D49: no `workspace.playbooks` or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the
-    chart's version, 0.12.1."""
+    chart's version, 0.13.0."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.12.1'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.13.0'
 
 
 @pytest.mark.parametrize('enabled', [True, False])
@@ -1509,9 +1509,10 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; A10: the operator's
     Role and RoleBinding (R2); A12: the operator's `jobresults`, and the workers' Role and RoleBinding (R2, D42); A13:
-    the operator's rights for the runs and their messages (R2), factory-api's Role, `playbookruns` and `runmessages`
-    create and get alone, and its RoleBinding (R2, D43), and from M9's cleanup no Role of the orchestrator's (R2;
-    orchestrator D49); A14: the operator's `playbooks` and `playbooks/status`, which no other Role names (R2, D47)."""
+    the operator's rights for the runs and their messages (R2), `delete` on `playbookruns` and not on `playbooks`
+    (operator D36), factory-api's Role, `playbookruns` and `runmessages` create and get alone, and its RoleBinding (R2,
+    D43), and from M9's cleanup no Role of the orchestrator's (R2; orchestrator D49); A14: the operator's `playbooks` and
+    `playbooks/status`, which no other Role names (R2, D47)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1540,9 +1541,14 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
             {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': [''], 'resources': ['configmaps'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['jobresults'], 'verbs': ['create', 'get']},
-            {  # A13: R2, from M9; A14: `playbooks` from M10
+            {  # A13: R2, from M9; `delete`: operator D36
                 'apiGroups': ['shibui-runtime.crichter.io'],
-                'resources': ['playbookruns', 'playbooks'],
+                'resources': ['playbookruns'],
+                'verbs': ['get', 'list', 'watch', 'update', 'patch', 'delete'],
+            },
+            {  # A14: `playbooks` from M10
+                'apiGroups': ['shibui-runtime.crichter.io'],
+                'resources': ['playbooks'],
                 'verbs': ['get', 'list', 'watch', 'update', 'patch'],
             },
             {

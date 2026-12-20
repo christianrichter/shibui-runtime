@@ -3,7 +3,8 @@
 # and their status, the workers' Jobs and their ConfigMaps, the jobs' JobResults (operator D24), their pods, its Lease
 # (operator R19) and its events. The Lease needs `patch` too: fabric8's leader election renews and takes it with PATCH,
 # though JOSDK's check at the start asks only get, create and update. From M9 the runs (operator D26): `playbookruns`
-# for their finalizer (operator R26, R31); `runmessages` to patch the label and the owner reference of one made without
+# for their finalizer (operator R26, R31), and `delete` for a run 7 days after its end (operator D36), which a playbook
+# isn't, so the two have a rule each; `runmessages` to patch the label and the owner reference of one made without
 # them (operator R25), and `delete`, which the admission plugin OwnerReferencesPermissionEnforcement, where a cluster
 # has it on, asks of whoever changes an object's owner references (the operator deletes no message); the status of
 # both (operator R29). No `playbookruns/finalizers`: the owner references it sets carry no `blockOwnerDeletion`
@@ -40,7 +41,10 @@ rules:
     resources: [jobresults]
     verbs: [create, get]
   - apiGroups: [shibui-runtime.crichter.io]
-    resources: [playbookruns, playbooks]
+    resources: [playbookruns]
+    verbs: [get, list, watch, update, patch, delete]
+  - apiGroups: [shibui-runtime.crichter.io]
+    resources: [playbooks]
     verbs: [get, list, watch, update, patch]
   - apiGroups: [shibui-runtime.crichter.io]
     resources: [runmessages]
