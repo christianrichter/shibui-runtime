@@ -1,9 +1,10 @@
 """Every prompt the built-in playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34,
 linear R43), for a task of a GitLab repo (the fixture workspace's alpha) or a GitHub repo (its beta), with a Linear
 issue or without one, through the package's `Story` (playbooks R19), to which software-change's stories pass its spec
-and its sample results, and small-change's stories its text and the sample results, with no spec (D63). The `job`
-playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories. And
-the router's prompt, the frame and software-change's prose with its input (playbooks A7, orchestrator R25, R31)."""
+and its sample results, and small-change's stories its text and the sample results, with no spec of a `spec_field`, so
+that the text is the task's spec (D5, D63). The `job` playbook runs its task's template unrendered and has no case.
+The tests of linear R43 render these histories. And the router's prompt, the frame and software-change's prose with its
+input (playbooks A7, orchestrator R25, R31)."""
 
 from __future__ import annotations
 

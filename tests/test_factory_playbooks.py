@@ -2548,8 +2548,8 @@ def test_small_changes_review_and_fix_show_every_reply_after_its_question(books:
             assert absent not in prompt, absent
     not_findings = review.split('## Not findings', 1)[1].split('\n- ', 2)[1]
     assert 'replies' in not_findings
-    sorts = {b.split('`', 2)[1]: b for b in fix.split('\n- ') if b.startswith(('`fix`', '`reject`'))}
-    assert ('replies' in sorts['fix'], 'replies' in sorts['reject']) == (True, True)  # R22: a reply's decision
+    for sort in ('`fix`', '`reject`'):  # R22: a reply's decision
+        assert 'replies' in next(b for b in fix.split('\n- ') if b.startswith(sort)), sort
 
 
 def test_small_changes_second_review_sees_only_the_fix_commit(books: dict[str, Playbook]) -> None:
