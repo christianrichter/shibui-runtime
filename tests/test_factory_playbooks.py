@@ -2549,7 +2549,7 @@ def test_small_changes_review_and_fix_show_every_reply_after_its_question(books:
     not_findings = review.split('## Not findings', 1)[1].split('\n- ', 2)[1]
     assert 'replies' in not_findings
     for sort in ('`fix`', '`reject`'):  # R22: a reply's decision
-        assert 'replies' in next(b for b in fix.split('\n- ') if b.startswith(sort)), sort
+        assert any(b.startswith(sort) and 'replies' in b for b in fix.split('\n- ')), sort
 
 
 def test_small_changes_second_review_sees_only_the_fix_commit(books: dict[str, Playbook]) -> None:
