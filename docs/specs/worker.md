@@ -224,14 +224,15 @@ and the rules (D54).
   - (M12) An entry names a secret as `${NAME}`, a header's value as `Bearer ${NAME}` for one, never the secret itself,
     which would stand in the `Workspace`, in the record and in every `FactoryJob`'s spec (D54,
     [store](store.md) R42). `NAME` is a variable of the workers' environment, a key of `factory-env-docker`
-    ([k8s](k8s.md) R9), but not one starting with `AWS_` or `FACTORY_`, which D18 keeps from Claude Code. Claude Code
-    fills it in from its environment when it reads `--mcp-config` (R14), and sends the text `${NAME}` as it is when
-    the variable is missing (Claude Code 2.1.353, checked Dec 20 2026: the job ran on, the server listed as `failed` in
-    its `init` event), so a server that asks for the secret refuses it, and the job runs without that server's
-    tools. A name ending in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD` keeps the value out of what the worker writes
-    (R19). Every job gets the variable, as it gets D22's other secrets. Nothing checks an entry for a secret written
-    out (Christian, Dec 20 2026). Why: from M12 the catalog is the record's and every job's spec's, no longer a file
-    mounted into the workers alone.
+    ([k8s](k8s.md) R9), but not one starting with `AWS_` or `FACTORY_`, nor `ANTHROPIC_API_KEY`,
+    `CLAUDE_CODE_OAUTH_TOKEN`, `GITHUB_TOKEN` or `GITLAB_TOKEN`, which D18 and R32 keep from Claude Code in every job or
+    in a job without credentials. Claude Code fills it in from its environment when it reads `--mcp-config` (R14), and
+    sends the text `${NAME}` as it is when the variable is missing (Claude Code 2.1.353, checked Dec 20 2026: the job
+    ran on, the server listed as `failed` in its `init` event), so a server that asks for the secret refuses it, and the
+    job runs without that server's tools. A name ends in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD`, so that R19 keeps
+    its value, of at least 8 characters, out of what the worker writes. Every job gets the variable, as it gets D22's
+    other secrets. Nothing checks an entry for a secret written out (Christian, Dec 20 2026). Why: from M12 the catalog
+    is the record's and every job's spec's, no longer a file mounted into the workers alone.
   - A server's tools work in a headless job only with the allow rule `mcp__<name>`, which allows every tool of the
     server; without it, every call is refused (Claude Code 2.1.316). So the render adds `mcp__<name>` for each of the
     repo's servers ([playbooks](playbooks.md) D43).

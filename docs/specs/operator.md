@@ -798,9 +798,9 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   after the `Workspace`'s creation. Its status, which only the operator writes (R40): `version`, the version of the
   workspace the orchestrator decides with for its name ([orchestrator](orchestrator.md) R66), absent when none;
   `repos`, `contextRepos` and `mcpServers`, the numbers of targets, context repos and catalog entries of that version,
-  absent when it has none; they stand in the status because a printer column, a JSON path, can't count an object's
-  entries; `observedGeneration`, the `generation` of the spec the answer it holds was given for; and `conditions`,
-  `Ready`. A `Workspace` has no status before its first answer.
+  absent when no version is in use; they stand in the status because a printer column, a JSON path, can't count an
+  object's entries; `observedGeneration`, the `generation` of the spec the answer it holds was given for; and
+  `conditions`, `Ready`. A `Workspace` has no status before its first answer.
 - **R38** (M12, D38) The `Workspace` controller reconciles a `Workspace` at its creation, at each change of its spec (a
   new `generation`), at its deletion, at the operator's start and a Lease's handover, and at least every 10 minutes
   (D38); a write of its own status makes no reconcile. A reconcile, in this order, each step to its end before the
@@ -833,8 +833,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R42** (M12, D39) From each 200 of the run call (R27) whose `RunAnswer` names a `workspace`
   ([contracts](contracts.md) R22), once R29 has written the run's status and before its messages' verdicts, the
   operator sets the run's label `shibui-runtime.crichter.io/workspace` to that name when the run has no such label or
-  one with another value, by a patch of the run's metadata, as R25 patches a message's; a patch that fails fails the
-  reconcile (R26), which JOSDK retries. The orchestrator's check keeps a workspace's name to a label's value (at most
+  one with another value, by a patch of the run's metadata, as R25 patches a message's, on the `resourceVersion` that
+  R29's status write returned (the one the reconcile read when R29 wrote nothing), not on the one read before it; a
+  patch that fails fails the reconcile (R26), which JOSDK retries. A run that ends with that answer and gets no later
+  call (R26) then keeps no label: accepted, since the label serves k9s alone. Not for R31's calls, of a run being
+  deleted. The orchestrator's check keeps a workspace's name to a label's value (at most
   63 characters, [orchestrator](orchestrator.md) R65). An answer without a `workspace` (a refused run's, a task
   without a workspace's, or one from an orchestrator before M12's second step, [contracts](contracts.md) D36) changes
   no label, and the operator never removes one: a run keeps the workspace its task was recorded with

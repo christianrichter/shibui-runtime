@@ -224,10 +224,10 @@ The setup from scratch (R47):
    EOF
    ```
 
-6. Any `repo:<name>` labels in Linear, `<name>` one of the repos the worker knows: an issue with exactly one starts
-   its task in that repo; without one, the chat asks which (R22). Each is a label of its own named `repo:<name>`, not a
-   label `runtime` in a group `repo`: Linear gives that label by its own name, `runtime`, which names no repo
-   (`LinearIssue` in `linear/client.py`, linear R22).
+6. Any `repo:<name>` labels in Linear, `<name>` one of the repos the worker knows (from M12's step 3, one that the API's
+   `GET /repos` lists, linear D33): an issue with exactly one starts its task in that repo; without one, the chat asks
+   which (R22). Each is a label of its own named `repo:<name>`, not a label `runtime` in a group `repo`: Linear gives
+   that label by its own name, `runtime`, which names no repo (`LinearIssue` in `linear/client.py`, linear R22).
 7. Any `playbook:<name>` labels, such as `playbook:small-change`, `<name>` a playbook the deployment has: an issue
    with one starts each of its tasks in that playbook, and one without in `software-change`; with two, nothing starts.
    Each is a label of its own, outside any label group, as a repo label is (linear R22a).
@@ -280,11 +280,13 @@ repo no `Workspace` has takes them from the values' `workspace.mcpServers`, moun
 - No secret in an entry: the workspace stands in Postgres and in every `FactoryJob`. A server that needs one, a token
   in a header, names it as a variable of the workers' environment, which Claude Code fills in from it:
   `"Authorization": "Bearer ${DOCS_SEARCH_TOKEN}"`, with `DOCS_SEARCH_TOKEN` a line of `.env.docker`, so a key of
-  `factory-env-docker`, which every worker gets ("The Secrets", below). A name that ends in `_TOKEN`, `_KEY`, `_SECRET`
-  or `_PASSWORD` is masked in the job's artifacts and log (worker R19). A variable that isn't set is sent as the text
-  `${DOCS_SEARCH_TOKEN}`: the server refuses it, and the job runs without that server's tools (Claude Code 2.1.353,
-  Dec 20 2026). Every job of the deployment can read the variable, as it can `.env.docker`'s other secrets (worker
-  D22).
+  `factory-env-docker`, which every worker gets ("The Secrets", below). Give it a name that ends in `_TOKEN`, `_KEY`,
+  `_SECRET` or `_PASSWORD`, so that its value, of at least 8 characters, is masked in the job's artifacts and log
+  (worker R19), and not one that the worker keeps from Claude Code: a name starting with `AWS_` or `FACTORY_`,
+  `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and `GITHUB_TOKEN` or `GITLAB_TOKEN`, which a job without credentials
+  lacks (worker D18, R32, D31). A variable that isn't set is sent as the text `${DOCS_SEARCH_TOKEN}`: the server refuses
+  it, and the job runs without that server's tools (Claude Code 2.1.353, Dec 20 2026). Every job of the deployment can
+  read the variable, as it can `.env.docker`'s other secrets (worker D22).
 - Adding a server is a change to the workspace: its entry in `spec.mcpServers`, then the `mcpServers` lists of the
   repos whose jobs get it, checked with `srt conf check`, which checks every name against the catalog
   ([specs/clients.md](specs/clients.md) R2); `examples/workspaces/example.yaml`'s `docs-search` is an example. Jobs get
@@ -517,12 +519,16 @@ spec:
     - **Run the repo's checks before you push.** Its CLAUDE.md names them.
 ```
 
-Check it, apply it server-side, and wait until the orchestrator has checked it:
+Check it, apply it server-side, and wait until the operator has written the orchestrator's answer for the spec you
+applied, its `observedGeneration` the `Workspace`'s `generation`: right after a change, `Ready` still holds the answer
+to the spec before it. Then look at `Ready`:
 
 ```bash
 srt conf check conf/
 kubectl -n factory apply --server-side -f conf/workspaces/example.yaml
-kubectl -n factory wait --for=condition=Ready --timeout=3m ws/example
+gen=$(kubectl -n factory get ws example -o jsonpath='{.metadata.generation}')
+kubectl -n factory wait --for=jsonpath='{.status.observedGeneration}'="$gen" --timeout=3m ws/example
+kubectl -n factory wait --for=condition=Ready --timeout=10s ws/example
 kubectl -n factory get ws
 ```
 
@@ -534,7 +540,8 @@ version before it, if any, stays in use. A running job ends with what it started
 - **A repo moved to another workspace:** take it out of the first and apply that, then add it to the second and apply
   that. In the other order the second is `Ready` false, naming the first, until its next call, at most 10 minutes
   later ([specs/operator.md](specs/operator.md) D38); a decision of a task on that repo in between asks you
-  ([specs/orchestrator.md](specs/orchestrator.md) D58).
+  ([specs/orchestrator.md](specs/orchestrator.md) D58), unless, until M12's cleanup, the deployment's values hold the
+  repo, which then serve it in the gap ([specs/orchestrator.md](specs/orchestrator.md) D60).
 - **A deleted workspace** (`kubectl -n factory delete ws example`, while the operator and the orchestrator run, since
   its finalizer waits for them): its repos take no new task, and a task on one of them waits at its next decision
   with a question naming the repo; a running job goes on.
@@ -552,8 +559,9 @@ a change goes into the `Workspace`, while the chart still needs the values' `wor
 the cleanup: delete the `Workspace`, and the values serve its repos again.
 
 Merge M12's cleanup only when every repo of the deployment's `workspace.repos` is a target of a `Workspace` that is
-`Ready`, the deployment's check no longer passes `--values`, and no job without its workspace's part is queued or
-running ([specs/contracts.md](specs/contracts.md) D36):
+`Ready`, the deployment's check no longer passes `--values`, its playbook tests give `Story` their `Workspace`
+([specs/playbooks.md](specs/playbooks.md) R19), and no job without its workspace's part is queued or running
+([specs/contracts.md](specs/contracts.md) D36):
 
 ```bash
 kubectl -n factory get ws

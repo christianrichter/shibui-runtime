@@ -479,7 +479,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
   and the tests that pinned its sentences.
 
-- **D47** `docker/workspace.md` and the workspace's `workspace.md` are the only home of the rules about a job's
+- **D47** `docker/workspace.md` and the workspace's `workspace.md` (from M12 its `Workspace`'s `rules`, until M12's
+  cleanup beside the mounted file, [worker](worker.md) D35, D54) are the only home of the rules about a job's
   environment, which [worker](worker.md) R31 lists (Christian, Nov 15 2026; split into the factory's file and
   the workspace's rules by [worker](worker.md) D35, Christian, Nov 24 2026). A prompt names its own files
   where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these
@@ -1038,9 +1039,16 @@ matter's (D46).
   deny rules and the prose's sections (`flat`, `steps_of`, `rule_globs`, `refuses`, `allows`, `section`); and
   `RESTATED`, the phrases of the factory's workspace file, `docker/workspace.md`, that no prompt restates (D47), to
   which a workspace's tests add its own rules' phrases. `Story` knows no playbook: a finished job's default result comes
-  from its caller (`results`). The module imports only `contracts`, `playbooks` and `store` of the package and nothing
-  outside the package's runtime dependencies (no pytest), so a repo that only installs the package can import it, and no
-  module of the package imports it (`tests/test_factory_imports.py`). runtime's own suites use it too.
+  from its caller (`results`). The module imports only `contracts`, `playbooks` and `store` of the package, from M12
+  `workspaces` too, and nothing outside the package's runtime dependencies (no pytest), so a repo that only installs
+  the package can import it, and no module of the package imports it (`tests/test_factory_imports.py`). runtime's own
+  suites use it too. (M12) `Story` takes `workspace`, a workspace's name and its `WorkspaceSpec`
+  ([contracts](contracts.md) R24), and renders with it as the orchestrator renders with a workspace it holds (D65,
+  [orchestrator](orchestrator.md) R70), its version taken as [orchestrator](orchestrator.md) R65 takes it; the task's
+  repo is one of its targets. Until M12's cleanup it is optional, and a `Story` without it renders from the conf
+  directory's `repos.toml` as before (`REPO_URLS`, `REPO_MCP_SERVERS`); from the cleanup it is required. So a
+  deployment's playbook tests, which until then render with the maps of the chart's rendered `factory-conf`, pass their
+  `Workspace` file's name and spec before the cleanup is merged ([contracts](contracts.md) D36).
 
 ### small-change
 
@@ -1128,7 +1136,8 @@ Offline, in CI:
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
-- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19, offline.
+- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19 (from M12 its `workspace`, with and
+  without it until M12's cleanup), offline.
 - **A10** (M10) `tests/test_factory_playbooks.py`: D61 (a folder's names and texts, through the loader and through
   [orchestrator](orchestrator.md) R58's check, give the folder's playbook and version; the fixture workspace's
   `sample`, with its line ends and with Windows ones, keeps the version and the prompt master's folder loader gave it on

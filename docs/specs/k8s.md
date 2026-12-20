@@ -865,7 +865,8 @@ Christian's, Dec 20 2026, with M12's spec:
 - `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
   remove them from the file, since nothing in the factory reads them.
 - (M12) A `Workspace` the chart renders from its values: a deployment writes and applies its own (D52, D54); a Secret
-  per workspace.
+  per workspace; a `Repo` kind; the git identity and the Linear keys per workspace: they stay the chart's values
+  `git.name`, `git.email` and `orchestrator.linearKeys` (D35), for every workspace of the release.
 - Temporary S3 credentials per job (deferred by Christian, Nov 10 2026): a part of the factory other than the workers
   would hold the long-lived key of the workers' IAM user and give each Job credentials from an `AssumeRole` of a role
   with the same policy, valid until the Job's deadline. A job that reads its credentials ([worker](worker.md) D18)

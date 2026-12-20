@@ -458,8 +458,9 @@ M2's first migration creates them. Each holds at least:
   retry keeps them ([orchestrator](orchestrator.md) R29), and nothing changes any of them afterwards: neither store's
   update of a task or a job takes them. No foreign key, as R39: every version the orchestrator writes is in
   `workspace_versions` (R42), and a task or a job recorded during the rollout by an orchestrator of the image before it
-  has none. 0016 changes no row. Pods of the image before it are unaffected: their rows ignore a column they don't
-  know (`extra='ignore'` in `base.py`), and their inserts leave it empty.
+  has none. 0016 changes no row. Running pods of the image before it are unaffected: their rows ignore a column they
+  don't know (`extra='ignore'` in `base.py`), and their inserts leave it empty; one of them that starts again on the
+  migrated database doesn't start, as with every migration (R3, [k8s](k8s.md) D9).
 - **R45** (M12, D20) Who writes from M12: the orchestrator writes `workspace_versions`, `workspaces` and the four
   columns (R42 to R44); the API reads `workspaces` and `workspace_versions` ([api](api.md) R34, R35) and writes no row
   (R13).

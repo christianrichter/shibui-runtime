@@ -398,14 +398,15 @@ code can't express: how messages move, when they are acknowledged, how they may 
   cleanup the way back is to delete the `Workspace`, which gives each of its repos back to the files. The cleanup is
   merged after step 4, and only when every repo of the deployment's `workspace.repos` is a target of a `Workspace`
   that is `Ready`, no job without `workspace` is `queued` or `running` (`jobs.workspace` empty, [store](store.md) R44:
-  the query in [RUNTIME.md](../RUNTIME.md)), and the deployment's check no longer passes `--values`, which the cleanup
-  removes ([clients](clients.md) R2) (Christian, Dec 20 2026). After its deploy the deployment removes `workspace` from
-  its values, which the chart ignores meanwhile ([k8s](k8s.md) D54). Why: after the cleanup a repo comes only from a
-  `Workspace`, so a repo without one would go out of use at its deploy, and a worker of the cleanup's image refuses a
-  job without `workspace` ([worker](worker.md) D54); the published chart 0.14.0 lets another deployment switch before
-  it takes the cleanup's, as 0.9.0 did before 0.10.0 ([k8s](k8s.md) D51). Why this order: each step builds on the one
-  before it (the orchestrator's call on the operator's shapes, the API's read on the orchestrator's tables), as M10's
-  did (D31).
+  the query in [RUNTIME.md](../RUNTIME.md)), the deployment's check no longer passes `--values`, which the cleanup
+  removes ([clients](clients.md) R2), and its playbook tests give `Story` their `Workspace` ([playbooks](playbooks.md)
+  R19), since the cleanup removes the conf directory's maps they render with until then (Christian, Dec 20 2026). After
+  its deploy the deployment removes `workspace` from its values, which the chart ignores meanwhile ([k8s](k8s.md) D54).
+  Why: after the cleanup a repo comes only from a `Workspace`, so a repo without one would go out of use at its deploy,
+  and a worker of the cleanup's image refuses a job without `workspace` ([worker](worker.md) D54); the published chart
+  0.14.0 lets another deployment switch before it takes the cleanup's, as 0.9.0 did before 0.10.0 ([k8s](k8s.md) D51).
+  Why this order: each step builds on the one before it (the orchestrator's call on the operator's shapes, the API's
+  read on the orchestrator's tables), as M10's did (D31).
 - **D37** (M12) What goes at M12's cleanup, D36's step 5 (Christian, Dec 20 2026): the chart's value `workspace`, its
   ConfigMap `factory-conf`, the mounts of its files into `api`, `orchestrator`, `linear` and the workers' Job template,
   and the annotation `checksum/repos.toml` ([k8s](k8s.md) D54); the reading of `repos.toml` in `repos.py` (`repo_maps`,
