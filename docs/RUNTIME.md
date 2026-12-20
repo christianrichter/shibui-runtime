@@ -282,11 +282,12 @@ repo no `Workspace` has takes them from the values' `workspace.mcpServers`, moun
   `"Authorization": "Bearer ${DOCS_SEARCH_TOKEN}"`, with `DOCS_SEARCH_TOKEN` a line of `.env.docker`, so a key of
   `factory-env-docker`, which every worker gets ("The Secrets", below). Give it a name that ends in `_TOKEN`, `_KEY`,
   `_SECRET` or `_PASSWORD`, so that its value, of at least 8 characters, is masked in the job's artifacts and log
-  (worker R19), and not one that the worker keeps from Claude Code: a name starting with `AWS_` or `FACTORY_`,
-  `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and `GITHUB_TOKEN` or `GITLAB_TOKEN`, which a job without credentials
-  lacks (worker D18, R32, D31). A variable that isn't set is sent as the text `${DOCS_SEARCH_TOKEN}`: the server refuses
-  it, and the job runs without that server's tools (Claude Code 2.1.353, Dec 20 2026). Every job of the deployment can
-  read the variable, as it can `.env.docker`'s other secrets (worker D22).
+  (worker R19), and none of these: a name starting with `AWS_` or `FACTORY_`, which the worker keeps from Claude Code;
+  `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code's own credential, which no server gets; `GITHUB_TOKEN`
+  or `GITLAB_TOKEN`, which a job without credentials lacks (worker D18, R32, D31). A variable that isn't set is sent as
+  the text `${DOCS_SEARCH_TOKEN}`: the server refuses it, and the job runs without that server's tools (Claude Code
+  2.1.353, Dec 20 2026). Every job of the deployment can read the variable, as it can `.env.docker`'s other secrets
+  (worker D22).
 - Adding a server is a change to the workspace: its entry in `spec.mcpServers`, then the `mcpServers` lists of the
   repos whose jobs get it, checked with `srt conf check`, which checks every name against the catalog
   ([specs/clients.md](specs/clients.md) R2); `examples/workspaces/example.yaml`'s `docs-search` is an example. Jobs get
@@ -532,6 +533,10 @@ kubectl -n factory wait --for=condition=Ready --timeout=10s ws/example
 kubectl -n factory get ws
 ```
 
+A deploy that restarts the orchestrator with the `Workspace` unchanged moves no generation: its `Ready` is the old
+orchestrator's answer until the operator's next call, at most 10 minutes later, which brings `Ready` false if the new
+image's check refuses it ([specs/orchestrator.md](specs/orchestrator.md) D57).
+
 The operator sends it to the orchestrator, which checks it, records its version and uses it from every task's next job,
 with no pod restarted ([specs/orchestrator.md](specs/orchestrator.md) D56). `Ready` true with its `version` and its
 counts (Repos, Context, MCP) once checked; `Ready` false with the check's text in its message when it fails, and the
@@ -544,7 +549,8 @@ version before it, if any, stays in use. A running job ends with what it started
   repo, which then serve it in the gap ([specs/orchestrator.md](specs/orchestrator.md) D60).
 - **A deleted workspace** (`kubectl -n factory delete ws example`, while the operator and the orchestrator run, since
   its finalizer waits for them): its repos take no new task, and a task on one of them waits at its next decision
-  with a question naming the repo; a running job goes on.
+  with a question naming the repo; a running job goes on. Until M12's cleanup the deployment's values serve, instead,
+  those of its repos they hold ([specs/orchestrator.md](specs/orchestrator.md) D60).
 - **Who may change one** chooses the repos the factory's tokens clone and push to, the rules every job follows and the
   MCP servers its jobs call; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md) D52). The
   chart grants it only to the operator.

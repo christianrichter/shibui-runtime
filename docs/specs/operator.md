@@ -836,11 +836,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   one with another value, by a patch of the run's metadata, as R25 patches a message's, on the `resourceVersion` that
   R29's status write returned (the one the reconcile read when R29 wrote nothing), not on the one read before it; a
   patch that fails fails the reconcile (R26), which JOSDK retries. A run that ends with that answer and gets no later
-  call (R26) then keeps no label: accepted, since the label serves k9s alone. Not for R31's calls, of a run being
-  deleted. The orchestrator's check keeps a workspace's name to a label's value (at most
-  63 characters, [orchestrator](orchestrator.md) R65). An answer without a `workspace` (a refused run's, a task
-  without a workspace's, or one from an orchestrator before M12's second step, [contracts](contracts.md) D36) changes
-  no label, and the operator never removes one: a run keeps the workspace its task was recorded with
+  call (R26) then keeps no label: accepted, since only k9s and `kubectl get -l` read the label, nothing of the factory.
+  Not for R31's calls, of a run being deleted. The orchestrator's check keeps a workspace's name to a label's value (at
+  most 63 characters, [orchestrator](orchestrator.md) R65). An answer without a `workspace` (a refused run's, a task
+  without a workspace's, or one from an orchestrator before M12's second step, [contracts](contracts.md) D36) changes no
+  label, and the operator never removes one: a run keeps the workspace its task was recorded with
   ([orchestrator](orchestrator.md) R71), also once its repo has moved to another. Neither a `FactoryJob` nor a
   `RunMessage` gets the label.
 

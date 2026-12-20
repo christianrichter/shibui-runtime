@@ -400,7 +400,8 @@ code can't express: how messages move, when they are acknowledged, how they may 
   that is `Ready`, no job without `workspace` is `queued` or `running` (`jobs.workspace` empty, [store](store.md) R44:
   the query in [RUNTIME.md](../RUNTIME.md)), the deployment's check no longer passes `--values`, which the cleanup
   removes ([clients](clients.md) R2), and its playbook tests give `Story` their `Workspace` ([playbooks](playbooks.md)
-  R19), since the cleanup removes the conf directory's maps they render with until then (Christian, Dec 20 2026). After
+  R19), since the cleanup removes the conf directory's maps they render with until then (Christian, Dec 20 2026; the
+  playbook tests' condition taken in the spec's review the same day). After
   its deploy the deployment removes `workspace` from its values, which the chart ignores meanwhile ([k8s](k8s.md) D54).
   Why: after the cleanup a repo comes only from a `Workspace`, so a repo without one would go out of use at its deploy,
   and a worker of the cleanup's image refuses a job without `workspace` ([worker](worker.md) D54); the published chart

@@ -801,11 +801,8 @@ Christian's, Dec 20 2026, with M12's spec:
   M9's cleanup is merged only when no task without a run is `running` or `waiting`, no job of such a task is `queued` or
   `running`, and `factory.commands` holds no message ([contracts](contracts.md) D28). M10's cleanup is merged only when
   every name in the deployment's `workspace.playbooks` has a `Playbook` that is `Ready` with its folder's version
-  ([contracts](contracts.md) D31). M12's cleanup is merged only when every repo of the deployment's `workspace.repos` is
-  a target of a `Workspace` that is `Ready`, no job without the job spec's `workspace` is `queued` or `running` (a job
-  whose `jobs.workspace` is empty, [store](store.md) R44; the query in [RUNTIME.md](../RUNTIME.md)), and the
-  deployment's own check no longer passes `--values` to `srt conf check` ([clients](clients.md) R2)
-  ([contracts](contracts.md) D36).
+  ([contracts](contracts.md) D31). M12's cleanup is merged only when [contracts](contracts.md) D36's conditions hold,
+  which [RUNTIME.md](../RUNTIME.md) checks.
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11), M8b's cleanup's ([contracts](contracts.md) D24),
   M9's cleanup's ([contracts](contracts.md) D28) and M12's cleanup's (R11, [contracts](contracts.md) D36): a worker's
   Job doesn't depend on the operator's pod, and a restarted operator reconciles the `FactoryJob`s as it finds them
