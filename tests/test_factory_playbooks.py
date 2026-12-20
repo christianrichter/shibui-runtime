@@ -2488,7 +2488,7 @@ def test_small_changes_prose(books: dict[str, Playbook]) -> None:
         assert fact in bullets[3], fact
     assert bullets[3].index('`start_job report`') < bullets[3].index('`start_job review`')
     done = section(prose, 'Done')
-    for fact in ('`complete`', '`task.cost_usd`', '`counts`', '`lost`', '`review`'):
+    for fact in ('`complete`', '`task.cost_usd`', '`counts`', '`lost`', '`review`', 'how many', 'lists them'):
         assert fact in done, fact
 
 
@@ -2523,7 +2523,7 @@ def test_small_changes_review_and_fix_show_every_reply_after_its_question(books:
     """R22 (D63, D56): after the task's spec, review and fix show every reply, oldest first, each after the factory's
     question it answers, the newest `question` message since the user's previous message: the first after the newest
     of two questions, the second alone; a refused reply isn't there (D16). The first item of review's "Not findings"
-    names the replies, and fix's `reject` a reply's decision."""
+    names the replies, and fix's `fix` and `reject` sorts a reply's decision."""
     history = small(books)
     text = history.messages[0].text
     history.add('implement', result=sample('implement') | {'mr_url': '', 'questions': ['Exit 3 or 4?']})
@@ -2548,8 +2548,8 @@ def test_small_changes_review_and_fix_show_every_reply_after_its_question(books:
             assert absent not in prompt, absent
     not_findings = review.split('## Not findings', 1)[1].split('\n- ', 2)[1]
     assert 'replies' in not_findings
-    reject = next(b for b in fix.split('\n- ') if b.startswith('`reject`'))
-    assert 'replies' in reject
+    sorts = {b.split('`', 2)[1]: b for b in fix.split('\n- ') if b.startswith(('`fix`', '`reject`'))}
+    assert ('replies' in sorts['fix'], 'replies' in sorts['reject']) == (True, True)  # R22: a reply's decision
 
 
 def test_small_changes_second_review_sees_only_the_fix_commit(books: dict[str, Playbook]) -> None:
