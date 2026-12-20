@@ -873,7 +873,7 @@ chart's tests fail, naming it.
   `workspace.playbooksChecksum` rendered the same as values without them, offline.
 - **A15** (M11) `tests/test_factory_k8s.py`: D50: no object of `rabbitmq`, no broker variable in `api` and no `AMQP_URL`
   in the workers' Job template, values that still set `rabbitmq` rendered the same as values without them, and the
-  chart's version, 0.12.0 from Dec 19 2026 (D35, D51), offline.
+  chart's version, 0.12.1 from Dec 20 2026 (D35, D51), offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

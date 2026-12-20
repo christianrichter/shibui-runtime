@@ -659,12 +659,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     result's order. Failed and lost jobs have no result and are passed over; a result without the key `proposals` has
     none; fix has no `proposals`. Without any, the section isn't there, and the prompt is byte for byte what it was
     before this decision.
-  - A suggestion can't change what the job does. In each `proposal` and `reason`, every run of whitespace (line breaks,
-    `\r`, tabs, spaces) is one space, and leading and trailing whitespace is dropped, so each bullet is one line and no
-    suggestion starts a line of its own: no heading, no `## The factory's report`, no `---`, no "The note:", no code
-    fence. Every `FACTORY_PIPELINE` and `FACTORY_MR` in it is `FACTORY\_PIPELINE` and `FACTORY\_MR`, so the tokens
-    stand only where the template puts them. Backticks and every other character stay as they are. The job's steps,
-    everything before the prompt's `---`, are the same as without the section.
+  - A suggestion can't change what the job does: each `proposal` and `reason` goes into its bullet by D64's rule,
+    as every text a job wrote that the note shows, so each bullet is one line. The job's steps, everything before the
+    prompt's `---`, are the same as without the section.
   - Nothing acts on them: Christian takes one by a reply, in a later task or by hand, and no state is kept of which
     were taken. What a job may suggest stays as it is: only implement has the field, its prompt and its schema don't
     change, and there is no limit on their number.
@@ -691,6 +688,24 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     the MR's title before the first review, for example). When findings are still open at the end, the closing summary
     says how many there are and that the report lists them.
   - It is data alone: the orchestrator, the router's frame, the guards and this spec's package have no code for it.
+- **D64** No text a job wrote can break the report's note (Christian, Dec 20 2026): in software-change's report and
+  in small-change's (R17, R22), every text from a job's result or its failure that the note shows goes through the
+  template's macro `oneline`, as D62's suggestions do. Why: the job replaces two tokens in a nearly finished note and
+  copies the rest; in the report on pull request 68 (Dec 20 2026) the evidence of one finding had four paragraphs, and
+  three of them stood outside their bullet, as if they were text of the report, and a text that named a token would
+  have had it replaced.
+  - The texts: a suppressed entry's `file`, `summary` and `matches` (D52); a fix's dispositions' `file`, `finding` and
+    `evidence`; a failed review's `failure_detail`, still cut at 300 characters, the cut first; the commands of the
+    failing final checks in the `MR:` line (D54); in small-change, an open finding's `file` and `summary` (D63); and
+    each suggestion's `proposal` and `reason` (D62).
+  - In each, every run of whitespace (line breaks, `\r`, tabs, spaces) is one space, and leading and trailing whitespace
+    is dropped, so each text stays in its line and none starts a line of its own: no heading, no
+    `## The factory's report`, no `---`, no "The note:", no code fence. Every `FACTORY_PIPELINE` and `FACTORY_MR` in it
+    is `FACTORY\_PIPELINE` and `FACTORY\_MR`, so the tokens stand only where the template puts them. Backticks and every
+    other character stay as they are, and a long text becomes one long line: it isn't shortened. The job's steps,
+    everything before the prompt's `---`, are the same as with harmless texts.
+  - A note whose texts hold no token and no whitespace but single spaces between words is the same as before this
+    decision, to the byte.
 
 ## Requirements
 
@@ -967,10 +982,11 @@ matter's (D46).
     `MR:` line holds the first of D54's cases that fits; only in the last, with a head and the newest implement or fix
     finished with passing final checks, does step 2 hold the ready command, in a flush-left block, before the step
     that posts, and the line the token `FACTORY_MR` (D54). After the `MR:` line, the `proposals` of every finished
-    implement, oldest first, each one bullet on one line with its reason and the tokens escaped, and no section
-    without any (D62). Every command in a block is one report's tools allow. The step that posts sets `ready` to
-    whether step 2's ready command succeeded when that step is rendered; in the other cases with a head, and in the
-    paragraph without one, to false; on both forges alike ([linear](linear.md) D29).
+    implement, oldest first, each one bullet on one line with its reason and the tokens escaped, and no section without
+    any (D62). Every text a job wrote that the note shows is one line, the tokens escaped (D64). Every command in a
+    block is one report's tools allow. The step that posts sets `ready` to whether step 2's ready command succeeded when
+    that step is rendered; in the other cases with a head, and in the paragraph without one, to false; on both forges
+    alike ([linear](linear.md) D29).
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
   a data project's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are
   checked with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that
@@ -1037,8 +1053,8 @@ matter's (D46).
     decisions, and a finding that asks to change what a reply decided is `reject`, its `evidence` naming the reply; the
     over-building `ask` has no clause on an approved plan;
   - report: a finished review round with findings, its `extraction` not `lost`, that no finished fix names as its
-    `review` lists each finding, its `file`, its `kind` and its `summary`, with a line that they are open: no job fixes
-    them by itself, and a reply does;
+    `review` lists each finding, its `file`, its `kind` and its `summary`, the file and the summary one line each with
+    the tokens escaped (D64), with a line that they are open: no job fixes them by itself, and a reply does;
   - ask: as software-change's.
 - **R23** The prose (`playbook.md`'s body, D63): numbered rules in the order they apply, the first that fits winning,
   from 1 without a gap, and every "rule `<n>`" names one of them; the caps (by `task.left`) and ask, checked before
@@ -1080,7 +1096,7 @@ Offline, in CI:
 - **A2** `tests/test_factory_playbooks.py`: R4, R7 and R8, offline.
 - **A3** `tests/test_factory_playbooks.py`: R9 and D18, offline.
 - **A4** `tests/test_factory_playbooks.py`: R15 to R18, D6, D18, D19, D21, D28, D30 to D32, D34, D36, D40, D46 to D52,
-  D54 to D56, D59, D62, [worker](worker.md) D29 and [linear](linear.md) D29, offline.
+  D54 to D56, D59, D62, D64, [worker](worker.md) D29 and [linear](linear.md) D29, offline.
 - **A5** `tests/test_factory_playbooks.py`: R6 and D60, offline.
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.

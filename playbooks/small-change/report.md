@@ -33,7 +33,8 @@ router_fields: [posted]
     without `counts.precision`, renders 0. D52: a finished round's `suppressed` entries follow its counts line. D54:
     the note's `MR:` line, the first case that fits; only in the last does a step mark the MR ready. linear D29: the
     result's `ready`, true only when the ready command ran and succeeded, which the Linear adapter reads. D62: after
-    the `MR:` line, the `proposals` of every finished implement, one line each, the tokens escaped; none, no section. -#}
+    the `MR:` line, the `proposals` of every finished implement, one line each, the tokens escaped; none, no section.
+    D64: every other text a job wrote that the note shows goes through `oneline` too. -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set github = task.forge == 'github' -%}
 {%- set poster = 'gh pr comment' if github else 'glab mr note create' -%}
@@ -56,8 +57,10 @@ router_fields: [posted]
 {%- elif not head -%}
 {%- set mr = 'not marked ready: no implement or fix job reported a head' -%}
 {%- elif failing -%}
+{%- set checked = namespace(commands=[]) -%}
+{%- for c in failing %}{% set checked.commands = checked.commands + [oneline(c.command)] %}{% endfor -%}
 {%- set mr = 'not marked ready: the final checks of ' ~ newest.template ~ ' ' ~ newest.id[:8] ~ ' failed: `'
-    ~ (failing | map(attribute='command') | join('`, `')) ~ '`' -%}
+    ~ (checked.commands | join('`, `')) ~ '`' -%}
 {%- else -%}
 {%- set mr, ready = 'FACTORY_MR', true -%}
 {%- endif -%}
@@ -170,7 +173,7 @@ Reviewed `{{ r.result.base[:12] }}..{{ r.result.head[:12] }}` (extraction `{{ r.
 
 Set aside as "Not findings":
 {%- for s in r.result.suppressed %}
-- `{{ s.file }}`: {{ s.summary }} (matches {{ s.matches }})
+- `{{ oneline(s.file) }}`: {{ oneline(s.summary) }} (matches {{ oneline(s.matches) }})
 {%- endfor %}
 {%- endif %}
 {%- set found = r.result.counts.code + r.result.counts.test + r.result.counts.docs + (r.result.counts.precision | default(0)) + r.result.counts.wording %}
@@ -190,7 +193,7 @@ Fix `{{ f.id[:8] }}`{{ ', $%.2f' | format(f.cost_usd) if f.cost_usd is not none 
 {%- if listed %}
 - {{ title }}:
 {%- for d in listed %}
-  - `{{ d.file }}`: {{ d.finding }}{{ ' (' ~ d.evidence ~ ')' if kind != 'fix' else '' }}
+  - `{{ oneline(d.file) }}`: {{ oneline(d.finding) }}{{ ' (' ~ oneline(d.evidence) ~ ')' if kind != 'fix' else '' }}
 {%- endfor %}
 {%- endif %}
 {%- endfor %}
@@ -198,13 +201,13 @@ Fix `{{ f.id[:8] }}`{{ ', $%.2f' | format(f.cost_usd) if f.cost_usd is not none 
 
 No fix sorted this round's findings, so they are open: no job fixes them by itself, and a reply does.
 {%- for f in r.result.findings %}
-- `{{ f.file }}` ({{ f.kind }}): {{ f.summary }}
+- `{{ oneline(f.file) }}` ({{ f.kind }}): {{ oneline(f.summary) }}
 {%- endfor %}
 {%- endif %}
 {%- elif r.state == 'lost' %}
 This review's job was lost: its worker stopped answering, and it reported nothing.
 {%- else %}
-This review failed ({{ r.failure_reason }}): {{ (r.failure_detail or '')[:300] }}
+This review failed ({{ r.failure_reason }}): {{ oneline((r.failure_detail or '')[:300]) }}
 {%- endif %}
 {%- endfor %}
 
