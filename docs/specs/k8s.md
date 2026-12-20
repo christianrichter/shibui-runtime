@@ -293,6 +293,14 @@ Christian's, Dec 4 2026:
     each failed try writes a warning annotation naming its target and the try, and a third failed try fails the run,
     so nothing after it runs. Why: ghcr.io ended the operator's push with `unknown blob` on Dec 9 and Dec 14 2026, which
     failed the run, and the chart and the deploy waited for a person's re-run.
+  - (Christian, Dec 20 2026) A failed push of the chart is tried again, up to three times in all, with a pause of 10
+    seconds after the first failed try and of 30 seconds after the second, as the images' pushes are; each failed try
+    writes a warning annotation naming the chart and the try, and a third failed try fails the run. Every try first
+    asks the registry whether the version is there, so a push that reached the registry although helm reported an
+    error ends the step as published, and a published version is still never overwritten. Any answer but "published"
+    or a clear "not found" fails the run at once: only a failed push is tried again. Why: on Dec 20 2026 ghcr.io
+    refused the chart 0.12.0 with `failed to perform "Tag" on destination: … not found`, after both images had been
+    pushed, and the deploy was skipped until a person ran the job again.
 
 Christian's, Dec 5 2026:
 

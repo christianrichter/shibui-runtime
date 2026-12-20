@@ -1480,6 +1480,7 @@ async def test_each_unit_writes_its_events_in_its_transaction_in_seq_order(world
         (asyncpg.exceptions.UntranslatableCharacterError('NUL'), False),  # class 22
         (asyncpg.exceptions.UniqueViolationError('duplicate'), False),  # class 23
         (asyncpg.exceptions.DataError('invalid input for query argument $1'), False),  # 22000, class 22
+        (asyncpg.exceptions.ClientConfigurationError('x'), False),  # an InterfaceError and a ValueError
         (ValueError('x'), False),
     ],
 )

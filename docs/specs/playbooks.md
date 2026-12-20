@@ -328,7 +328,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - report's counts line names all five kinds and sums them; a review result without `counts.precision` renders 0, with
     `| default(0)`.
 - **D37** Every review round looks for test gaps by naming mutations and running a few (Christian, Nov 10 2026: in
-  software-change's review, and later in the lighter playbook's; the details proposed with that change's spec;
+  software-change's review, and later in small-change's (D63); the details proposed with that change's spec;
   Christian, Nov 10 2026): a mutation that passed every test had gone unfound by the reviews.
   - Where: a step of the review job itself, step 4, in every round (`high` and `medium`, D31), after the skill's
     findings are taken (step 3) and before the sort. It is not part of the skill's arguments: the rendered prompt holds
@@ -367,7 +367,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
     restates it: plan's step 2 asks for the simplest design that meets the spec; implement's step 2 says to keep to the
     spec and build the least that meets it; fix's step 1 says the same of the task's spec, with a review and without
     one. shape's, review's and report's prompts don't name it.
-  - The lighter playbook's templates, when they come, take D38 to D41 too (Christian, Nov 11 2026).
+  - small-change's templates (D63) take D38, D40 and D41 too (Christian, Nov 11 2026); D39 is about a plan, which
+    small-change doesn't have.
 - **D39** The plan names its design, so that Christian sees it where changing it costs least (Christian, Nov 11 2026;
   the form proposed with that change's spec; Christian, Nov 11 2026). plan's step 3 says that `summary` opens with the
   design: the simplest design that meets the spec; the more elaborate alternatives it rejects, each with a reason;

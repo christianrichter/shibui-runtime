@@ -90,7 +90,7 @@ jobs:
 
   # The two images on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit>, then of
   # ghcr.io/christianrichter/shibui-runtime-operator:<commit>, each push tried up to three times, and the chart's
-  # publishing, once per Chart.yaml's version (k8s D37)
+  # publishing, once per Chart.yaml's version, its push tried up to three times too (k8s D37)
   build:
     needs: [test, operator]
     runs-on: ubuntu-24.04
@@ -132,7 +132,8 @@ jobs:
           tar xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # A version is published once: only the registry's clear "not found" publishes it, and any other failure of the
-      # check fails the run, so a published version is never overwritten (k8s D37)
+      # check fails the run, so a published version is never overwritten. A failed push is tried up to three times,
+      # each try checking first (k8s D37)
       - name: Publish the chart
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
         env:
@@ -142,15 +143,24 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
           version=$(helm show chart charts/factory | sed -n 's/^version: //p')
           test -n "$version" || { echo "charts/factory/Chart.yaml has no version" >&2; exit 1; }
-          if answer=$(helm show chart oci://ghcr.io/christianrichter/charts/shibui-runtime --version "$version" 2>&1); then
-            echo "shibui-runtime $version is published already: nothing pushed"
-          elif printf '%s\n' "$answer" | grep -q ': not found$'; then
-            helm package charts/factory --app-version "$(make -s commit-hash)" -d "$RUNNER_TEMP"
-            helm push "$RUNNER_TEMP/shibui-runtime-$version.tgz" oci://ghcr.io/christianrichter/charts
-          else
-            printf '%s\n' "$answer" >&2
-            exit 1
-          fi
+          chart="$RUNNER_TEMP/shibui-runtime-$version.tgz"
+          for try in 1 2 3; do
+            if answer=$(helm show chart oci://ghcr.io/christianrichter/charts/shibui-runtime --version "$version" 2>&1); then
+              echo "shibui-runtime $version is published: nothing pushed at try $try of 3"
+              exit 0
+            elif ! printf '%s\n' "$answer" | grep -q ': not found$'; then
+              printf '%s\n' "$answer" >&2
+              exit 1
+            fi
+            test -f "$chart" || helm package charts/factory --app-version "$(make -s commit-hash)" -d "$RUNNER_TEMP"
+            if helm push "$chart" oci://ghcr.io/christianrichter/charts; then exit 0; fi
+            echo "::warning::helm push of the chart shibui-runtime $version failed at try $try of 3"
+            case "$try" in
+              1) sleep 10 ;;
+              2) sleep 30 ;;
+            esac
+          done
+          exit 1
 
   # The deployment's deploy, last, without waiting for it: skipped without either secret (k8s D37)
   deploy:

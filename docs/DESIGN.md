@@ -404,10 +404,10 @@ Six are built in: `question`, the default (one read-only answer); `job` (a task'
 `software-change` (below); `small-change`, for a change whose text already says what to change (implement, a review, at
 most one fix, a second review of that fix's commit and the report, with no spec, no plan and no approval: Christian's
 review of the MR is the gate, [specs/playbooks.md](specs/playbooks.md) D63); and `test-flow` and `test-guards`, which
-the tests and the integration checks use. A
-workspace may add its own, each with its own spec, as a `Playbook` resource, which `srt playbook render <dir>` prints
-from the folder and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of
-work is a new playbook folder; the orchestrator's code doesn't change.
+the tests and the integration checks use. A workspace may add its own, each with its own spec, as a `Playbook` resource,
+which `srt playbook render <dir>` prints from the folder and `kubectl apply` or GitOps applies
+([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of work is a new playbook folder; the orchestrator's code
+doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
@@ -497,16 +497,16 @@ The `software-change` playbook's templates:
 
 - **`srt`**: a CLI over HTTP and SSE ([specs/clients.md](specs/clients.md)).
 - **Web UI:** later, on the same API.
-- **Linear** ([specs/linear.md](specs/linear.md)): the workload `linear`, a client of the API over HTTP as `srt` is,
-  and the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app
-  starts a `software-change` task, or one of the playbook a `playbook:<name>` label names, with the issue's title and
-  description as its text, and the repo from a `repo:<name>` label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
-  factory's questions, Christian's answers, Approve and Reject, "Stop session". Each job's result is a read-only comment
-  on the issue, of shape and plan only the approved version. The factory moves the issue to the first started state
-  when the task starts and to In Review once the report has marked the MR ready, never back and never to Done: the MR
-  names the issue, so his merge closes it. A reply after the task is done or has failed goes on
-  with it, on its branch and MR, while the issue is open; once the issue is closed, after a stop, or with `/new
-  <request>`, a new task starts from master, with its own branch and MR, in the same session.
+- **Linear** ([specs/linear.md](specs/linear.md)): the workload `linear`, a client of the API over HTTP as `srt` is, and
+  the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app starts a
+  `software-change` task, or one of the playbook a `playbook:<name>` label names, with the issue's title and description
+  as its text, and the repo from a `repo:<name>` label or a choice in buttons. The conversation runs in Linear's agent
+  session, the chat next to the issue: the factory's questions, Christian's answers, Approve and Reject, "Stop session".
+  Each job's result is a read-only comment on the issue, of shape and plan only the approved version. The factory moves
+  the issue to the first started state when the task starts and to In Review once the report has marked the MR ready,
+  never back and never to Done: the MR names the issue, so his merge closes it. A reply after the task is done or has
+  failed goes on with it, on its branch and MR, while the issue is open; once the issue is closed, after a stop, or with
+  `/new <request>`, a new task starts from master, with its own branch and MR, in the same session.
 
 **The public route** (Tailscale Funnel decided Nov 1 2026, its target Nov 6 2026): Tailscale Funnel, no Caddy, for the
 path `/hooks/linear` only, to the service `linear`. The API stays off the internet.

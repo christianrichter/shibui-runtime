@@ -1161,16 +1161,20 @@ def run_build_step(
     )
 
 
-# helm for the publish step's test: the registry's answer as the test sets it, `registry login` and `push` stubbed, the
-# rest the real helm's; every call logged
+# helm for the publish step's tests: the registry's answer as the test sets it, after a push PUSHED_STATUS and
+# PUSHED_ANSWER when set; `registry login` and `push` stubbed, the first PUSH_FAILS pushes failing; the rest the real
+# helm's; every call logged
 STUB_HELM = """#!/bin/bash
 echo "$*" >> "$HELM_LOG"
 case "$1 $2 $3" in
   'registry login '*) cat > /dev/null ;;
   'show chart oci:'*)
+    if [ -n "$PUSHED_STATUS" ] && grep -q '^push ' "$HELM_LOG"; then
+      REGISTRY_STATUS=$PUSHED_STATUS REGISTRY_ANSWER=$PUSHED_ANSWER
+    fi
     if [ "$REGISTRY_STATUS" = 0 ]; then echo "$REGISTRY_ANSWER"; else echo "$REGISTRY_ANSWER" >&2; fi
     exit "$REGISTRY_STATUS" ;;
-  'push '*) test -f "$2" ;;
+  'push '*) test -f "$2" && [ "$(grep -c '^push ' "$HELM_LOG")" -gt "${PUSH_FAILS:-0}" ] ;;
   *) exec "$REAL_HELM" "$@" ;;
 esac
 """
@@ -1311,6 +1315,78 @@ def test_each_image_push_is_tried_up_to_three_times(tmp_path: Path, case: str) -
     login = 'docker login ghcr.io --username fake-ghcr_user --password-stdin'
     assert log.read_text().splitlines() == [login, *calls]
     assert [line for line in done.stdout.splitlines() if line.startswith('::')] == warnings
+    assert (done.returncode == 0) == succeeds, done.stderr
+
+
+# The chart push's cases (D37): the registry's first answer, the failing pushes, the registry's answer after a failed
+# push, the calls after the chart's version is read, the tries that warn, and whether the step succeeds
+CHART_PUSH_CASES = {
+    'retried': ('absent', 1, 'absent', ['check', 'package', 'push', 'sleep 10', 'check', 'push'], [1], True),
+    'given-up': (
+        'absent',
+        3,
+        'absent',
+        ['check', 'package', 'push', 'sleep 10', 'check', 'push', 'sleep 30', 'check', 'push'],
+        [1, 2, 3],
+        False,
+    ),
+    'published-by-a-failed-push': (
+        'absent',
+        1,
+        'published',
+        ['check', 'package', 'push', 'sleep 10', 'check'],
+        [1],
+        True,
+    ),
+    'denied': ('denied', 0, 'absent', ['check'], [], False),
+    'denied-after-a-failed-push': (
+        'absent',
+        1,
+        'denied',
+        ['check', 'package', 'push', 'sleep 10', 'check'],
+        [1],
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize('case', CHART_PUSH_CASES)
+def test_the_charts_push_is_tried_up_to_three_times(make_repo: tuple[Path, str], tmp_path: Path, case: str) -> None:
+    """k8s A4: D37's tries of the chart's push: the workflow's publish step, run as GitHub runs it, in each case of
+    CHART_PUSH_CASES."""
+    repo, tag = make_repo
+    first, push_fails, after_push, calls, warned, succeeds = CHART_PUSH_CASES[case]
+    log = tmp_path / 'helm.log'
+    runner_temp = tmp_path / 'runner'
+    runner_temp.mkdir()
+    sleep = f'#!/bin/bash\necho "sleep $*" >> "$PUSH_LOG"\n{STUB_PUSH_COMMANDS["sleep"]}\n'
+    done = run_build_step(
+        'Publish the chart',
+        tmp_path,
+        repo,
+        {'helm': STUB_HELM, 'sleep': sleep},
+        HELM_LOG=str(log),
+        PUSH_LOG=str(log),
+        REAL_HELM=helm_path(),
+        REGISTRY_STATUS=str(REGISTRY_ANSWERS[first][0]),
+        REGISTRY_ANSWER=REGISTRY_ANSWERS[first][1],
+        PUSHED_STATUS=str(REGISTRY_ANSWERS[after_push][0]),
+        PUSHED_ANSWER=REGISTRY_ANSWERS[after_push][1],
+        PUSH_FAILS=str(push_fails),
+        RUNNER_TEMP=str(runner_temp),
+    )
+    version = yaml.safe_load((CHART / 'Chart.yaml').read_text())['version']
+    names = {
+        f'show chart oci://ghcr.io/christianrichter/charts/shibui-runtime --version {version}': 'check',
+        f'package charts/factory --app-version {tag} -d {runner_temp}': 'package',
+        f'push {runner_temp}/shibui-runtime-{version}.tgz oci://ghcr.io/christianrichter/charts': 'push',
+    }
+    login, read, *rest = log.read_text().splitlines()
+    assert login == 'registry login ghcr.io --username fake-ghcr_user --password-stdin'
+    assert read == 'show chart charts/factory'
+    assert [names.get(call, call) for call in rest] == calls
+    warning = f'::warning::helm push of the chart shibui-runtime {version} failed at try {{}} of 3'
+    assert [line for line in done.stdout.splitlines() if line.startswith('::')] == [warning.format(n) for n in warned]
     assert (done.returncode == 0) == succeeds, done.stderr
 
 
