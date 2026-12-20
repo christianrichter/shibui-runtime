@@ -1339,6 +1339,14 @@ CHART_PUSH_CASES = {
         True,
     ),
     'denied': ('denied', 0, 'absent', ['check'], [], False),
+    'denied-after-a-failed-push': (
+        'absent',
+        1,
+        'denied',
+        ['check', 'package', 'push', 'sleep 10', 'check'],
+        [1],
+        False,
+    ),
 }
 
 
