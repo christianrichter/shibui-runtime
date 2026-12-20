@@ -1,7 +1,7 @@
 # Linear adapter
 
 - **Milestone:** M4; M5 (the API's token, k8s); M9 (a task linked at the API's 201, and the gap until its record,
-  D31).
+  D31); M12 (the repos' names from the API, D33).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the workload `linear`
   ([k8s](k8s.md) R3), migrations `0004`, `0005`, `0007` and `0015` of the [store](store.md). It is a client of the
@@ -278,6 +278,18 @@ Christian's, Nov 10 and Dec 19 2026:
   and the chat shows its reason, as for any refused start (R21). Why: a task whose text already says what to change
   needs no spec and no plan, and whoever sets the label judges whether it suits the lighter playbook (R22a).
 
+Christian's, Dec 20 2026, with M12's spec:
+
+- **D33** (M12) The repos' names come from the API's `GET /repos` ([api](api.md) R35), asked each time R17 or R22
+  needs them (R49), with nothing kept between two asks, no longer from `repos.toml`: so a repo added to a `Workspace`
+  ([operator](operator.md) D37), or taken out of one, is among the next question's buttons without a restart
+  (Christian, Dec 20 2026). Any answer but a 200 that reads as R35's fails for now (R8). From M12's step 3
+  ([contracts](contracts.md) D36) the adapter reads no `repos.toml`, and its start doesn't ask for it; the chart
+  mounts it into `linear` until M12's cleanup ([k8s](k8s.md) D54). Why: the adapter does everything about tasks
+  through the API already, so the one pod the internet reaches (D1) needs no Kubernetes token for the `Workspace`s and
+  reads no table but its own (D14); while the API is away, the adapter waits, as it does for everything else. Not
+  taken: the adapter reading the resources or the tables.
+
 ## Requirements
 
 Words: a **prompt** is an `agentActivity` of content type `prompt`, which is what Christian's delegation, mention, reply
@@ -343,25 +355,27 @@ item 4's options post again, keyed `options-again:<activity id>` (R25), when the
   write with files has 10 minutes, and the loop does nothing else while a prompt's files download, [inputs](inputs.md)
   R21).
 - **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is `RATELIMITED`,
-  a 401 after a new token, a token request that fails, R24; M5: the API's 401, R48; D31: a 404 that isn't the API's
-  own, and a prompt's wait, R10) leaves its prompt unhandled, or its post unposted, and the loop tries again at the
-  next pass. The API's own 404 for a task (D31) is a 404 whose body is JSON with a string `detail` that is `no task
-  <id>` or starts with `task <id>: `, `<id>` the full ID of the task the request named ([api](api.md) R29): to a
-  task's read, and to a stop's cancel (R16), it says that the task has ended, its run refused or gone; any other 404
-  there fails for now. A prompt that can't go on because the API doesn't answer, answers 5xx or refuses the token
-  (R48), met directly or in a read of a task, gets R21's notice once, whatever its rule (D31); a 404 that isn't the
-  API's own, an answer that isn't a timeline, Linear, the database, R18b's check, D26's setting aside and the pass get
-  none. A prompt that fails holds back the later prompts of its session, to keep their order, and no other
-  session's; a stop, the signal or a typed `/stop` (R16, D21), is never held back. A database failure is the same for
-  every prompt and post: the loop waits 5 seconds and goes on, as the orchestrator's D9 has it, while R3 and R6 say so
-  to the outside. A prompt whose handling raised a bug's exception, anything but these failures, is tried again at the
-  next tick too, and counted, per prompt and in memory since the start (D26); these failures neither count nor reset the
-  count. On the third, instead of a fourth try, the prompt gets an `error` activity, keyed `failed:<activity id>`, "The
-  adapter failed three times on this message and set it aside, so nothing came of it. Its log has the error.", and ends
-  `refused`, so that its session's later prompts are handled. The post is a prompt's own: Linear's error (R26) is logged
-  and the prompt still ends; a post that fails for now leaves the prompt for the next tick, which goes straight to the
-  post; any other exception while posting it is logged, and the prompt ends `refused` all the same. R18b's released IDs
-  keep their own handling of a bug. R10 says how a write to the API is repeated, and R25 keeps a post from doubling.
+  a 401 after a new token, a token request that fails, R24; M5: the API's 401, R48; D31: a 404 that isn't the API's own,
+  and a prompt's wait, R10; M12: any answer to `GET /repos` but a 200 that reads as [api](api.md) R35's, R49) leaves its
+  prompt unhandled, or its post unposted, and the loop tries again at the next pass. The API's own 404 for a task (D31)
+  is a 404 whose body is JSON with a string `detail` that is `no task <id>` or starts with `task <id>: `, `<id>` the
+  full ID of the task the request named ([api](api.md) R29): to a task's read, and to a stop's cancel (R16), it says
+  that the task has ended, its run refused or gone; any other 404 there fails for now. A prompt that can't go on because
+  the API doesn't answer, answers 5xx or refuses the token (R48), met directly, in a read of a task or in R49's read of
+  the repos, gets R21's notice once, whatever its rule (D31); a 404 that isn't the API's own (among them `GET /repos`'
+  from an API before M12's step 3), an answer that isn't a timeline or a list of repos, Linear, the database, R18b's
+  check, D26's setting aside and the pass get none. A prompt that fails holds back the later prompts of its session, to
+  keep their order, and no other session's; a stop, the signal or a typed `/stop` (R16, D21), is never held back. A
+  database failure is the same for every prompt and post: the loop waits 5 seconds and goes on, as the orchestrator's D9
+  has it, while R3 and R6 say so to the outside. A prompt whose handling raised a bug's exception, anything but these
+  failures, is tried again at the next tick too, and counted, per prompt and in memory since the start (D26); these
+  failures neither count nor reset the count. On the third, instead of a fourth try, the prompt gets an `error`
+  activity, keyed `failed:<activity id>`, "The adapter failed three times on this message and set it aside, so nothing
+  came of it. Its log has the error.", and ends `refused`, so that its session's later prompts are handled. The post is
+  a prompt's own: Linear's error (R26) is logged and the prompt still ends; a post that fails for now leaves the prompt
+  for the next tick, which goes straight to the post; any other exception while posting it is logged, and the prompt
+  ends `refused` all the same. R18b's released IDs keep their own handling of a bug. R10 says how a write to the API is
+  repeated, and R25 keeps a post from doubling.
 - **R9** A prompt is handled when its outcome (R38) is written, one of: `started`, `forwarded`, `noted` (a note was the
   whole answer), `refused` or `ignored`. Every path of R10 to R22 ends with one but R15, which goes on, and R8's, which
   comes back.
@@ -425,9 +439,10 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   (R25), which takes the session out of `stopping`, and the stop is `refused`. With none of these, once the stop has
   waited as R10 says (D31): a `response`, "Nothing is running here.", `noted`, since a session left in `stopping`
   waits for a `response`.
-- **R17** A session waiting for a repo (R22): a body that, stripped, is one of `REPO_URLS` goes to R20 with that repo,
-  and the request stays the one R22 stored; any other body gets R22's `elicitation` again, the request unchanged,
-  `noted`.
+- **R17** A session waiting for a repo (R22): a body that, stripped, is one of the repos' names (R49, read for this
+  body) goes to R20 with that repo, and the request stays the one R22 stored; any other body gets R22's `elicitation`
+  again, with the names read for it, the request unchanged, `noted`. A read that fails for now (R8) leaves the body
+  unhandled, the wait and the request as they are.
 - **R18** A body that starts with `/approve` or `/reject`, each followed by white space or the end, is an
   approval, or a rejection, by the one rule for a button and for typing: a click puts the option's value into the reply
   box, verbatim. The rest of the body, stripped, is its text. `/stop`, by the same rule, is R16's (D21); `/new`, by the
@@ -504,13 +519,13 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   that refuses the token (401, R48) gets one persistent `thought`, keyed `api-down:<activity id>`, "The factory's API
   doesn't answer. I'll keep trying.", and R8 applies; from D31 every prompt gets this notice so, whatever its rule
   (R8).
-- **R22** The repo of an issue with no task before: the issue's labels are read from Linear; exactly one repo named by
-  labels of the form `repo:<name>`, the name one of `REPO_URLS` in any case, is the repo. Linear gives a label by its
-  own name, not its group's: a label `runtime` in a group `repo` comes back as `runtime` and names no repo, so a repo
-  label is a label of its own named `repo:<name>`. Otherwise the session waits for a repo: it stores the request, and an
-  `elicitation`, "Which repo?", goes out with `signal` `select` and `signalMetadata`
-  `{"options": [{"label": <name>, "value": <name>}, ...]}`, one option per name of `REPO_URLS`, sorted, the prompt
-  `noted`.
+- **R22** The repo of an issue with no task before: the issue's labels are read from Linear, then the repos' names
+  (R49); exactly one repo named by labels of the form `repo:<name>`, the name one of those names in any case, is the
+  repo. Linear gives a label by its own name, not its group's: a label `runtime` in a group `repo` comes back as
+  `runtime` and names no repo, so a repo label is a label of its own named `repo:<name>`. Otherwise the session waits
+  for a repo: it stores the request, and an `elicitation`, "Which repo?", goes out with `signal` `select` and
+  `signalMetadata` `{"options": [{"label": <name>, "value": <name>}, ...]}`, one option per name of that read, sorted,
+  the prompt `noted`. A read that fails for now (R8) leaves the prompt unhandled, no wait begun.
 - **R22a** The playbook (D32), read in R21's start from the issue as R21 reads it, right after that read: before R22's
   repo, so that no wait for a repo begins, and before the uploads are fetched ([inputs](inputs.md) R19). A label whose
   name starts with `playbook:`, in any case, names the rest of its name, in lower case; a label of exactly `playbook:`
@@ -760,6 +775,16 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   gets R21's notice once, as a 5xx does (R8, D31); the pass posts nothing on a 401, ends there and leaves `seen_seq` as
   it is (R30).
 
+### M12: the repos from the API
+
+- **R49** (M12, D33) The repos' names: `GET /repos` ([api](api.md) R35), with R48's header and R7's 5 seconds, made
+  each time R17 or R22 needs the names, once per prompt's try, and kept for that try alone: the `name` of each entry
+  of its `repos`, in the answer's order (sorted by name); its `workspace` isn't read. A 200 whose body isn't an
+  object with a list `repos` of objects, each with a string `name`, and any other answer, fails for now (R8): the
+  prompt stays unhandled and holds back its session's later prompts, with R21's notice for an API that doesn't answer,
+  answers 5xx or refuses the token. An empty list is an answer: no label names a repo, and "Which repo?" has no
+  option. Nothing else of the adapter reads the repos; `repos.toml` isn't read (D33).
+
 ## Not in scope
 
 - The project or a router choosing the playbook (D32), and changing the playbook of a task that runs.
@@ -773,6 +798,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - The session's `plan` checklist, tool-level progress (D17).
 - A guard that the MR really names the issue (R43), and reading the MR's state from GitLab (D19).
 - A Postgres login of the adapter's own (D14).
+- (M12) The repos' workspaces: which workspace a repo is in doesn't change a prompt's handling, and the chat names
+  none (R49).
 - A deployment (M5): the StatefulSet, the operator's Funnel Ingress and the Secrets are [k8s](k8s.md)'s. The adapter's
   needs stay one replica, `DATABASE_URL`, the API's URL and token, and the four variables.
 - Rendering the mapping generically from marked template fields (D9): a playbook change, deferred.
@@ -824,6 +851,10 @@ against the in-memory record in CI and against Postgres in I1.
   offline.
 - **A11** `tests/test_factory_linear_token.py`, `tests/test_factory_linear_service.py`,
   `tests/test_factory_linear_webhook.py`: R48, D23 and D31's notice on the API's 401, offline.
+- **A12** (M12) `tests/test_factory_linear_start.py`, `tests/test_factory_linear_prompts.py`, with
+  `tests/factory_linear.py`'s fake API serving `GET /repos`: R49, D33 and R8's, R17's and R22's M12 parts (the names
+  and the buttons from `GET /repos`, a list that changes between two prompts, none read from `repos.toml`; a 5xx, a
+  401, a 404 and a body that doesn't read failing for now, the notice on the first two kinds alone), offline.
 
 Integration runs, on a test issue, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no
 Linear app. M4's three acceptance lines are I2, I3 and I4:
@@ -849,10 +880,14 @@ Linear app. M4's three acceptance lines are I2, I3 and I4:
 - **I8** The merge: the MR's description names the issue, the guard passes, the issue moved to the first started state
   when the task started, to In Review when the report marked the MR ready (D29), and to Done only by Christian's
   merge.
+- **I9** (M12) After M12's step 3 ([contracts](contracts.md) D36): a delegation on a test issue without a `repo:` label
+  gets "Which repo?" with one button per name `GET /repos` lists; after the switch, a repo added to a test `Workspace`
+  alone is among the buttons of the next delegation, and a `repo:` label naming it chooses it, with no pod restarted
+  (R22, R49).
 
 ## Stops
 
-- An API change beyond D13 and D25, or a Linear secret or call in any process but `linear`.
+- An API change beyond D13, D25 and D33's `GET /repos`, or a Linear secret or call in any process but `linear`.
 - A connection to RabbitMQ, or a read or write of a table that isn't `linear_*` (D14), but for R2's migrations.
 - O4 or O5 answered in a way their own text doesn't provide for.
 - A Linear call that sets an issue's state to anything but the first started one (D7) or In Review (D29), merges, or

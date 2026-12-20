@@ -6,7 +6,8 @@
   0012, the lease's columns go at M8's cleanup); M9 (migration 0013: the status events and a task's run; the API writes
   no row of a task with a run, D16); M10 (migration 0014: the playbooks' versions and a workspace's current ones, the
   version on each task and job, D17); M9's follow-up (migration 0015: the Linear adapter's foreign keys to `tasks`
-  dropped, D18).
+  dropped, D18); M12 (migration 0016: the workspaces' versions and the current ones, the workspace on each task and
+  job, D20).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -103,6 +104,13 @@ express.
   ([orchestrator](orchestrator.md) D13) come before such a transaction stays under the 5 minutes the operator waits for
   a sync call's answer (`SyncCall.TIMEOUT`). Not taken: a setting or an environment variable for it; a limit on the
   migrations, or on the wait for their lock, which a start may rightly need longer than that.
+- **D20** (M12) Migration `0016_workspaces.sql` creates `workspace_versions` (R42), every version of a workspace the
+  orchestrator took, with its spec, and `workspaces` (R43), each workspace's current version, and adds
+  `tasks.workspace`, `tasks.workspace_version`, `jobs.workspace` and `jobs.workspace_version` (R44) (Christian, Dec 20
+  2026). Why: as D17 for the playbooks: every version a task or a job names keeps its spec in the record, whole, since
+  no row is deleted (R12); a workspace's current version is the record's, which the orchestrator loads at its start
+  ([orchestrator](orchestrator.md) R69) and the API reads ([api](api.md) D37), so neither needs a ConfigMap; and a task
+  and a job each name their workspace too, since a repo can move from one workspace to another while a task runs.
 
 ## Requirements
 
@@ -139,7 +147,8 @@ M2's first migration creates them. Each holds at least:
   [playbooks](playbooks.md) R10), its question while it waits, `status_seq` (the next `seq` of the task's status stream,
   contracts R16), its cost (the sum of its jobs' own costs and of its router calls', [orchestrator](orchestrator.md)
   R18, the total across its stints), where it came from (the command's `source`), and when it was created, last
-  changed and ended; from 0006 its stint's start and cost base (R24); from 0014 its playbook's version (R39).
+  changed and ended; from 0006 its stint's start and cost base (R24); from 0014 its playbook's version (R39); from
+  0016 its workspace and that workspace's version (R44).
 - **R7** `jobs`: its ID and task, its kind (`claude`), its template (the name of its playbook's template,
   [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`), its current
   attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose session it
@@ -152,7 +161,8 @@ M2's first migration creates them. Each holds at least:
   column's default, for a job that ends from Dec 18 2026, whose outcome no longer carries them,
   [contracts](contracts.md) D19) and warnings, and the second worker of a job started twice before M8's cleanup (R33),
   which nothing reads from Dec 18 2026 and the API no longer shows ([api](api.md) R8); from 0014 the version of the
-  playbook its spec was rendered from (R39).
+  playbook its spec was rendered from (R39); from 0016 the workspace and the version its spec's `workspace` holds
+  (R44).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (its `source`, or `factory` for a question), the job it started, whether the orchestrator refused it
@@ -185,8 +195,9 @@ M2's first migration creates them. Each holds at least:
   orchestrator records. Before M9's cleanup it wrote a task without a run, its messages with their commands in
   `outbox`, and their `inputs` rows; those rows stay (R12). R14's exception holds here too.
 - **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, and from M9 a task
-  with a run, its messages and their inputs, and `status_events` (R36), and from M10 `playbook_versions`, `playbooks`
-  and the versions on tasks and jobs (R40); `received`, which it wrote before M9's cleanup, nothing writes any more
+  with a run, its messages and their inputs, and `status_events` (R36), from M10 `playbook_versions`, `playbooks`
+  and the versions on tasks and jobs (R40), and from M12 `workspace_versions`, `workspaces` and the workspace on tasks
+  and jobs (R45); `received`, which it wrote before M9's cleanup, nothing writes any more
   (R9). The one exception is the Linear adapter's tables, the `linear_*` ones (R22): only the
   adapter reads or writes them, and it touches no other ([linear](linear.md) D14).
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
@@ -421,6 +432,39 @@ M2's first migration creates them. Each holds at least:
   `linear_sessions` stays ([linear](linear.md) R38). Accepted, as with every migration: a pod of an image before it
   doesn't start on the migrated database (R3, [k8s](k8s.md) D9).
 
+### Migration 0016: workspaces (M12)
+
+- **R42** (M12, D20) `0016_workspaces.sql` creates `workspace_versions`: a workspace's `name`, a `version`
+  ([orchestrator](orchestrator.md) R66's SHA-256, in hex), `spec` (`jsonb`: the spec as the orchestrator's check read
+  it, each absent optional field given its empty value, the object its version was taken of) and `recorded_at`; its
+  primary key the name and the version. The orchestrator inserts a `Workspace`'s valid version that isn't there yet
+  ([orchestrator](orchestrator.md) R66); a version already there is left as it is, and no row changes (R12). A
+  version's spec holds no NUL character, since [orchestrator](orchestrator.md) R65 refuses one, so R12a changes none of
+  it. Nothing computes a version again from a recorded spec: `jsonb` may give a number back in another form than the
+  one its version was taken of, and the version stands beside it.
+- **R43** (M12, D20) `0016_workspaces.sql` creates `workspaces`: a `Workspace`'s `name`, its primary key; its current
+  `version`, empty once its `Workspace` was deleted, `name` and `version` a foreign key to `workspace_versions`; and
+  `changed_at`. It holds one row per name a `Workspace` ever brought a valid version for. The orchestrator inserts the
+  row or sets its `version` when a valid version isn't the current one ([orchestrator](orchestrator.md) R66), and
+  empties `version` for a deleted `Workspace` ([orchestrator](orchestrator.md) R68); nothing deletes the row (R12). The
+  memory store behaves as Postgres does (D11): it checks the foreign key on insert and on update, as R26 checks the
+  others.
+- **R44** (M12, D20) `0016_workspaces.sql` adds `tasks.workspace` and `tasks.workspace_version`, the workspace that had
+  the task's repo as a target when the task was recorded and its version then, and `jobs.workspace` and
+  `jobs.workspace_version`, the name and the version of the job spec's `workspace` ([contracts](contracts.md) R25);
+  text, all four empty for the rows before it and, until M12's cleanup, for a task or a job whose repo came from the
+  mounted files ([orchestrator](orchestrator.md) D60). The orchestrator writes a task's with the task
+  ([orchestrator](orchestrator.md) R48, R71) and a job's with the job ([orchestrator](orchestrator.md) R7, R34, R71); a
+  retry keeps them ([orchestrator](orchestrator.md) R29), and nothing changes any of them afterwards: neither store's
+  update of a task or a job takes them. No foreign key, as R39: every version the orchestrator writes is in
+  `workspace_versions` (R42), and a task or a job recorded during the rollout by an orchestrator of the image before it
+  has none. 0016 changes no row. Running pods of the image before it are unaffected: their rows ignore a column they
+  don't know (`extra='ignore'` in `base.py`), and their inserts leave it empty; one of them that starts again on the
+  migrated database doesn't start, as with every migration (R3, [k8s](k8s.md) D9).
+- **R45** (M12, D20) Who writes from M12: the orchestrator writes `workspace_versions`, `workspaces` and the four
+  columns (R42 to R44); the API reads `workspaces` and `workspace_versions` ([api](api.md) R34, R35) and writes no row
+  (R13).
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now, later the deployment's infrastructure's.
@@ -457,6 +501,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A16** (M9) `tests/test_factory_store.py`: R26, R34 to R36 and D16, offline and on Postgres in CI.
 - **A17** (M10) `tests/test_factory_store.py`: R26, R37 to R40 and D17, offline and on Postgres in CI.
 - **A18** `tests/test_factory_linear_record.py`: R26, R41 and D18, offline and on Postgres in CI.
+- **A19** (M12) `tests/test_factory_store.py`: R26, R42 to R45 and D20, offline and on Postgres in CI.
 
 Integration runs:
 

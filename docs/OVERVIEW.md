@@ -44,6 +44,11 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **Playbooks** are `Playbook`s on the cluster, the built-in ones the chart installs and a workspace's own: the
   operator sends their files to the orchestrator, which checks them and uses a valid version from the next decision,
   with no restart; `kubectl get pb` shows each one's `Ready` and the version in use (DESIGN.md "Playbooks").
+- **Workspaces** (M12) are `Workspace`s on the cluster, one or more, each with its target repos, the repos only read
+  there, its MCP catalog and its rules: the operator sends each to the orchestrator, which checks it and uses a valid
+  version from the next job, with no restart; `kubectl get ws` shows each one's `Ready`, its counts and the version in
+  use, and a repo is a target of one workspace at most (DESIGN.md "Workspaces"). Until M12's cleanup the chart's
+  `workspace` values serve every repo no `Workspace` has.
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a task (`software-change`, or the playbook a
@@ -169,7 +174,8 @@ Who runs what:
 `srt show <id>` (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt
 session pull <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's
 decisions made again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads
-them), and `srt playbook render <dir>` (a playbook's folder as a `Playbook` to apply).
+them, from M12 its `Workspace` files in `<dir>/workspaces/`), and `srt playbook render <dir>` (a playbook's folder as a
+`Playbook` to apply).
 
 `srt approve <id> [text]` approves the job the question names, and the text goes to the next job as notes; `srt reject
 <id> [text]` rejects it, and the same phase runs again with your reason; `srt cancel <id> [reason]` ends the task, and
@@ -183,7 +189,7 @@ task" (once an MR exists).
 A task's text is a Linear issue's title and description, or the text you give `srt submit`.
 
 - **The text is the whole task.** A job reads the task's text, the files attached to the task, its repo and its
-  context repos (the workspace's `repos.toml`); it reads no memory, no database and no Linear. Every fact, decision
+  context repos (its workspace's); it reads no memory, no database and no Linear. Every fact, decision
   and piece of data the job needs goes into the text, or into a file attached to the task: one given to `srt submit
   --attach` or `srt reply --attach`, or one uploaded in the Linear issue's description. Every job of the task finds
   those files in `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
@@ -268,12 +274,13 @@ A new kind of work (a backfill, a QA run) is a new folder, not new code.
   while running ones finish on theirs. Then
   every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
   factory runs a build of that MR. A workspace's playbook changes without a build: its `Playbook`, once applied and
-  `Ready`, is used from every task's next decision.
+  `Ready`, is used from every task's next decision; and from M12 so does a workspace: its `Workspace`, once applied
+  and `Ready`, from every task's next job.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps
   only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
-  `.mcp.json` (worker D37). Beside the clone, its repo's context repos (the workspace's `repos.toml`), at master and
-  read-only (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (the
-  workspace's `repos.toml`, such as `docs-search` for `shared-lib`, worker D31), never a repo's `.mcp.json`. What a
+  `.mcp.json` (worker D37). Beside the clone, its repo's context repos (its workspace's), at master and read-only
+  (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (its workspace's, such as
+  `docs-search` for `shared-lib`, worker D31), never a repo's `.mcp.json`. What a
   task's text has to carry: "Writing a task", above.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
@@ -299,12 +306,16 @@ A new kind of work (a backfill, a QA run) is a new folder, not new code.
   [specs/worker.md](specs/worker.md) R42), kept until its Job goes, an hour after it ends
   ([specs/operator.md](specs/operator.md) D8); after that, its `stream.jsonl` in S3.
 - A job's work: its `stream.jsonl` in S3, or its transcript through `srt session pull`.
-- In k9s, Enter on a run opens its `FactoryJob`s, which carry the label `shibui-runtime.crichter.io/run`, and Enter on
-  a `FactoryJob` its pods, with this in `~/.config/k9s/jumps.yaml` (written for k9s 0.60). A job's pod is there until
-  an hour after its end ([specs/operator.md](specs/operator.md) D8).
+- In k9s, from M12 Enter on a workspace opens its runs, which carry the label `shibui-runtime.crichter.io/workspace`
+  ([specs/operator.md](specs/operator.md) D39); Enter on a run opens its `FactoryJob`s, which carry the label
+  `shibui-runtime.crichter.io/run`, and Enter on a `FactoryJob` its pods, with this in `~/.config/k9s/jumps.yaml`
+  (written for k9s 0.60). A job's pod is there until an hour after its end ([specs/operator.md](specs/operator.md) D8).
 
   ```yaml
   jumps:
+    "shibui-runtime.crichter.io/v1alpha1/workspaces":
+      targetGVR: "shibui-runtime.crichter.io/v1alpha1/playbookruns"
+      labelSelector: "shibui-runtime.crichter.io/workspace={{.metadata.name}}"
     "shibui-runtime.crichter.io/v1alpha1/playbookruns":
       targetGVR: "shibui-runtime.crichter.io/v1alpha1/factoryjobs"
       labelSelector: "shibui-runtime.crichter.io/run={{.metadata.name}}"

@@ -4,7 +4,8 @@ runtime is a software factory: headless Claude Code jobs, one per container on a
 spec through a plan and the code to an MR and its review loop. Its parts: the worker; the API, Postgres and the
 clients; the orchestrator with the router, the guards and the playbooks; the Linear adapter; and the operator, which
 starts the workers and reconciles each job as a `FactoryJob`, each task as a `PlaybookRun` ("Operator", "Runs and
-messages") and each playbook as a `Playbook` ("Playbooks").
+messages"), each playbook as a `Playbook` ("Playbooks") and, from M12, each workspace as a `Workspace`
+("Workspaces").
 "Where it heads" says what follows. "Milestones" has each milestone's state and what is planned,
 [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
@@ -87,6 +88,10 @@ loader, records a valid version in Postgres and decides with it from the next de
 one leaves the version before it in use. Each task records its playbook's version, and each job the version it was
 rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51 to D53).
 
+(M12) It is called for each `Workspace` the same way: it checks the workspace, records a valid version in Postgres and
+takes it from the next unit on, and a broken one leaves the version before it in use; each task and job records the
+workspace it ran in, with its version ([specs/orchestrator.md](specs/orchestrator.md) D56 to D60; "Workspaces").
+
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a lost job is
   retried once, if its template allows it ("A job's start, liveness and end"); a cancel ends the task. When something
   underneath fails, the factory asks Christian itself, without the router
@@ -114,6 +119,10 @@ Starts one worker per job, as Kubernetes runs any workload ([specs/operator.md](
 - A third controller reconciles each `Playbook`: it sends its files to the orchestrator and writes the answer as its
   `Ready` condition and the version in use, so `kubectl get pb` shows a broken playbook; a finalizer brings each
   delete to the orchestrator ([specs/operator.md](specs/operator.md) D32 to D35).
+- (M12) A fourth controller reconciles each `Workspace` as the third does a `Playbook`, and writes the counts of its
+  repos, context repos and MCP servers beside `Ready` and the version, so `kubectl get ws` shows what a workspace holds;
+  it labels each run with its task's workspace, so k9s goes from a workspace to its runs
+  ([specs/operator.md](specs/operator.md) D37 to D39).
 - It touches no Postgres or S3. Its pod is the only one of the factory with a ServiceAccount token but the workers'
   sidecars ("A job's start, liveness and end") and the API's ([specs/k8s.md](specs/k8s.md) D8, D42, D43).
 - It replaced a starter, a process that counted the depth of a queue of jobs and started a worker for each
@@ -126,9 +135,10 @@ The wrapper around `claude -p`: one job per container, then it exits.
 1. Reads its job from the file the operator mounts and writes its ready file, the job's start ("A job's start,
    liveness and end").
 2. Makes a full clone of the target repo at the job's ref, at `/home/factory/work/<repo>`. Its `make init` installs
-   its dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (the workspace's
-   `repos.toml`), at master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits
-   there are denied, and they have no push URL ([worker](specs/worker.md) D30, R33).
+   its dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (its workspace's,
+   which the job's spec names with their URLs, "Workspaces"), at master and read-only: Claude Code reads them through
+   its settings' `additionalDirectories`, edits there are denied, and they have no push URL ([worker](specs/worker.md)
+   D30, R33).
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. For a task with files attached, downloads them from S3 to `local_state/inputs/` and lists them in
    `local_state/manifest.json` ([specs/inputs.md](specs/inputs.md) R13, R14).
@@ -166,6 +176,8 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 - `inputs`: the files attached to a task, each with its message ([specs/inputs.md](specs/inputs.md) R8).
 - `playbook_versions` and `playbooks`: every playbook version a task, job or decision names, with its files, and each
   playbook's current version ([specs/store.md](specs/store.md) R37, R38).
+- (M12) `workspace_versions` and `workspaces`: every version of a workspace, with its spec, and each workspace's
+  current version ([specs/store.md](specs/store.md) R42, R43).
 
 A workflow's own data lives in its jobs' results. A review's findings are fields of the `review` result, their
 dispositions fields of the `fix` result; the next round's "Not findings" are written by the `review` template from the
@@ -313,7 +325,7 @@ container, [specs/worker.md](specs/worker.md) O1 to O8):
 | Limits | `--max-turns`, `--max-budget-usd` (an estimate that can overshoot); the wall clock in the wrapper. |
 | Stopping a run | SIGINT ends the turn, also inside a running tool, which is aborted: a `result` event (`error_during_execution`) follows at once and Claude Code exits 0. The session resumes later; the model sees the interrupted turn. |
 | Tools per job kind | `--disallowedTools` (a reviewer: no edits, no push, no merge) and a permission mode, never `--dangerously-skip-permissions`. |
-| What else a job gets | No repo hooks (`--settings '{"disableAllHooks": true}'`; the repo's CLAUDE.md still loads); only the MCP servers its tool policy names, its template's plus its repo's from the workspace's `repos.toml`, which the render adds (`--strict-mcp-config` keeps a repo's `.mcp.json` out); the effort per job, as `--effort` and as `CLAUDE_CODE_EFFORT_LEVEL` in `--settings`, since the image's settings set that variable and it outranks `--effort` ([specs/worker.md](specs/worker.md) D14 to D16, D31, R14); a clone without the repo's Claude Code configuration, whose `env` block, helper commands and skills' hooks Claude Code would use even in an untrusted folder: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` ([specs/worker.md](specs/worker.md) D37, R35). |
+| What else a job gets | No repo hooks (`--settings '{"disableAllHooks": true}'`; the repo's CLAUDE.md still loads); only the MCP servers its tool policy names, its template's plus its repo's from its workspace, which the render adds (`--strict-mcp-config` keeps a repo's `.mcp.json` out); the effort per job, as `--effort` and as `CLAUDE_CODE_EFFORT_LEVEL` in `--settings`, since the image's settings set that variable and it outranks `--effort` ([specs/worker.md](specs/worker.md) D14 to D16, D31, R14); a clone without the repo's Claude Code configuration, whose `env` block, helper commands and skills' hooks Claude Code would use even in an untrusted folder: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` ([specs/worker.md](specs/worker.md) D37, R35). |
 
 What the wrapper has to handle:
 
@@ -417,12 +429,40 @@ A data project's would carry the data-quality bar and the comment rule from its 
 (decided Nov 3 2026).
 
 The workspace rules reach jobs as the factory's own workspace file, `docker/workspace.md`, which the worker writes above
-every job's repo, followed by the workspace's rules, its `workspace.md`, then lines naming the job's context repos and
-MCP servers ([specs/worker.md](specs/worker.md) R31, D35). The factory's file holds what holds for every job of the
-factory, the workspace's rules this workspace's habits and Shibui's lines; together they hold the rules every job
-follows that no target repo owns; a rule about one subject (a repo's workflow, SQL, content) lives in the repo that
-owns it, which a job reads in its clone or, when its repo has that one as a context repo, beside it. Jobs never load
-the host's workspace file, the rules of its interactive sessions.
+every job's repo, followed by the workspace's rules, which the job's spec carries ("Workspaces"), then lines naming the
+job's context repos and MCP servers ([specs/worker.md](specs/worker.md) R31, D35). The factory's file holds what holds
+for every job of the factory, the workspace's rules this workspace's habits and Shibui's lines; together they hold the
+rules every job follows that no target repo owns; a rule about one subject (a repo's workflow, SQL, content) lives in
+the repo that owns it, which a job reads in its clone or, when its repo has that one as a context repo, beside it. Jobs
+never load the host's workspace file, the rules of its interactive sessions.
+
+### Workspaces
+
+(M12) A workspace is what a deployment gives its jobs beside the playbooks: the target repos, each with its context
+repos and its MCP servers; the repos only read there (`contextRepos`); the MCP catalog; and the workspace's rules. Each
+is a `Workspace` resource that a deployment writes as a file of its own and applies, and the operator sends to the
+orchestrator, which checks it, records every version and takes it from the next unit on, with no deploy of the chart
+and no restart; a change that fails the check leaves the version before it in use and shows `Ready` false
+([specs/operator.md](specs/operator.md) D37, D38; [specs/orchestrator.md](specs/orchestrator.md) D56, D57). Playbooks
+stay resources of their own, shared by every workspace.
+
+- **Several in one factory.** A repo is a target of at most one workspace and context of as many as want it, so the
+  repo says which workspace a task is in: a run names no workspace, and its task records the one that has its repo
+  ([specs/orchestrator.md](specs/orchestrator.md) R70, R71).
+- **The job carries its part:** its repo's URL, its context repos with their URLs, its MCP servers' entries and the
+  rules, in a field of its spec, so a worker mounts no file of the workspace and a retry runs with what the first
+  attempt had; a running job ends with what it started with, and the next job of its task takes the version current
+  then ([specs/contracts.md](specs/contracts.md) R25; [specs/worker.md](specs/worker.md) D54).
+- **A repo no workspace has** takes no new task, and a task of it waits at its next decision with a question, as a
+  task whose playbook was deleted ([specs/orchestrator.md](specs/orchestrator.md) D58).
+- **The API checks a task's repo against the record,** advisory as its playbook check is, and gives the repos with
+  their workspaces at `GET /repos`, from which the Linear adapter takes its repo labels and buttons
+  ([specs/api.md](specs/api.md) D37; [specs/linear.md](specs/linear.md) D33).
+- **A secret stays out of it:** an MCP server's entry names a secret as a variable of the workers' environment, since
+  the workspace stands in Postgres and in every `FactoryJob` ([specs/worker.md](specs/worker.md) D31).
+
+Until M12's cleanup the chart's `workspace` values still serve, as files mounted into the pods, every repo no
+`Workspace` has ([specs/orchestrator.md](specs/orchestrator.md) D60; [specs/contracts.md](specs/contracts.md) D36).
 
 ## Job kinds
 
@@ -531,12 +571,13 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
   [specs/operator.md](specs/operator.md) D25). One replica of each: the API as a Deployment; the operator as a
   Deployment with leader election; the orchestrator and the `linear` service as StatefulSets, so that two of one never
   run at once; Postgres as a StatefulSet with its volume; the operator creates a Job for each pod of a `FactoryJob`,
-  labelled with its task's and job's IDs; the definitions of `FactoryJob`, `JobResult`, `PlaybookRun`, `RunMessage`
-  and `Playbook` in the chart's `crds/`, applied before each upgrade ([specs/k8s.md](specs/k8s.md) R11); the Tailscale
-  Kubernetes operator for the Funnel Ingress of `/hooks/linear` and the API's name on the tailnet; Secrets made from
-  the env files on the host. The factory's Python services and its workers run one image, the operator one of its own;
-  S3 is AWS's. CI pushes the images only from master and deploys every merge to master, migrations included
-  ([specs/k8s.md](specs/k8s.md) D9). The record's `worker`, the pod's name, says which job ran where (`srt show`).
+  labelled with its task's and job's IDs; the definitions of `FactoryJob`, `JobResult`, `PlaybookRun`, `RunMessage`,
+  `Playbook` and, from M12, `Workspace` in the chart's `crds/`, applied before each upgrade
+  ([specs/k8s.md](specs/k8s.md) R11); the Tailscale Kubernetes operator for the Funnel Ingress of `/hooks/linear` and
+  the API's name on the tailnet; Secrets made from the env files on the host. The factory's Python services and its
+  workers run one image, the operator one of its own; S3 is AWS's. CI pushes the images only from master and deploys
+  every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). The record's `worker`, the pod's name,
+  says which job ran where (`srt show`).
 - Data a job reads beyond its repo (a data project's dev database, its parsed Parquet, its archives on a node outside
   the cluster) is a network service or an S3 object, never a mounted directory. Jobs that write shared data (dbt
   builds, loads, re-parses) take a Postgres advisory lock.
@@ -557,6 +598,10 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
   [specs/k8s.md](specs/k8s.md) D1, R17): the factory needs RBAC, and its operator refuses to start without it
   ([specs/operator.md](specs/operator.md) D25). It reaches the internet, and any LAN or tailnet its nodes reach
   ([specs/k8s.md](specs/k8s.md) O4): accepted.
+- Whoever may create or change a `Playbook` or a `Workspace` programs the factory's jobs: their prompts and tools, the
+  repos the factory's tokens clone and push to, the rules they follow and the MCP servers they call. The chart grants
+  those kinds to the operator alone, and a person applies them with the rights the deployment gives on its namespace
+  ([specs/k8s.md](specs/k8s.md) D47, D52).
 - Transcripts and artifacts are private, encrypted and expire.
 - The database and the API are never reachable from the internet; only `/hooks/linear` of the `linear` service is,
   through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear secrets, in
@@ -578,10 +623,10 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
 | M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | built, Dec 15 2026 |
 | M10 | `Playbook` as a resource: a workspace's playbooks applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next decision without a restart; each task and job records its playbook's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D31) | A playbook applied with `kubectl` is used by the next task without a pod restarting, a broken change shows `Ready` false while the version before it stays in use, and no workspace playbook is mounted from a ConfigMap ([specs/operator.md](specs/operator.md) I24 to I28, [specs/orchestrator.md](specs/orchestrator.md) I24 to I26) | built, Dec 17 2026 |
 | M11 | No broker, no TUI: a worker's live output becomes its pod's log lines, the API's event stream holds the status events from Postgres alone, and RabbitMQ and the TUI go; deployed in four steps ([specs/contracts.md](specs/contracts.md) D34) | No RabbitMQ object is left on a deployment and a task runs end to end; a worker's live output shows in `kubectl logs`; `srt follow` shows the state and the status lines; `srt tui` is gone | built, Dec 18 2026 |
-| M12 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
+| M12 | `Workspace` as a resource: a deployment's repos, context repos, MCP catalog and rules applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next job on without a restart; several workspaces in one factory, a repo a target of one; each job carries its workspace's part, and each task and job records its workspace's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D36) | A deployment's workspace is a `Workspace` and no pod mounts a workspace file; a task runs in a second workspace with a rule and a context repo of its own; a broken change shows `Ready` false while the version before it stays in use ([specs/operator.md](specs/operator.md) I29 to I32, [specs/orchestrator.md](specs/orchestrator.md) I27 to I29) | planned |
 | later | `ClaudeAgent` as a resource: an agent profile (model, effort, tools, MCP servers, credentials, image, resources, timeouts), once a second one is needed | Settled by its spec | planned |
 
-M12's line and the later one are proposed; each is settled by its milestone's spec.
+The later line is proposed; it is settled by its milestone's spec.
 
 ## Where it heads
 
@@ -590,8 +635,8 @@ custom resources that one operator reconciles, so the factory reads like any ope
 GitOps), and building the operator is how to learn how one works. The operator reconciles every resource and is the
 only writer of their status; the orchestrator is a decision service the operator calls, and the only writer of the
 factory's record in Postgres; a job's outcome and result come back through Kubernetes, with S3 as the archive; a
-worker's live output is its pod's log. What follows is M12's `Workspace` and, once a second agent profile is needed,
-`ClaudeAgent` ("Milestones"); each one's design comes into this document with its spec.
+worker's live output is its pod's log. What follows is M12's `Workspace` ("Workspaces") and, once a second agent
+profile is needed, `ClaudeAgent` ("Milestones"), whose design comes into this document with its spec.
 
 ## Open decisions
 

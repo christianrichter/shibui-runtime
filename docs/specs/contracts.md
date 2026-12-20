@@ -4,7 +4,8 @@
   outcome as its termination message, its start and end through the sync call, no results queue); M8b (a job's
   structured result through the operator's end report, not S3); M9 (the run call's shapes, the status events in the
   record, and from its cleanup no commands); M10 (the playbook call's shapes, and M10's steps); M11 (no broker and no
-  job events, and M11's steps).
+  job events, and M11's steps); M12 (the workspace call's shapes, a job's part of its workspace, a run's workspace, and
+  M12's steps).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the S3 keys),
   [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
@@ -13,12 +14,12 @@
 ## The task
 
 The status events the orchestrator records, the job spec, the shapes of the operator's sync calls with the
-orchestrator (M7; from M9 the run call's too, from M10 the playbook call's), the worker's outcome, which the operator
-reads from its pod (M8), the result the operator sends in its end report (M8b), and the names they use in S3. Nothing
-goes through a broker: a task and its inputs come as resources, which the operator brings to the orchestrator in the
-run call (D28, D29), and from M11 there is no broker and no job event (D33). Every component depends on them, so they
-come first, and their fields live in code. This document holds the rules the code can't express: how messages move,
-when they are acknowledged, how they may change.
+orchestrator (M7; from M9 the run call's too, from M10 the playbook call's, from M12 the workspace call's), the
+worker's outcome, which the operator reads from its pod (M8), the result the operator sends in its end report (M8b),
+and the names they use in S3. Nothing goes through a broker: a task and its inputs come as resources, which the
+operator brings to the orchestrator in the run call (D28, D29), and from M11 there is no broker and no job event (D33).
+Every component depends on them, so they come first, and their fields live in code. This document holds the rules the
+code can't express: how messages move, when they are acknowledged, how they may change.
 
 ## Decisions
 
@@ -344,6 +345,82 @@ when they are acknowledged, how they may change.
   removes it once no image in use needs it, so no worker of an older image starts without its broker. Why: one release
   would have worked, an older worker only losing its live events, but four steps keep each MR small and leave nothing
   to the order within a deploy.
+- **D35** (M12) The workspace call's shapes, `WorkspaceObserved` and `WorkspaceAnswer` (R24), are contracts as D30's
+  are: models in `contracts.py`, their JSON Schemas generated with `make schemas`, and the operator's Java classes
+  generated from them ([operator](operator.md) R22). Two fields are added beside them: `RunAnswer`'s `workspace`, the
+  name of the task's workspace (R22), and `ClaudeJob`'s `workspace`, the job's part of its workspace (R25). All of it
+  is added and optional, so `version` stays 1 (R9) (Christian, Dec 20 2026). They come into `contracts.py` with M12's
+  first step, the operator's (D36), which sends `WorkspaceObserved` and reads `RunAnswer`'s `workspace` before any
+  orchestrator sends it; the orchestrator serves the call and fills both fields from the second
+  ([orchestrator](orchestrator.md) R64, R71), and until then the operator's call for a `Workspace` applied by hand
+  fails and is tried again ([operator](operator.md) R39). A worker of an image before the second step ignores a job's
+  `workspace` and reads the mounted files, which until the switch hold every repo (D36). The name `workspace` was
+  `ClaudeJob`'s until Nov 18 2026, with another shape (D15): a spec stored before then holds that field and doesn't
+  validate as a `ClaudeJob` from M12 on. Nothing validates one: the orchestrator validates only a `queued` job's spec
+  ([orchestrator](orchestrator.md) R53), and no job of a task without a run, as every task of that time is, was
+  `queued` or `running` at M9's cleanup (D28); R29's retry copies a spec without validating it
+  ([orchestrator](orchestrator.md) R29). Why: the shapes keep one home in two languages, as the other three calls' do;
+  and a job carries what it needs of its workspace, so a worker reads no mounted file and a retry runs with what its
+  attempt 1 had.
+- **D36** (M12) M12 is deployed in five steps, the fourth by hand and each other a factory task and its own MR
+  (Christian, Dec 20 2026):
+  1. the operator: the definition of `Workspace`, applied before its deploy ([operator](operator.md) D15,
+     [k8s](k8s.md) D53), the `Workspace` controller with its Role, and the run's label ([operator](operator.md) D37 to
+     D39, R37 to R42; [k8s](k8s.md) D52, R2); `WorkspaceObserved`, `WorkspaceAnswer` and `RunAnswer`'s `workspace`
+     (D35) come into `contracts.py`;
+  2. the orchestrator and the worker: the workspace call, its check in `src/shibui_runtime/factory/workspaces.py`, the
+     workspaces recorded at its start, a repo's workspace, the job's `workspace` built at the render and the versions on
+     tasks and jobs ([orchestrator](orchestrator.md) D56 to D60, R64 to R71; [playbooks](playbooks.md) D65), migration
+     `0016` ([store](store.md) D20, R42 to R45); the worker takes a job's `workspace` ([worker](worker.md) D54, R43);
+     `srt conf check` reads a directory's `workspaces/` ([clients](clients.md) D23, R2), with the example
+     `examples/workspaces/example.yaml`; the mounted files still serve every repo no `Workspace` has, until the
+     cleanup;
+  3. the API and the Linear adapter: a task's repo checked against the record, `GET /repos` ([api](api.md) D37, R34,
+     R35), and the adapter's repos from it ([linear](linear.md) D33, R49); `charts/factory/Chart.yaml`'s `version`
+     raised to 0.14.0, a published chart that holds both ways;
+  4. the switch, on a deployment, by hand: a `Workspace` file with its values' `workspace` (each repo's `mcp_servers`
+     becoming `mcpServers`), which its deploy applies after the chart and waits for until it is `Ready`, as its
+     `Playbook`s; its check, `srt conf check` without `--values`; a task, then the integration runs
+     ([operator](operator.md) I29 to I32, [orchestrator](orchestrator.md) I27 to I29, [worker](worker.md) I18,
+     [linear](linear.md) I9). Until the cleanup a change of the workspace goes into the `Workspace`: the values'
+     `workspace` serves only a repo that no `Workspace` has, and the chart still needs it to render
+     ([k8s](k8s.md) D35);
+  5. the cleanup (D37), with every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M12's
+     cleanup, and `charts/factory/Chart.yaml`'s `version` raised to 0.15.0.
+
+  Steps 1 to 3 deploy while jobs run: no `Workspace` exists before step 4 but one applied by hand, so their new paths
+  carry nothing until then; the operator of step 1 calls the workspace route only for a `Workspace`, whose reconcile it
+  retries until the orchestrator of step 2 serves the route; a worker of an older image that gets a job with a
+  `workspace` ignores it and reads the mounted files (D35); and until the cleanup the orchestrator, the worker and the
+  API take a repo that no `Workspace` has from the mounted files as before, a `Workspace` taking the place of the files
+  for each repo it has, whole ([orchestrator](orchestrator.md) D60). So the switch needs no quiet moment: a task in
+  flight takes the `Workspace` from its next job on, and a running job ends with what it started with. Until the
+  cleanup the way back is to delete the `Workspace`, which gives each of its repos back to the files. The cleanup is
+  merged after step 4, and only when every repo of the deployment's `workspace.repos` is a target of a `Workspace`
+  that is `Ready`, no job without `workspace` is `queued` or `running` (`jobs.workspace` empty, [store](store.md) R44:
+  the query in [RUNTIME.md](../RUNTIME.md)), the deployment's check no longer passes `--values`, which the cleanup
+  removes ([clients](clients.md) R2), and its playbook tests give `Story` their `Workspace` ([playbooks](playbooks.md)
+  R19), since the cleanup removes the conf directory's maps they render with until then (Christian, Dec 20 2026; the
+  playbook tests' condition taken in the spec's review the same day). After
+  its deploy the deployment removes `workspace` from its values, which the chart ignores meanwhile ([k8s](k8s.md) D54).
+  Why: after the cleanup a repo comes only from a `Workspace`, so a repo without one would go out of use at its deploy,
+  and a worker of the cleanup's image refuses a job without `workspace` ([worker](worker.md) D54); the published chart
+  0.14.0 lets another deployment switch before it takes the cleanup's, as 0.9.0 did before 0.10.0 ([k8s](k8s.md) D51).
+  Why this order: each step builds on the one before it (the orchestrator's call on the operator's shapes, the API's
+  read on the orchestrator's tables), as M10's did (D31).
+- **D37** (M12) What goes at M12's cleanup, D36's step 5 (Christian, Dec 20 2026): the chart's value `workspace`, its
+  ConfigMap `factory-conf`, the mounts of its files into `api`, `orchestrator`, `linear` and the workers' Job template,
+  and the annotation `checksum/repos.toml` ([k8s](k8s.md) D54); the reading of `repos.toml` in `repos.py` (`repo_maps`,
+  `REPO_URLS`, `REPO_CONTEXT`, `REPO_MCP_SERVERS`, `missing_workspace_file`) and the services' stop at a start without
+  it ([worker](worker.md) D29); the mounted files as a source of a repo in the orchestrator, the render and the API
+  ([orchestrator](orchestrator.md) D60, R70; [playbooks](playbooks.md) D65; [api](api.md) R34, R35), which then take a
+  repo from a `Workspace` alone; the worker's reading of `/opt/factory/conf/`, after which it refuses a job without
+  `workspace` ([worker](worker.md) D54, R43); `srt conf check`'s `--values` and its checks of `repos.toml`,
+  `mcp-servers.json` and `workspace.md` ([clients](clients.md) R2); `examples/values.yaml`'s `workspace`; and every
+  item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M12's cleanup. No contract changes:
+  `ClaudeJob`'s `workspace` stays optional, so that a spec stored without it still validates (R9), and the shapes of
+  D35 stay as they are. Why: from the switch every repo of a deployment is a `Workspace`'s (D36), and the mounted files
+  beside it would be a second home for it.
 
 ## Requirements
 
@@ -370,8 +447,8 @@ when they are acknowledged, how they may change.
 - **R7** Removed (M11, D33): nothing is published.
 - **R8** A consumer validates every message against its model. A message that doesn't validate, has a `version` it
   doesn't know, or is of a type or kind it doesn't know, is refused and logged: the orchestrator answers such a call's
-  body with 422 ([orchestrator](orchestrator.md) R43, R47, R57), and the operator sends the call again at growing
-  intervals ([operator](operator.md) R17, R27, R34) until an orchestrator takes it (a start report until its end
+  body with 422 ([orchestrator](orchestrator.md) R43, R47, R57, R64), and the operator sends the call again at growing
+  intervals ([operator](operator.md) R17, R27, R34, R39) until an orchestrator takes it (a start report until its end
   report takes its place, [operator](operator.md) R17a); the API drops such a status event
   ([api](api.md) R20). Until M11 a broker's consumer rejected it into `factory.dead-letters` (D33).
 - **R9** Consumers ignore fields they don't know, so an added optional field keeps `version` 1 and needs nothing else. An
@@ -441,8 +518,10 @@ when they are acknowledged, how they may change.
     refused run's reason, none otherwise, and a refused answer carries nothing else; the task's `state`, `phase`,
     `question` and `cost_usd`; `messages`, each message the call brought, with its `name`, its `verdict`, `accepted` or
     `refused`, and the `reason` of a refusal; `factory_jobs`, each `queued` job of the task whose `FactoryJob` the
-    request didn't list, with its `FactoryJob`'s `name` and its `job`, the stored `ClaudeJob`; and `deciding`, true
-    while the task has a decision due.
+    request didn't list, with its `FactoryJob`'s `name` and its `job`, the stored `ClaudeJob`; `deciding`, true
+    while the task has a decision due; and from M12 `workspace`, the name of the task's workspace, the one the record
+    holds on the task ([store](store.md) R44; [orchestrator](orchestrator.md) R71), none for a task without one and in
+    a refused answer, from which the operator labels the run ([operator](operator.md) R42).
 
   `RunObserved`'s fields have plain JSON types, the ones the definitions give the resources' fields (strings, a boolean,
   numbers, lists and objects), and none of the contracts' constraints: no `Source` or `type` value list, no `InputFile`
@@ -474,12 +553,57 @@ when they are acknowledged, how they may change.
   ([playbooks](playbooks.md) R5; [orchestrator](orchestrator.md) R58), so a body the operator builds from a `Playbook`
   the API server took always validates. R9's rules for changing a field hold for both, the operator being
   `PlaybookObserved`'s producer and the orchestrator its consumer, and the other way for the answer.
+- **R24** (M12, D35) The workspace call's request and answer ([orchestrator](orchestrator.md) R64,
+  [operator](operator.md) R39):
+  - `WorkspaceObserved`, which the operator sends for a `Workspace`: `spec`, a `WorkspaceSpec`, the resource's spec
+    as it holds it, with the definition's field names ([operator](operator.md) R37); and `deleted`, true once the
+    `Workspace` is being deleted ([operator](operator.md) R41);
+  - `WorkspaceSpec`: `repos`, an object of a target's name to its `WorkspaceRepo`; `contextRepos`, an object of a
+    context repo's name to its `ContextRepo`, or none; `mcpServers`, an object of a server's name to its entry, an
+    object of any fields, kept whole, or none; and `rules`, a text, or none. `WorkspaceRepo`: `url`; `context`, a list
+    of names, or none; `mcpServers`, a list of names, or none. `ContextRepo`: `url`;
+  - `WorkspaceAnswer`, which the orchestrator gives once the call's unit has committed, so it carries no `recorded`:
+    `ready`, true when the spec passed the check ([orchestrator](orchestrator.md) R65), false otherwise and in the
+    answer to a call that says `deleted`; `workspace_version`, the version of the workspace the orchestrator decides
+    with for its name after the unit ([orchestrator](orchestrator.md) R66 to R68), none when none; `message`, the
+    check's text ([orchestrator](orchestrator.md) R65), none when `ready` is true; and `repos`, `context_repos` and
+    `mcp_servers`, integers, the numbers of entries of that version's `repos`, `contextRepos` and `mcpServers`, none
+    when it has no version.
+    As every call shape, it carries the contract's `version`, 1.
+
+  `WorkspaceSpec`'s fields have plain JSON types, the ones the definition gives the resource's fields, and the
+  definition's required fields, `repos` and each `url`, but none of the orchestrator's rules: no pattern, no minimum
+  and no size, and no rule on an entry of `mcpServers`, which are the orchestrator's check
+  ([orchestrator](orchestrator.md) R65), so a body the operator builds from a `Workspace` the API server took always
+  validates. R9's rules for changing a field hold for both, the operator being `WorkspaceObserved`'s producer and the
+  orchestrator its consumer, and the other way for the answer.
+
+### The job's workspace
+
+- **R25** (M12, D35) `ClaudeJob`'s `workspace`, optional, a `JobWorkspace`: the job's part of the workspace that has
+  its repo as a target ([orchestrator](orchestrator.md) R70, D59), which the render writes into the spec
+  ([playbooks](playbooks.md) D65) and the worker reads in place of the mounted files ([worker](worker.md) R43):
+  - `name`, the workspace's name, and `version`, its version ([orchestrator](orchestrator.md) R66);
+  - `url`, the clone URL of the job's repo;
+  - `context`, the repo's context repos in its list's order, each a `JobContextRepo` with its `name` and its `url`;
+  - `mcp_servers`, an object of each server the spec's `tools.mcp_servers` names to its entry in the workspace's
+    catalog, an object of any fields, kept whole;
+  - `rules`, the workspace's rules, a text, `""` when it has none.
+
+  `name` and each context repo's `name` match `NAME_PATTERN`, as the job's `repo` does, since a context repo's name is
+  a directory's ([worker](worker.md) R33); `version` is 64 lower-case hex digits. A spec without it is valid: a job of
+  a repo that the mounted files serve, until M12's cleanup ([orchestrator](orchestrator.md) D60), and every job
+  recorded before M12's second step; after the cleanup the worker refuses one ([worker](worker.md) D54), and the field
+  stays optional, so that a stored spec without it still validates (R9; D37). Its JSON counts towards the spec's
+  256 KiB ([api](api.md) D22).
 
 ## Not in scope
 
 - The database tables and the API endpoints (M2's specs); the playbook and template format
   ([playbooks](playbooks.md)).
 - `command` jobs and their fields (M6).
+- (M12) Secrets per workspace, and a field naming the variables a catalog entry needs: an entry names a secret as a
+  variable of the workers' environment in its own text ([worker](worker.md) D31).
 
 ## Open checks
 
@@ -498,6 +622,8 @@ when they are acknowledged, how they may change.
 - **A6** (M8b) `tests/test_factory_contracts.py`: R19's `result` and D23, the schemas current, offline.
 - **A7** (M9) `tests/test_factory_contracts.py`: R22, D25 and D26, the schemas current, offline.
 - **A8** (M10) `tests/test_factory_contracts.py`: R23 and D30, the schemas current, offline.
+- **A9** (M12) `tests/test_factory_contracts.py`: R22's `workspace`, R24, R25 and D35, the schemas in
+  [schemas/](schemas/) current (`make schemas`), offline.
 - **I1** Removed (M11, D33): no `factory.dead-letters`.
 - **I2** Removed (M11, D33): no broker accounts.
 
