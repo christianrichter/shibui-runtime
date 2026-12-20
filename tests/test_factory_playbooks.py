@@ -2208,6 +2208,15 @@ def test_no_text_a_job_wrote_leaves_its_line(books: dict[str, Playbook], repo: s
     assert prompt.split('\n---\n', 1)[0] == plain.split('\n---\n', 1)[0]
 
 
+@pytest.mark.parametrize('playbook', ['software-change', 'small-change'])
+def test_a_failed_reviews_detail_is_cut_at_300_characters(books: dict[str, Playbook], playbook: str) -> None:
+    """D64, R17, R22 (report): the detail is cut at 300 characters, then folded; 450 characters of `a` and two spaces
+    fold to 150 words uncut, or cut after the folding, and to 100 cut first."""
+    prompt = report_with_texts(books, playbook, 'alpha', lambda name: 'a  ' * 150 if name == 'detail' else name)
+    lines = re.findall(r'^This review failed \(claude_error\): (.*)$', prompt, re.M)
+    assert lines == [' '.join(['a'] * 100)]
+
+
 # --- D34: a task's Linear issue (linear R43, R44) ---
 
 ISSUE = 'ENG-7'
