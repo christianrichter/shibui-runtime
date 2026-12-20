@@ -174,9 +174,9 @@ them), and `srt playbook render <dir>` (a playbook's folder as a `Playbook` to a
 `srt approve <id> [text]` approves the job the question names, and the text goes to the next job as notes; `srt reject
 <id> [text]` rejects it, and the same phase runs again with your reason; `srt cancel <id> [reason]` ends the task, and
 a running job is stopped. Approvals work only while the task is `waiting`; a reply also reaches a task that is `done`
-or `failed`, for 7 days after its end. `srt approve` works only on a question that names a job (it says "/approve approves `<template>` job
-`<8 hex>`"). A reply can do more than answer: "start the review", "go to the report", "end the task" (once an MR
-exists).
+or `failed`, for 7 days after its end. `srt approve` works only on a question that names a job (it says "/approve
+approves `<template>` job `<8 hex>`"). A reply can do more than answer: "start the review", "go to the report", "end the
+task" (once an MR exists).
 
 ## Writing a task
 

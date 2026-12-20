@@ -350,7 +350,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   one made by hand without a run the operator never deletes (Christian, Dec 20 2026). It replaces D18, a `FactoryJob`
   deleted a day after its report, and D31, under which the operator deleted no run or message. Why: 56 ended runs had
   piled up in a deployment in six days (Dec 20 2026), and the factory is to clean up after itself; the race needs a
-  reply in the same seconds, 7 days after the end.
+  reply 7 days after the end, between the delete and the orchestrator's answer to its call: seconds, or as long as the
+  orchestrator is away.
 
 ## Requirements
 

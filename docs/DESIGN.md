@@ -506,8 +506,9 @@ The `software-change` playbook's templates:
   Each job's result is a read-only comment on the issue, of shape and plan only the approved version. The factory moves
   the issue to the first started state when the task starts and to In Review once the report has marked the MR ready,
   never back and never to Done: the MR names the issue, so his merge closes it. A reply after the task is done or has
-  failed goes on with it, on its branch and MR, while the issue is open; once the issue is closed, after a stop, or with
-  `/new <request>`, a new task starts from master, with its own branch and MR, in the same session.
+  failed goes on with it, on its branch and MR, for 7 days, while the issue is open; after them the factory refuses it.
+  Once the issue is closed, after a stop, or with `/new <request>`, a new task starts from master, with its own branch
+  and MR, in the same session.
 
 **The public route** (Tailscale Funnel decided Nov 1 2026, its target Nov 6 2026): Tailscale Funnel, no Caddy, for the
 path `/hooks/linear` only, to the service `linear`. The API stays off the internet.

@@ -162,8 +162,10 @@ class PlaybookRunLifetimeTest {
     }
 
     /**
-     * R26, D36: an ended run reconciled 8 seconds before its 7 days are over, here at the operator's start, is
-     * reconciled again when the rest of them is over, without another event, and deleted.
+     * R26, D36: an ended run reconciled shortly before its 7 days are over, here at the operator's start, with the clock
+     * moved to 5 seconds before their end, is reconciled again when the rest of them is over, without another event, and
+     * deleted. That it isn't deleted before, the other tests check, a minute before the end: here the clock runs on, and
+     * on a slow machine the 5 seconds may be over at that start.
      */
     @Test
     void anEndedRunReadEarlyIsReconciledAgainWhenTheRestIsOver() {
@@ -173,11 +175,8 @@ class PlaybookRunLifetimeTest {
             cluster.createRun(1);
             awaitEnded(cluster, run);
 
-            cluster.clock.advance(PlaybookRunReconciler.LIFETIME.minusSeconds(8));
+            cluster.clock.advance(PlaybookRunReconciler.LIFETIME.minusSeconds(5));
             cluster.restart();
-            afterARecheck();
-            assertNotNull(cluster.readRun(run));
-            assertFalse(deletedCalled(cluster, run));
             awaitGone(cluster, run);
             assertTrue(deletedCalled(cluster, run));
         }
