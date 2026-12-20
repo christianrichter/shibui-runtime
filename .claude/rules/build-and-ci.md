@@ -32,8 +32,9 @@ fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
   `ghcr.io/christianrichter/shibui-runtime-operator:<commit>`), in one step with one login, each push tried up to
   three times, with pauses of 10 and 30 seconds and a warning per failed try (k8s D37), and publishes the chart
   (`oci://ghcr.io/christianrichter/charts/shibui-runtime`, once per `Chart.yaml` `version`, with `make commit-hash` as
-  its `appVersion`; only the registry's "not found" publishes, any other answer fails the run). It is the only job
-  with `packages: write`; its logins take the workflow's own token on stdin.
+  its `appVersion`; only the registry's "not found" publishes, any other answer fails the run), its push tried up to
+  three times as the images' are, each try asking the registry first. It is the only job with `packages: write`; its
+  logins take the workflow's own token on stdin.
 - **`deploy`**, after `build`, on the same master push only: a `POST` to the trigger URL in the secret
   `DEPLOY_TRIGGER_URL`, with `DEPLOY_TRIGGER_TOKEN` and `ref=master`, skipped without either secret; it doesn't wait for
   the deploy (k8s D9).
