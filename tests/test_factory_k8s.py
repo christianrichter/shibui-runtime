@@ -343,13 +343,13 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`, and D35: no `serviceAccount.enabled`; D46: no `api.runs` from M9's
     cleanup; A14: D49: no `workspace.playbooks` or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`, and D37: the
-    chart's version, 0.12.0."""
+    chart's version, 0.12.1."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'annotations': {}}
     assert 'runs' not in values['api']
     assert values['workspace'] == {}
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.12.0'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.12.1'
 
 
 @pytest.mark.parametrize('enabled', [True, False])
