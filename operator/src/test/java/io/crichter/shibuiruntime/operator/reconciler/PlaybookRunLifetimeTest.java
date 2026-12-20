@@ -161,6 +161,28 @@ class PlaybookRunLifetimeTest {
         }
     }
 
+    /**
+     * R26, D36: an ended run reconciled 8 seconds before its 7 days are over, here at the operator's start, is
+     * reconciled again when the rest of them is over, without another event, and deleted.
+     */
+    @Test
+    void anEndedRunReadEarlyIsReconciledAgainWhenTheRestIsOver() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String run = MockCluster.runName(1);
+            cluster.orchestrator.runs(request -> Answer.of(200, DONE));
+            cluster.createRun(1);
+            awaitEnded(cluster, run);
+
+            cluster.clock.advance(PlaybookRunReconciler.LIFETIME.minusSeconds(8));
+            cluster.restart();
+            afterARecheck();
+            assertNotNull(cluster.readRun(run));
+            assertFalse(deletedCalled(cluster, run));
+            awaitGone(cluster, run);
+            assertTrue(deletedCalled(cluster, run));
+        }
+    }
+
     /** D36: a `Running` and a `Waiting` run stay, however old, with Ended false. */
     @Test
     void aRunningAndAWaitingRunStay() {
