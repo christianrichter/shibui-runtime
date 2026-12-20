@@ -366,15 +366,18 @@ M12's decisions:
   new run of it is refused, a reply to a task of it with a job template is refused, and a task of it waits at its next
   decision with R30's question naming the repo; a job queued or running goes on with the part its spec carries (D59),
   and the retry of its lost attempt 1 copies that spec (R29). For 15 minutes after the start, D55's constant, a repo
-  of a workspace of the record that the orchestrator doesn't hold (D57) is missing for now instead, and so is a repo of
-  none while the record holds such a workspace: a new run of it is answered 503 with nothing written, a reply to its
-  task is taken, and its task's decision due stays due, as for a playbook missing for now (D55). A repo of a workspace
-  the orchestrator doesn't hold is never served from the mounted file (D60) (Christian, Dec 20 2026; the replies, as
-  R70 has them, taken in the spec's review the same day, as a reply goes through for a playbook missing for now). Why: a
-  deleted workspace, or a repo taken out of one, stops its tasks without ending them, as a deleted playbook does (R61);
-  and after a start that skipped a workspace, a run or a decision that would be refused for good waits instead, at the
-  cost of every repo without a workspace waiting too, for at most those 15 minutes; the skipped workspace's targets are
-  the keys of its recorded spec's `repos`, which can be read whatever a stricter check says of the rest.
+  of a workspace of the record that the orchestrator doesn't hold (D57) is missing for now instead: a new run of it is
+  answered 503 with nothing written, a reply to its task is taken, and its task's decision due stays due, as for a
+  playbook missing for now (D55). A repo that no current version of the record names, nor until M12's cleanup the
+  mounted file, is refused at once, as an unknown playbook is. A repo of a workspace the orchestrator doesn't hold is
+  never served from the mounted file (D60) (Christian, Dec 20 2026; the replies, as R70 has them, taken in the spec's
+  review the same day, as a reply goes through for a playbook missing for now; the unknown repo refused at once,
+  Christian, the same day, after the review's second round). Why: a deleted workspace, or a repo taken out of one, stops
+  its tasks without ending them, as a deleted playbook does (R61); and after a start that skipped a workspace, a run or
+  a decision of one of its repos that would be refused for good waits instead, for at most those 15 minutes. The
+  skipped workspace's targets are the keys of its recorded spec's `repos`, which can be read whatever a stricter check
+  says of the rest, so the orchestrator tells its repos from a repo no record names, as D55 tells a playbook missing
+  for now from an unknown name.
 - **D59** (M12) Each job's spec carries its part of its workspace, the field `workspace` ([contracts](contracts.md)
   R25), built at the render from the workspace R70 gives the task's repo ([playbooks](playbooks.md) D65): the
   workspace's name and version, the repo's URL, its context repos with their URLs, the catalog entry of every MCP
@@ -1061,11 +1064,12 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   workspace to fix, whose check R69's WARNING names. In both, a reply whose task has a job template is refused with the
   same reason and recorded as refused (R50, R6a), and a decision asks R30's question with that text; the API, which
   reads the record, refuses only a repo with none ([api](api.md) R34). (D58) For 15 minutes after the start, D55's
-  constant, a repo of a workspace the orchestrator doesn't hold is missing for now, and so is a repo with none while the
-  record holds such a workspace: a new run of it is answered 503 with nothing written (R47, R48); a reply's check takes
+  constant, a repo of a workspace the orchestrator doesn't hold is missing for now: a new run of it is answered 503
+  with nothing written (R47, R48); a reply's check takes
   it as known, so the reply is taken and the decision it triggers waits, as a reply goes through for a playbook missing
   for now (D55); and a decision due of a task of it stays due, logged as a WARNING naming the task and the repo (R30).
-  Once those minutes have passed it is refused and asks as above. Both checks come after the playbook's (R30, R48). A
+  Once those minutes have passed it is refused and asks as above. A repo with none is refused at once, within those
+  minutes too, as an unknown playbook is (D55). Both checks come after the playbook's (R30, R48). A
   lost job's retry needs no workspace: it copies attempt 1's spec (R29).
 - **R71** (M12, D59) The workspaces and their versions: R48's unit records on the task the name and version of the
   workspace R70 gives its repo then (`tasks.workspace`, `tasks.workspace_version`, [store](store.md) R44), none for a
