@@ -57,15 +57,16 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Reconciles a PlaybookRun (operator D26 to D31, R23 to R31): holds it with its finalizer until its deletion is
+ * Reconciles a PlaybookRun (operator D26 to D30, D36, R23 to R31): holds it with its finalizer until its deletion is
  * recorded, gives its messages made without them their label and owner reference, deletes a cancelled or deleted run's
  * FactoryJobs at once, sends the run with its messages not yet answered and its FactoryJobs to the orchestrator through
- * the run call, creates the FactoryJobs the answer names, owned by the run, and writes the run's status, then its
- * messages'. Each step runs to its end before the next (R26), and nothing of an answer is made real before a 200. The
- * operator passes the run's and the messages' values on without checking them (contracts R22), and never writes their
- * spec. Statuses are written from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the
- * reconcile is retried. Without an event, a run is reconciled again after 10 minutes, an ended or Refused run with
- * nothing to call for after a day (R26, R27).
+ * the run call, creates the FactoryJobs the answer names, owned by the run and labelled with its name, and writes the
+ * run's status, then its messages'; it deletes a run 7 days after its end (D36). Each step runs to its end before the
+ * next (R26), and nothing of an answer is made real before a 200. The operator passes the run's and the messages'
+ * values on without checking them (contracts R22), and never writes their spec. Statuses are written from a fresh read
+ * with its resourceVersion, so a write on a stale read fails (409) and the reconcile is retried. Without an event, a run
+ * is reconciled again after 10 minutes, an ended or Refused run with nothing to call for when its 7 days are over (R26,
+ * R27).
  */
 public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     /**
@@ -73,7 +74,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
      * too, until the orchestrator has answered the call that says it is deleted (D34, R36).
      */
     static final String RECORD = "shibui-runtime.crichter.io/record";
-    /** R24, R25: a message's label, its run's name. */
+    /** R24, R25, R28: a message's and a FactoryJob's label, its run's name. */
     static final String RUN_LABEL = "shibui-runtime.crichter.io/run";
 
     static final String API_VERSION = HasMetadata.getApiVersion(PlaybookRun.class);
@@ -85,11 +86,14 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     static final Set<String> ENDED = Set.of("Done", "Failed", "Cancelled");
     /** R27: each run is reconciled at least this often without an event. */
     static final Duration MAX_INTERVAL = Duration.ofMinutes(10);
-    /** R26: an ended run without a message to call for, or a Refused one, is read again this long after, or sooner. */
-    static final Duration ENDED_INTERVAL = Duration.ofDays(1);
+    /** D36, R26: an ended or Refused run is deleted once its condition Ended has been true this long. */
+    static final Duration LIFETIME = Duration.ofDays(7);
 
     static final String RECORDED = "Recorded";
     static final String DECIDING = "Deciding";
+    /** D36, R29: true while the run's phase is Done, Failed, Cancelled or Refused. */
+    static final String ENDED_CONDITION = "Ended";
+
     static final String CALL_FAILED = "RunCallFailed";
     private static final String MESSAGES = "runmessages";
     private static final String FACTORY_JOBS = "factoryjobs";
@@ -98,20 +102,20 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
 
     private final SyncCall syncCall;
     private final Clock clock;
-    private final Duration endedInterval;
+    private final Duration lifetime;
     // R28: the creates the cluster refused, by run, each FactoryJob's name with the API server's message, held in
     // memory until a call carrying them has been answered 200, so a restarted operator creates them again
     private final Map<ResourceID, Map<String, String>> refused = new ConcurrentHashMap<>();
 
     public PlaybookRunReconciler(SyncCall syncCall) {
-        this(syncCall, Clock.systemUTC(), ENDED_INTERVAL);
+        this(syncCall, Clock.systemUTC(), LIFETIME);
     }
 
-    /** With a clock and an ended run's interval of its own (R26), which only the tests give. */
-    PlaybookRunReconciler(SyncCall syncCall, Clock clock, Duration endedInterval) {
+    /** With a clock and an ended run's lifetime of its own (D36, R26), which only the tests give. */
+    PlaybookRunReconciler(SyncCall syncCall, Clock clock, Duration lifetime) {
         this.syncCall = syncCall;
         this.clock = clock;
-        this.endedInterval = endedInterval;
+        this.lifetime = lifetime;
     }
 
     /**
@@ -223,15 +227,14 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                         .thenComparing(message -> message.getMetadata().getName()))
                 .toList();
         if (!deleted) {
-            // R26, R29: a Refused run is never called; its messages without a phase take its refusal; read again a
-            // day later, or at its next event
+            // R26, R29: a Refused run is never called; its messages without a phase take its refusal
             if (REFUSED.equals(phase(run))) {
                 refuse(client, open, run.getStatus().getMessage());
-                return UpdateControl.<PlaybookRun>noUpdate().rescheduleAfter(endedInterval);
+                return afterTheEnd(client, run);
             }
-            // R26: nothing is left for the orchestrator to record; read again a day later, or at its next event
+            // R26: nothing is left for the orchestrator to record
             if (ENDED.contains(phase(run)) && open.isEmpty()) {
-                return UpdateControl.<PlaybookRun>noUpdate().rescheduleAfter(endedInterval);
+                return afterTheEnd(client, run);
             }
         }
         Map<String, String> held = Map.copyOf(refused.getOrDefault(id, Map.of()));
@@ -271,6 +274,63 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
             return UpdateControl.<PlaybookRun>noUpdate().rescheduleAfter(FactoryJobReconciler.RECHECK);
         }
         return UpdateControl.noUpdate();
+    }
+
+    /**
+     * D36, R26: an ended or Refused run that isn't being deleted and has no message without a verdict. Found without
+     * the condition Ended true, it gets it, with this reconcile's time (R29); once Ended has been true for its lifetime
+     * it is deleted, the delete naming the resourceVersion read, so that a run changed since stays, and its deletion
+     * goes on as R31 says; until then it is reconciled again when its lifetime is over, or at its next event.
+     */
+    private UpdateControl<PlaybookRun> afterTheEnd(KubernetesClient client, PlaybookRun read) {
+        PlaybookRun run = read;
+        if (endedSince(run).isEmpty()) {
+            List<Condition> conditions =
+                    new ArrayList<>(Objects.requireNonNullElse(run.getStatus().getConditions(), List.<Condition>of()));
+            ended(conditions, phase(run), run.getMetadata().getGeneration());
+            run.getStatus().setConditions(conditions);
+            run = client.resource(run).updateStatus();
+        }
+        Instant since = endedSince(run).orElseThrow();
+        Duration left = Duration.between(clock.instant(), since.plus(lifetime));
+        if (left.isPositive()) {
+            return UpdateControl.<PlaybookRun>noUpdate().rescheduleAfter(left);
+        }
+        client.resource(run)
+                .lockResourceVersion(run.getMetadata().getResourceVersion())
+                .delete();
+        log.info("{}: deleted: {} since {}", run.getMetadata().getName(), ENDED_CONDITION, since);
+        return UpdateControl.noUpdate();
+    }
+
+    /** D36, R29: a run's phase that is an end, Done, Failed, Cancelled or Refused. */
+    private static boolean isEnd(String phase) {
+        return phase != null && (ENDED.contains(phase) || REFUSED.equals(phase));
+    }
+
+    /** D36, R29: when the run's condition Ended became true, if it is. */
+    static Optional<Instant> endedSince(PlaybookRun run) {
+        if (run.getStatus() == null || run.getStatus().getConditions() == null) {
+            return Optional.empty();
+        }
+        return run.getStatus().getConditions().stream()
+                .filter(condition ->
+                        ENDED_CONDITION.equals(condition.getType()) && "True".equals(condition.getStatus()))
+                .findFirst()
+                .map(condition -> Instant.parse(condition.getLastTransitionTime()));
+    }
+
+    /** D36, R29: the condition Ended set in `conditions` from `phase`, as `condition` sets one. */
+    private void ended(List<Condition> conditions, String phase, Long generation) {
+        boolean ended = isEnd(phase);
+        condition(
+                conditions,
+                ENDED_CONDITION,
+                ended,
+                ended ? ENDED_CONDITION : "NotEnded",
+                ended ? "the run has ended" : "the run hasn't ended",
+                generation,
+                clock.instant());
     }
 
     static String phase(PlaybookRun run) {
@@ -517,7 +577,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
 
     /**
      * R28: the name; `spec.job` the answer's `job` as the JSON tree it came as, and beside it its `task_id`, `job_id`,
-     * `attempt`, `repo` and `pool`; the report's finalizer (R17b); the owner reference to the run.
+     * `attempt`, `repo` and `pool`; the report's finalizer (R17b); the owner reference to the run; the label with the
+     * run's name.
      */
     static FactoryJob factoryJob(PlaybookRun run, RunReply.ToCreate create) {
         ObjectNode job = create.job();
@@ -534,6 +595,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                 .withNamespace(run.getMetadata().getNamespace())
                 .withFinalizers(FactoryJobReconciler.FINALIZER)
                 .withOwnerReferences(ownerReference(run))
+                .withLabels(Map.of(RUN_LABEL, run.getMetadata().getName()))
                 .build());
         factoryJob.setSpec(spec);
         return factoryJob;
@@ -563,7 +625,8 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     /**
      * R29: the run's status from the answer, on a fresh read: its phase from `state` (`running` gives `Running`), or
      * `Refused` with the answer's `refused`; `playbookPhase`, `question` and `costUsd`; `Recorded` once an answer says
-     * `recorded`; `Deciding` as `deciding` says. An unchanged status isn't written again; a changed phase has its event.
+     * `recorded`; `Deciding` as `deciding` says; `Ended` from the phase (D36). An unchanged status isn't written again;
+     * a changed phase has its event.
      */
     private void written(KubernetesClient client, PlaybookRun read, RunReply reply) {
         PlaybookRun run = client.resource(read).get();
@@ -604,6 +667,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                 reply.deciding() ? "the orchestrator has a decision due" : "no decision due",
                 generation,
                 clock.instant());
+        ended(conditions, status.getPhase(), generation);
         status.setConditions(conditions);
         status.setObservedGeneration(generation);
         if (SERIALIZATION.asJson(before).equals(SERIALIZATION.asJson(status))) {

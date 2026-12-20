@@ -365,6 +365,17 @@ def test_each_end() -> None:
     assert end(task('failed')).body == FAILED_LINE
 
 
+def test_the_end_lines_name_the_seven_days() -> None:
+    """R29, D24: the `done` and the `failed` end's lines, as R29 gives them (operator D36's 7 days)."""
+    assert DONE_LINE == (
+        'For 7 days, while the issue is open, a reply here goes on with this task, on its branch and MR; '
+        '`/new <request>` starts a new task from master.'
+    )
+    assert FAILED_LINE == (
+        'For 7 days, while the issue is open, a reply here goes on with this task; `/new <request>` starts a new one.'
+    )
+
+
 def test_done_summary_is_the_newest_applied_complete() -> None:
     """R29: the summary of the newest `complete` with the verdict `ok`."""
 

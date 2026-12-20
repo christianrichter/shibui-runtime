@@ -394,9 +394,10 @@ job's live output is its worker's log, which the API doesn't read (D33).
   cancel's `reason`), `approved` for an approval, `files` for a reply (as R27's), `source`; with the label
   `shibui-runtime.crichter.io/run`, the task's ID, and an owner reference to the run, with its uid, `controller: true`
   and no `blockOwnerDeletion`, as [operator](operator.md) R25 gives one. It writes nothing in Postgres, and answers 202
-  with the ID. For a task Postgres holds, a run the `get` doesn't find (deleted by hand, [operator](operator.md) D31) or
-  one whose uid isn't the task's `run_uid` (a run applied again under its name, which [orchestrator](orchestrator.md)
-  R49 refuses): 409, saying that the task's run is gone. A task Postgres doesn't hold whose run R28's `get` finds
+  with the ID. For a task Postgres holds, a run the `get` doesn't find (deleted by the operator 7 days after the task's
+  end, [operator](operator.md) D36, or by hand) or one whose uid isn't the task's `run_uid` (a run applied again under
+  its name, which [orchestrator](orchestrator.md) R49 refuses): 409, "the run of task `<id>` is gone, so it takes no
+  more input: start a new task". A task Postgres doesn't hold whose run R28's `get` finds
   `Refused` or doesn't find, also when R12's `get` still found it, is R29's: 404. The create's answers are R27's. A task
   Postgres holds without a run, one made before runs, gets 409 saying that the task was made before runs, after R25's
   lookup in Postgres (a repeat of a write the old API took gets its first answer) and before R9 to R11's own checks,

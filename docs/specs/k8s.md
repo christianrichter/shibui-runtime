@@ -512,7 +512,8 @@ Christian's, Dec 17 and 18 2026:
   too; no other pod names it. The operator's pod runs as the ServiceAccount `factory-operator`, with a Role in the
   release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get, list, watch, create, update, patch,
   delete), `jobs` and `configmaps` (get, list, watch, create, delete), from M8b `jobresults` (create, get), from M9
-  `playbookruns` (get, list, watch, update, patch: its finalizer, [operator](operator.md) R26, R31), `runmessages` (get,
+  `playbookruns` (get, list, watch, update, patch: its finalizer, [operator](operator.md) R26, R31; and delete: a run 7
+  days after its end, [operator](operator.md) D36, in a rule of its own, without `playbooks`), `runmessages` (get,
   list, watch, patch: the label and the owner reference of one made without them, [operator](operator.md) R25; and
   delete, which the admission plugin `OwnerReferencesPermissionEnforcement`, where a cluster has it on, asks of whoever
   changes an object's owner references, as far as I know its docs; the operator deletes no message),
@@ -873,7 +874,7 @@ chart's tests fail, naming it.
   `workspace.playbooksChecksum` rendered the same as values without them, offline.
 - **A15** (M11) `tests/test_factory_k8s.py`: D50: no object of `rabbitmq`, no broker variable in `api` and no `AMQP_URL`
   in the workers' Job template, values that still set `rabbitmq` rendered the same as values without them, and the
-  chart's version, 0.12.1 from Dec 20 2026 (D35, D51), offline.
+  chart's version, 0.13.0 from Dec 20 2026 (D35, D51), offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

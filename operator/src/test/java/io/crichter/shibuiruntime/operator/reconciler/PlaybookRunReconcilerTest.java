@@ -395,15 +395,15 @@ class PlaybookRunReconcilerTest {
 
     /**
      * R26: no call for an ended run without a message without a verdict, nor for a Refused run: each is read once, and
-     * not again within the run controller's maximum interval (here 1 second) while its day isn't over; a new message to
-     * the ended run is called for at once; the Refused run's new message becomes Refused with the run's message, with
-     * its event, and no call.
+     * not again within the run controller's maximum interval (here 1 second) while its 7 days (D36) aren't over; a new
+     * message to the ended run is called for at once; the Refused run's new message becomes Refused with the run's
+     * message, with its event, and no call.
      */
     @Test
     void anEndedRunIsCalledOnlyForANewMessageAndARefusedRunNever() throws InterruptedException {
-        assertEquals(Duration.ofDays(1), PlaybookRunReconciler.ENDED_INTERVAL);
+        assertEquals(Duration.ofDays(7), PlaybookRunReconciler.LIFETIME);
         try (MockCluster cluster = MockCluster.stopped(4)) {
-            cluster.runIntervals(Duration.ofSeconds(1), PlaybookRunReconciler.ENDED_INTERVAL);
+            cluster.runIntervals(Duration.ofSeconds(1), PlaybookRunReconciler.LIFETIME);
             String done = found(cluster, 1, "Done", null);
             String refused = found(cluster, 2, PlaybookRunReconciler.REFUSED, "no playbook named x");
             cluster.start();
@@ -431,21 +431,31 @@ class PlaybookRunReconcilerTest {
         }
     }
 
-    /** R26: an ended run and a Refused run, never called, are read again once their day (here 5 seconds) is over. */
+    /**
+     * R26, D36: an ended run and a Refused run, never called, are reconciled again once their 7 days (here 5 seconds)
+     * are over, and then deleted, through a call that says `deleted`.
+     */
     @Test
-    void anEndedRunIsReadAgainAfterItsDay() throws InterruptedException {
+    void anEndedRunIsReconciledAgainWhenItsLifetimeIsOver() throws InterruptedException {
         try (MockCluster cluster = MockCluster.stopped(4)) {
             cluster.runIntervals(Duration.ofSeconds(1), Duration.ofSeconds(5));
             String done = found(cluster, 1, "Done", null);
             String refused = found(cluster, 2, PlaybookRunReconciler.REFUSED, "no playbook named x");
+            cluster.orchestrator.runs(request -> request.path().contains(done)
+                    ? Answer.of(200, "{\"recorded\": true, \"state\": \"done\"}")
+                    : Answer.of(200, "{\"recorded\": false, \"refused\": \"no playbook named x\"}"));
             cluster.start();
             awaitReads(cluster, done, 1);
             awaitReads(cluster, refused, 1);
             Thread.sleep(2_500);
             assertEquals(List.of(1L, 1L), List.of(reads(cluster, done), reads(cluster, refused)));
-            awaitReads(cluster, done, 2);
-            awaitReads(cluster, refused, 2);
             assertEquals(List.of(), cluster.orchestrator.runCalls());
+            for (String run : List.of(done, refused)) {
+                MockCluster.await(run + " gone", MockCluster.WAIT, () -> cluster.readRun(run), Objects::isNull);
+                assertTrue(json(calls(cluster, run).getFirst().body())
+                        .path("deleted")
+                        .asBoolean());
+            }
         }
     }
 
@@ -456,7 +466,7 @@ class PlaybookRunReconcilerTest {
     @Test
     void anOpenRunIsCalledAgainOnlyAfterItsInterval() throws InterruptedException {
         try (MockCluster cluster = MockCluster.stopped(4)) {
-            cluster.runIntervals(Duration.ofSeconds(4), PlaybookRunReconciler.ENDED_INTERVAL);
+            cluster.runIntervals(Duration.ofSeconds(4), PlaybookRunReconciler.LIFETIME);
             cluster.orchestrator.runs(request -> Answer.of(200, "{\"recorded\": true, \"state\": \"running\"}"));
             cluster.start();
             String run = cluster.createRun(1).getMetadata().getName();
@@ -471,8 +481,8 @@ class PlaybookRunReconcilerTest {
 
     /**
      * R28: a FactoryJob the answer names is created once, with `fieldValidation=Strict`, owned by the run (`controller`
-     * true, no `blockOwnerDeletion`), with the report's finalizer, its `spec.job` the answer's `job` unchanged and the
-     * fields beside it from the job; the next call lists it with its phase.
+     * true, no `blockOwnerDeletion`), with the report's finalizer and the label with the run's name, its `spec.job` the
+     * answer's `job` unchanged and the fields beside it from the job; the next call lists it with its phase.
      */
     @Test
     void aFactoryJobTheAnswerNamesIsCreatedOnce() {
@@ -507,6 +517,9 @@ class PlaybookRunReconcilerTest {
             assertTrue(reference.getController());
             assertNull(reference.getBlockOwnerDeletion());
             assertTrue(factoryJob.hasFinalizer(FactoryJobReconciler.FINALIZER));
+            assertEquals(
+                    Map.of(PlaybookRunReconciler.RUN_LABEL, run),
+                    factoryJob.getMetadata().getLabels());
             assertEquals(
                     json(job(run, 1)),
                     json(SERIALIZATION.asJson(factoryJob.getSpec().getJob())));

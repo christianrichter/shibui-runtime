@@ -1584,6 +1584,7 @@ K8S_ENV = {'KUBERNETES_SERVICE_HOST': '10.152.183.1', 'KUBERNETES_SERVICE_PORT':
 SA_TOKEN = 'sa-token-of-factory-api'  # noqa: S105 (the tests' own)
 SERVER = 'https://10.152.183.1:16443/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/factory'
 REFUSAL = 'PlaybookRun.shibui-runtime.crichter.io "x" is invalid: spec.extra: Invalid value: field not declared'
+GONE = 'the run of task {} is gone, so it takes no more input: start a new task'  # R28: a recorded task's run gone
 
 
 def service_account(tmp_path: Path) -> Path:
@@ -2133,12 +2134,12 @@ async def test_a_refused_create_a_failing_call_and_a_gone_run() -> None:
     )
     api.cluster.down = False
     spec = api.cluster.spec(RUNS, task_id)
-    del api.cluster.objects[RUNS][str(task_id)]  # deleted by hand (operator D31)
+    del api.cluster.objects[RUNS][str(task_id)]  # deleted by the operator (operator D36) or by hand
     gone = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
-    assert (gone.status_code, gone.json()['detail']) == (409, f'the run of task {task_id} is gone')
+    assert (gone.status_code, gone.json()['detail']) == (409, GONE.format(task_id))
     api.cluster.put(RUNS, playbook_run(task_id, spec))  # applied again: another uid (orchestrator R49)
     again = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
-    assert (again.status_code, again.json()['detail']) == (409, f'the run of task {task_id} is gone')
+    assert (again.status_code, again.json()['detail']) == (409, GONE.format(task_id))
     assert await written(api) == before
 
 

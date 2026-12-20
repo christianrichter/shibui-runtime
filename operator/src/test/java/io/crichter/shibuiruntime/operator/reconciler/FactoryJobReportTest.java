@@ -12,6 +12,7 @@ import io.crichter.shibuiruntime.operator.reconciler.StubOrchestrator.Answer;
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
 import io.fabric8.kubernetes.api.model.Condition;
 import io.fabric8.kubernetes.api.model.ConditionBuilder;
 import io.fabric8.kubernetes.api.model.Event;
@@ -35,11 +36,10 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Operator A2, A5 and A6: the report of a FactoryJob's start (R17a) and its end (R17), the end with its JobResult's text
- * (D24), and its deletion a day later (R18), the sync call stubbed.
+ * (D24), and that it stays once reported (R18), the sync call stubbed.
  */
 class FactoryJobReportTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
-    private static final Duration A_DAY = Duration.ofDays(1);
 
     /**
      * A FactoryJob that an earlier operator held (R17b) and ended, which the operator finds when it starts; held, so
@@ -515,28 +515,25 @@ class FactoryJobReportTest {
         }
     }
 
-    /** Operator R18 and D18: deleted 24 hours after it was reported. */
+    /** Operator R18 and D36: a Reported FactoryJob of a run stays after the run's 7 days while its run exists. */
     @Test
-    void aReportedFactoryJobIsDeletedADayLater() {
+    void aReportedFactoryJobStaysWhileItsRunExists() {
         try (MockCluster cluster = MockCluster.stopped(4)) {
-            String name = ended(cluster, 1);
+            PlaybookRun run = cluster.createRun(1);
+            String name = PlaybookRunReconcilerTest.ownedReported(cluster, run, 1, FactoryJobPhase.Succeeded);
+            cluster.orchestrator.runs(request -> Answer.of(200, "{\"recorded\": true, \"state\": \"running\"}"));
             cluster.start();
-            cluster.awaitReported(name);
+            cluster.awaitRunPhase(run.getMetadata().getName(), "Running");
 
-            cluster.clock.advance(A_DAY.minusMinutes(1));
-            cluster.stop();
-            cluster.start();
+            cluster.clock.advance(PlaybookRunReconciler.LIFETIME.plusDays(1));
+            cluster.restart();
             afterARecheck();
             assertNotNull(cluster.read(name));
-
-            cluster.clock.advance(Duration.ofMinutes(2));
-            cluster.stop();
-            cluster.start();
-            MockCluster.await(name + " deleted", MockCluster.WAIT, () -> cluster.read(name), fj -> fj == null);
+            assertNotNull(cluster.readRun(run.getMetadata().getName()));
         }
     }
 
-    /** Operator R18: a FactoryJob whose end the orchestrator hasn't recorded stays, also a day later. */
+    /** Operator R18: a FactoryJob whose end the orchestrator hasn't recorded stays, also after 7 days. */
     @Test
     void oneNotReportedStays() {
         try (MockCluster cluster = MockCluster.stopped(4)) {
@@ -551,7 +548,7 @@ class FactoryJobReportTest {
                     () -> reportsFailed(cluster, name),
                     seen -> !seen.isEmpty());
 
-            cluster.clock.advance(A_DAY.plusHours(1));
+            cluster.clock.advance(PlaybookRunReconciler.LIFETIME.plusHours(1));
             cluster.stop();
             cluster.start();
             afterARecheck();
@@ -562,8 +559,8 @@ class FactoryJobReportTest {
     }
 
     /**
-     * Operator R17, R18 and R1: the reconciler is registered with a retry whose intervals grow to at most a minute and
-     * never run out, a maximum reconciliation interval of a minute, and its pod's namespace alone.
+     * Operator R17 and R1: the reconciler is registered with a retry whose intervals grow to at most a minute and never
+     * run out, a maximum reconciliation interval of a minute, and its pod's namespace alone.
      */
     @Test
     void theReconcilerIsRetriedWithoutEndAtMostAMinuteApart() {

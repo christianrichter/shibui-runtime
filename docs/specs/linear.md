@@ -169,6 +169,10 @@ Christian's, Nov 13 2026:
     letter): the reply goes to that task, as to a `waiting` one, on its branch and MR, and starts a new stint with fresh
     limits ([orchestrator](orchestrator.md) D32, R41). `completed` or `canceled`: R20 and a new task, its prompt R23's
     follow-up, as D4 had it;
+  - (Christian, Dec 20 2026) such a reply goes on with the task for 7 days after its end: then the operator deletes its
+    run ([operator](operator.md) D36), and the API answers the reply 409, "the run of task `<id>` is gone, so it takes
+    no more input: start a new task" ([api](api.md) R28), which R19 posts as a note, as it posts any 409; `/new
+    <request>` starts the new task;
   - D19's rule comes first: with an unfinished task of the issue, in whatever session, the reply gets R20's "Already
     running", and the state isn't read;
   - a `cancelled` task's reply starts a new task, with no read: the API refuses a reply to a cancelled task;
@@ -623,18 +627,18 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `<the session's URL>`" (D8). A field that is absent, empty, or not of its schema's type is left out, so that no result
   fails the pass. A job whose template is null takes the "any other" row, and a `finished` job whose result is null has
   its job line and no comment. The ends:
-  - `done`: a `response` with the `summary` of the newest applied `complete`, its MR's URL, and the line "While the
-    issue is open, a reply here goes on with this task, on its branch and MR; `/new <request>` starts a new task from
-    master." (D19, D24).
+  - `done`: a `response` with the `summary` of the newest applied `complete`, its MR's URL, and the line "For 7 days,
+    while the issue is open, a reply here goes on with this task, on its branch and MR; `/new <request>` starts a new
+    task from master." (D19, D24).
     The summary is the `output.summary` of the newest decision whose `action` is `complete` and whose verdict is `ok`
     ([orchestrator](orchestrator.md) R34), read from `GET /tasks/{id}/decisions` only while the task's end isn't
     recorded; without one, "Done.". Its MR is the newest of the task's finished `implement` jobs' `mr_url`s, and the
     MR line is left out when there is none;
   - `cancelled`: a `response`, "Stopped.", and, for a cancel from outside Linear, its reason when it has one: the text
     of the newest `cancel` message whose `source` isn't `linear`, when it isn't empty;
-  - `failed`: an `error` activity with the newest decision's `reason`, and the line "While the issue is open, a reply
-    here goes on with this task; `/new <request>` starts a new one." (D24). Without a decision that has a reason, the
-    reason is the newest failed or lost job's `failure_reason`, and without that there is no reason line.
+  - `failed`: an `error` activity with the newest decision's `reason`, and the line "For 7 days, while the issue is
+    open, a reply here goes on with this task; `/new <request>` starts a new one." (D24). Without a decision that has a
+    reason, the reason is the newest failed or lost job's `failure_reason`, and without that there is no reason line.
 
 ### Following
 

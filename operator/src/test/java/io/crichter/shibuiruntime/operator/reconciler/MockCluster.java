@@ -72,7 +72,7 @@ import tools.jackson.databind.node.ObjectNode;
  * cluster (the definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync
  * call, run call and playbook call stubbed, and the operator on it, the three controllers registered as it runs
  * (FactoryJobReconciler.register, PlaybookRunReconciler.register, PlaybookReconciler.register, the last two with the
- * maximum intervals a test may set, the run controller with the ended run's day a test may set too), with JOSDK's
+ * maximum intervals a test may set, the run controller with the ended run's lifetime a test may set too), with JOSDK's
  * default concurrency and no leader election. Nothing runs Jobs or pods,
  * and no garbage collector deletes what an owner reference names: the tests play the Job controller and the kubelet.
  */
@@ -114,7 +114,7 @@ public final class MockCluster implements AutoCloseable {
     private RegisteredController<Playbook> playbooks;
     private Duration playbookInterval = PlaybookReconciler.MAX_INTERVAL;
     private Duration runInterval = PlaybookRunReconciler.MAX_INTERVAL;
-    private Duration runDay = PlaybookRunReconciler.ENDED_INTERVAL;
+    private Duration runLifetime = PlaybookRunReconciler.LIFETIME;
     private String token = StubOrchestrator.TOKEN;
     private volatile boolean leaseRights = true;
     private volatile Review review = Review.NOT_ALLOWED;
@@ -240,7 +240,8 @@ public final class MockCluster implements AutoCloseable {
         operator = new Operator(o -> o.withKubernetesClient(client).withCloseClientOnStop(false));
         SyncCall call = new SyncCall(orchestrator.url(), token);
         registered = FactoryJobReconciler.register(operator, new FactoryJobReconciler(settings, call, clock));
-        runs = PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(call, clock, runDay), runInterval);
+        runs = PlaybookRunReconciler.register(
+                operator, new PlaybookRunReconciler(call, clock, runLifetime), runInterval);
         playbooks = PlaybookReconciler.register(operator, new PlaybookReconciler(call, clock), playbookInterval);
         operator.start();
     }
@@ -251,12 +252,18 @@ public final class MockCluster implements AutoCloseable {
     }
 
     /**
-     * The run controller's maximum interval and an ended or Refused run's day (R26, R27) for the operator's next start,
-     * shorter in a test of them.
+     * The run controller's maximum interval and an ended or Refused run's lifetime (R26, R27, D36) for the operator's
+     * next start, shorter in a test of them.
      */
-    void runIntervals(Duration maxInterval, Duration day) {
+    void runIntervals(Duration maxInterval, Duration lifetime) {
         runInterval = maxInterval;
-        runDay = day;
+        runLifetime = lifetime;
+    }
+
+    /** The operator stopped and started again, so that it reconciles every run and FactoryJob at its start. */
+    void restart() {
+        stop();
+        start();
     }
 
     /** The sync call's token for the operator's next start, one an HTTP header can't hold in a test of R20. */
@@ -587,7 +594,7 @@ public final class MockCluster implements AutoCloseable {
                         && !fj.hasFinalizer(FactoryJobReconciler.FINALIZER));
     }
 
-    /** R15b: the FactoryJob deleted, as by hand or by its cleanup. */
+    /** R15b: the FactoryJob deleted, as by hand. */
     void deleteFactoryJob(String name) {
         client.resources(FactoryJob.class).inNamespace(NAMESPACE).withName(name).delete();
     }
@@ -802,6 +809,16 @@ public final class MockCluster implements AutoCloseable {
     public List<String> received(String method) {
         return receivedWithQuery(method).stream()
                 .map(path -> path.split("\\?", 2)[0])
+                .toList();
+    }
+
+    /** The bodies of the requests with `method` to `path`, without its query, that the API server has received. */
+    public synchronized List<String> bodies(String method, String path) {
+        receivedWithQuery(method);
+        return received.stream()
+                .filter(request -> method.equals(request.getMethod())
+                        && path.equals(request.getPath().split("\\?", 2)[0]))
+                .map(RecordedRequest::getUtf8Body)
                 .toList();
     }
 
