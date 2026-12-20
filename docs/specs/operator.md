@@ -39,7 +39,7 @@ reconciles each one: it sends its files to the orchestrator through the playbook
 pass the playbook checks and which version is in use; it writes that into the `Playbook`'s `Ready` condition and
 status, and holds each `Playbook` with a finalizer until the orchestrator has recorded its deletion. The checks and
 the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the image holds no playbooks, and the chart
-installs the built-in `question`, `job` and `software-change` as `Playbook`s ([k8s](k8s.md) D51).
+installs the built-in `question`, `job`, `software-change` and `small-change` as `Playbook`s ([k8s](k8s.md) D51).
 
 ## Kubernetes, JOSDK and fabric8 as found
 

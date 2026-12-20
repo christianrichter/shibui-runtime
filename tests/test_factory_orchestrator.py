@@ -77,6 +77,10 @@ from shibui_runtime.factory.testing import job_row
 from shibui_runtime.factory.testing import message_row
 from tests.factory_http import serve
 from tests.factory_pg import postgres_store
+from tests.factory_samples import disposition
+from tests.factory_samples import finding
+from tests.factory_samples import fix_result
+from tests.factory_samples import review_result
 from tests.factory_samples import sample
 from tests.factory_world import BOOKS
 from tests.factory_world import PLAYBOOKS
@@ -816,6 +820,133 @@ async def test_a_reply_that_only_asks_is_answered_through_an_ask_job_and_keeps_t
     assert (row.action, row.verdict) == ('ask_user', 'ok')
     assert 'From the plan session:\n\nBecause the spec says so.' in ((await world.task(task_id)).question or '')
     await approve_after_the_answer(world, task_id, plan)
+
+
+# --- small-change's walks (playbooks A11: R20 to R23, D63), the router's decisions given ---
+
+SMALL = 'Make `srt session pull` exit with 3 when the session is missing.'  # the task's text, its spec (playbooks D5)
+OPEN = finding('src/b.py', 'test', 'no test of the exit code')  # what the second review finds, left open
+
+
+def prompt_of(job: JobRow) -> str:
+    return c.ClaudeJob.model_validate(job.spec).prompt or ''
+
+
+async def newest(world: World, task_id: UUID, template: str) -> JobRow:
+    """The task's newest job, of `template`."""
+    job = (await world.jobs(task_id))[-1]
+    assert job.template == template, job.template
+    return job
+
+
+async def small_change_to_its_end(world: World) -> tuple[UUID, JobRow, JobRow]:
+    """A small-change task from its text to its end: implement, a review with a finding, the fix that names it, a
+    second review from the first one's head with a finding, then the report at fix's limit (the router's first pick,
+    a second fix, refused by the limit guard), which lists that finding as open, and `complete`. Returns the task,
+    its fix and its second review."""
+    task_id, implement = await world.submit('small-change', SMALL)
+    spec = c.ClaudeJob.model_validate(implement.spec)
+    assert (implement.template, spec.session.mode, SMALL in (spec.prompt or '')) == ('implement', 'new', True)
+    world.router.decide(begin('review'))
+    await world.run_job(implement)
+    r1 = await newest(world, task_id, 'review')
+    world.router.decide(begin('fix'))
+    await world.run_job(r1, review_result('1' * 40))
+    fix = await newest(world, task_id, 'fix')
+    assert (str(r1.id) in prompt_of(fix), fix.resumes_job_id) == (True, implement.id)
+    world.router.decide(begin('review'))
+    await world.run_job(fix, fix_result(str(r1.id), [disposition('fix')], commit='e' * 40, head='e' * 40))
+    r2 = await newest(world, task_id, 'review')
+    assert f'git reset --soft {"1" * 40}' in ' '.join(prompt_of(r2).split())  # only the fix's commit
+    world.router.decide(begin('fix'), begin('report'))
+    await world.run_job(r2, review_result('e' * 40, [OPEN]))
+    refused, taken = (await decisions(world, task_id))[-2:]
+    assert (refused.verdict, taken.verdict) == ('limit: the stint has 1 fix jobs, the limit is 1', 'ok')
+    report = await newest(world, task_id, 'report')
+    assert '- `src/b.py` (test): no test of the exit code' in prompt_of(report)
+    world.router.decide(COMPLETE)
+    await world.run_job(report)
+    assert (await world.task(task_id)).state == 'done'
+    return task_id, fix, r2
+
+
+async def test_a_small_change_goes_from_its_text_to_its_report_with_the_second_reviews_findings_open(
+    world: World,
+) -> None:
+    """playbooks A11 (R20 to R23, D63): no approval anywhere, and the task's jobs in their order."""
+    task_id, _fix, _r2 = await small_change_to_its_end(world)
+    templates = [j.template for j in await world.jobs(task_id)]
+    assert templates == ['implement', 'review', 'fix', 'review', 'report']
+    assert [m.kind for m in await world.messages(task_id)] == ['prompt']
+
+
+async def test_a_small_changes_implement_asks_and_the_reply_resumes_its_session(world: World) -> None:
+    """playbooks A11 (R21, R22, D63): implement's questions make the task wait; the reply leads to an implement that
+    resumes the first one's session, repeats nothing of the text, and takes the reply as the router's notes."""
+    task_id, implement = await world.submit('small-change', SMALL)
+    world.router.decide(ask('The implement job asks:', reason='rule 4'))
+    await world.run_job(implement, sample('implement') | {'mr_url': '', 'questions': ['Exit 3 or 4?']})
+    task = await world.task(task_id)
+    assert (task.state, 'Exit 3 or 4?' in (task.question or '')) == ('waiting', True)
+    world.router.decide(begin('implement', reason='rule 5', notes='Exit 3.'))
+    await world.reply(task_id, 'Exit 3.')
+    again = await newest(world, task_id, 'implement')
+    spec = c.ClaudeJob.model_validate(again.spec)
+    assert (again.resumes_job_id, again.session_id) == (implement.id, implement.session_id)
+    assert spec.session == c.SessionSpec(mode='resume', source_session_id=implement.session_id)
+    prompt = spec.prompt or ''
+    assert (SMALL in prompt, prompt.rstrip().endswith('## Notes from the router\n\nExit 3.')) == (False, True)
+
+
+async def test_a_reply_after_a_small_changes_end_gets_a_fix_its_review_and_a_report(world: World) -> None:
+    """playbooks A11 (R21 to R23, D63): a reply to the done task starts a new stint: a fix that resumes the newest
+    fix's session and takes the open review as its review, a review of its commit from that review's head, and the
+    report."""
+    task_id, fix, r2 = await small_change_to_its_end(world)
+    world.router.decide(begin('fix', reason='rule 5', notes='Add the test.'))
+    await world.reply(task_id, 'Add the test.')
+    again = await newest(world, task_id, 'fix')
+    assert (again.resumes_job_id, str(r2.id) in prompt_of(again)) == (fix.id, True)
+    world.router.decide(begin('review'))
+    fixed = [disposition('fix', kind='test', file='src/b.py', finding='no test of the exit code')]
+    await world.run_job(again, fix_result(str(r2.id), fixed, commit='f' * 40, head='f' * 40))
+    r3 = await newest(world, task_id, 'review')
+    assert f'git reset --soft {"e" * 40}' in ' '.join(prompt_of(r3).split())
+    world.router.decide(begin('report'))
+    await world.run_job(r3, review_result('f' * 40, []))
+    report = await newest(world, task_id, 'report')
+    assert '- `src/b.py` (test): no test of the exit code' not in prompt_of(report)  # the reply's fix sorted it
+    world.router.decide(COMPLETE)
+    await world.run_job(report)
+    assert (await world.task(task_id)).state == 'done'
+    templates = [j.template for j in await world.jobs(task_id)]
+    assert templates[5:] == ['fix', 'review', 'report']
+
+
+async def test_a_small_changes_fix_without_a_commit_before_the_first_review_gets_a_review(world: World) -> None:
+    """playbooks A11 (R23, D63): the MR's title names another issue, so the MR guard's fix renames it, with no commit
+    and no review; with no review since the implement, a review of the whole MR follows, from the merge-base, then the
+    report."""
+    task_id, implement = await world.submit('small-change', SMALL)
+    world.router.decide(begin('fix', reason='rule 1', notes='mr_title names ENG-9: change the title.'))
+    await world.run_job(implement, sample('implement') | {'mr_title': 'Exit 3, as ENG-9 asks'})
+    assert world.router.inputs()[-1]['mr_guard']['violations'] == ['mr_title names ENG-9']
+    fix = await newest(world, task_id, 'fix')
+    assert '## No review this round' in prompt_of(fix)
+    world.router.decide(begin('review', reason='rule 6'))
+    await world.run_job(fix, fix_result('', [], commit='', head='c' * 40, outcome='nothing_to_fix'))
+    review = await newest(world, task_id, 'review')
+    assert '$(git merge-base origin/master HEAD)' in prompt_of(review)
+    world.router.decide(begin('report'))
+    await world.run_job(review, review_result('c' * 40, []))
+    report = await newest(world, task_id, 'report')
+    world.router.decide(COMPLETE)
+    await world.run_job(report)
+    task = await world.task(task_id)
+    assert (task.state, [j.template for j in await world.jobs(task_id)]) == (
+        'done',
+        ['implement', 'fix', 'review', 'report'],
+    )
 
 
 # --- ends and costs (R15, R16, R18, R44; A2) ---
@@ -2049,6 +2180,7 @@ async def test_the_ready_file_once_the_sync_server_listens(
         ('test-flow', 'count', 'count'),
         ('test-guards', 'step', 'step'),
         ('software-change', 'shape', 'shape'),
+        ('small-change', 'implement', 'implement'),
     ],
 )
 async def test_the_first_job_of_each_playbook(world: World, playbook: str, template: str, phase: str) -> None:
@@ -3007,7 +3139,7 @@ async def test_a_deleted_report_of_a_cancelled_tasks_job_fails_it_as_cancelled(
 
 # --- M9: the run call (R47 to R56, D45 to D50; A22, inputs A7) ---
 
-LOADED = 'job, question, software-change, test-flow, test-guards'
+LOADED = 'job, question, small-change, software-change, test-flow, test-guards'
 
 
 async def tables(world: World) -> Any:

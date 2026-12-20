@@ -1,6 +1,6 @@
-"""Starting a task from Linear (docs/specs/linear.md R21 to R23, D3, D24): the repo an issue's labels name, the request
-without its mention, the task's prompt, and the request to `POST /tasks`. Pure functions: the prompts' handling
-(`prompts.py`) reads the issue and the timelines and sends the request.
+"""Starting a task from Linear (docs/specs/linear.md R21 to R23, R22a, D3, D24, D32): the playbook and the repo an
+issue's labels name, the request without its mention, the task's prompt, and the request to `POST /tasks`. Pure
+functions: the prompts' handling (`prompts.py`) reads the issue and the timelines and sends the request.
 
 The prompt is Markdown under fixed headings. It holds what the new task can't see by itself (D24): for a first task the
 issue and the request; for a follow-up also the task it follows, the MRs of the issue's tasks and the newest spec.
@@ -18,9 +18,10 @@ from shibui_runtime.factory.linear.client import LinearIssue
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.repos import REPO_URLS
 
-PLAYBOOK = 'software-change'  # D3
+PLAYBOOK = 'software-change'  # D3: without a playbook label (R22a)
 REF = 'master'  # R21, D19: every task starts from master
 REPO_LABEL = 'repo:'  # R22
+PLAYBOOK_LABEL = 'playbook:'  # R22a, D32
 MAX_PROMPT_BYTES = 64 * 1024  # R23, api R5: the prompt in UTF-8
 
 # R23 (O4): the mention's leading `@factory`, the app's label, in any case, and the white space after it
@@ -86,6 +87,17 @@ def repo_from_labels(names: Iterable[str]) -> str | None:
             if repo is not None:
                 named.add(repo)
     return named.pop() if len(named) == 1 else None
+
+
+def playbook_from_labels(names: Iterable[str]) -> str | tuple[str, ...]:
+    """R22a (D32): the playbook the labels `playbook:<name>` name, in any case, the name in lower case (a label of
+    exactly `playbook:` names nothing): with none `PLAYBOOK`, with one that name, which the API checks (D32); with two
+    or more, those labels, in the issue's order, and no task starts."""
+    labels = [label for label in names if label[: len(PLAYBOOK_LABEL)].lower() == PLAYBOOK_LABEL]
+    named = {label[len(PLAYBOOK_LABEL) :].lower() for label in labels} - {''}
+    if len(named) > 1:
+        return tuple(label for label in labels if label[len(PLAYBOOK_LABEL) :])
+    return named.pop() if named else PLAYBOOK
 
 
 def request_of(body: str) -> str:
@@ -155,6 +167,6 @@ def follow_up_prompt(issue: LinearIssue, request: str, tasks: list[TaskView]) ->
     return _fit(render, parts, lines)
 
 
-def new_task(repo: str, prompt: str, identifier: str) -> dict[str, Any]:
-    """R21: the body of `POST /tasks`; the API's client adds `source` `linear`."""
-    return {'playbook': PLAYBOOK, 'repo': repo, 'ref': REF, 'prompt': prompt, 'linear_issue': identifier}
+def new_task(repo: str, prompt: str, identifier: str, playbook: str = PLAYBOOK) -> dict[str, Any]:
+    """R21: the body of `POST /tasks`, its playbook R22a's; the API's client adds `source` `linear`."""
+    return {'playbook': playbook, 'repo': repo, 'ref': REF, 'prompt': prompt, 'linear_issue': identifier}

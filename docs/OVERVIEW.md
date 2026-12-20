@@ -46,8 +46,9 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   with no restart; `kubectl get pb` shows each one's `Ready` and the version in use (DESIGN.md "Playbooks").
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
-  publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
-  stop to the API, and posts what the task does back to the issue ("From Linear", below).
+  publishes, turns an issue delegated to the factory into a task (`software-change`, or the playbook a
+  `playbook:<name>` label names), passes your replies, approvals and stop to the API, and posts what the task does back
+  to the issue ("From Linear", below).
 - **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:
   `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`), and the files attached to a task
   (`inputs/<task>/<message>/`, which the API puts, [specs/inputs.md](specs/inputs.md)).
@@ -80,12 +81,18 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   session.
 - **`job`**: a task's own job template, any fields (`srt submit --template job.json`).
 - **`software-change`**: from a spec to an MR through the review loop (below).
+- **`small-change`**: for a change whose text already says exactly what to change, from the text straight to an MR:
+  implement, a review, at most one fix, a second review of that fix's commit, and the report. No spec, no plan and no
+  approval: the task's text is the spec, implement stops and asks where it leaves a decision open, and your review of
+  the MR is the gate. What the second review finds stays open: the report lists it, and your reply fixes it. Choose it
+  with `--playbook small-change`, or a `playbook:small-change` label on the Linear issue, when the text settles every
+  decision ([specs/playbooks.md](specs/playbooks.md) D63).
 - **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
 - **A workspace's own playbooks**: each with its own spec, beside the built-in ones, each a `Playbook` resource
   (`srt playbook render <dir> | kubectl apply --server-side -f -`), checked when applied: one that fails is `Ready`
-  false and stops nothing. The chart installs `question`, `job` and `software-change` as `Playbook`s too, so
-  `kubectl get pb` lists them beside the workspace's own ([specs/k8s.md](specs/k8s.md) D51); to change a built-in, copy
-  it under a new name ([specs/orchestrator.md](specs/orchestrator.md) D55)
+  false and stops nothing. The chart installs `question`, `job`, `software-change` and `small-change` as `Playbook`s
+  too, so `kubectl get pb` lists them beside the workspace's own ([specs/k8s.md](specs/k8s.md) D51); to change a
+  built-in, copy it under a new name ([specs/orchestrator.md](specs/orchestrator.md) D55)
   ([specs/playbooks.md](specs/playbooks.md) R1, R5, D61).
 
 ## A software-change task
@@ -214,8 +221,10 @@ The Linear adapter's rules are in [specs/linear.md](specs/linear.md).
 How to write the issue's description: "Writing a task", above.
 
 - **Start:** delegate an issue to Factory, or mention it on one. A `repo:<name>` label picks the repo; without one,
-  the chat asks, with a button per repo. The issue's title and description are the task's text, and the issue moves
-  to the team's first started state.
+  the chat asks, with a button per repo. A `playbook:<name>` label picks the playbook, such as
+  `playbook:small-change`, for every task started from the issue; without one it is `software-change`, and with two
+  nothing starts and the chat asks you to leave one. The issue's title and description are the task's text, and the
+  issue moves to the team's first started state.
 - **Talk** in the issue's agent chat: answers to the factory's questions go there, never in the issue's comments.
 - **Approve or reject** with the Approve and Reject buttons under a question that names a job, next to a Stop button,
   or type `/approve` or `/reject`, with text after it if you like.
@@ -237,7 +246,8 @@ How to write the issue's description: "Writing a task", above.
 | **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same merge |
 
 The orchestrator's and the API's code name no playbook but the default, `question`; of the clients, the Linear adapter
-starts `software-change`, and `srt submit --template` the `job` playbook. A new kind of work (a backfill, a QA run) is a
+starts `software-change` unless a `playbook:<name>` label names another, and `srt submit --template` the `job`
+playbook. A new kind of work (a backfill, a QA run) is a
 new folder, not new code.
 
 ## Flexible

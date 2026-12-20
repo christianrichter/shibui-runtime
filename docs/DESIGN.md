@@ -390,8 +390,8 @@ fails too, the task waits for Christian.
 
 ### Playbooks
 
-Markdown in this repo (`playbooks/<name>/`), versioned, and for `question`, `job` and `software-change` installed by
-the chart as `Playbook`s ([specs/k8s.md](specs/k8s.md) D51); the factory's image holds none:
+Markdown in this repo (`playbooks/<name>/`), versioned, and for `question`, `job`, `software-change` and `small-change`
+installed by the chart as `Playbook`s ([specs/k8s.md](specs/k8s.md) D51); the factory's image holds none:
 
 - `playbook.md`: the phases, the templates each phase uses, when to stop and when to ask, in prose for the router. Its
   front matter holds what the guards enforce: the templates the playbook allows and the limits per template.
@@ -400,8 +400,11 @@ the chart as `Playbook`s ([specs/k8s.md](specs/k8s.md) D51); the factory's image
   phase, messages) and its earlier jobs' results, so it derives what it needs from them: the `review` template writes
   "Not findings" from the earlier `fix` results.
 
-Five are built in: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
-`software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A
+Six are built in: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
+`software-change` (below); `small-change`, for a change whose text already says what to change (implement, a review, at
+most one fix, a second review of that fix's commit and the report, with no spec, no plan and no approval: Christian's
+review of the MR is the gate, [specs/playbooks.md](specs/playbooks.md) D63); and `test-flow` and `test-guards`, which
+the tests and the integration checks use. A
 workspace may add its own, each with its own spec, as a `Playbook` resource, which `srt playbook render <dir>` prints
 from the folder and `kubectl apply` or GitOps applies ([specs/playbooks.md](specs/playbooks.md) R1, D61). A new kind of
 work is a new playbook folder; the orchestrator's code doesn't change.
@@ -496,8 +499,8 @@ The `software-change` playbook's templates:
 - **Web UI:** later, on the same API.
 - **Linear** ([specs/linear.md](specs/linear.md)): the workload `linear`, a client of the API over HTTP as `srt` is,
   and the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app
-  starts a `software-change` task, with the issue's title and description as its text, and the repo from a `repo:<name>`
-  label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
+  starts a `software-change` task, or one of the playbook a `playbook:<name>` label names, with the issue's title and
+  description as its text, and the repo from a `repo:<name>` label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
   factory's questions, Christian's answers, Approve and Reject, "Stop session". Each job's result is a read-only comment
   on the issue, of shape and plan only the approved version. The factory moves the issue to the first started state
   when the task starts and to In Review once the report has marked the MR ready, never back and never to Done: the MR

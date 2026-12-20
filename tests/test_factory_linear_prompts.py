@@ -41,6 +41,9 @@ from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
 from shibui_runtime.factory.linear.prompts import OPTIONS_AGAIN_POST
 from shibui_runtime.factory.linear.prompts import OWNER_ONLY
 from shibui_runtime.factory.linear.prompts import READ_FAILED
+from shibui_runtime.factory.linear.prompts import REQUEST_DROPPED
+from shibui_runtime.factory.linear.prompts import TASK_REFUSED
+from shibui_runtime.factory.linear.prompts import TWO_PLAYBOOKS
 from shibui_runtime.factory.linear.prompts import WAIT_LIMIT
 from shibui_runtime.factory.linear.prompts import WHICH_REPO
 from shibui_runtime.factory.linear.prompts import is_stop
@@ -161,11 +164,13 @@ def first_api_call_after_the_thought(w: World) -> None:
     assert w.order.index('linear AgentActivityCreate') < min(i for i, e in enumerate(w.order) if e.startswith('api'))
 
 
-def submitted(w: World, repo: str, *parts: str, absent: tuple[str, ...] = ()) -> None:
+def submitted(
+    w: World, repo: str, *parts: str, absent: tuple[str, ...] = (), playbook: str = 'software-change'
+) -> None:
     [body] = w.api.bodies('submit')
     assert (body['repo'], body['playbook'], body['ref'], body['linear_issue'], body['source']) == (
         repo,
-        'software-change',
+        playbook,
         'master',
         'ENG-1',
         'linear',
@@ -1295,6 +1300,101 @@ async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
     await worker.round()
     assert world.outcome(prompt.id) == 'started'
     submitted(world, 'beta')
+
+
+# --- R22a (D32): the playbook a label names ---
+
+
+@pytest.mark.parametrize(
+    ('labels', 'playbook'),
+    [
+        (('repo:alpha',), 'software-change'),
+        (('repo:alpha', 'playbook:small-change'), 'small-change'),
+        (('Playbook:Small-Change', 'repo:alpha'), 'small-change'),
+    ],
+    ids=['none', 'one-beside-a-repo-label', 'in-capitals'],
+)
+async def test_a_playbook_label_chooses_the_tasks_playbook(
+    world: World, labels: tuple[str, ...], playbook: str
+) -> None:
+    """A4, R22a, R21, D32: without a playbook label the task is `software-change`; with one, beside the `repo:` label
+    that names its repo, the playbook it names, in lower case."""
+    world.issues[ISSUE] = issue_node(labels=labels)
+    worker = await world.started()
+    world.session()
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'started'
+    submitted(world, 'alpha', '\nFix it\n', playbook=playbook)
+
+
+TWO = ('playbook:small-change', 'Playbook:question')  # R22a: two playbooks named
+TWO_REFUSED = 'error: ' + TASK_REFUSED.format(
+    detail=TWO_PLAYBOOKS.format(labels='`playbook:small-change`, `Playbook:question`')
+)
+
+
+async def test_two_playbook_labels_start_nothing(world: World) -> None:
+    """A4, R22a: two playbooks named: no `POST /tasks`, an `error` activity naming the labels and saying to leave one
+    and send the request again, the prompt `refused`, and no wait for a repo begins, though no label names one."""
+    world.issues[ISSUE] = issue_node(labels=TWO)
+    worker = await world.started()
+    world.session()
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'refused'
+    assert world.posts() == [TWO_REFUSED]
+    assert 'submit' not in world.api.ops()
+    session_waits(world, False)
+
+
+async def test_two_playbook_labels_end_the_wait_for_a_repo(world: World) -> None:
+    """A4, R22a, R21: the session waits for a repo, and the labels then name two playbooks: the click on a repo starts
+    nothing, the `error` activity says the request is dropped, and the wait and the stored request go, as for any
+    refused start."""
+    worker = await waits_for_a_repo(world, 'Fix it')
+    world.issues[ISSUE] = issue_node(labels=TWO)
+    click = world.prompt('alpha')
+    await worker.round()
+    assert world.outcome(click.id) == 'refused'
+    assert world.posts()[-1] == TWO_REFUSED + REQUEST_DROPPED
+    session_waits(world, False)
+    assert 'submit' not in world.api.ops()
+
+
+async def test_an_unknown_playbook_label_is_sent_and_the_apis_refusal_shown(world: World) -> None:
+    """A4, R22a, D32, R21: the adapter knows no list of playbooks: the name goes as it is, and the API's 4xx is R21's
+    `error` activity with its detail."""
+    world.issues[ISSUE] = issue_node(labels=('repo:alpha', 'playbook:nope'))
+    detail = "no playbook 'nope': recorded: job, question, small-change, software-change"
+    world.api.fail('submit', api_answer(422, detail))
+    worker = await world.started()
+    world.session()
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'refused'
+    assert world.posts() == [f'error: {TASK_REFUSED.format(detail=detail)}']
+    [body] = world.api.bodies('submit')
+    assert body['playbook'] == 'nope'
+
+
+async def test_each_task_of_the_issue_reads_the_label_again(world: World) -> None:
+    """A4, R22a, D32: the label is read for every task started from the issue: a follow-up of a `software-change` task
+    starts `small-change` while the issue has the label, and the next follow-up `software-change` once it is gone."""
+    worker = await world.started()
+    ended(world)  # a software-change task of the issue, done
+    world.issues[ISSUE] = issue_node(labels=('repo:alpha', 'playbook:small-change'))
+    first = world.prompt('/new name the exit code')
+    await worker.round()
+    assert world.outcome(first.id) == 'started'
+    task_id = list(world.api.names)[-1]
+    world.update(task_id, state='done', ended_at=T0 + timedelta(minutes=1))
+    world.post(end_key(task_id, world.ended_at(task_id)), T0 + timedelta(minutes=2))
+    world.issues[ISSUE] = issue_node(labels=('repo:alpha',))
+    second = world.prompt('/new and log it', at=T0 + timedelta(minutes=3))
+    await worker.round()
+    assert world.outcome(second.id) == 'started'
+    assert [body['playbook'] for body in world.api.bodies('submit')] == ['small-change', 'software-change']
 
 
 async def test_a_4xx_on_post_tasks_is_an_error_activity_and_refused(world: World) -> None:

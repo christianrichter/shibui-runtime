@@ -59,8 +59,9 @@ delegated to the factory into a task.
 ```
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
-playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards
-                             (playbooks.md); the chart installs question, job and software-change from it (k8s D51)
+playbooks/                   The built-in playbooks: question, job, software-change, small-change, test-flow,
+                             test-guards (playbooks.md); the chart installs question, job, software-change and
+                             small-change from it (k8s D51)
 examples/                    values.yaml, an example values file for the chart with a workspace, and its example
                              playbook, playbooks/summarize/ (worker D29, k8s D35); nothing reads them, and the image
                              doesn't copy them

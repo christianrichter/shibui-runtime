@@ -228,7 +228,10 @@ The setup from scratch (R47):
    its task in that repo; without one, the chat asks which (R22). Each is a label of its own named `repo:<name>`, not a
    label `runtime` in a group `repo`: Linear gives that label by its own name, `runtime`, which names no repo
    (`LinearIssue` in `linear/client.py`, linear R22).
-7. The team's key or keys, comma-separated, in the chart's `orchestrator.linearKeys`: with them, the orchestrator's MR
+7. Any `playbook:<name>` labels, such as `playbook:small-change`, `<name>` a playbook the deployment has: an issue
+   with one starts each of its tasks in that playbook, and one without in `software-change`; with two, nothing starts.
+   Each is a label of its own, outside any label group, as a repo label is (linear R22a).
+8. The team's key or keys, comma-separated, in the chart's `orchestrator.linearKeys`: with them, the orchestrator's MR
    guard refuses an MR whose text names another issue of those keys (orchestrator R36); without them, it refuses
    nothing (orchestrator D34).
 
@@ -441,20 +444,20 @@ no pod restarted. `Ready` true with its `version` once checked; `Ready` false wi
 it fails, and the version before it, if any, stays in use. Deleted, it is refused for new tasks, and a task on it waits
 at its next decision, whatever its name.
 
-The chart installs the built-in `question`, `job` and `software-change` as `Playbook`s in the release's namespace,
-each with its folder's files, so `kubectl get pb` lists them beside the workspace's own ([specs/k8s.md](specs/k8s.md)
-D51). The image holds no playbooks, so these three `Playbook`s are a deployment's only copy of them: the orchestrator
-and the API know only the record's playbooks, a built-in playbook's name like any other
+The chart installs the built-in `question`, `job`, `software-change` and `small-change` as `Playbook`s in the release's
+namespace, each with its folder's files, so `kubectl get pb` lists them beside the workspace's own
+([specs/k8s.md](specs/k8s.md) D51). The image holds no playbooks, so these four `Playbook`s are a deployment's only copy
+of them: the orchestrator and the API know only the record's playbooks, a built-in playbook's name like any other
 ([specs/orchestrator.md](specs/orchestrator.md) D55, [specs/api.md](specs/api.md) D36). A fresh install refuses tasks
-(422) until the operator has delivered them, usually within seconds of its start. A later change to one of the three
+(422) until the operator has delivered them, usually within seconds of its start. A later change to one of the four
 reaches a deployment that installs the chart from a checkout with its next deploy, and one that installs the published
 chart with the next raised chart version ("CI and releases", below).
 
 Don't change a built-in playbook through a `Playbook` of its name: copy its folder under a new name and change the
 copy. Helm refuses an install or an upgrade, before it changes anything, while the release's namespace holds a
-`Playbook` named `question`, `job` or `software-change` that its release didn't make: delete that one first, while the
-orchestrator runs (the delete waits for a running orchestrator, [specs/operator.md](specs/operator.md) R36):
-`kubectl -n factory delete pb question`, for one. A built-in playbook's `Playbook` that someone deletes by hand is out
+`Playbook` named `question`, `job`, `software-change` or `small-change` (the chart 0.12.0 installs it) that its
+release didn't make: delete that one first, while the orchestrator runs (the delete waits for a running orchestrator,
+[specs/operator.md](specs/operator.md) R36): `kubectl -n factory delete pb question`, for one. A built-in playbook's `Playbook` that someone deletes by hand is out
 of use like any other: new tasks of it are refused, and its running tasks ask at their next decision, until the next
 upgrade with Helm makes it again.
 

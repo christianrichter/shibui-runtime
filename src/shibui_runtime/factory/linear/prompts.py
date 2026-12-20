@@ -1,5 +1,5 @@
-"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3, D5, D6, D16, D19, D21, D24, D27),
-and a released prompt's check (R18b, D22).
+"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22a, D3, D5, D6, D16, D19, D21, D24, D27,
+D32), and a released prompt's check (R18b, D22).
 
 `Prompts.handle` applies R11 to R21 in the spec's order, the first that fits deciding, but for R15, which adds a post
 and goes on; it ends with the prompt's outcome written (R9). A stop is the `stop` signal or a typed `/stop` (`is_stop`,
@@ -103,6 +103,7 @@ from shibui_runtime.factory.linear.render import options
 from shibui_runtime.factory.linear.start import first_prompt
 from shibui_runtime.factory.linear.start import follow_up_prompt
 from shibui_runtime.factory.linear.start import new_task
+from shibui_runtime.factory.linear.start import playbook_from_labels
 from shibui_runtime.factory.linear.start import repo_from_labels
 from shibui_runtime.factory.linear.timeline import ENDED
 from shibui_runtime.factory.linear.timeline import UNFINISHED
@@ -141,6 +142,10 @@ WHICH_REPO = 'Which repo?'  # R22
 REFUSED = 'The factory refused it: {detail}'  # R18, R19, R16: the API's 4xx
 TASK_REFUSED = 'The factory refused the task: {detail}'  # R21: the API's 4xx, an `error` activity
 REQUEST_DROPPED = ' The request is dropped; send a new one.'  # R21: after TASK_REFUSED, when a wait for a repo ends
+# R22a: TASK_REFUSED's detail when the issue's labels name two or more playbooks
+TWO_PLAYBOOKS = (
+    "the issue's labels name more than one playbook ({labels}): leave one of them and send the request again."
+)
 READ_FAILED = 'Linear answered with an error: {message}. Send it again to try once more.'  # R26: R19's, R22's, R23's
 NEW_WITHOUT_REQUEST = 'Add the request after `/new`, as in `/new <request>`.'  # R18c
 SET_ASIDE = (  # R8, D26
@@ -769,9 +774,11 @@ class _Handling:
 
     async def start(self, request: str, repo: str | None, tasks: list[TaskView]) -> Outcome:
         """R21 to R23: the repo, R17's, else the issue's newest task's (D24), else R22's; the issue read from Linear;
-        `POST /tasks` with R10's ID; the link and the outcome in one transaction, the link from the answer. A 4xx is
-        `refused_start`'s, which ends a wait for a repo (R21); a call that fails for now leaves the wait and the
-        request as they are, and the next try sends the same request with the same ID (R10)."""
+        the playbook its labels name (R22a), read for every start, and with two or more none: `refused_start`, before
+        a wait for a repo begins and before any upload; `POST /tasks` with R10's ID; the link and the outcome in one
+        transaction, the link from the answer. A 4xx is `refused_start`'s, which ends a wait for a repo (R21); a call
+        that fails for now leaves the wait and the request as they are, and the next try sends the same request with
+        the same ID (R10)."""
         prompt = self.prompt
         if repo is None and tasks:
             repo = tasks[-1].repo
@@ -779,6 +786,9 @@ class _Handling:
             issue = await self.p.linear.issue(prompt.issue_id or '')
         except LinearGraphQLError as e:  # R26: a read the prompt needs
             return await self.note(READ_FAILED.format(message=e.message), 'refused')
+        playbook = playbook_from_labels(issue.labels)
+        if isinstance(playbook, tuple):  # R22a: two or more playbooks named
+            return await self.refused_start(TWO_PLAYBOOKS.format(labels=', '.join(f'`{label}`' for label in playbook)))
         if repo is None:
             repo = repo_from_labels(issue.labels)
         if repo is None:  # R22: the session waits for a repo, with the request as it came
@@ -795,7 +805,7 @@ class _Handling:
         text = follow_up_prompt(issue, request, tasks) if tasks else first_prompt(issue, request)
         try:
             task_id = await self.p.api.submit(
-                new_task(repo, text, issue.identifier), request_id=self.request_id(API_TASK), files=files
+                new_task(repo, text, issue.identifier, playbook), request_id=self.request_id(API_TASK), files=files
             )
         except ApiError as e:
             return await self.refused_start(e.detail)

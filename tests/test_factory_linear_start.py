@@ -19,6 +19,7 @@ from shibui_runtime.factory.linear.start import NO_SPEC
 from shibui_runtime.factory.linear.start import first_prompt
 from shibui_runtime.factory.linear.start import follow_up_prompt
 from shibui_runtime.factory.linear.start import new_task
+from shibui_runtime.factory.linear.start import playbook_from_labels
 from shibui_runtime.factory.linear.start import repo_from_labels
 from shibui_runtime.factory.linear.start import request_of
 from shibui_runtime.factory.linear.timeline import TaskView
@@ -75,6 +76,30 @@ def test_a_repo_label_in_a_group_matches_by_its_own_name() -> None:
     """A4, R22: a label in a group comes back by its own name, so `repo:alpha` in the group `Repos` is found as
     `repo:alpha`; the group's name is never part of it."""
     assert repo_from_labels(['Other', 'repo:alpha']) == 'alpha'
+
+
+# --- R22a: the playbook from the labels ---
+
+
+@pytest.mark.parametrize(
+    ('labels', 'playbook'),
+    [
+        ((), 'software-change'),  # none: D3's
+        (('bug', 'repo:alpha'), 'software-change'),
+        (('playbook:small-change',), 'small-change'),
+        (('Playbook:Small-Change', 'repo:alpha'), 'small-change'),  # in any case, sent in lower case
+        (('playbook:',), 'software-change'),  # names nothing
+        (('playbook:', 'playbook:small-change'), 'small-change'),
+        (('playbook:small-change', 'PLAYBOOK:small-change'), 'small-change'),  # one name, twice
+        (('playbook:nope',), 'nope'),  # an unknown name: the API refuses it (D32)
+        (('playbook:small-change', 'bug', 'playbook:question'), ('playbook:small-change', 'playbook:question')),
+        (('playbook:a', 'playbook:', 'Playbook:A', 'playbook:b'), ('playbook:a', 'Playbook:A', 'playbook:b')),
+    ],
+)
+def test_the_playbook_from_the_labels(labels: tuple[str, ...], playbook: str | tuple[str, ...]) -> None:
+    """A4, R22a, D32: the one playbook the labels `playbook:<name>` name, in any case; none, the default; two or more,
+    the labels that name them, in their order."""
+    assert playbook_from_labels(labels) == playbook
 
 
 # --- R23: the request without its mention ---
@@ -201,7 +226,8 @@ def test_a_request_still_above_64_kib_is_sent_as_it_is() -> None:
 
 
 def test_new_task() -> None:
-    """R21: `software-change` from master, with the issue's identifier; the client adds `source`."""
+    """R21: `software-change`, or R22a's playbook, from master, with the issue's identifier; the client adds
+    `source`."""
     assert new_task('web-app', 'the prompt', 'ENG-12') == {
         'playbook': 'software-change',
         'repo': 'web-app',
@@ -209,6 +235,7 @@ def test_new_task() -> None:
         'prompt': 'the prompt',
         'linear_issue': 'ENG-12',
     }
+    assert new_task('web-app', 'the prompt', 'ENG-12', 'small-change')['playbook'] == 'small-change'
 
 
 def test_a_timeline_parses_the_fake_apis_taskdetail() -> None:

@@ -220,8 +220,8 @@ Christian's, Nov 30 2026:
     fails a job only when the file is missing, [worker](worker.md) R31). They are the chart's ConfigMap `factory-conf`,
     under that fixed name. `srt conf check --values` checks them as the chart renders them ([clients](clients.md) R2).
   - A workspace's playbooks aren't values: a deployment applies each as a `Playbook` resource (D47;
-    [operator](operator.md) R32), which no value names, and the chart mounts none (D49). The built-in `question`, `job`
-    and `software-change` are the chart's own `Playbook`s, which no value names either (D51).
+    [operator](operator.md) R32), which no value names, and the chart mounts none (D49). The built-in `question`, `job`,
+    `software-change` and `small-change` are the chart's own `Playbook`s, which no value names either (D51).
   - A workspace change restarts what reads it by checksum annotations on the pod templates, so the chart's ConfigMaps
     keep fixed names: `api`, `orchestrator` and `linear` carry `checksum/repos.toml`, of the rendered `repos.toml`; the
     operator `checksum/worker-job.yaml`, of the rendered workers' template, which it reads once, at its start
@@ -429,11 +429,12 @@ Christian's, Dec 17 2026, with M11's spec:
 
 Christian's, Dec 17 and 18 2026:
 
-- **D51** The chart installs the built-in playbooks `question`, `job` and `software-change` as `Playbook`s
-  ([operator](operator.md) R32) in the release's namespace, each with its folder's files unchanged; `test-flow` and
-  `test-guards`, the tests' and the integration checks', are neither rendered nor packaged (Christian, Dec 17 and 18
-  2026). Why: a workspace's playbook shows in `kubectl get pb` with its version and `Ready`, while the built-in ones
-  came only inside the image and showed nowhere; with them, every playbook a deployment uses shows there.
+- **D51** The chart installs the built-in playbooks `question`, `job`, `software-change` and `small-change` as
+  `Playbook`s ([operator](operator.md) R32) in the release's namespace, each with its folder's files unchanged;
+  `test-flow` and `test-guards`, the tests' and the integration checks', are neither rendered nor packaged (Christian,
+  Dec 17 and 18 2026; `small-change` Dec 19 2026, below). Why: a workspace's playbook shows in `kubectl get pb` with
+  its version and `Ready`, while the built-in ones came only inside the image and showed nowhere; with them, every
+  playbook a deployment uses shows there.
   - How the chart gets the files: runtime's `playbooks/` stays where it is and stays the only copy in the repo. The
     chart holds a committed relative symlink, `charts/factory/playbooks` → `../../playbooks`, and
     `charts/factory/.helmignore` lists `playbooks/test-flow/` and `playbooks/test-guards/`. The template
@@ -448,13 +449,13 @@ Christian's, Dec 17 and 18 2026:
     image's can't differ.
   - The render fails when the glob finds no `playbook.md`, with a message saying that no built-in playbook was found
     under `playbooks/` and that an upgrade would delete them all: a missing link, an empty folder, a clone made without
-    symlinks. The template doesn't name the three; the test that pins exactly `job`, `question` and `software-change`
-    catches a folder added to or dropped from `playbooks/` (A9).
+    symlinks. The template doesn't name them; the test that pins exactly `job`, `question`, `small-change` and
+    `software-change` catches a folder added to or dropped from `playbooks/` (A9).
   - A deployment doesn't change a built-in playbook: it copies it under a new name ([orchestrator](orchestrator.md)
     D55). So no value leaves one out or changes it, and nothing in `values.yaml` changes.
   - The `Playbook`s carry no annotation from the template, and so no `helm.sh/resource-policy: keep`: with it, Helm
     would leave the old files in place at an upgrade.
-  - A deployment that has a `Playbook` of its own with one of the three names deletes it before the upgrade: otherwise
+  - A deployment that has a `Playbook` of its own with a built-in one's name deletes it before the upgrade: otherwise
     Helm refuses the upgrade, before it changes anything, since the release didn't make that object (R11,
     [RUNTIME.md](../RUNTIME.md)).
   - An uninstall deletes the `Playbook`s while the operator still runs, then the release: without an operator nothing
@@ -474,6 +475,9 @@ Christian's, Dec 17 and 18 2026:
     `Ready` ([RUNTIME.md](../RUNTIME.md) at commit `79c032b`): one that skips 0.9.0 has none of them recorded, so its
     running tasks ask at their next decision, and the API refuses new tasks, until the operator has delivered them,
     usually within seconds.
+  - The chart 0.12.0 installs `small-change` too, so that the published chart has it ([playbooks](playbooks.md) D63;
+    Christian, Dec 19 2026): its folder in `playbooks/` renders through the same link and glob, and the template
+    doesn't change.
 
 ## Requirements
 
@@ -729,15 +733,15 @@ Christian's, Dec 17 and 18 2026:
   upgrade that brings a kind the cluster doesn't know fails (D40, D45, D48). A deploy that a merge to master triggers
   (D37) applies them itself, before its upgrade. The deploy that brings the operator needs `factory-env`'s
   `FACTORY_OPERATOR_TOKEN` first (D40). Helm refuses an upgrade to the chart 0.9.0 or later, before it changes
-  anything, while the release's namespace holds a `Playbook` named `question`, `job` or `software-change` that the
-  release didn't make; the deployment deletes it first (D51). M8's cleanup was merged only when no `FactoryJob` was
-  without a phase, `Pending`, `Starting` or `Running` and no job in the record was `running`, or `queued` with a lease
-  or with its `FactoryJob` not yet created, and the orchestrator's log showed its bucket check passed since its last
-  start ([contracts](contracts.md) D20, which accepts the window up to the end of its deploy). M9's cleanup is merged
-  only when no task without a run is `running` or `waiting`, no job of such a task is `queued` or `running`, and
-  `factory.commands` holds no message ([contracts](contracts.md) D28). M10's cleanup is merged only when every name in
-  the deployment's `workspace.playbooks` has a `Playbook` that is `Ready` with its folder's version
-  ([contracts](contracts.md) D31).
+  anything, while the release's namespace holds a `Playbook` named `question`, `job` or `software-change`, or from
+  0.12.0 `small-change`, that the release didn't make; the deployment deletes it first (D51). M8's cleanup was merged
+  only when no `FactoryJob` was without a phase, `Pending`, `Starting` or `Running` and no job in the record was
+  `running`, or `queued` with a lease or with its `FactoryJob` not yet created, and the orchestrator's log showed its
+  bucket check passed since its last start ([contracts](contracts.md) D20, which accepts the window up to the end of
+  its deploy). M9's cleanup is merged only when no task without a run is `running` or `waiting`, no job of such a task
+  is `queued` or `running`, and `factory.commands` holds no message ([contracts](contracts.md) D28). M10's cleanup is
+  merged only when every name in the deployment's `workspace.playbooks` has a `Playbook` that is `Ready` with its
+  folder's version ([contracts](contracts.md) D31).
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11), M8b's cleanup's ([contracts](contracts.md) D24) and
   M9's cleanup's ([contracts](contracts.md) D28): a worker's Job doesn't depend on the operator's pod, and a restarted
   operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running workers keep their image
@@ -836,7 +840,7 @@ chart's tests fail, naming it.
   the values the test writes out, a deployment's running objects'; `factory-conf`'s mounts and the checksum annotations;
   the required values; D36: the render with `linear.enabled` off (none of the adapter's objects, no
   `factory-env-linear`, every other object as with it on) and the failure of an enabled `ingress.hooks` without it;
-  `helm lint`; `examples/values.yaml`'s render; D51: exactly the three built-in `Playbook`s, each as
+  `helm lint`; `examples/values.yaml`'s render; D51: exactly the four built-in `Playbook`s, each as
   `srt playbook render` prints its folder, in the release's namespace with R1's labels and no annotation, each one's
   version as the orchestrator takes it ([orchestrator](orchestrator.md) R58) equal to its folder's, a dot file in a
   playbook's folder left out, the packaged chart's render equal to the folder's, and the render's failure, naming why,
@@ -861,7 +865,7 @@ chart's tests fail, naming it.
   `workspace.playbooksChecksum` rendered the same as values without them, offline.
 - **A15** (M11) `tests/test_factory_k8s.py`: D50: no object of `rabbitmq`, no broker variable in `api` and no `AMQP_URL`
   in the workers' Job template, values that still set `rabbitmq` rendered the same as values without them, and the
-  chart's version, 0.11.0 from Dec 18 2026 (D35), offline.
+  chart's version, 0.12.0 from Dec 19 2026 (D35, D51), offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

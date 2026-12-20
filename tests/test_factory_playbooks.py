@@ -153,7 +153,7 @@ def sc(books: dict[str, Playbook], **task_fields: Any) -> History:
 
 
 def test_every_playbook_in_the_folder_loads(books: dict[str, Playbook]) -> None:
-    assert sorted(books) == ['job', 'question', 'software-change', 'test-flow', 'test-guards']
+    assert sorted(books) == ['job', 'question', 'small-change', 'software-change', 'test-flow', 'test-guards']
     for book in books.values():
         assert book.front.first in book.allowed
         assert book.prose.strip()
@@ -509,9 +509,10 @@ def test_every_prompt_is_the_same_with_inputs(books: dict[str, Playbook], repo: 
     assert prompt_cases(books, repo, attached=True) == prompt_cases(books, repo)
 
 
-def test_rule_3_leaves_out_a_reply_with_files(books: dict[str, Playbook]) -> None:
-    """inputs A3, R12 (playbooks D26)."""
-    prose = books['software-change'].prose
+@pytest.mark.parametrize('playbook', ['software-change', 'small-change'])
+def test_rule_3_leaves_out_a_reply_with_files(books: dict[str, Playbook], playbook: str) -> None:
+    """inputs A3, R12 (playbooks D26, R23)."""
+    prose = books[playbook].prose
     only_asks = next(title for title in re.findall(r'^## \d+\. (.*)$', prose, re.M) if 'only asks' in title)
     rule = ' '.join(section(prose, only_asks).split())
     assert (
@@ -1037,9 +1038,10 @@ def test_the_prose_asks_for_an_approval_only_when_a_rule_names_it(books: dict[st
         assert fact in caps, fact
 
 
-def test_the_prose_names_what_other_specs_read(books: dict[str, Playbook]) -> None:
-    """R18's bullets on the MR guard's rule, the caps and the closing summary."""
-    prose = books['software-change'].prose
+@pytest.mark.parametrize('playbook', ['software-change', 'small-change'])
+def test_the_prose_names_what_other_specs_read(books: dict[str, Playbook], playbook: str) -> None:
+    """R18's and R23's bullets on the MR guard's rule, the caps and the closing summary."""
+    prose = books[playbook].prose
     assert "other than the task's own" in section(prose, 'The MR guard first')
     caps = section(prose, CONDITIONS)
     assert '`task.left`' in caps
@@ -1092,13 +1094,19 @@ def test_the_router_prompt_shows_the_stints(books: dict[str, Playbook]) -> None:
 # --- A4: software-change's templates ---
 
 
-@pytest.mark.parametrize('template', ['shape', 'plan', 'implement', 'review', 'fix', 'research', 'ask', 'report'])
+SCHEMAS = [
+    *(('software-change', t) for t in ('shape', 'plan', 'implement', 'review', 'fix', 'research', 'ask', 'report')),
+    *(('small-change', t) for t in ('implement', 'review', 'fix', 'ask', 'report')),  # R21: software-change's results
+]
+
+
+@pytest.mark.parametrize(('playbook', 'template'), SCHEMAS)
 def test_each_schema_takes_a_sample_and_refuses_one_without_a_required_field(
-    books: dict[str, Playbook], template: str
+    books: dict[str, Playbook], playbook: str, template: str
 ) -> None:
-    """A4: a sample result passes; one without any of the schema's required fields, or without a required field of a
-    list's first item, fails."""
-    schema = books['software-change'].templates[template].schema
+    """A4, A11: a sample result passes; one without any of the schema's required fields, or without a required field of
+    a list's first item, fails."""
+    schema = books[playbook].templates[template].schema
     assert schema is not None
     validator = Draft202012Validator(schema)
     assert list(validator.iter_errors(sample(template))) == []
@@ -1116,10 +1124,11 @@ def test_each_schema_takes_a_sample_and_refuses_one_without_a_required_field(
             assert list(validator.iter_errors(broken)), (template, name, inner)
 
 
-def test_the_result_enums(books: dict[str, Playbook]) -> None:
-    """R16, D35, D36: a finding's kind, in review's findings and fix's dispositions, in this order; review's `counts`
-    the five; review's `extraction`; fix's dispositions; fix's outcomes, in the order the router reads them."""
-    templates = books['software-change'].templates
+@pytest.mark.parametrize('playbook', ['software-change', 'small-change'])
+def test_the_result_enums(books: dict[str, Playbook], playbook: str) -> None:
+    """R16, R21, D35, D36: a finding's kind, in review's findings and fix's dispositions, in this order; review's
+    `counts` the five; review's `extraction`; fix's dispositions; fix's outcomes, in the order the router reads them."""
+    templates = books[playbook].templates
     review = templates['review'].schema['properties']  # type: ignore[index]
     fix = templates['fix'].schema['properties']  # type: ignore[index]
     assert review['findings']['items']['properties']['kind']['enum'] == list(KINDS)
@@ -1213,11 +1222,14 @@ PUSHES = (
 )
 
 
+@pytest.mark.parametrize('playbook', ['software-change', 'small-change'])
 @pytest.mark.parametrize('template', ['implement', 'fix'])
-def test_implement_and_fix_never_merge_approve_or_force_a_push(books: dict[str, Playbook], template: str) -> None:
-    """R16 (DESIGN.md "Guards"): the deny list refuses a merge, an approval, a forced push and a push to master or
+def test_implement_and_fix_never_merge_approve_or_force_a_push(
+    books: dict[str, Playbook], template: str, playbook: str
+) -> None:
+    """R16, R21 (DESIGN.md "Guards"): the deny list refuses a merge, an approval, a forced push and a push to master or
     main, on both forges, and lets the branch's own push and the MR's update through."""
-    tools = books['software-change'].templates[template].tools
+    tools = books[playbook].templates[template].tools
     for command in (*MERGES, *PUSHES):
         assert refuses(tools, command), command
     for command in (
@@ -1229,10 +1241,11 @@ def test_implement_and_fix_never_merge_approve_or_force_a_push(books: dict[str, 
         assert allows(tools, command), command
 
 
-def test_review_changes_nothing_and_reaches_no_forge(books: dict[str, Playbook]) -> None:
-    """R16 (D10, D27): review refuses edits, commits and pushes, every `gh`, glab's MR writes and API, curl and wget,
-    and runs the rest of Bash, its round's git commands and tests among them."""
-    tools = books['software-change'].templates['review'].tools
+@pytest.mark.parametrize('playbook', ['software-change', 'small-change'])
+def test_review_changes_nothing_and_reaches_no_forge(books: dict[str, Playbook], playbook: str) -> None:
+    """R16, R21 (D10, D27): review refuses edits, commits and pushes, every `gh`, glab's MR writes and API, curl and
+    wget, and runs the rest of Bash, its round's git commands and tests among them."""
+    tools = books[playbook].templates['review'].tools
     assert tools is not None
     assert {'Edit', 'Write', 'NotebookEdit'} <= set(tools.disallowed_tools)
     for command in (
@@ -1398,11 +1411,14 @@ def test_the_step_that_pushes_records_the_checks_before_the_push(books: dict[str
 
 
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
-def test_no_prompt_outside_software_change_names_a_native_draft(books: dict[str, Playbook], repo: str) -> None:
-    """D48, over every case outside software-change (D54), with a Linear issue and without one."""
+def test_no_prompt_outside_software_change_and_small_change_names_a_native_draft(
+    books: dict[str, Playbook], repo: str
+) -> None:
+    """D48, over every case outside software-change and small-change (D54, D63), with a Linear issue and without
+    one."""
     for fields in ({}, {'linear_issue': ISSUE}):
         for name, prompt in prompt_cases(books, repo, **fields).items():
-            if name.startswith('software-change/'):
+            if name.startswith(('software-change/', 'small-change/')):
                 continue
             for native in ('--draft', '--ready', 'gh pr ready', 'isDraft'):
                 assert native not in prompt, (repo, name, native)
@@ -1438,20 +1454,30 @@ def test_implement_and_fix_keep_the_mr_a_draft(books: dict[str, Playbook], repo:
                 assert -1 < first.find(find) < first.index(draft), (repo, name)
 
 
+FIX_CASES = {  # each playbook's fix with a review, without one, and after an earlier round
+    'software-change': ('fix-review-new', 'fix-no-review-resumed', 'fix-second-round'),
+    'small-change': ('fix-review-new', 'fix-no-review-resumed', 'fix-after-the-end'),
+}
+
+
+@pytest.mark.parametrize('playbook', sorted(FIX_CASES))
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
-def test_fix_names_its_outcomes_and_dispositions_in_the_schemas_order(books: dict[str, Playbook], repo: str) -> None:
-    """R16, R17 (fix), D22, D36: the step that chooses the outcome names the schema's outcomes in their order, with a
-    review and without one; with a review, each of the schema's dispositions is one bullet of the sort, in order."""
+def test_fix_names_its_outcomes_and_dispositions_in_the_schemas_order(
+    books: dict[str, Playbook], repo: str, playbook: str
+) -> None:
+    """R16, R17 (fix), R22, D22, D36: the step that chooses the outcome names the schema's outcomes in their order,
+    with a review and without one; with a review, each of the schema's dispositions is one bullet of the sort, in
+    order."""
     cases = prompt_cases(books, repo)
-    schema = books['software-change'].templates['fix'].schema
+    schema = books[playbook].templates['fix'].schema
     assert schema is not None
     outcomes = schema['properties']['outcome']['enum']
-    for name in ('fix-review-new', 'fix-no-review-resumed', 'fix-second-round'):
-        step = next(text for text in steps_of(cases[f'software-change/{name}']).values() if '`prose_only`' in text)
+    for name in FIX_CASES[playbook]:
+        step = next(text for text in steps_of(cases[f'{playbook}/{name}']).values() if '`prose_only`' in text)
         places = [step.index(f'`{outcome}`') for outcome in outcomes]
         assert places == sorted(places), name
     dispositions = schema['properties']['dispositions']['items']['properties']['disposition']['enum']
-    assert re.findall(r'\n- `(\w+)`: ', cases['software-change/fix-review-new']) == dispositions
+    assert re.findall(r'\n- `(\w+)`: ', cases[f'{playbook}/fix-review-new']) == dispositions
 
 
 def test_the_review_base_in_round_1_is_the_merge_base(books: dict[str, Playbook]) -> None:
@@ -1895,16 +1921,23 @@ REPORT_CASES = (
 )
 
 
+ALL_REPORT_CASES = {
+    'software-change': REPORT_CASES,
+    'small-change': ('report-with-an-open-finding', 'report-without-a-head'),
+}
+
+
+@pytest.mark.parametrize('playbook', sorted(ALL_REPORT_CASES))
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
-def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook], repo: str) -> None:
-    """R17 (D30, D54): in every report case, every command report's prompt names in a block is one its tools allow,
-    and the file it posts is one its Edit rule lets the Write tool write; its tools refuse a change of the MR's
+def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook], repo: str, playbook: str) -> None:
+    """R17, R22 (D30, D54): in every report case, every command report's prompt names in a block is one its tools
+    allow, and the file it posts is one its Edit rule lets the Write tool write; its tools refuse a change of the MR's
     title."""
-    tools = books['software-change'].templates['report'].tools
+    tools = books[playbook].templates['report'].tools
     assert tools is not None
     cases = prompt_cases(books, repo)
-    for name in REPORT_CASES:
-        blocks = re.findall(r'```\n(.*?)```', cases[f'software-change/{name}'], re.S)
+    for name in ALL_REPORT_CASES[playbook]:
+        blocks = re.findall(r'```\n(.*?)```', cases[f'{playbook}/{name}'], re.S)
         commands = [line.strip() for block in blocks for line in block.splitlines() if line.strip()]
         assert commands, name
         for command in commands:
@@ -2342,6 +2375,218 @@ def test_a_lone_cr_is_a_line_break_to_the_loader_and_not_to_the_version(tmp_path
             assert (book.front, book.prose, parts(book)) == (plain.front, plain.prose, parts(plain)), label
             assert book.version == files_version(files) != plain.version, label
             assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, label
+
+
+# --- A11: small-change (R20 to R23, D63) ---
+
+
+def small(books: dict[str, Playbook], **task_fields: Any) -> History:
+    """A small-change task: its first message is its text, and no template sets a spec (D5)."""
+    return History(books['small-change'], **task_fields)
+
+
+def test_small_changes_front_matter(books: dict[str, Playbook]) -> None:
+    """R20, D63: the templates, the stint's limits (D63 pins them, the exception to D46), no approval and no task
+    template; R21: the fields the router, the user and the MR guard read, no `spec_field`, and ask's `params`."""
+    book = books['small-change']
+    front_ = book.front
+    assert (front_.first, front_.templates) == ('implement', ['implement', 'review', 'fix', 'ask', 'report'])
+    limits = front_.limits
+    assert (limits.max_jobs, limits.max_cost_usd) == (10, 25)
+    assert limits.per_template == {'implement': 1, 'review': 2, 'fix': 1, 'ask': 3, 'report': 1}
+    assert (front_.approvals, front_.task_template) == ([], False)
+    fields = {
+        name: (t.front.router_fields, t.front.user_field, t.front.mr_fields, t.front.spec_field)
+        for name, t in book.templates.items()
+    }
+    mr = ['branch', 'mr_title', 'mr_description']
+    assert fields == {
+        'implement': (['mr_url', 'head', 'checks', 'questions'], 'questions', mr, None),
+        'review': (['counts', 'extraction', 'head'], None, [], None),
+        'fix': (['review', 'outcome', 'commit', 'questions'], 'questions', mr, None),
+        'ask': (['answer'], 'answer', [], None),
+        'report': (['posted'], None, [], None),
+    }
+    for name, t in book.templates.items():
+        expected = ['question'] if name == 'ask' else []
+        assert list(t.params['properties']) == expected, name
+
+
+R21 = {  # template: (phase, session, retry, credentials)
+    'implement': ('implement', {'resume': ['implement']}, 'resume', True),
+    'review': ('review', 'new', 'fresh', False),
+    'fix': ('review', {'resume': ['implement', 'fix']}, 'resume', True),
+    'ask': ('ask', {'fork': 'chosen'}, 'none', True),
+    'report': ('report', 'new', 'fresh', True),
+}
+
+
+@pytest.mark.parametrize('template', sorted(R21))
+def test_small_changes_templates(books: dict[str, Playbook], template: str) -> None:
+    """R21 (R9, D4, D27): each template's phase, session and retry, and whether it gets the GitLab and GitHub tokens:
+    review doesn't."""
+    t = books['small-change'].templates[template]
+    assert t.tools is not None
+    assert (t.front.phase, session(t), t.front.retry, t.tools.credentials) == R21[template]
+
+
+def test_small_changes_review_fix_and_report_run_at_the_mrs_branch(books: dict[str, Playbook]) -> None:
+    """R21's `ref`: review, fix and report at the MR's branch; implement at the task's ref."""
+    history = small(books, ref='master')
+    history.add('implement')
+    history.add('review')
+    for template in ('review', 'fix', 'report'):
+        assert history.render(template).spec.ref == branch_of(history), template
+    assert history.render('implement').spec.ref == 'master'
+
+
+# R22, R23: a plan, an approval, `approve_job`, shape or research, named as a word ("approve the MR" is a forbidden act)
+NOT_SMALL = re.compile(r'\bplans?\b|\bapprov(?:al|als|ed)\b|approve_job|\bshape\b|\bresearch\b', re.I)
+
+
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
+def test_small_change_names_no_plan_or_approval(books: dict[str, Playbook], repo: str) -> None:
+    """R22, R23 (D63): no prompt of small-change, on either forge, with a Linear issue and without one, names a plan
+    or an approval, and neither does its prose, which names no `approve_job`, shape or research either."""
+    for fields in ({}, {'linear_issue': ISSUE}):
+        cases = {k: v for k, v in prompt_cases(books, repo, **fields).items() if k.startswith('small-change/')}
+        assert cases, repo
+        for name, prompt in cases.items():
+            assert not NOT_SMALL.search(prompt), (repo, name, NOT_SMALL.findall(prompt))
+    assert not NOT_SMALL.findall(books['small-change'].prose)
+
+
+def test_small_changes_prose(books: dict[str, Playbook]) -> None:
+    """R23 (D63): the numbered rules from 1 without a gap, every "rule <n>" one of them; the conditions before every
+    `start_job` with no number, the caps by `task.left`, `ask`, and the exception at fix's limit; the MR guard first,
+    and the rule for a reply that only asks a question before implement's; after a review with findings, the fix, or
+    the report at fix's limit; after a fix, its `questions`, then `outcome` `ask`, then a review of its commit, then
+    without a commit the report after a review that isn't lost, else a review; the closing summary's cost and open
+    findings."""
+    prose = books['small-change'].prose
+    numbers = [int(n) for n in re.findall(r'^## (\d+)\. ', prose, re.M)]
+    assert numbers == list(range(1, len(numbers) + 1))
+    assert {int(n) for n in re.findall(r'\brules? (\d+)', prose)} <= set(numbers)
+    conditions = section(prose, CONDITIONS)
+    assert not re.search(r'\d', conditions)
+    for fact in ('`task.left`', '`playbook.limits`', '`start_job ask`', '`source_job`', "fix's limit"):
+        assert fact in conditions, fact
+    assert re.search(r'^## 1\. The MR guard first$', prose, re.M)
+    only_asks = next(title for title in re.findall(r'^## \d+\. (.*)$', prose, re.M) if 'only asks' in title)
+    assert prose.index(only_asks) < prose.index('. Implement\n')
+    for fact in ('`start_job ask`', '`params.question`', '`source_job`', '`implement`'):
+        assert fact in section(prose, only_asks), fact
+    after_review, after_fix = section(prose, 'The review loop').split('After a `fix` job finished', 1)
+    for fact in ('`lost`', '`counts`', '`start_job fix`', "fix's limit", '`task.left`', '`start_job report`'):
+        assert fact in after_review, fact
+    bullets = after_fix.split(' - ')[1:]
+    assert len(bullets) == 4, bullets
+    assert ('`questions`' in bullets[0], '`ask_user`' in bullets[0]) == (True, True)
+    assert ('`outcome` `ask`' in bullets[1], '`ask_user`' in bullets[1]) == (True, True)
+    assert ('`commit`' in bullets[2], '`start_job review`' in bullets[2], 'report' in bullets[2]) == (True, True, False)
+    for fact in ('`commit`', '`start_job report`', '`lost`', '`implement`', '`start_job review`'):
+        assert fact in bullets[3], fact
+    assert bullets[3].index('`start_job report`') < bullets[3].index('`start_job review`')
+    done = section(prose, 'Done')
+    for fact in ('`complete`', '`task.cost_usd`', '`counts`', '`lost`', '`review`', 'how many', 'lists them'):
+        assert fact in done, fact
+
+
+def test_small_changes_implement_shows_the_text_new_and_nothing_resumed(books: dict[str, Playbook]) -> None:
+    """R22 (D63, D5, D38): a new implement holds the task's text, its first message, before its steps; one after its
+    question's reply resumes the newest implement's session, repeats nothing and takes the reply as the router's
+    notes; step 2 points to the workspace file's rule, and step 6 asks in `questions`."""
+    history = small(books)
+    text = history.messages[0].text
+    new = history.render('implement')
+    head = (new.spec.prompt or '').split('## The steps', 1)[0]
+    assert (new.spec.session.mode, text in head) == ('new', True)
+    first = history.add('implement', result=sample('implement') | {'mr_url': '', 'questions': ['Exit 3 or 4?']})
+    history.say('question', 'implement asks:\n\nExit 3 or 4?', source='factory')
+    history.say('reply', 'Exit 3.')
+    later = history.render('implement', notes='Exit 3.')
+    prompt = later.spec.prompt or ''
+    assert later.spec.session == c.SessionSpec(mode='resume', source_session_id=first.reported_session_id)
+    assert (later.resumes_job_id, text in prompt) == (first.id, False)
+    assert prompt.rstrip().endswith(f'{NOTES_HEADING}\n\nExit 3.')
+    steps = steps_of(new.spec.prompt or '')
+    assert ('*Build the least that meets the spec*' in steps[2], '`questions`' in steps[6]) == (True, True)
+    assert steps_of(prompt) == steps
+
+
+def replies_of(prompt: str, text: str) -> str:
+    """What follows the task's text, the spec, in a prompt."""
+    return prompt.split(text, 1)[1]
+
+
+def test_small_changes_review_and_fix_show_every_reply_after_its_question(books: dict[str, Playbook]) -> None:
+    """R22 (D63, D56): after the task's spec, review and fix show every reply, oldest first, each after the factory's
+    question it answers, the newest `question` message since the user's previous message: the first after the newest
+    of two questions, the second alone; a refused reply isn't there (D16). The first item of review's "Not findings"
+    names the replies, and fix's `fix` and `reject` sorts a reply's decision."""
+    history = small(books)
+    text = history.messages[0].text
+    history.add('implement', result=sample('implement') | {'mr_url': '', 'questions': ['Exit 3 or 4?']})
+    history.say('question', 'The review job failed. Again?', source='factory')  # not the newest question
+    history.say('question', 'implement asks: exit 3 or 4?', source='factory')
+    history.say('reply', 'A refused reply.', refused=True)
+    history.say('reply', 'Exit 3.')
+    history.say('reply', 'And log it.')  # right after another reply: alone
+    history.add('implement')
+    review = history.render('review').spec.prompt or ''
+    history.add('review')
+    fix = history.render('fix').spec.prompt or ''
+    for prompt in (review, fix):
+        after = replies_of(prompt, text)
+        shown = ['implement asks: exit 3 or 4?', 'Exit 3.', 'And log it.']
+        places = [after.find(part) for part in shown]
+        assert -1 not in places, places
+        assert places == sorted(places)
+        between = after[places[1] : places[2]]
+        assert 'question' not in between.replace('Exit 3.', '')  # the second reply has no question before it
+        for absent in ('The review job failed. Again?', 'A refused reply.'):
+            assert absent not in prompt, absent
+    not_findings = review.split('## Not findings', 1)[1].split('\n- ', 2)[1]
+    assert 'replies' in not_findings
+    for sort in ('`fix`', '`reject`'):  # R22: a reply's decision
+        assert any(b.startswith(sort) and 'replies' in b for b in fix.split('\n- ')), sort
+
+
+def test_small_changes_second_review_sees_only_the_fix_commit(books: dict[str, Playbook]) -> None:
+    """R22 (D63, D31): the first review reviews the whole MR at `high`; the second, after a fix that names the first,
+    only the fix's commit, from the first review's head, at `medium`."""
+    history = small(books)
+    history.add('implement')
+    assert (review_base(history), review_level(history)) == (MERGE_BASE, 'high')
+    r1 = history.add('review', result=review_result('1' * 40))
+    history.add('fix', result=fix_result(str(r1.id), [disposition('fix')], commit='e' * 40))
+    assert (review_base(history), review_level(history)) == ('1' * 40, 'medium')
+
+
+def test_small_changes_report_lists_the_open_findings(books: dict[str, Playbook]) -> None:
+    """R22 (D63): a finished round with findings, not `lost`, that no finished fix names lists each finding, its file,
+    its kind and its summary, as open; the round a fix names shows that fix's sorts; a lost round and a clean one list
+    nothing as open."""
+    history = small(books)
+    history.add('implement')
+    r1 = history.add('review', result=review_result('1' * 40))
+    history.add('fix', result=fix_result(str(r1.id), [disposition('fix', finding='an off-by-one')]))
+    open_ = [
+        finding('src/b.py', 'test', 'no test of the exit code'),
+        finding('docs/cli.md', 'docs', 'exit 3 is unnamed'),
+    ]
+    history.add('review', result=review_result('2' * 40, open_))
+    history.add('review', result=review_result('3' * 40, [finding()], extraction='lost'))
+    history.add('review', result=review_result('4' * 40, []))
+    prompt = history.render('report').spec.prompt or ''
+    rounds = re.split(r'\n### Round \d+: ', prompt.split('### Every job', 1)[0])[1:]
+    assert len(rounds) == 4
+    assert ('Fixed' in rounds[0], '- `src/a.py` (code): an off-by-one' in rounds[0]) == (True, False)
+    bullets = re.findall(r'^- `([^`]+)` \((\w+)\): (.*)$', rounds[1], re.M)
+    assert bullets == [(f['file'], f['kind'], f['summary']) for f in open_]
+    assert 'open' in rounds[1].split('\n- ', 1)[0]
+    for later in rounds[2:]:
+        assert not re.findall(r'^- `', later, re.M), later
 
 
 # --- principle 7: the code names no playbook and no template ---

@@ -902,7 +902,7 @@ async def test_question_is_the_default_and_needs_a_current_version(case: str) ->
     [
         (
             {'playbook': 'deploy'},
-            "no playbook 'deploy': recorded: job, question, software-change, test-flow, test-guards",
+            "no playbook 'deploy': recorded: job, question, small-change, software-change, test-flow, test-guards",
         ),
         ({'model': 'claude-opus-5-5'}, "playbook question declares its templates: model is a job template's field"),
         ({'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}, 'result_schema, limits is a job'),
