@@ -362,7 +362,8 @@ M12's decisions:
   goes on, the workspace missing for now (D58) (Christian, Dec 20 2026). Why: a broken change harms no task, one
   workspace's skipped version stops no other's, and the operator's resync ([operator](operator.md) D38) shows a
   skipped one's `Ready` false within 10 minutes.
-- **D58** (M12) A repo that no workspace the orchestrator holds has as a target (R70) gets no new task and no new job: a
+- **D58** (M12) A repo that no workspace the orchestrator holds has as a target and that, until M12's cleanup, the
+  mounted file doesn't serve (R70, D60) gets no new task and no new job: a
   new run of it is refused, a reply to a task of it with a job template is refused, and a task of it waits at its next
   decision with R30's question naming the repo; a job queued or running goes on with the part its spec carries (D59),
   and the retry of its lost attempt 1 copies that spec (R29). For 15 minutes after the start, D55's constant, a repo
@@ -1057,20 +1058,21 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   which holds the catalog entry of every server the merged `tools.mcp_servers` names ([playbooks](playbooks.md) D43);
   a server the catalog lacks is a rendering error naming it ([playbooks](playbooks.md) R7), the first job's question
   (R7) or the decision's verdict (R33). A repo with none: a new run is refused with the reason, in the API's words
-  ([api](api.md) R34), `no workspace has the repo '<name>': recorded: <names>`, the targets the orchestrator holds and,
-  until M12's cleanup, the mounted file's repos that no current version names, each once and sorted, or `none`. A repo
-  of a workspace not held, once the 15 minutes below have passed: a new run is refused with the reason
-  `the workspace '<workspace>' of the repo '<name>' isn't in use: its recorded version fails the check`, naming the
-  workspace to fix, whose check R69's WARNING names. In both, a reply whose task has a job template is refused with the
-  same reason and recorded as refused (R50, R6a), and a decision asks R30's question with that text; the API, which
-  reads the record, refuses only a repo with none ([api](api.md) R34). (D58) For 15 minutes after the start, D55's
-  constant, a repo of a workspace the orchestrator doesn't hold is missing for now: a new run of it is answered 503
-  with nothing written (R47, R48); a reply's check takes
-  it as known, so the reply is taken and the decision it triggers waits, as a reply goes through for a playbook missing
-  for now (D55); and a decision due of a task of it stays due, logged as a WARNING naming the task and the repo (R30).
-  Once those minutes have passed it is refused and asks as above. A repo with none is refused at once, within those
-  minutes too, as an unknown playbook is (D55). Both checks come after the playbook's (R30, R48). A
-  lost job's retry needs no workspace: it copies attempt 1's spec (R29).
+  ([api](api.md) R34), `no workspace has the repo '<name>': recorded: <names>`, the list api R34 gives: the targets of
+  every current version in the record, which the unit's transaction reads already, and, until M12's cleanup, the
+  mounted file's repos, each once and sorted, or `none`; a repo with none is in neither. A repo of a workspace not held,
+  once the 15 minutes below have passed: a new run is refused with the reason
+  `the workspace '<workspace>' of the repo '<name>' isn't in use: the orchestrator doesn't hold its recorded version`,
+  naming the workspace to fix; why it isn't held is in R69's WARNING and in the `Workspace`'s `Ready`. In both, a reply
+  whose task has a job template is refused with the same reason and recorded as refused (R50, R6a), and a decision asks
+  R30's question with that text; the API, which reads the record, refuses only a repo with none ([api](api.md) R34).
+  (D58) For 15 minutes after the start, D55's constant, a repo of a workspace the orchestrator doesn't hold is missing
+  for now: a new run of it is answered 503 with nothing written (R47, R48); a reply's check takes it as known, so the
+  reply is taken and the decision it triggers waits, as a reply goes through for a playbook missing for now (D55); and a
+  decision due of a task of it stays due, logged as a WARNING naming the task and the repo (R30). Once those minutes
+  have passed it is refused and asks as above. A repo with none is refused at once, within those minutes too, as an
+  unknown playbook is (D55). Both checks come after the playbook's (R30, R48). A lost job's retry needs no workspace: it
+  copies attempt 1's spec (R29).
 - **R71** (M12, D59) The workspaces and their versions: R48's unit records on the task the name and version of the
   workspace R70 gives its repo then (`tasks.workspace`, `tasks.workspace_version`, [store](store.md) R44), none for a
   repo from the mounted file (D60); R7's first job and R34's `start_job` record on the job, in the unit that stores its
@@ -1260,8 +1262,8 @@ M12's, after its fourth step, the switch ([contracts](contracts.md) D36); the `W
   the `Workspace`'s name and `status.version`, and so are its jobs', whose specs carry the `workspace` field. A change
   of the workspace's rules applied while the task waits: its next job, after a reply, records the new version, and its
   workspace file holds the new rule ([worker](worker.md) I18), with no pod of the factory restarted.
-- **I28** A second, small `Workspace`, with one target that no other workspace has, a rule and a context repo of its
-  own, its target held by no other workspace and, until M12's cleanup, by no values of the deployment (D60): a `job`
+- **I28** A second, small `Workspace`, with one target that no other workspace has and, until M12's cleanup, no values
+  of the deployment hold (D60), a rule and a context repo of its own: a `job`
   task on that target runs, its job's `workspace` the second's, with that rule and that context repo
   ([worker](worker.md) I18); then the `Workspace` is deleted, and a new task on its target is refused with
   `no workspace has the repo`, by the API's check ([api](api.md) R34) and, for a run applied with `kubectl`, as a run

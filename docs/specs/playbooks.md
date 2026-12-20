@@ -1045,8 +1045,8 @@ matter's (D46).
   suites use it too. (M12) `Story` takes `workspace`, a workspace's name and its `WorkspaceSpec`
   ([contracts](contracts.md) R24), and renders with it as the orchestrator renders with a workspace it holds (D65,
   [orchestrator](orchestrator.md) R70), its version taken as [orchestrator](orchestrator.md) R65 takes it. `Story`
-  checks the spec as [orchestrator](orchestrator.md) R65 checks a call's but for its item 9, and raises a `ValueError`
-  naming the first failure, or naming the repo when the task's repo isn't one of the spec's targets. Until M12's cleanup
+  checks, when it is built, the spec as [orchestrator](orchestrator.md) R65 checks a call's but for its item 9, then
+  the task's repo against the spec's targets, and raises a `ValueError` naming the first failure. Until M12's cleanup
   it is optional, and a `Story` without it renders from the conf directory's `repos.toml` as before (`REPO_URLS`,
   `REPO_MCP_SERVERS`); from the cleanup it is required. So a deployment's playbook tests, which until then render with
   the maps of the chart's rendered `factory-conf`, pass their `Workspace` file's name and spec before the cleanup is

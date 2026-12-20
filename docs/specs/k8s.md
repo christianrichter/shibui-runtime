@@ -802,7 +802,7 @@ Christian's, Dec 20 2026, with M12's spec:
   `running`, and `factory.commands` holds no message ([contracts](contracts.md) D28). M10's cleanup is merged only when
   every name in the deployment's `workspace.playbooks` has a `Playbook` that is `Ready` with its folder's version
   ([contracts](contracts.md) D31). M12's cleanup is merged only when [contracts](contracts.md) D36's conditions hold,
-  which [RUNTIME.md](../RUNTIME.md) checks.
+  as [RUNTIME.md](../RUNTIME.md) lists them.
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11), M8b's cleanup's ([contracts](contracts.md) D24),
   M9's cleanup's ([contracts](contracts.md) D28) and M12's cleanup's (R11, [contracts](contracts.md) D36): a worker's
   Job doesn't depend on the operator's pod, and a restarted operator reconciles the `FactoryJob`s as it finds them
