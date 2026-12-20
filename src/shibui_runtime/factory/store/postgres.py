@@ -39,8 +39,9 @@ def is_db_failure(error: BaseException) -> bool:
     state = getattr(error, 'sqlstate', None)
     if isinstance(state, str) and state:
         return state[:2] in _TRANSIENT_CLASSES or state in _TRANSIENT_STATES
-    # a closed connection, a pool that is closing. A server DataError is decided by its SQLSTATE above; `not ValueError`
-    # leaves out asyncpg's client-side DataError (asyncpg.exceptions._base), both an InterfaceError and a ValueError
+    # a closed connection, a pool that is closing. A parameter asyncpg can't encode raises asyncpg.exceptions.DataError,
+    # SQLSTATE 22000, decided above; `not ValueError` leaves out a wrong client configuration
+    # (ClientConfigurationError, both an InterfaceError and a ValueError)
     return isinstance(error, asyncpg.InterfaceError) and not isinstance(error, ValueError)
 
 
