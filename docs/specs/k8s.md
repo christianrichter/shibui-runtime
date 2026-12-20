@@ -4,14 +4,16 @@
   (the worker's sidecar and its ServiceAccount, the orchestrator without S3, RBAC required); M9 (the API's
   ServiceAccount and Role, the definitions of `PlaybookRun` and `RunMessage`, the workers' grace period, the value
   `api.runs`; from its cleanup no token and no broker in the orchestrator); M10 (the definition of `Playbook` and the
-  operator's rights on it; no playbook mounted from a ConfigMap, D49); M11 (no RabbitMQ in the chart, D50).
+  operator's rights on it; no playbook mounted from a ConfigMap, D49); M11 (no RabbitMQ in the chart, D50); M12 (the
+  definition of `Workspace` and the operator's rights on it; from its cleanup no workspace in the chart's values, D52
+  to D54).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the workflows
   `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37) and
   `.github/workflows/docs.yml` (the docs site's publishing, D38), `tests/test_factory_k8s.py` and the chart's test
   values `tests/fixtures/factory/chart-values.yaml`; from M7 the definition of `FactoryJob` in `charts/factory/crds/`,
-  from M8b `JobResult`'s, from M9 `PlaybookRun`'s and `RunMessage`'s, and from M10 `Playbook`'s, which the operator's
-  build generates ([operator](operator.md) R22).
+  from M8b `JobResult`'s, from M9 `PlaybookRun`'s and `RunMessage`'s, from M10 `Playbook`'s, and from M12
+  `Workspace`'s, which the operator's build generates ([operator](operator.md) R22).
   The parts other specs hold: the operator's rules ([operator](operator.md)), the API's token
   ([api](api.md) D16, R24) and its clients' ([clients](clients.md) D14, R13; [linear](linear.md) D23, R48), Postgres's
   password ([store](store.md) D9, R23).
@@ -162,18 +164,20 @@ Christian's, Nov 26 and 27 2026:
 
 Christian's, Nov 25 and 28 2026:
 
-- **D34** Each of the workspace's files is a `volumeMount` of its own, read-only, its `subPath` the file's key, at
-  `/opt/factory/conf/<key>`, where the code reads it with `FACTORY_CONF_DIR` unset ([worker](worker.md) D29), and each
-  pod has one `configMap` volume of the chart's ConfigMap `factory-conf` (D35): `api`, `orchestrator` and `linear` mount
-  its `repos.toml`, and the workers' Job template (R4) its `repos.toml`, `mcp-servers.json` and `workspace.md`. Why:
-  runtime is to become open source, and a deployment's workspace lives in the deployment's own repo. No pod mounts a
-  directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/`: the first would hide the files mounted below it,
-  and a workspace's playbooks are mounted nowhere (D49). No ConfigMap volume is `optional`, so a pod whose ConfigMap is
-  missing doesn't start, rather than run without its workspace: `api`, `orchestrator` and `linear` then fail the
-  deploy's rollout wait (R11), and a worker's Job runs into its deadline (R3). The image holds no workspace
-  ([worker](worker.md) R23), so `/opt/factory/conf/` in a pod holds only what is mounted, and a workspace's playbooks
-  are `Playbook` resources alone ([playbooks](playbooks.md) D61). Changed (Christian, Nov 30 2026): the chart's
-  `factory-conf` holds all three files.
+- **D34** Until M12's cleanup (D54), each of the workspace's files is a `volumeMount` of its own, read-only, its
+  `subPath` the file's key, at `/opt/factory/conf/<key>`, where the code reads it with `FACTORY_CONF_DIR` unset
+  ([worker](worker.md) D29), and each pod has one `configMap` volume of the chart's ConfigMap `factory-conf` (D35):
+  `api`, `orchestrator` and `linear` mount its `repos.toml`, and the workers' Job template (R4) its `repos.toml`,
+  `mcp-servers.json` and `workspace.md`. Why: runtime is to become open source, and a deployment's workspace lives in
+  the deployment's own repo. No pod mounts a directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/`: the
+  first would hide the files mounted below it, and a workspace's playbooks are mounted nowhere (D49). No ConfigMap
+  volume is `optional`, so a pod whose ConfigMap is missing doesn't start, rather than run without its workspace: `api`,
+  `orchestrator` and `linear` then fail the deploy's rollout wait (R11), and a worker's Job runs into its deadline (R3).
+  The image holds no workspace ([worker](worker.md) R23), so `/opt/factory/conf/` in a pod holds only what is mounted,
+  and a workspace's playbooks are `Playbook` resources alone ([playbooks](playbooks.md) D61). Changed (Christian, Nov 30
+  2026): the chart's `factory-conf` holds all three files. (M12) From M12's cleanup no pod mounts a workspace's file,
+  and `/opt/factory/conf/` in a pod holds nothing: a deployment's workspaces are `Workspace` resources
+  ([operator](operator.md) R37), and a job carries its workspace's part in its spec ([worker](worker.md) D54).
 
 Christian's, Nov 30 2026:
 
@@ -183,23 +187,23 @@ Christian's, Nov 30 2026:
   installed from their own charts.
   - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example: the
     image (`image.repository`, by default the published image `ghcr.io/christianrichter/shibui-runtime`, and
-    `image.tag`, by default the chart's `appVersion`, which only the published chart has, D37; both required), the
-    workspace (`workspace`), `awsRegion` (the `AWS_REGION` of `api` and of the workers, default `eu-central-1`),
-    `git.name` and `git.email` (the workers' `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, left out when empty, the
-    worker's defaults then applying, [worker](worker.md) D40), the Secrets' names (`secrets`, their keys fixed, R10),
-    the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s `nodeSelector` (D13), each
-    workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
-    left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34),
-    `operator.maxRunning` (the operator's `FACTORY_OPERATOR_MAX_RUNNING`, default 4, [operator](operator.md) D10),
-    `operator.image.repository` and `operator.image.tag` (the operator's image, by default
-    `ghcr.io/christianrichter/shibui-runtime-operator` and `image.tag`'s value, R5), `linear.enabled` (the Linear
-    adapter, off by default, D36) and `serviceAccount.annotations` (the annotations of `factory-api` and
-    `factory-worker`, none by default, below; until M9's step 3 also `serviceAccount.name`, D43, and until the chart
-    0.11.0 a switch, below). What R2 to R6 fix besides is no value. The render fails with a message naming the value
-    without `workspace.repos` (or with it empty), with `image.repository` set empty, without `image.tag` in a chart
-    without an `appVersion` (a chart rendered from a clone: `Chart.yaml` has none), for an enabled Ingress without its
-    `className` or `host`, for an enabled `ingress.hooks` without `linear.enabled`, naming both (D36), and for an
-    enabled ServiceAccount (the switch below) without its `name` until M9's step 3 (D43).
+    `image.tag`, by default the chart's `appVersion`, which only the published chart has, D37; both required), until
+    M12's cleanup the workspace (`workspace`, D54), `awsRegion` (the `AWS_REGION` of `api` and of the workers, default
+    `eu-central-1`), `git.name` and `git.email` (the workers' `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, left out when
+    empty, the worker's defaults then applying, [worker](worker.md) D40), the Secrets' names (`secrets`, their keys
+    fixed, R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s `nodeSelector` (D13), each workload's
+    and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`, left out when
+    empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34), `operator.maxRunning` (the
+    operator's `FACTORY_OPERATOR_MAX_RUNNING`, default 4, [operator](operator.md) D10), `operator.image.repository` and
+    `operator.image.tag` (the operator's image, by default `ghcr.io/christianrichter/shibui-runtime-operator` and
+    `image.tag`'s value, R5), `linear.enabled` (the Linear adapter, off by default, D36) and
+    `serviceAccount.annotations` (the annotations of `factory-api` and `factory-worker`, none by default, below; until
+    M9's step 3 also `serviceAccount.name`, D43, and until the chart 0.11.0 a switch, below). What R2 to R6 fix besides
+    is no value. The render fails with a message naming the value without `workspace.repos` (or with it empty) until
+    M12's cleanup (D54), with `image.repository` set empty, without `image.tag` in a chart without an `appVersion` (a
+    chart rendered from a clone: `Chart.yaml` has none), for an enabled Ingress without its `className` or `host`, for
+    an enabled `ingress.hooks` without `linear.enabled`, naming both (D36), and for an enabled ServiceAccount (the
+    switch below) without its `name` until M9's step 3 (D43).
   - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): until M9's step 3,
     with a switch on (default off), the chart rendered one ServiceAccount named `serviceAccount.name` (default
     `factory`) in the release's namespace, with `serviceAccount.annotations` and `automountServiceAccountToken: false`,
@@ -214,19 +218,26 @@ Christian's, Nov 30 2026:
     Dec 18 2026), and a values file that still sets it renders the same as one without it: the chart has no values
     schema, and reads it nowhere. Why: on EKS the workers' AWS role reaches the pods through their ServiceAccount, and
     `factory-env-docker` then holds no AWS key; the switch had no effect of its own (the review of Dec 18 2026).
-  - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
-    (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
-    `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
-    fails a job only when the file is missing, [worker](worker.md) R31). They are the chart's ConfigMap `factory-conf`,
-    under that fixed name. `srt conf check --values` checks them as the chart renders them ([clients](clients.md) R2).
+  - Until M12's cleanup (D54), the workspace's three files are YAML values: `workspace.repos` is rendered into
+    `repos.toml` as its `repos` table (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into
+    `mcp-servers.json` as its `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty
+    when absent (the worker fails a job only when the file is missing, [worker](worker.md) R31). They are the chart's
+    ConfigMap `factory-conf`, under that fixed name. `srt conf check --values` checks them as the chart renders them
+    ([clients](clients.md) R2).
+  - (M12) A deployment's workspaces are `Workspace` resources it applies (D52; [operator](operator.md) R37), which no
+    value names and the chart renders none of. Until M12's cleanup a `Workspace` takes, for each repo it has as a
+    target, the place of the values' workspace, whole, and the values' workspace serves only a repo no `Workspace` has
+    ([orchestrator](orchestrator.md) D60); from the cleanup the values hold no workspace (D54).
   - A workspace's playbooks aren't values: a deployment applies each as a `Playbook` resource (D47;
     [operator](operator.md) R32), which no value names, and the chart mounts none (D49). The built-in `question`, `job`,
     `software-change` and `small-change` are the chart's own `Playbook`s, which no value names either (D51).
-  - A workspace change restarts what reads it by checksum annotations on the pod templates, so the chart's ConfigMaps
-    keep fixed names: `api`, `orchestrator` and `linear` carry `checksum/repos.toml`, of the rendered `repos.toml`; the
-    operator `checksum/worker-job.yaml`, of the rendered workers' template, which it reads once, at its start
-    ([operator](operator.md) R2). The workers need none: every job's pod is new. A `Playbook`'s change restarts nothing:
-    the orchestrator takes it at its call ([orchestrator](orchestrator.md) D51).
+  - A change of what the pods read from the chart restarts them by checksum annotations on the pod templates, so the
+    chart's ConfigMaps keep fixed names: until M12's cleanup (D54) `api`, `orchestrator` and `linear` carry
+    `checksum/repos.toml`, of the rendered `repos.toml`; the operator `checksum/worker-job.yaml`, of the rendered
+    workers' template, which it reads once, at its start ([operator](operator.md) R2). The workers need none: every
+    job's pod is new. A `Playbook`'s change restarts nothing: the orchestrator takes it at its call
+    ([orchestrator](orchestrator.md) D51); nor does a `Workspace`'s, which the orchestrator takes at its call too
+    ([orchestrator](orchestrator.md) D56).
   - Every object keeps the name, R1's labels, the selector (only `app.kubernetes.io/name`) and, for the StatefulSets,
     the `serviceName` and the `volumeClaimTemplates` that a deployment's running objects have: Kubernetes lets neither
     a selector nor a StatefulSet's claim templates change, and the release took those objects over in place (Nov 30
@@ -334,12 +345,13 @@ Christian's, Dec 7 2026, with M7's spec:
     "The chart's definitions"). A release installed before M7 gets even the first definition that way, before the
     deploy that brings the operator; from M8b the definition of `JobResult` in `crds/` too, applied the same way before
     M8b's step 1 ([contracts](contracts.md) D24), from M9 those of `PlaybookRun` and `RunMessage` before M9's step 1
-    (D45), and from M10 `Playbook`'s before M10's step 1 (D48);
+    (D45), from M10 `Playbook`'s before M10's step 1 (D48), and from M12 `Workspace`'s before M12's step 1 (D53);
   - the Deployment `operator`, one replica, its ServiceAccount `factory-operator` and its Role (R2), the worker's Job
     template mounted (R4);
   - the orchestrator's ServiceAccount `factory-orchestrator`, with no Role since M9's cleanup (R2), and the Service
-    `orchestrator` for the sync call (R3), from M9 the run call's too ([orchestrator](orchestrator.md) R47), and from
-    M10 the playbook call's ([orchestrator](orchestrator.md) R57);
+    `orchestrator` for the sync call (R3), from M9 the run call's too ([orchestrator](orchestrator.md) R47), from M10
+    the playbook call's ([orchestrator](orchestrator.md) R57), and from M12 the workspace call's
+    ([orchestrator](orchestrator.md) R64);
   - the sync call's token, `FACTORY_OPERATOR_TOKEN`, a fourth key of `factory-env` (R9), which the operator and the
     orchestrator take by key and no worker gets. Why `factory-env`: it is the Secret of `docker/.env`, which no worker
     mounts, and a deployment makes it already. The operator requires it ([operator](operator.md) R1), so the key is in
@@ -487,6 +499,40 @@ Christian's, Dec 17 and 18 2026:
     Christian, Dec 19 2026): its folder in `playbooks/` renders through the same link and glob, and the template
     doesn't change.
 
+Christian's, Dec 20 2026, with M12's spec:
+
+- **D52** (M12) Who may create or change a `Workspace` ([operator](operator.md) R37) chooses which repos the factory's
+  jobs clone and, with the forge tokens, push to, the rules every job of the workspace follows, and the MCP servers its
+  jobs call, with the variables of `factory-env-docker` that their entries name ([worker](worker.md) D31), as who may
+  change the release does (Christian, Dec 20 2026). The chart grants `workspaces` (get, list, watch, update, patch: its
+  finalizer, [operator](operator.md) R38, R41) and `workspaces/status` (update, patch) to the operator's Role alone
+  (R2): the API's (D43) and the workers' (D42) get nothing of them, the orchestrator's ServiceAccount has no Role
+  (D40), and a person applies a `Workspace` with the rights on the release's namespace that the deployment gives, which
+  [RUNTIME.md](../RUNTIME.md) says. Why: a workspace decides where the factory's tokens are used and what every job of
+  it is told, so the right to apply one is as wide as the right to change the release; the API checks a task's repo
+  against the record, not the resources ([api](api.md) D37).
+- **D53** (M12) The definition of `Workspace` ([operator](operator.md) D37, R37) is in the chart's `crds/` beside the
+  others, generated by the operator's build, and applied with the chart's other definitions before each upgrade (R11),
+  so before M12's step 1 ([contracts](contracts.md) D36), as D40, D45 and D48 have it (Christian, Dec 20 2026). Why:
+  Helm never upgrades `crds/` ([operator](operator.md) D15), and the operator of step 1 watches the kind.
+- **D54** (M12) At M12's cleanup ([contracts](contracts.md) D37) the chart has no value `workspace`, no ConfigMap
+  `factory-conf`, no mount of a workspace's file in `api`, `orchestrator`, `linear` or the workers' Job template (D34;
+  R3, R4) and no annotation `checksum/repos.toml` (D35); its render no longer fails without `workspace.repos`; a values
+  file that still sets `workspace` renders as one without it, as one that still sets `api.runs` or `rabbitmq` does
+  (D46, D50), since the chart has no values schema; `checksum/worker-job.yaml` stays, since the operator still reads the
+  workers' template at its start (D35). The chart's version becomes 0.14.0 with M12's step 3, the first release in
+  which the orchestrator, the API and the Linear adapter all take a `Workspace` while the values' workspace still
+  serves every repo no `Workspace` has, and 0.15.0 with the cleanup; a deployment that installs the published chart
+  applies its `Workspace`s on 0.14.0 and upgrades to 0.15.0 once each is `Ready` ([RUNTIME.md](../RUNTIME.md)), as it
+  went through 0.9.0 before 0.10.0 (D51). After the cleanup's deploy the deployment removes `workspace` from its values,
+  which the chart ignores meanwhile (Christian, Dec 20 2026). Why: from the switch every repo is a target of a
+  `Workspace`, which the orchestrator records and uses without a restart ([orchestrator](orchestrator.md) D56), and a
+  job carries its workspace's part in its spec ([worker](worker.md) D54), so the mounted files would be a second home
+  for it; a deploy whose values still set `workspace` keeps working until the deployment changes them; and a
+  deployment that skipped 0.14.0 would start 0.15.0's images with no `Workspace` recorded, so its new tasks would be
+  refused and its running ones would ask at their next decision ([orchestrator](orchestrator.md) R70) until it applied
+  them.
+
 ## Requirements
 
 ### The manifests
@@ -495,12 +541,12 @@ Christian's, Dec 17 and 18 2026:
   template and claim template the chart renders carries the label `app.kubernetes.io/part-of: factory` and the label
   `app.kubernetes.io/name`, and no other: on the objects of a workload (R3) and on what only it uses (its Services,
   ConfigMap, ServiceAccount, Role and binding, and the Ingress whose backend it is), the workload's name
-  (`factory-worker` for R4's Jobs, `api` for `factory-api`); on `factory-conf`, on the built-in playbooks'
-  `Playbook`s (D51) and, until M9's step 3, on the ServiceAccount of `api` and, until M8b's step 2, the workers (D35),
-  which they share, `factory`. The release's namespace and its `default` ServiceAccount aren't the chart's: the
-  deployment makes them (R9), and they are asked no labels. A `Playbook` a deployment applies (D47) is asked no labels,
-  and neither is the definition in `crds/`, which Helm installs as the operator's build wrote it
-  ([operator](operator.md) R22).
+  (`factory-worker` for R4's Jobs, `api` for `factory-api`); on `factory-conf` (until M12's cleanup, D54), on the
+  built-in playbooks' `Playbook`s (D51) and, until M9's step 3, on the ServiceAccount of `api` and, until M8b's step 2,
+  the workers (D35), which they share, `factory`. The release's namespace and its `default` ServiceAccount aren't the
+  chart's: the deployment makes them (R9), and they are asked no labels. A `Playbook` or, from M12, a `Workspace` a
+  deployment applies (D47, D52) is asked no labels, and neither is the definition in `crds/`, which Helm installs as the
+  operator's build wrote it ([operator](operator.md) R22).
 - **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the operator's and, from M9's step 3,
   the API's, which mount their tokens, D8, D43; from M8b a worker's sidecar mounts its pod's through a projected
   volume, D42), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault`
@@ -512,14 +558,17 @@ Christian's, Dec 17 and 18 2026:
   too; no other pod names it. The operator's pod runs as the ServiceAccount `factory-operator`, with a Role in the
   release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get, list, watch, create, update, patch,
   delete), `jobs` and `configmaps` (get, list, watch, create, delete), from M8b `jobresults` (create, get), from M9
-  `playbookruns` (get, list, watch, update, patch: its finalizer, [operator](operator.md) R26, R31; and delete: a run 7
+  `playbookruns` (get, list, watch, update, patch: its finalizer, [operator](operator.md) R26, R31, and from M12 its
+  label `shibui-runtime.crichter.io/workspace`, [operator](operator.md) R42; and delete: a run 7
   days after its end, [operator](operator.md) D36, in a rule of its own, without `playbooks`), `runmessages` (get,
   list, watch, patch: the label and the owner reference of one made without them, [operator](operator.md) R25; and
   delete, which the admission plugin `OwnerReferencesPermissionEnforcement`, where a cluster has it on, asks of whoever
   changes an object's owner references, as far as I know its docs; the operator deletes no message),
   `playbookruns/status` and `runmessages/status` (update, patch), from M10 `playbooks` (get, list, watch, update,
   patch: its finalizer, [operator](operator.md) R33, R36) and `playbooks/status` (update, patch), which no other Role
-  of the chart names (D47), no `playbookruns/finalizers` (the owner references it sets carry no `blockOwnerDeletion`,
+  of the chart names (D47), from M12 `workspaces` (get, list, watch, update, patch: its finalizer,
+  [operator](operator.md) R38, R41) and `workspaces/status` (update, patch), which no other Role of the chart names
+  either (D52), no `playbookruns/finalizers` (the owner references it sets carry no `blockOwnerDeletion`,
   [operator](operator.md) R28, which the cluster checks only on such a reference, as far as I know Kubernetes' docs),
   `pods` (get, list, watch), `leases` (get, create, update, patch: fabric8's leader
   election renews and takes the Lease with PATCH) and
@@ -550,9 +599,10 @@ Christian's, Dec 17 and 18 2026:
   no container has `args`; `postgres` runs its image's own command, as a StatefulSet with the default pod management
   policy, and its claim is `ReadWriteOnce`. A Service's `targetPort` equals
   its `port`, each port is named when there are more, and each Service selects its workload's name label. No pod sets
-  `hostname`, `subdomain`, `hostNetwork` or `hostPort`. The chart mounts `factory-conf`'s `repos.toml` into `api`,
-  `orchestrator` and, with `linear.enabled`, `linear` (D34, D36), beside it into `orchestrator` its `.env.docker` (R10),
-  and nothing else into these three (D49); no pod mounts a directory at `/opt/factory/conf/` or
+  `hostname`, `subdomain`, `hostNetwork` or `hostPort`. Until M12's cleanup the chart mounts `factory-conf`'s
+  `repos.toml` into `api`, `orchestrator` and, with `linear.enabled`, `linear` (D34, D36), and from it none (D54);
+  beside it into `orchestrator` its `.env.docker` (R10), and nothing else into these three (D49); no pod mounts a
+  directory at `/opt/factory/conf/` or
   `/opt/factory/conf/playbooks/` (D34). The checks are readiness probes; nothing has a liveness or startup probe but,
   from M8, the worker's container its liveness probe (R4, D41). A worker's pod reaches every pod and Service (D1, R17).
   k8s adds the `KUBERNETES_*` variables to every container, which `enableServiceLinks: false` doesn't remove (the
@@ -581,10 +631,11 @@ Christian's, Dec 17 and 18 2026:
   R9's, plus `AWS_REGION=eu-central-1`, then
   `FACTORY_GIT_NAME` from `git.name` and `FACTORY_GIT_EMAIL` from `git.email`, each only
   when its value is set ([worker](worker.md) D40), an `env` entry that wins over the same variable in
-  `factory-env-docker` (Kubernetes takes `env` over `envFrom`); no `DATABASE_URL`; `factory-conf`'s three files,
-  `repos.toml`, `mcp-servers.json` and `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>`
-  from one `configMap` volume of `factory-conf`, and no other volume but the job file's, which the operator adds
-  ([operator](operator.md) R9) (D34), and from M8b the volumes `result` and `token` (below); the capability `NET_RAW`
+  `factory-env-docker` (Kubernetes takes `env` over `envFrom`); no `DATABASE_URL`; until M12's cleanup
+  `factory-conf`'s three files, `repos.toml`, `mcp-servers.json` and `workspace.md`, each mounted read-only by `subPath`
+  at `/opt/factory/conf/<key>` from one `configMap` volume of `factory-conf` (D34), and from it neither these mounts nor
+  that volume (D54); no other volume but the job file's, which the operator adds ([operator](operator.md) R9), and
+  from M8b the volumes `result` and `token` (below); the capability `NET_RAW`
   dropped ([worker](worker.md) D25: pods on a node share a
   bridge too); D7's memory and R6's CPU, and no `ephemeral-storage` (R6); a topology spread over the nodes
   (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels, `app.kubernetes.io/name: factory-worker` and
@@ -726,35 +777,40 @@ Christian's, Dec 17 and 18 2026:
 - **R11** A deploy runs `helm upgrade --install` of the chart (D35) with the deployment's values, and its `--wait`, the
   rollout wait, fails the deploy when the workloads don't become ready. As helm v3.22.1's `pkg/kube/client.go` does it
   (`update`, `createPatch`): an object a commit drops from the chart is deleted by the next `helm upgrade`, unless it
-  carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand (`kubectl set env`,
-  `kubectl edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't set, such as an
-  environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). A commit whose
-  image is missing from the registry is built and pushed again by re-running its master run of the workflow (D37). A
-  deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait (D28); the fix is
-  deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by itself once a
-  deploy mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still unready when the
-  rollout wait fails, which `linear` and `orchestrator` can, having a readiness probe (D24, D29), wasn't tried: its pod
-  is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again on the current
-  template. Before each upgrade the chart's five definitions in `crds/` (`FactoryJob`, `JobResult`, `PlaybookRun`,
-  `RunMessage` and `Playbook`) are applied, those of the commit or the chart version that upgrade installs
+  carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand (`kubectl set env`, `kubectl
+  edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't set, such as an environment
+  variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). A commit whose image is missing
+  from the registry is built and pushed again by re-running its master run of the workflow (D37). A deploy whose new API
+  never becomes ready leaves the old one serving and fails at the rollout wait (D28); the fix is deployed as usual, and
+  nothing is deleted by hand. k8s replaces a singleton crashing at its start by itself once a deploy mends its template
+  (O8, D23): nothing is deleted by hand. A singleton that runs but is still unready when the rollout wait fails, which
+  `linear` and `orchestrator` can, having a readiness probe (D24, D29), wasn't tried: its pod is deleted by hand
+  (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again on the current template. Before each
+  upgrade the chart's six definitions in `crds/` (`FactoryJob`, `JobResult`, `PlaybookRun`, `RunMessage`, `Playbook`
+  and, from M12, `Workspace`) are applied, those of the commit or the chart version that upgrade installs
   ([RUNTIME.md](../RUNTIME.md), "The chart's definitions"; [operator](operator.md) D15), with rights on the whole
   cluster, since they are cluster-wide objects: Helm installs `crds/` only with a release's first install, and an
-  upgrade that brings a kind the cluster doesn't know fails (D40, D45, D48). A deploy that a merge to master triggers
-  (D37) applies them itself, before its upgrade. The deploy that brings the operator needs `factory-env`'s
-  `FACTORY_OPERATOR_TOKEN` first (D40). Helm refuses an upgrade to the chart 0.9.0 or later, before it changes
-  anything, while the release's namespace holds a `Playbook` named `question`, `job` or `software-change`, or from
-  0.12.0 `small-change`, that the release didn't make; the deployment deletes it first (D51). M8's cleanup was merged
-  only when no `FactoryJob` was without a phase, `Pending`, `Starting` or `Running` and no job in the record was
-  `running`, or `queued` with a lease or with its `FactoryJob` not yet created, and the orchestrator's log showed its
-  bucket check passed since its last start ([contracts](contracts.md) D20, which accepts the window up to the end of
-  its deploy). M9's cleanup is merged only when no task without a run is `running` or `waiting`, no job of such a task
-  is `queued` or `running`, and `factory.commands` holds no message ([contracts](contracts.md) D28). M10's cleanup is
-  merged only when every name in the deployment's `workspace.playbooks` has a `Playbook` that is `Ready` with its
-  folder's version ([contracts](contracts.md) D31).
-- **R12** A deploy while jobs run is safe, but M8's cleanup's (R11), M8b's cleanup's ([contracts](contracts.md) D24) and
-  M9's cleanup's ([contracts](contracts.md) D28): a worker's Job doesn't depend on the operator's pod, and a restarted
-  operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running workers keep their image
-  to the end; the next ones take the new image ([operator](operator.md) D12).
+  upgrade that brings a kind the cluster doesn't know fails (D40, D45, D48, D53). A deploy that a merge to master
+  triggers (D37) applies them itself, before its upgrade. The deploy that brings the operator needs `factory-env`'s
+  `FACTORY_OPERATOR_TOKEN` first (D40). Helm refuses an upgrade to the chart 0.9.0 or later, before it changes anything,
+  while the release's namespace holds a `Playbook` named `question`, `job` or `software-change`, or from 0.12.0
+  `small-change`, that the release didn't make; the deployment deletes it first (D51). M8's cleanup was merged only when
+  no `FactoryJob` was without a phase, `Pending`, `Starting` or `Running` and no job in the record was `running`, or
+  `queued` with a lease or with its `FactoryJob` not yet created, and the orchestrator's log showed its bucket check
+  passed since its last start ([contracts](contracts.md) D20, which accepts the window up to the end of its deploy).
+  M9's cleanup is merged only when no task without a run is `running` or `waiting`, no job of such a task is `queued` or
+  `running`, and `factory.commands` holds no message ([contracts](contracts.md) D28). M10's cleanup is merged only when
+  every name in the deployment's `workspace.playbooks` has a `Playbook` that is `Ready` with its folder's version
+  ([contracts](contracts.md) D31). M12's cleanup is merged only when every repo of the deployment's `workspace.repos` is
+  a target of a `Workspace` that is `Ready`, no job without the job spec's `workspace` is `queued` or `running` (a job
+  whose `jobs.workspace` is empty, [store](store.md) R44; the query in [RUNTIME.md](../RUNTIME.md)), and the
+  deployment's own check no longer passes `--values` to `srt conf check` ([clients](clients.md) R2)
+  ([contracts](contracts.md) D36).
+- **R12** A deploy while jobs run is safe, but M8's cleanup's (R11), M8b's cleanup's ([contracts](contracts.md) D24),
+  M9's cleanup's ([contracts](contracts.md) D28) and M12's cleanup's (R11, [contracts](contracts.md) D36): a worker's
+  Job doesn't depend on the operator's pod, and a restarted operator reconciles the `FactoryJob`s as it finds them
+  ([operator](operator.md) D2). Running workers keep their image to the end; the next ones take the new image
+  ([operator](operator.md) D12).
 
 ### The Tailscale operator
 
@@ -779,8 +835,9 @@ Christian's, Dec 17 and 18 2026:
   - the API: the token ([api](api.md) R24), which no job gets;
   - Postgres: its password ([store](store.md) R23), which no job gets;
   - `linear`: Linear's signature on every delivery ([linear](linear.md) R4);
-  - the orchestrator's sync calls, the per-job one, from M9 the run's and from M10 the playbook's: their token
-    ([orchestrator](orchestrator.md) R43, R47, R57), which no job gets; the operator serves nothing but its readiness
+  - the orchestrator's sync calls, the per-job one, from M9 the run's, from M10 the playbook's and from M12 the
+    workspace's: their token ([orchestrator](orchestrator.md) R43, R47, R57, R64), which no job gets; the operator
+    serves nothing but its readiness
     ([operator](operator.md) R3);
   - the Tailscale operator's proxies: their tailnet keys are in Secrets of the Tailscale operator's namespace, which
     nothing in a job can read without a token.
@@ -807,6 +864,8 @@ Christian's, Dec 17 and 18 2026:
 - TLS between the factory's pods.
 - `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
   remove them from the file, since nothing in the factory reads them.
+- (M12) A `Workspace` the chart renders from its values: a deployment writes and applies its own (D52, D54); a Secret
+  per workspace.
 - Temporary S3 credentials per job (deferred by Christian, Nov 10 2026): a part of the factory other than the workers
   would hold the long-lived key of the workers' IAM user and give each Job credentials from an `AssumeRole` of a role
   with the same policy, valid until the Job's deadline. A job that reads its credentials ([worker](worker.md) D18)
@@ -826,8 +885,8 @@ Christian's, Dec 17 and 18 2026:
 ## Acceptance
 
 Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads what `helm template -n factory` renders of
-the chart `charts/factory/` (D35) with `tests/fixtures/factory/chart-values.yaml`, which holds the fixture workspace
-`tests/fixtures/factory/conf/` as values (its repos, catalog and rules)
+the chart `charts/factory/` (D35) with `tests/fixtures/factory/chart-values.yaml`, which holds, until M12's cleanup
+(D54), the fixture workspace `tests/fixtures/factory/conf/` as values (its repos, catalog and rules)
 and a deployment's settings (a node for `postgres`, the orchestrator's Linear keys,
 `linear.enabled: true` (D36), both Ingresses as R7 has them), and what it renders with other values, and checks the
 rendered objects alone, copying no value that a requirement or decision doesn't name. Without `helm` on `PATH` the
@@ -842,11 +901,12 @@ chart's tests fail, naming it.
 - **A6** `tests/test_factory_k8s.py`: R9 and R10, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.
 - **A8** Removed (Dec 1 2026): a deployment's own.
-- **A9** `tests/test_factory_k8s.py`: D35 and R2: the test values are the fixture workspace's files; the rendered
-  `repos.toml` and `mcp-servers.json`, read back by `repos.load_repos` and as `select_mcp_servers` reads them, equal the
-  values; the defaults without `mcpServers` and `rules`; the set of the objects (kind and name), each workload's
-  selector, `serviceName` and claim templates, and the operator's and the orchestrator's Roles and RoleBindings equal
-  the values the test writes out, a deployment's running objects'; `factory-conf`'s mounts and the checksum annotations;
+- **A9** `tests/test_factory_k8s.py`: D35 and R2: until M12's cleanup (D54), the test values are the fixture
+  workspace's files, the rendered `repos.toml` and `mcp-servers.json`, read back by `repos.load_repos` and as
+  `select_mcp_servers` reads them, equal the values, and the defaults without `mcpServers` and `rules`; the set of the
+  objects (kind and name), each workload's selector, `serviceName` and claim templates, and the operator's and the
+  orchestrator's Roles and RoleBindings equal the values the test writes out, a deployment's running objects';
+  `factory-conf`'s mounts and the checksum annotations (`checksum/repos.toml` until M12's cleanup);
   the required values; D36: the render with `linear.enabled` off (none of the adapter's objects, no
   `factory-env-linear`, every other object as with it on) and the failure of an enabled `ingress.hooks` without it;
   `helm lint`; `examples/values.yaml`'s render; D51: exactly the four built-in `Playbook`s, each as
@@ -875,6 +935,12 @@ chart's tests fail, naming it.
 - **A15** (M11) `tests/test_factory_k8s.py`: D50: no object of `rabbitmq`, no broker variable in `api` and no `AMQP_URL`
   in the workers' Job template, values that still set `rabbitmq` rendered the same as values without them, and the
   chart's version, 0.13.0 from Dec 20 2026 (D35, D51), offline.
+- **A16** (M12) `tests/test_factory_k8s.py`: D52 and D53, R2's `workspaces` and `workspaces/status` in the operator's
+  Role and in no other Role of the chart, and the definition of `Workspace` in `charts/factory/crds/`; the chart's
+  version, 0.14.0 from M12's step 3 and 0.15.0 from its cleanup, in place of A15's (D54); from the cleanup D54: no
+  `factory-conf`, no volume or mount of a workspace's file in `api`, `orchestrator`, `linear` or the workers' Job
+  template, no `checksum/repos.toml`, a render without `workspace`, and values that still set `workspace` rendered the
+  same as values without it, offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 
@@ -916,6 +982,11 @@ Integration runs on a deployment, by whoever runs it and a session:
 - **I17** (M11) After the cleanup's deploy (D50): no StatefulSet, Service or pod `rabbitmq` is left, every workload is
   ready, and a `job` task runs end to end; once the deployment has removed them, no claim `data-rabbitmq-0` and no key
   `FACTORY_RABBITMQ_PASSWORD` in `factory-env` (`kubectl describe secret`, R9).
+- **I18** (M12) After step 1, `kubectl auth can-i --list --as=system:serviceaccount:<namespace>:factory-operator`
+  shows `workspaces` (get, list, watch, update, patch) and `workspaces/status` (update, patch), and the same for
+  `factory-api`, `factory-orchestrator` and `factory-worker` shows nothing of `workspaces`; after the cleanup's deploy
+  (D54), no ConfigMap `factory-conf` is left, no pod of `api`, `orchestrator`, `linear` or a worker mounts a file under
+  `/opt/factory/conf/` or carries `checksum/repos.toml`, every workload is ready, and a `job` task runs end to end.
 
 ## Stops
 

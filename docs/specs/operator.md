@@ -3,17 +3,19 @@
 - **Milestone:** M7; M8 (the worker's outcome from its termination message, the start report, the finalizer); M8b
   (each job's `JobResult`, the result in the end report, a cluster whose authorization limits tokens); M9 (the
   `PlaybookRun` and `RunMessage` resources, the run controller and its call to the orchestrator, the cancel); M10 (the
-  `Playbook` resource, its controller and its call to the orchestrator).
+  `Playbook` resource, its controller and its call to the orchestrator); M12 (the `Workspace` resource, its controller
+  and its call to the orchestrator, the run's workspace label).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `operator/` (a Gradle project in Java, `./gradlew check`), its image `operator/Dockerfile`, and the
-  definitions of `FactoryJob`, from M8b `JobResult`, from M9 `PlaybookRun` and `RunMessage` and from M10 `Playbook`,
-  which fabric8's generator writes from their Java classes into `charts/factory/crds/` (R22). The chart's objects for
-  it, its Deployment, ServiceAccount and Role, are [k8s](k8s.md)'s (R2, R3); the worker's Job template it fills is
-  [k8s](k8s.md) R4's. The small sync call's other side is [orchestrator](orchestrator.md)'s (D36, R43, R44), its shapes
-  are [contracts](contracts.md) R19's; the run call's (M9) is [orchestrator](orchestrator.md)'s (D45, R47 to R53), its
-  shapes [contracts](contracts.md) R22's; the playbook call's (M10) is
-  [orchestrator](orchestrator.md)'s (D51, R57 to R61), its shapes [contracts](contracts.md) R23's. The worker it
-  starts: [worker.md](worker.md).
+  definitions of `FactoryJob`, from M8b `JobResult`, from M9 `PlaybookRun` and `RunMessage`, from M10 `Playbook` and
+  from M12 `Workspace`, which fabric8's generator writes from their Java classes into `charts/factory/crds/` (R22). The
+  chart's objects for it, its Deployment, ServiceAccount and Role, are [k8s](k8s.md)'s (R2, R3); the worker's Job
+  template it fills is [k8s](k8s.md) R4's. The small sync call's other side is [orchestrator](orchestrator.md)'s (D36,
+  R43, R44), its shapes are [contracts](contracts.md) R19's; the run call's (M9) is [orchestrator](orchestrator.md)'s
+  (D45, R47 to R53), its shapes [contracts](contracts.md) R22's; the playbook call's (M10) is
+  [orchestrator](orchestrator.md)'s (D51, R57 to R61), its shapes [contracts](contracts.md) R23's; the workspace call's
+  (M12) is [orchestrator](orchestrator.md)'s (D56, R64 to R68), its shapes [contracts](contracts.md) R24's. The worker
+  it starts: [worker.md](worker.md).
 
 ## The task
 
@@ -42,6 +44,14 @@ pass the playbook checks and which version is in use; it writes that into the `P
 status, and holds each `Playbook` with a finalizer until the orchestrator has recorded its deletion. The checks and
 the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the image holds no playbooks, and the chart
 installs the built-in `question`, `job`, `software-change` and `small-change` as `Playbook`s ([k8s](k8s.md) D51).
+
+From M12 a workspace is a `Workspace`: its target repos, its context repos, its MCP catalog and its rules, which a
+deployment applies with `kubectl` or GitOps. The operator reconciles each one as it reconciles a `Playbook`: it sends
+its spec to the orchestrator through the workspace call, whose answer says whether it passes the orchestrator's check
+and which version is in use, with that version's counts; it writes that into the `Workspace`'s `Ready` condition and
+status, and holds each `Workspace` with a finalizer until the orchestrator has recorded its deletion. It also labels
+each run with its task's workspace, from the run call's answer. The check and the record stay the orchestrator's
+([orchestrator](orchestrator.md) D56).
 
 ## Kubernetes, JOSDK and fabric8 as found
 
@@ -352,6 +362,38 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   piled up in a deployment in six days (Dec 20 2026), and the factory is to clean up after itself; the race needs a
   reply 7 days after the end, between the delete and the orchestrator's answer to its call: seconds, or as long as the
   orchestrator is away.
+- **D37** (M12) A workspace is a `Workspace`, namespaced, short name `ws`, in `FactoryJob`'s group and version (D4),
+  named like the workspace; its spec holds `repos`, the repos a task may target, each with its `url`, its `context`,
+  the names of the repos a job there reads beside its clone, and its `mcpServers`, the names of the catalog's servers
+  every job there gets; `contextRepos`, the repos only read in this workspace, each with its `url`; `mcpServers`, the
+  catalog, each entry as Claude Code's `--mcp-config` takes it, a secret named by a variable
+  ([worker](worker.md) D31); and `rules`, the workspace's rules (R37). A context repo is an object with its `url`, as a
+  target is, so that a field added to either later breaks no spec. The spec may change, each change raising its
+  `generation`. The definition gives the fields their JSON types and requires `spec.repos`, each repo's `url` and each
+  context repo's `url`, and puts no other rule on the spec or the name: no pattern, no minimum, no size. Every other
+  rule is the orchestrator's check ([orchestrator](orchestrator.md) R65), so a name or a spec that Kubernetes takes and
+  the check doesn't is `Ready` false, not refused at its creation (Christian, Dec 20 2026). Why: the check keeps one
+  home, in Python, where `srt conf check` runs it too ([clients](clients.md) D23); a changed workspace needs no deploy
+  of the chart and no restart ([orchestrator](orchestrator.md) D56), and `kubectl get ws` shows every workspace with
+  what it holds.
+- **D38** (M12) A fourth controller reconciles each `Workspace` (R38) as the `Playbook` controller reconciles a
+  `Playbook` (D33 to D35): it holds it with the finalizer `shibui-runtime.crichter.io/record` until the orchestrator
+  has answered the call that says it is deleted (R41), sends its spec through a call of its own,
+  `POST /workspaces/<name>/sync` (R39; [orchestrator](orchestrator.md) R64), beside the other three, writes the answer
+  into the `Workspace`'s `Ready` condition and status (R40), retries a call that fails as the run call's (R27), the
+  status left as it was, and reconciles each `Workspace` at least every 10 minutes, its maximum interval, so that its
+  call is made again without a change (Christian, Dec 20 2026). Why: one path serves everything the operator
+  reconciles, and the orchestrator checks and records every version ([orchestrator](orchestrator.md) D56); without the
+  finalizer a delete would never reach the orchestrator, whose repos of that workspace would keep taking tasks; the
+  next call brings `Ready` right within 10 minutes when a new image's stricter check skips a recorded workspace at the
+  orchestrator's start ([orchestrator](orchestrator.md) R69) and when another workspace's change or delete frees a
+  target this one names ([orchestrator](orchestrator.md) R65, a moved repo), at one call per `Workspace` every 10
+  minutes.
+- **D39** (M12) Each run carries the label `shibui-runtime.crichter.io/workspace`, the name of its task's workspace,
+  which the operator takes from the run call's answer ([contracts](contracts.md) R22, [orchestrator](orchestrator.md)
+  R71) and sets on the run alone (R42) (Christian, Dec 20 2026). Why: k9s's Enter on a workspace then lists its runs,
+  and from there their `FactoryJob`s and pods ([OVERVIEW.md](../OVERVIEW.md)); the repo says which workspace a task is
+  in, so a run's spec gains no field; one patch per run, of an object the operator patches already ([k8s](k8s.md) R2).
 
 ## Requirements
 
@@ -561,14 +603,16 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R19** Only the holder of the Lease `factory-operator` in its namespace reconciles; another pod waits as a standby
   and takes the Lease when its holder stops renewing it (D13). A holder that stops doesn't release the Lease, so the
   next pod, a rollout's or a standby, takes it once it expires: 15 to 18 seconds later in five handovers. Meanwhile no
-  `FactoryJob`, from M9 no run and from M10 no `Playbook`, is reconciled, and a running worker goes on. Both
-  controllers (D26), from M10 all three (D33), run only in the Lease's holder.
+  `FactoryJob`, from M9 no run, from M10 no `Playbook` and from M12 no `Workspace`, is reconciled, and a running worker
+  goes on. Both controllers (D26), from M10 all three (D33) and from M12 all four (D38), run only in the Lease's
+  holder.
 
 ### Boundaries
 
 - **R20** The operator's environment holds none of `AMQP_URL`, `DATABASE_URL`, `FACTORY_S3_BUCKET` or an AWS
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the orchestrator's
-  calls, the sync call, from M9 the run call and from M10 the playbook call, with the one token (D3, D28, D33).
+  calls, the sync call, from M9 the run call, from M10 the playbook call and from M12 the workspace call, with the one
+  token (D3, D28, D33, D38).
   No error, log line or event of the operator holds that token (the user's decision, Dec 16 2026), whatever makes a
   call fail: an exception raised while a call's request is built or sent is named by its class alone, never by its
   message, which may quote a header's value; an answer by its status and the start of its body, which the
@@ -593,13 +637,14 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `runAsNonRoot` (Pod Security's restricted level) runs it without a change to the chart (the user's decision, Dec 7
   2026).
 - **R22** fabric8's CRD generator writes the definition of `FactoryJob`, from M8b `JobResult`'s (D24), from M9
-  `PlaybookRun`'s and `RunMessage`'s with their rules (D27, R23, R24) and from M10 `Playbook`'s (D32, R32), from their
-  Java classes to `charts/factory/crds/` (D15) when `make operator-crd` runs, and the files are committed;
-  `./gradlew check` fails, naming `make operator-crd`, when a generated file differs from the committed one. The
-  classes of the sync call's shapes, from M8 `JobOutcome`'s ([contracts](contracts.md) D19), from M9 the run call's,
-  `RunObserved` and `RunAnswer` ([contracts](contracts.md) R22), and from M10 the playbook call's, `PlaybookObserved`
-  and `PlaybookAnswer` ([contracts](contracts.md) R23), are generated from their JSON Schemas in [schemas/](schemas/)
-  ([contracts](contracts.md) R19), so those shapes keep one home.
+  `PlaybookRun`'s and `RunMessage`'s with their rules (D27, R23, R24), from M10 `Playbook`'s (D32, R32) and from M12
+  `Workspace`'s with its required fields (D37, R37), from their Java classes to `charts/factory/crds/` (D15) when
+  `make operator-crd` runs, and the files are committed; `./gradlew check` fails, naming `make operator-crd`, when a
+  generated file differs from the committed one. The classes of the sync call's shapes, from M8 `JobOutcome`'s
+  ([contracts](contracts.md) D19), from M9 the run call's, `RunObserved` and `RunAnswer` ([contracts](contracts.md)
+  R22), from M10 the playbook call's, `PlaybookObserved` and `PlaybookAnswer` ([contracts](contracts.md) R23), and from
+  M12 the workspace call's, `WorkspaceObserved` and `WorkspaceAnswer` ([contracts](contracts.md) R24), are generated
+  from their JSON Schemas in [schemas/](schemas/) ([contracts](contracts.md) R19), so those shapes keep one home.
 
 ### Runs and messages (M9)
 
@@ -685,6 +730,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   or that call's answer is still due: R26 calls again or, for a `Refused` run, marks it. A `Refused` run is final: it
   is called again only once it is being deleted (R26, R31). Every change of a run's `phase`, and every refused run and
   message, has an event on it, a Warning for a `Failed` or `Refused` run and a refused message, else a Normal one.
+  (M12) Between the run's status and its messages', R42 sets the run's workspace label from the answer.
 - **R30** (D29) A run with a `RunMessage` of `type` `cancel` that isn't `Refused`, one without a `phase` included, has
   each of its `FactoryJob`s that isn't being deleted deleted in each reconcile, before its call (R26), also when the
   orchestrator doesn't answer, and gets no `FactoryJob` while it has one (R28). Each ends and is reported as R15b says:
@@ -736,9 +782,68 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   R33 adds it, and Kubernetes deletes the `Playbook`. It writes no status then. A `Playbook` deleted without the
   finalizer gets no call (Not in scope).
 
+### Workspaces (M12)
+
+- **R37** (M12, D37) A `Workspace` has the `status` subresource, the short name `ws` and the printer columns Ready (its
+  `Ready` condition's status), Repos (`status.repos`), Context (`status.contextRepos`), MCP (`status.mcpServers`),
+  Version (`status.version`) and Age. Its name is the workspace's. Its spec:
+  - `repos`, required: an object whose keys are the names of the repos a task may target and whose values are objects
+    with `url`, a string, required, `context`, a list of strings, and `mcpServers`, a list of strings;
+  - `contextRepos`: an object whose keys are names and whose values are objects with `url`, a string, required;
+  - `mcpServers`: an object whose values are objects, each kept whole, which the definition keeps under
+    `x-kubernetes-preserve-unknown-fields`;
+  - `rules`: a string.
+
+  The definition gives them these JSON types, these required fields and no other rule (D37), and the spec may change
+  after the `Workspace`'s creation. Its status, which only the operator writes (R40): `version`, the version of the
+  workspace the orchestrator decides with for its name ([orchestrator](orchestrator.md) R66), absent when none;
+  `repos`, `contextRepos` and `mcpServers`, the numbers of targets, context repos and catalog entries of that version,
+  absent when it has none; they stand in the status because a printer column, a JSON path, can't count an object's
+  entries; `observedGeneration`, the `generation` of the spec the answer it holds was given for; and `conditions`,
+  `Ready`. A `Workspace` has no status before its first answer.
+- **R38** (M12, D38) The `Workspace` controller reconciles a `Workspace` at its creation, at each change of its spec (a
+  new `generation`), at its deletion, at the operator's start and a Lease's handover, and at least every 10 minutes
+  (D38); a write of its own status makes no reconcile. A reconcile, in this order, each step to its end before the
+  next:
+  1. a `Workspace` being deleted goes to R41; otherwise its finalizer `shibui-runtime.crichter.io/record` is added when
+     it has none (D38), with a JSON Patch that replaces the list whole, as a run's (as found);
+  2. the call (R39);
+  3. the status from the answer (R40).
+
+  A step that fails ends the reconcile, which JOSDK retries with the run controller's retry (R27); nothing of an answer
+  is written before the call has answered 200.
+- **R39** (M12, D38) The call: `POST <FACTORY_ORCHESTRATOR_URL>/workspaces/<name>/sync` with R17's header and the
+  contracts' `WorkspaceObserved` ([contracts](contracts.md) R24): `spec`, the `Workspace`'s spec as it holds it, and
+  `deleted`, true only for R41's call. A 200 is the `WorkspaceAnswer`, given once the orchestrator's unit has committed
+  ([orchestrator](orchestrator.md) R64). Anything else (no answer within 300 seconds, a refusal, a 404 from an
+  orchestrator that doesn't serve the route yet, a 503) is logged with a Warning event `WorkspaceCallFailed` on the
+  `Workspace` and fails the reconcile (R38); the `Workspace`'s status stays as it was.
+- **R40** (M12, D38) From each 200 to a call that isn't R41's, the operator writes the `Workspace`'s status: `version`
+  the answer's `workspace_version`, removed when the answer has none; `repos`, `contextRepos` and `mcpServers` the
+  answer's `repos`, `context_repos` and `mcp_servers`, each removed when the answer has none; `observedGeneration` the
+  `generation` it read before the call; `Ready` `True` with the reason `Checked` and an empty message when the answer
+  says `ready`, else `False` with the reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime`
+  changes only when its status does. Every answer that changes the status's `version`, one of its three counts, or
+  `Ready`'s status or message has an event on the `Workspace`: a Warning naming the answer's `message` while `Ready` is
+  `False`, else a Normal one naming the version.
+- **R41** (M12, D38) A `Workspace` being deleted (its `deletionTimestamp` set): the operator calls as R39 says, with
+  `deleted` true, until a call is answered 200; then it removes the finalizer `shibui-runtime.crichter.io/record`, as
+  R38 adds it, and Kubernetes deletes the `Workspace`. It writes no status then. A `Workspace` deleted without the
+  finalizer gets no call (Not in scope).
+- **R42** (M12, D39) From each 200 of the run call (R27) whose `RunAnswer` names a `workspace`
+  ([contracts](contracts.md) R22), once R29 has written the run's status and before its messages' verdicts, the
+  operator sets the run's label `shibui-runtime.crichter.io/workspace` to that name when the run has no such label or
+  one with another value, by a patch of the run's metadata, as R25 patches a message's; a patch that fails fails the
+  reconcile (R26), which JOSDK retries. The orchestrator's check keeps a workspace's name to a label's value (at most
+  63 characters, [orchestrator](orchestrator.md) R65). An answer without a `workspace` (a refused run's, a task
+  without a workspace's, or one from an orchestrator before M12's second step, [contracts](contracts.md) D36) changes
+  no label, and the operator never removes one: a run keeps the workspace its task was recorded with
+  ([orchestrator](orchestrator.md) R71), also once its repo has moved to another. Neither a `FactoryJob` nor a
+  `RunMessage` gets the label.
+
 ## Not in scope
 
-- `ClaudeAgent` and `Workspace`.
+- `ClaudeAgent`.
 - A finalizer on a worker's pod (D23): the message a worker writes at its deadline is lost.
 - A `FactoryJob` whose spec is changed after its creation: nothing refuses it, and the operator reads the spec as it
   finds it.
@@ -763,6 +868,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - (M10) A rule on a `Playbook`'s name, keys or size in the definition (D32); a `Playbook` whose finalizer is removed by
   hand, which the orchestrator never learns is deleted, so its playbook stays in use (D34); a `Playbook` in another
   namespace than the operator's, which it doesn't watch (R1).
+- (M12) A rule on a `Workspace`'s name, its keys, its URLs or its size in the definition (D37); a `Workspace` whose
+  finalizer is removed by hand, which the orchestrator never learns is deleted, so its repos keep taking tasks (D38); a
+  `Workspace` in another namespace than the operator's, which it doesn't watch (R1); the workspace's label on a
+  `FactoryJob` or a `RunMessage`, and removing a run's label (R42).
 
 ## Open checks
 
@@ -792,6 +901,10 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
   the rules of R23 and R24 in the generated definitions (the mock server doesn't run them), offline.
 - **A8** (M10) `operator/src/test/`: R32 to R36 and D32 to D35, R19's and R20's M10 parts (the three controllers only
   in the Lease's holder, the three routes with one token), with the playbook call's server stubbed, offline.
+- **A9** (M12) `operator/src/test/`: R37 to R42 and D37 to D39, R19's, R20's and R29's M12 parts (the four controllers
+  only in the Lease's holder, the four routes with one token, the run's label between its status and its messages'),
+  with the workspace call's and the run call's servers stubbed, and R37's types and required fields in the generated
+  definition (the mock server doesn't check them), offline.
 
 Integration runs on a deployment, by hand:
 
@@ -892,13 +1005,35 @@ M10's ([contracts](contracts.md) D31), after its third step:
   growing intervals of at most a minute, each failure an event, its status as it was; the orchestrator back, the
   change's answer makes it `Ready` with the new version.
 
+M12's ([contracts](contracts.md) D36), I29 to I31 after its second step, I32 after the switch. The `Workspace` of I29
+to I31 targets a repo that no other `Workspace` targets and, until M12's cleanup, that the deployment's mounted
+`repos.toml` doesn't hold ([orchestrator](orchestrator.md) D60), so no task of the deployment changes its workspace:
+
+- **I29** (M12) A `Workspace` applied with `kubectl apply`, with one target, one context repo, one MCP server and a
+  rule: it gets the finalizer and goes `Ready` `True` `Checked`, `kubectl get ws` showing its version and the counts 1,
+  1 and 1, and its `observedGeneration` is its `generation`.
+- **I30** (M12) A broken change to it (a `context` entry that names no repo of the workspace): `Ready` `False`
+  `Invalid`, its message the check's text naming the repo and the entry, a Warning event, and its version and counts
+  still the earlier ones; the change undone, `Ready` `True` again with that version.
+- **I31** (M12) A second `Workspace` that names the first one's target: `Ready` `False` `Invalid`, its message naming
+  the first workspace. The first deleted: its finalizer holds it until its call with `deleted` is answered, then it
+  goes, and the second is `Ready` `True` within 10 minutes, without a change to it (D38). Then the second deleted.
+- **I32** (M12) After the switch, a task on a repo of the deployment's `Workspace`: its run carries the label
+  `shibui-runtime.crichter.io/workspace` with the workspace's name,
+  `kubectl get pbr -l shibui-runtime.crichter.io/workspace=<name>` lists it, and k9s's Enter on the `Workspace` lists
+  its runs, with [OVERVIEW.md](../OVERVIEW.md)'s `jumps.yaml`.
+
 ## Stops
 
 - An operator that would need RabbitMQ, Postgres, S3 or a contract other than the sync call's shapes, from M9 the run
-  call's too ([contracts](contracts.md) R22) and from M10 the playbook call's ([contracts](contracts.md) R23), and,
-  from M8, the worker's outcome.
+  call's too ([contracts](contracts.md) R22), from M10 the playbook call's ([contracts](contracts.md) R23) and from
+  M12 the workspace call's ([contracts](contracts.md) R24), and, from M8, the worker's outcome.
 - (M9) A run's or a message's spec written by the operator.
 - (M10) A `Playbook`'s spec written by the operator.
+- (M12) A `Workspace`'s spec written by the operator.
+- (M12) A definition of `Workspace` that fabric8's generator can't write from its Java classes as R37 gives it (an
+  object whose values are objects each kept whole under `x-kubernetes-preserve-unknown-fields`, as `mcpServers`'s), or
+  that the API server refuses.
 - A ServiceAccount token in a worker's pod outside its sidecar ([k8s](k8s.md) D42), or anything that needs job code
   to reach the Kubernetes API.
 - A change to the cluster's configuration ([k8s](k8s.md) D1), or a version of the definition other than `v1alpha1`.

@@ -243,38 +243,52 @@ for the app, and only a person turns it on again (linear R37).
 
 ## Adding a target repo
 
-The repos a job can target are the tables of the workspace's `repos.toml` ([specs/worker.md](specs/worker.md) D29 to
-D31), rendered from the deployment's values, its `workspace.repos`, and mounted at `/opt/factory/conf/repos.toml` (k8s
-D34, D35); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
+The repos a job can target are the targets of the deployment's `Workspace`s, its `spec.repos`, each repo a target of
+one workspace at most ("A deployment's workspaces", below; [specs/worker.md](specs/worker.md) D29 to D31, D54). Until
+M12's cleanup, a repo no `Workspace` has comes from the deployment's values, its `workspace.repos`, rendered into
+`repos.toml` and mounted at `/opt/factory/conf/repos.toml` (k8s D34, D35). To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
    that names the checks a job runs, or says CI is the check.
-2. In the deployment's values: its table in `workspace.repos`, its URL on github.com or gitlab.com, the hosts `FORGES`
-   knows ([specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside
-   it; a public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list
-   may name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31,
-   R34), or no key for none. `srt conf check --values` checks them ([specs/clients.md](specs/clients.md) R2), and the
-   deployment's deploy takes them to its cluster.
+2. In its workspace's file: its entry in `spec.repos`, its `url` an `https://` URL on github.com or gitlab.com, the
+   hosts `FORGES` knows ([specs/playbooks.md](specs/playbooks.md) D32), with no user name or password in it, and its
+   `context` list, the other repos its jobs read beside it, each a target of the same workspace or one of its
+   `contextRepos`; a public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another
+   repo's list may name it too. Its `mcpServers` list, the servers of the workspace's catalog every job there gets
+   (below; worker D31, R34), or no key for none. `srt conf check` checks the file
+   ([specs/clients.md](specs/clients.md) R2), and the orchestrator checks it again once it is applied: `kubectl get
+   ws` shows it `Ready`, and the next task can use the repo, with no deploy. Until M12's cleanup, on a deployment
+   without a `Workspace`, the repo's table goes into its values' `workspace.repos` instead (`mcp_servers` for the
+   servers), checked with `srt conf check --values`, and reaches the cluster with the deploy.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in the team the app serves, outside any label group ("The Linear adapter's setup",
    step 6).
 
 ## The MCP catalog
 
-A job gets the MCP servers its template's tool policy names and those of its repo's `mcp_servers` list in the
-workspace's `repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
+A job gets the MCP servers its template's tool policy names and those of its repo's `mcpServers` list in its
+workspace, which the render adds to that policy, each with its allow rule `mcp__<name>`
 ([specs/worker.md](specs/worker.md) D31, R34; [specs/playbooks.md](specs/playbooks.md) D43). Every name comes from the
-workspace's catalog `mcp-servers.json`, at `/opt/factory/conf/mcp-servers.json` in a worker's pod; a repo's own
-`.mcp.json` is ignored (worker D15). The catalog's rules (worker D31):
+workspace's catalog, its `spec.mcpServers`, whose entries the job's spec carries
+([specs/contracts.md](specs/contracts.md) R25); a repo's own `.mcp.json` is ignored (worker D15). Until M12's cleanup, a
+repo no `Workspace` has takes them from the values' `workspace.mcpServers`, mounted at
+`/opt/factory/conf/mcp-servers.json` in a worker's pod. The catalog's rules (worker D31):
 
 - Remote HTTP servers only: no local commands (`npx`, `uvx`), which would run fetched code with the job's tokens.
 - No server that needs an interactive login (such as Linear's) or acts outward (such as email).
-- Adding a server is a change in the deployment's values: its entry in `workspace.mcpServers`, then the `mcp_servers`
-  lists in `workspace.repos` of the repos whose jobs get it, checked with `srt conf check --values`, which checks every
-  name against the catalog ([specs/clients.md](specs/clients.md) R2); `examples/values.yaml`'s `docs-search` is an
-  example. Jobs get it once the deployment deploys, since each new worker pod reads `factory-conf`'s current content
-  (k8s D34, D35).
+- No secret in an entry: the workspace stands in Postgres and in every `FactoryJob`. A server that needs one, a token
+  in a header, names it as a variable of the workers' environment, which Claude Code fills in from it:
+  `"Authorization": "Bearer ${DOCS_SEARCH_TOKEN}"`, with `DOCS_SEARCH_TOKEN` a line of `.env.docker`, so a key of
+  `factory-env-docker`, which every worker gets ("The Secrets", below). A name that ends in `_TOKEN`, `_KEY`, `_SECRET`
+  or `_PASSWORD` is masked in the job's artifacts and log (worker R19). A variable that isn't set is sent as the text
+  `${DOCS_SEARCH_TOKEN}`: the server refuses it, and the job runs without that server's tools (Claude Code 2.1.353,
+  Dec 20 2026). Every job of the deployment can read the variable, as it can `.env.docker`'s other secrets (worker
+  D22).
+- Adding a server is a change to the workspace: its entry in `spec.mcpServers`, then the `mcpServers` lists of the
+  repos whose jobs get it, checked with `srt conf check`, which checks every name against the catalog
+  ([specs/clients.md](specs/clients.md) R2); `examples/workspaces/example.yaml`'s `docs-search` is an example. Jobs get
+  it from the next job of each task on, once the `Workspace` is `Ready` with the new version.
 
 ## The Secrets
 
@@ -363,12 +377,12 @@ A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `
 
 ## The chart's definitions
 
-The chart's `crds/` holds the definitions of the factory's five resources, `FactoryJob`, `JobResult`, `PlaybookRun`,
-`RunMessage` and `Playbook`, generated from the operator's classes ([specs/operator.md](specs/operator.md) R22, D15).
-Helm installs `crds/` only with a release's first install and never upgrades it, and an upgrade that brings a kind the
-cluster doesn't know fails. So apply the chart's definitions before each upgrade, those of what that upgrade installs
-([specs/k8s.md](specs/k8s.md) R11). They are cluster-wide objects, so this needs rights on the whole cluster, not only
-on the release's namespace.
+The chart's `crds/` holds the definitions of the factory's resources, `FactoryJob`, `JobResult`, `PlaybookRun`,
+`RunMessage`, `Playbook` and, from M12, `Workspace`, generated from the operator's classes
+([specs/operator.md](specs/operator.md) R22, D15). Helm installs `crds/` only with a release's first install and never
+upgrades it, and an upgrade that brings a kind the cluster doesn't know fails. So apply the chart's definitions before
+each upgrade, those of what that upgrade installs ([specs/k8s.md](specs/k8s.md) R11). They are cluster-wide objects, so
+this needs rights on the whole cluster, not only on the release's namespace.
 
 From a checkout, at the commit the deploy runs:
 
@@ -385,8 +399,8 @@ helm pull oci://ghcr.io/christianrichter/charts/shibui-runtime --version <versio
 kubectl apply -f "$dir/shibui-runtime/crds/"
 ```
 
-Not `helm show crds`: it prints the five definitions without separators between them, so kubectl reads them as one and
-applies only the last, `RunMessage`, without an error (helm 3.22.2, Dec 18 2026).
+Not `helm show crds`: it prints the definitions without separators between them, so kubectl reads them as one and
+applies only the last, without an error (helm 3.22.2, Dec 18 2026, with the five of then: only `RunMessage`).
 
 A deploy that a merge to master triggers (CI's job `deploy`, [specs/k8s.md](specs/k8s.md) D37) applies the chart's
 definitions itself, before its upgrade.
@@ -472,6 +486,83 @@ Who may create or change a `Playbook` programs the factory's jobs: their prompts
 `tools.credentials`, the forge tokens; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md)
 D47). The chart grants it only to the operator.
 
+## A deployment's workspaces
+
+(M12) A deployment's workspace is a `Workspace` in the release's namespace (DESIGN.md "Workspaces";
+[specs/operator.md](specs/operator.md) R37): its target repos, the repos only read there, its MCP catalog and its
+rules. Write each as a file of its own in the deployment's repo, one YAML document per file, at
+`conf/workspaces/<name>.yaml`, where `srt conf check conf/` finds it ([specs/clients.md](specs/clients.md) R2):
+
+```yaml
+apiVersion: shibui-runtime.crichter.io/v1alpha1
+kind: Workspace
+metadata:
+  name: example                # lower case, digits and `-`, at most 63 characters
+spec:
+  repos:                       # the targets: a repo is a target of one workspace at most
+    web-app:
+      url: https://github.com/example-org/web-app.git
+      context: [shared-lib]    # read beside its clone: targets of this workspace or its contextRepos
+    shared-lib:
+      url: https://gitlab.com/example-org/shared-lib.git
+      mcpServers: [docs-search]
+  contextRepos:                # only read here, never a target here; may be another workspace's target
+    style-guide:
+      url: https://github.com/example-org/style-guide.git
+  mcpServers:                  # the catalog ("The MCP catalog", above)
+    docs-search:
+      type: http
+      url: https://mcp.example.com/mcp
+  rules: |                     # the workspace's rules, a bullet list without a heading (worker R31, D35)
+    - **Run the repo's checks before you push.** Its CLAUDE.md names them.
+```
+
+Check it, apply it server-side, and wait until the orchestrator has checked it:
+
+```bash
+srt conf check conf/
+kubectl -n factory apply --server-side -f conf/workspaces/example.yaml
+kubectl -n factory wait --for=condition=Ready --timeout=3m ws/example
+kubectl -n factory get ws
+```
+
+The operator sends it to the orchestrator, which checks it, records its version and uses it from every task's next job,
+with no pod restarted ([specs/orchestrator.md](specs/orchestrator.md) D56). `Ready` true with its `version` and its
+counts (Repos, Context, MCP) once checked; `Ready` false with the check's text in its message when it fails, and the
+version before it, if any, stays in use. A running job ends with what it started with.
+
+- **A repo moved to another workspace:** take it out of the first and apply that, then add it to the second and apply
+  that. In the other order the second is `Ready` false, naming the first, until its next call, at most 10 minutes
+  later ([specs/operator.md](specs/operator.md) D38); a decision of a task on that repo in between asks you
+  ([specs/orchestrator.md](specs/orchestrator.md) D58).
+- **A deleted workspace** (`kubectl -n factory delete ws example`, while the operator and the orchestrator run, since
+  its finalizer waits for them): its repos take no new task, and a task on one of them waits at its next decision
+  with a question naming the repo; a running job goes on.
+- **Who may change one** chooses the repos the factory's tokens clone and push to, the rules every job follows and the
+  MCP servers its jobs call; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md) D52). The
+  chart grants it only to the operator.
+
+Until M12's cleanup, the chart's `workspace` values still serve every repo no `Workspace` has, whole, and a
+`Workspace` that has a repo serves it whole ([specs/orchestrator.md](specs/orchestrator.md) D60). The switch, on a
+deployment ([specs/contracts.md](specs/contracts.md) D36, step 4): write its values' `workspace` as a `Workspace`
+(`workspace.repos` as `spec.repos`, each repo's `mcp_servers` as `mcpServers`, `workspace.mcpServers` and
+`workspace.rules` as they are), check it with `srt conf check conf/`, apply it as above in the deployment's deploy,
+after the chart, and wait for it as the `Playbook`s are waited for; then its check drops `--values`. Until the cleanup
+a change goes into the `Workspace`, while the chart still needs the values' `workspace` to render. The way back before
+the cleanup: delete the `Workspace`, and the values serve its repos again.
+
+Merge M12's cleanup only when every repo of the deployment's `workspace.repos` is a target of a `Workspace` that is
+`Ready`, the deployment's check no longer passes `--values`, and no job without its workspace's part is queued or
+running ([specs/contracts.md](specs/contracts.md) D36):
+
+```bash
+kubectl -n factory get ws
+kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -At -c "select count(*) from jobs where state in ('queued', 'running') and workspace is null"
+```
+
+The count is 0. After its deploy, remove `workspace` from the deployment's values, which the chart no longer reads
+([specs/k8s.md](specs/k8s.md) D54).
+
 ## Build
 
 ```bash
@@ -481,7 +572,8 @@ make build                  # docker build -t shibui-runtime ...
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the factory's workspace file `docker/workspace.md` to `/opt/factory/`, and no playbooks and no
-workspace's files: a deployment mounts its workspace's files through the chart `charts/factory/`
+workspace's files: a deployment applies its workspaces as `Workspace`s ("A deployment's workspaces", above), until
+M12's cleanup beside its values' workspace, whose files the chart `charts/factory/` mounts
 ([specs/k8s.md](specs/k8s.md) D35; worker R23, D29), and gets its playbooks as `Playbook`s, the chart's and its own
 ("A workspace's playbooks", above). The
 `shibui-runtime` package is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s
@@ -555,13 +647,14 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 
 ## Uninstall
 
-Each `Playbook`, the chart's and the workspace's, carries the operator's finalizer, which only a running operator
-removes, once the orchestrator has recorded the delete ([specs/operator.md](specs/operator.md) R36). So delete the
-`Playbook`s while the operator and the orchestrator still run, then the release; without an operator nothing removes
-their finalizer ([specs/k8s.md](specs/k8s.md) D51):
+Each `Playbook`, the chart's and the workspace's, and from M12 each `Workspace`, carries the operator's finalizer, which
+only a running operator removes, once the orchestrator has recorded the delete ([specs/operator.md](specs/operator.md)
+R36, R41). So delete the `Playbook`s and the `Workspace`s while the operator and the orchestrator still run, then the
+release; without an operator nothing removes their finalizer ([specs/k8s.md](specs/k8s.md) D51):
 
 ```bash
 kubectl -n factory delete pb --all
+kubectl -n factory delete ws --all
 helm uninstall factory -n factory
 ```
 
@@ -577,7 +670,7 @@ kubectl -n factory delete fj --all
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
 - Under `/opt/factory/` the factory's workspace file `workspace.md`; no playbooks and no workspace's files
-  (`/opt/factory/conf/` holds only what a deployment mounts)
+  (`/opt/factory/conf/` holds only what a deployment mounts, until M12's cleanup)
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

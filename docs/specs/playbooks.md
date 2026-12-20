@@ -1,7 +1,8 @@
 # Playbooks
 
 - **Milestone:** M3; M4 (a task's Linear issue in implement's and fix's prompts, D34,
-  [linear](linear.md) R41, R43, R44); M10 (a workspace's playbooks as `Playbook` resources, D61).
+  [linear](linear.md) R41, R43, R44); M10 (a workspace's playbooks as `Playbook` resources, D61); M12 (a task's repo
+  from its `Workspace` in the render, D65).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `playbooks/<name>/` (the playbooks, which the chart installs as `Playbook`s, [k8s](k8s.md) D51),
   `src/shibui_runtime/factory/playbooks/` (loading, checking and rendering them; used by the orchestrator, the API and
@@ -242,10 +243,12 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   github.com failed at the MR step. D32 extends D19 to D30 to GitHub; they stay as written. The commands' flags were
   checked in the image's gh 2.103.3 on Nov 6 2026, and the draft and ready rows in glab 1.128.0 and gh 2.104.0 on Nov 23
   2026 (D54).
-  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
-    (`github.com`, `gitlab.com`; `forge()` in `repos.py`). An unknown repo or host raises, and never defaults to GitLab;
-    a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no `.factory/`, no
-    task field and nothing in the contracts: a new repo needs only its table in the workspace's `repos.toml`
+  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL (`github.com`, `gitlab.com`; `FORGES`
+    in `repos.py`): from M12 the URL in the task's repo's `Workspace` (D65), and until M12's cleanup, for a repo no
+    `Workspace` has, the URL in the factory's `REPO_URLS` (`forge()`). An unknown repo or host raises, and never
+    defaults to GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting,
+    no `.factory/`, no task field and nothing in the contracts: a new repo needs only its entry in a `Workspace`'s
+    `repos` ([operator](operator.md) D37), or until M12's cleanup its table in the workspace's `repos.toml`
     ([worker](worker.md) D29).
   - implement, fix and report choose each forge's commands by `task.forge`, in the same steps.
   - The words stay: `mr_url`, `mr_title`, `mr_description`, `mr_fields`, `playbook.md`'s prose, the router's frame and
@@ -431,7 +434,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - The task's cost stays the total across its stints. The done rule's `complete` summary names it, `task.cost_usd`,
     across all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line sums
     every job of the task, the earlier stints' included (R17).
-- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34) (Christian, Nov 13 2026).
+- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34), from M12 its `mcpServers` in
+  its `Workspace` (D65) (Christian, Nov 13 2026).
   The choice is the repo's, not the playbooks': a repo such as `shared-lib` needs `docs-search` in every kind of job,
   and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
   into the job spec's `tools` after both of its sources, a template's front matter (R8) and the task's job template
@@ -443,7 +447,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 
   The order is kept and nothing stands twice: a template that already names the server, or already allows its rule, has
   it once. `disallowed_tools` and the rest of `tools` stay as the template has them, and a repo without servers renders
-  as before. The templates and the API's check of a task's job template ([api](api.md) R5) don't change.
+  as before. The templates and the API's check of a task's job template ([api](api.md) R5) don't change. (M12) Every
+  server the merged `mcp_servers` names, the template's own ones too, has its entry in the job's `workspace` field,
+  and one the workspace's catalog lacks fails the render (D65).
 - **D44** A plan's `summary` ends with its questions written out in full, each as it stands in `questions`, or says that
   there are none, and never points to them elsewhere ("listed below", "see `questions`") (Christian, Nov 14 2026):
   "Your questions last" was read two ways, and one plan pointed to a question "below", where nothing followed.
@@ -707,6 +713,22 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - A note whose texts hold no token and no whitespace but single spaces between words is the same as before this
     decision, to the byte.
 
+Christian's, Dec 20 2026, with M12's spec:
+
+- **D65** (M12) The render takes the task's repo from its workspace, the `Workspace` that has the repo as a target
+  ([orchestrator](orchestrator.md) R70), which the orchestrator passes it: `task.forge` from the host of the
+  workspace's URL for the repo (D32), the repo's MCP servers from the repo's `mcpServers` there (D43), and the job
+  spec's `workspace` field ([contracts](contracts.md) R25): the workspace's name and version, the repo's URL, its
+  context repos with their URLs in the repo's `context` order, the entry in the workspace's `mcpServers` of every server
+  the merged `tools.mcp_servers` names, as it is, and the workspace's `rules`, `""` when it has none (Christian, Dec 20
+  2026). A server the catalog lacks, the template's own or the task's job template's, fails the render with a
+  `RenderError` naming it, a rendering error as R7 has it: for a first job a question ([orchestrator](orchestrator.md)
+  R7), for a decision its verdict, back to the router ([orchestrator](orchestrator.md) R33). The field counts in the
+  spec's 256 KiB (R8). Until M12's cleanup a repo no `Workspace` has renders as before, from `REPO_URLS` and
+  `REPO_MCP_SERVERS`, and its job has no `workspace` field ([orchestrator](orchestrator.md) D60). Why: the worker
+  needs no mounted file (a job carries its part, [worker](worker.md) D54), a missing server shows at the render, before
+  a pod starts, where the worker's setup failed it, and the templates and the playbooks don't change.
+
 ## Requirements
 
 ### The format
@@ -809,7 +831,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
 - **R7** A template's prompt and `ref` are rendered with Jinja2's `SandboxedEnvironment`, `StrictUndefined`, no
   autoescaping, and this context:
   - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`, `forge` (`github` or `gitlab`,
-    from the host of the repo's URL in the factory's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
+    from the host of the repo's URL in its `Workspace`, D65, or until M12's cleanup, for a repo no `Workspace` has, in
+    the factory's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
     without one, D34, [linear](linear.md) R41);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
     `approves_job_id` (the job an approval, a rejection or a question names, its ID as text, or none, D51),
@@ -829,7 +852,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   key or a value is added in one merge and used by a playbook in a later one, and it is removed only once no current
   version uses it (Christian, Dec 18 2026). Why: a playbook and the image that renders it can now differ for a moment,
   since the built-in playbooks reach a deployment as the chart's `Playbook`s ([k8s](k8s.md) D51). A rendering error (an
-  undefined variable, an exception, a sandbox refusal, a repo or a host without a forge, D32) is the decision's verdict,
+  undefined variable, an exception, a sandbox refusal, a repo or a host without a forge, D32, a server the workspace's
+  catalog lacks, D65) is the decision's verdict,
   and it goes back to the router
   ([orchestrator](orchestrator.md) R33).
 - **R8** The job spec: `repo` the task's; `ref` the rendered `ref`; `session` per R9; `prompt` the rendered prompt and,
@@ -837,8 +861,9 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   schema; `tools`, `model`, `effort` and `limits` from the front matter, with the repo's MCP servers merged into `tools`
   (D43; the same for a task's job template, R4) and `limits.max_budget_usd` the smaller of the template's and what is
   left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `pool` `default`; `inputs` the task's
-  inputs of R7's `messages`, for every playbook ([inputs](inputs.md) R10). It must validate as a `ClaudeJob`, and its
-  JSON is at most 256 KiB ([api](api.md) D22).
+  inputs of R7's `messages`, for every playbook ([inputs](inputs.md) R10); (M12) `workspace` D65's field, for a repo of
+  a `Workspace`, for every playbook. It must validate as a `ClaudeJob`, and its JSON, the field included, is at most
+  256 KiB ([api](api.md) D22).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed, on every
   decision (D18); with none, a new session. A resume restores the session's newest upload in S3, whichever template's
@@ -1078,6 +1103,8 @@ matter's (D46).
 - Relaxing the plan approval per repo (DESIGN.md "Guards": once the factory has earned it).
 - (M10) Pinning a task to its playbook's version: a task's next decision uses the version current then
   ([orchestrator](orchestrator.md) R63).
+- (M12) Playbooks per workspace: every workspace of a factory has all of its playbooks; and pinning a task to its
+  workspace's version: a task's next job takes the version current then (D65).
 
 ## Open checks
 
@@ -1110,6 +1137,10 @@ Offline, in CI:
   and its limits, the templates, every template's prompt on both forges with a Linear issue and without one, the prose;
   the walks from the text to the report with the second review's finding open, implement's question and the resumed
   implement, a reply after the end, and a fix without a commit before the first review), offline.
+- **A12** (M12) `tests/test_factory_playbooks.py`: D65, with R7's, R8's, D32's and D43's M12 parts (the forge from the
+  workspace's URL, the repo's servers from the workspace, the `workspace` field with the entries of the template's and
+  the repo's servers and the rules, a server the catalog lacks failing the render; a repo from the mounted file
+  rendering as before, without the field), offline.
 
 Integration runs, on the image on a deployment, recorded at the time with their evidence. I1 and I2 ran on Compose;
 their records are in their MR's description:
