@@ -95,7 +95,7 @@ async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
 
 # --- A14: the context repos (R33, D30) ---
 
-# delta's context repos (the fixture's repos.toml), each at a master commit of its own
+# delta's context repos (the fixture's Workspace), each at a master commit of its own
 CONTEXT = ('alpha', 'beta', 'gamma')
 COMMITS = {name: str(i) * 40 for i, name in enumerate(CONTEXT, 1)}
 REV_PARSE_MASTER = ['git', 'rev-parse', '--verify', '--end-of-options', 'origin/master^{commit}']
@@ -314,7 +314,7 @@ def workspace_runner() -> FakeRunner:
 
 
 async def test_a_jobs_workspace_gives_its_context_repos_from_their_urls(tmp_path: Path) -> None:
-    """A28, R43, R33, R13, R14: the field's context repos, which repos.toml doesn't have, in its order, each cloned from
+    """A28, R43, R33, R13, R14: the field's context repos, which the fixture's Workspace doesn't have, in its order, each cloned from
     its URL at its path, at master, without a push URL; context.json's commits and the settings from their names."""
     spec = job_spec(repo='web-app', workspace=job_workspace())
     runner = workspace_runner()

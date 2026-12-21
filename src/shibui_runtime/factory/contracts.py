@@ -178,8 +178,8 @@ class JobContextRepo(_Model):
 
 
 class JobWorkspace(_Model):
-    """The job's part of the workspace that has its repo as a target (R25, D35), which the worker takes in place of the
-    mounted files (worker R43, D54)."""
+    """The job's part of the workspace that has its repo as a target (R25, D35), from which the worker takes the repo's
+    URL, its context repos, its MCP servers and its rules (worker R43, D54)."""
 
     name: str = Field(pattern=NAME_PATTERN.pattern, description="The workspace's name.")
     version: str = Field(pattern=r'^[0-9a-f]{64}$', description="The workspace's version (orchestrator R65, R66).")

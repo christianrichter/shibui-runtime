@@ -3,13 +3,13 @@
 - **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job); M7 (the job
   from a file the operator mounts, exit 5); M8 (the outcome as the termination message, the ready and alive files);
   M8b (the result handed to the pod's sidecar, which writes it into the job's `JobResult`); M9 (the stop on SIGTERM,
-  and from its cleanup no cancel through the status events); M10 (D29's workspace playbooks as `Playbook` resources);
-  M11 (the live output as log lines, and no broker); M12 (the job's part of its `Workspace` in its spec, D54).
+  and from its cleanup no cancel through the status events); M10 (a workspace's playbooks as `Playbook` resources,
+  [playbooks](playbooks.md) D61); M11 (the live output as log lines, and no broker); M12 (the job's part of its
+  `Workspace` in its spec, D54, and from its cleanup no conf directory, D29).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `repos.py`
-  (until M12's cleanup the conf directory, and the target repos, their context repos and their MCP servers from its
-  `repos.toml`, D29 to D31; the clone paths, the forge, git's credential helper), `proc.py` (a setup command in its own
-  process group, D19; shared with the router's call), `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude
+  (the clone paths, the forge, git's credential helper), `proc.py` (a setup command in its own process group, D19;
+  shared with the router's call), `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude
   Code's credential, shared with the orchestrator and `srt replay`) and `storage.py` (S3, shared with the API,
   [inputs](inputs.md) R6 and [api](api.md) R26). From M8b the result sidecar, `src/shibui_runtime/factory/sidecar/`
   (D49). Contracts: [contracts.md](contracts.md).
@@ -20,7 +20,7 @@ The worker runs one job spec in one container and exits. It reads the spec from 
 restores the session it continues, runs Claude Code headless with the job's result schema, logs what happens, uploads
 the session and the job's files to S3, from M8b hands a finished job's result to its pod's sidecar, which writes it into
 the job's `JobResult`, and writes its outcome as its container's termination message (M8). It keeps
-nothing: no mounts but its job file and, until M12's cleanup, the workspace's files (R24), no memory, no database. The
+nothing: no mounts but its job file (R24), no memory, no database. The
 [operator](operator.md) starts it and delivers the job (D42), and its log shows what it does (R42). From M9 it stops on
 SIGTERM, which a cancel sends it when the operator deletes its `FactoryJob` (D50); from M11 it reaches no broker (D52);
 from M12 its job's spec carries its part of its workspace: the repo's URL, the context repos, the MCP servers' entries
@@ -59,10 +59,10 @@ and the rules (D54).
 - **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (a
   SessionEnd hook that commits and pushes to master, for one), and the factory has its own guards (from the spec
   check; Christian, Nov 2 2026).
-- **D15** A job gets only the MCP servers its tool policy names, from the workspace's catalog
-  (`mcp-servers.json`, D29; from M12 its `Workspace`'s `mcpServers`, whose entries the job's spec carries, D54); a
-  repo's `.mcp.json` is ignored (from the spec check; Christian, Nov 2 2026). The render adds the servers of the job's
-  repo to that policy, and the catalog's rules are D31's (Nov 13 2026).
+- **D15** A job gets only the MCP servers its tool policy names, from the workspace's catalog, its `Workspace`'s
+  `mcpServers`, whose entries the job's spec carries (D54); a repo's `.mcp.json` is ignored (from the spec check;
+  Christian, Nov 2 2026). The render adds the servers of the job's repo to that policy, and the catalog's rules are
+  D31's (Nov 13 2026).
 - **D16** Effort is set per job (`effort`, passed as `--effort`). Without it the image's setting holds, today `max`
   with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
 - **D17** The S3 bucket and the workers' AWS identity were created by hand for M1, with one-off AWS CLI commands that
@@ -133,68 +133,21 @@ and the rules (D54).
   among them, from 1.6 s to 8.0 s, the slowest with 710 MB; Nov 13 2026). So the build needs no secret and clones no
   repo (R23). Accepted: a PyPI outage fails a job's setup (reason `setup`), and the router asks Christian
   about the failed job. Every target repo keeps its `make init`, which the worker runs in every job's clone (R9).
-- **D29** The repos a job can target are in one file, the workspace's `repos.toml`, one table per repo with its URL,
-  which every component reads through the factory's `repos.py`: the worker (R9, R33), the API, the orchestrator and the
-  Linear adapter (Christian, Nov 13 2026): the list stood in code, the Dockerfile, tests, specs and docs; the specs and
-  docs point to the file. Adding a repo: `docs/RUNTIME.md`, "Adding a target repo". A table's optional `context` key
-  lists its context repos (D30), read through `REPO_CONTEXT`, and its optional `mcp_servers` key its MCP servers (D31),
-  read through `REPO_MCP_SERVERS`.
-  - (M12) Until M12's cleanup ([contracts](contracts.md) D37): from M12 a deployment's workspace is a `Workspace`
-    resource ([operator](operator.md) D37), and a factory may have several. The orchestrator checks and records each
-    ([orchestrator](orchestrator.md) D56), and the file, the conf directory and everything this item says about them
-    serve only a repo that no `Workspace` has as a target, whole, never mixed with a `Workspace`'s
-    ([orchestrator](orchestrator.md) D60). A job of a repo a `Workspace` has carries its part of it in its spec and
-    reads none of the conf directory's files (D54). The cleanup takes the file's reading out of `repos.py` and every
-    component (Christian, Dec 20 2026). Why: a workspace's change then needs no deploy of the chart and restarts no
-    pod.
-  - The conf directory (Christian, Nov 24 2026): the workspace's files, `repos.toml`, the MCP catalog `mcp-servers.json`
-    (D15) and the workspace's rules `workspace.md` (D35), laid out as the factory reads them, in the format
-    `examples/values.yaml` documents, and its own playbooks, `playbooks/` ([playbooks](playbooks.md) R1; Christian, Nov
-    25 2026). `repos.py`'s `CONF_DIR` is `/opt/factory/conf/`, or `FACTORY_CONF_DIR` when set, which the tests set, and
-    which `srt replay` also reads on the host for the workspace's playbooks ([clients](clients.md) R12): the image, the
-    chart and the env files don't set it. The package ships no `repos.toml`, `docker/` holds no catalog, and the image
-    holds no workspace (R23): a deployment's workspace is its `Workspace`s and, until M12's cleanup, its values'
-    `workspace` ([k8s](k8s.md) D35), and its playbooks are `Playbook` resources ([playbooks](playbooks.md) D61).
-  - On k8s the files arrive through the chart ([k8s](k8s.md) D34, [k8s](k8s.md) D35): its ConfigMap `factory-conf`,
-    rendered from the values' `workspace`, gives `repos.toml` to the API, the orchestrator and the Linear adapter, and
-    `repos.toml`, `mcp-servers.json` and `workspace.md` to every worker, mounted file by file at their paths under
-    `/opt/factory/conf/`. The image holds nothing beneath them, so `/opt/factory/conf/` in a pod holds only what is
-    mounted, and a workspace's playbooks in the API and the orchestrator are those the orchestrator records from
-    `Playbook` resources ([playbooks](playbooks.md) D61).
-  - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
-    and `REPO_MCP_SERVERS` from it: the API imports the names, so it loads the file at its import and a broken one
-    fails its start; the orchestrator reaches it at its first use, a task's check of its repo
-    ([orchestrator](orchestrator.md) R70) or a render, which reads the map when it renders, so a broken one fails there
-    (accepted); the worker reads it in a job's setup; `srt` never reads it, so it works on the host without a
-    workspace, and from M12's step 3 the Linear adapter neither ([linear](linear.md) D33).
-  - Without a workspace, the services stop at start (Christian, Nov 25 2026): a missing file gave a traceback
-    at import, or the orchestrator's failure at its first render. `repos.py`'s `missing_workspace_file` gives the one
-    line `<path> is missing: FACTORY_CONF_DIR names the workspace's directory (default /opt/factory/conf)`. The API's
-    and the orchestrator's `__main__.py` (until M12's step 3 the Linear adapter's too) call it before they import their
-    `main`, and without `CONF_DIR`'s `repos.toml` end with that line on stderr and exit 1, no traceback; the
-    orchestrator now stops at start, not at its first render. The worker reads the repo maps in a job's setup, not at
-    import: a missing `repos.toml`, `workspace.md` (R31), or MCP catalog for a job that names servers (R14) fails the
-    job with `setup` and that line as the detail, and a broken `repos.toml` fails the setup too; its configuration
-    check (R2) doesn't read them. Nothing else is checked at start: a broken `repos.toml` still fails the API at import.
-    From M12's step 3 ([contracts](contracts.md) D36) the Linear adapter reads no `repos.toml` and its start doesn't
-    ask for it ([linear](linear.md) D33); a job with the spec's `workspace` reads none of the three files (D54).
-  - `srt conf check <dir>` ([clients](clients.md) R2) checks a workspace's files, and `srt conf check --values <file>
-    <dir>` the workspace of a values file for the chart; a deployment can run it on its own values. runtime's tests
-    run it with `--values` on `examples/values.yaml`, an example values file that documents the format, with its
-    playbook under `examples/`, which nothing in the factory reads and the image doesn't copy. (M12) From M12's step 2
-    it also checks each `Workspace` file of `<dir>/workspaces/`, `examples/workspaces/example.yaml` among them
-    ([clients](clients.md) D23).
-  - The factory's tests run against a fixture workspace with made-up repos (`tests/fixtures/factory/conf/`, through
-    `FACTORY_CONF_DIR`), and compute their expectations from its file.
-- **D30** Each target repo has a static list of context repos, its table's `context` key in the workspace's `repos.toml`
-  (D29; from M12 its repo's `context` in its `Workspace`, [operator](operator.md) D37), and every job gets its repo's
-  context repos beside its clone, read-only, at master's commit when the job starts (R33) (Christian, Nov 13 2026): a
-  job cloned one repo and could read no other, which blocked cross-repo work and research.
-  - Each name in a list is another repo of the file; (M12) in a `Workspace`, another of its targets or one of its
-    `contextRepos`, repos that are read there and are no target there ([orchestrator](orchestrator.md) R65), whose
-    names and URLs the job's spec carries (D54). A list isn't chosen per task, per Linear label or per playbook:
-    changing one means changing the file or the `Workspace`, which reaches the next job; a running job keeps its
-    spec's. Nothing is pinned per task.
+- **D29** Removed (M12's cleanup, [contracts](contracts.md) D37): no workspace's file under a conf directory:
+  `repos.toml`, the MCP catalog `mcp-servers.json` and the rules `workspace.md` went, with `repos.py`'s reading of them
+  and the services' stop at a start without `repos.toml`. The repos a job can target are the targets of a deployment's
+  `Workspace`s ([operator](operator.md) D37, R37), which the orchestrator checks and records
+  ([orchestrator](orchestrator.md) D56); a job takes its repo's URL, its context repos, its MCP servers and its rules
+  from its spec's `workspace` (D54, R43). `srt replay` reads a workspace's playbooks from `FACTORY_CONF_DIR`
+  ([clients](clients.md) R12).
+- **D30** Each target repo has a static list of context repos, its repo's `context` in its `Workspace`
+  ([operator](operator.md) D37), and every job gets its repo's context repos beside its clone, read-only, at master's
+  commit when the job starts (R33) (Christian, Nov 13 2026): a job cloned one repo and could read no other, which
+  blocked cross-repo work and research.
+  - Each name in a list is another target of the `Workspace` or one of its `contextRepos`, repos that are read there
+    and are no target there ([orchestrator](orchestrator.md) R65), whose names and URLs the job's spec carries (D54). A
+    list isn't chosen per task, per Linear label or per playbook: changing one means changing the `Workspace`, which
+    reaches the next job; a running job keeps its spec's. Nothing is pinned per task.
   - Read-only in three ways (R14, R33): the context repos reach Claude Code as `permissions.additionalDirectories` in
     the job's `--settings` JSON, which lets it read them; the same JSON denies `Edit` under each; and each clone's push
     URL is a path under `/dev/null`, so `git push` fails at once and locally.
@@ -209,19 +162,18 @@ and the rules (D54).
     repo by accident.
   - Accepted: shape, plan and research can't run `git -C` on a context repo's history, since their tool policies allow
     no such command (a follow-up for the playbooks).
-- **D31** Each target repo has a static list of MCP servers from the catalog (D15), its table's `mcp_servers` key in
-  the workspace's `repos.toml` (D29; from M12 its repo's `mcpServers` in its `Workspace`, whose own `mcpServers` is the
-  catalog, [operator](operator.md) D37), and every job of that repo gets them: the render merges them into the job
-  spec's tool policy (R34, [playbooks](playbooks.md) D43) (Christian, Nov 13 2026): no template named `docs-search`, so
-  no job could query it.
+- **D31** Each target repo has a static list of MCP servers from the catalog (D15), its repo's `mcpServers` in its
+  `Workspace`, whose own `mcpServers` is the catalog ([operator](operator.md) D37), and every job of that repo gets
+  them: the render merges them into the job spec's tool policy (R34, [playbooks](playbooks.md) D43) (Christian, Nov 13
+  2026): no template named `docs-search`, so no job could query it.
   - A list isn't chosen per task or per template beyond what the templates already name: changing one means changing
-    the file or the `Workspace`, reviewed in the workspace's repo. Each name is a key of the catalog's `mcpServers`.
+    the `Workspace`, reviewed in the workspace's repo. Each name is a key of the catalog's `mcpServers`.
   - The catalog's rules (Christian, Nov 13 2026): remote HTTP servers only, no local commands (`npx`, `uvx`), which
     would run fetched code with the job's tokens; no server that needs an interactive login (such as Linear's) or acts
-    outward (such as email); adding a server is a change to the workspace's `mcp-servers.json`, or from M12 to its
-    `Workspace`'s `mcpServers`, reviewed there too ([RUNTIME.md](../RUNTIME.md), "The MCP catalog"). Nothing checks an
-    entry's content: the rules are for whoever changes the catalog. A repo's own `.mcp.json` stays ignored (D15): it
-    serves interactive sessions, and a job's branch could change it.
+    outward (such as email); adding a server is a change to its `Workspace`'s `mcpServers`, reviewed there too
+    ([RUNTIME.md](../RUNTIME.md), "The MCP catalog"). Nothing checks an entry's content: the rules are for whoever
+    changes the catalog. A repo's own `.mcp.json` stays ignored (D15): it serves interactive sessions, and a job's
+    branch could change it.
   - (M12) An entry names a secret as `${NAME}`, a header's value as `Bearer ${NAME}` for one, never the secret itself,
     which would stand in the `Workspace`, in the record and in every `FactoryJob`'s spec (D54,
     [store](store.md) R42). `NAME` is a variable of the workers' environment, a key of `factory-env-docker`
@@ -273,15 +225,14 @@ and the rules (D54).
   - (M11) A secret is redacted whole, since each block comes whole: the gap the job events accepted until M11, a
     secret that two consecutive deltas carried in pieces, went with the deltas. `stream.jsonl`'s redaction (R20) still
     handles that case there.
-- **D35** The factory's workspace file, `docker/workspace.md`, and the workspace's rules, the workspace's
-  `workspace.md` (D29; from M12 its `Workspace`'s `rules`, which the job's spec carries, D54), hold every rule a job of
-  any repo follows that no target repo owns, R31 lists them (Christian, Nov 18 2026).
+- **D35** The factory's workspace file, `docker/workspace.md`, and the workspace's rules, its `Workspace`'s `rules`,
+  which the job's spec carries (D54), hold every rule a job of any repo follows that no target repo owns, R31 lists
+  them (Christian, Nov 18 2026).
   - The split (Christian, Nov 24 2026): `docker/workspace.md` holds what holds for every job of the factory, whatever
     the workspace, and names no workspace's repo and no person; the workspace's rules hold the workspace's own, this
-    workspace's habits and Shibui's lines, which live in a deployment's `Workspace`, as its `rules` (until M12's
-    cleanup, for a repo no `Workspace` has, in its values, as `workspace.rules`), while the factory's file stays with
-    the factory. (M12) A factory may have several workspaces, and a job gets its own workspace's rules alone, the
-    workspace whose target its repo is ([orchestrator](orchestrator.md) R70).
+    workspace's habits and Shibui's lines, which live in a deployment's `Workspace`, as its `rules`, while the factory's
+    file stays with the factory. (M12) A factory may have several workspaces, and a job gets its own workspace's rules
+    alone, the workspace whose target its repo is ([orchestrator](orchestrator.md) R70).
   - A rule about one subject (a repo's workflow, SQL, content) lives in the repo that owns it, which a job reads in its
     clone or, when its repo has that one as a context repo, beside it (D30).
   - This replaces the host's shared rules file that the factory's file inlined at a commit the orchestrator pinned per
@@ -498,13 +449,12 @@ and the rules (D54).
   R25): the workspace's name and version, the repo's URL, its context repos with their URLs, the catalog entries of the
   servers its `tools.mcp_servers` names, and the workspace's rules, which the orchestrator writes at the render
   ([orchestrator](orchestrator.md) D59; [playbooks](playbooks.md) D65). The worker takes all of it from the spec (R43)
-  and reads none of the conf directory's files for such a job. A retry has attempt 1's, since its spec is attempt 1's
+  and reads no file under `/opt/factory/conf/`. A retry has attempt 1's, since its spec is attempt 1's
   ([orchestrator](orchestrator.md) R29), and a change of the `Workspace` reaches the next job, never a running one
-  (Christian, Dec 20 2026). Until M12's cleanup a job without the field, one of a repo the mounted files serve
-  ([orchestrator](orchestrator.md) D60) or one rendered before M12's step 2, takes them from the conf directory as
-  before (D29); after the cleanup such a job fails with `setup` (R43). Why: a worker needs no mounted file, so a
-  workspace's change needs no deploy and restarts no pod, and a running job ends with what it started with; it costs
-  a few KB of a spec's 256 KiB ([api](api.md) D22): a deployment's rules were 2.2 KB on Dec 20 2026.
+  (Christian, Dec 20 2026). A job without the field, one rendered before M12's step 2, fails with `setup` (R43). Why: a
+  worker needs no mounted file, so a workspace's change needs no deploy and restarts no pod, and a running job ends with
+  what it started with; it costs a few KB of a spec's 256 KiB ([api](api.md) D22): a deployment's rules were 2.2 KB on
+  Dec 20 2026.
 
 ## Requirements
 
@@ -554,23 +504,21 @@ and the rules (D54).
 ### Prepare
 
 - **R9** The repo (D9): a full clone, `git clone --no-checkout <url> /home/factory/work/<repo>`, with the URL
-  from the spec's `workspace` (R43, D54), or until M12's cleanup, for a job without it, from the workspace's
-  `repos.toml` (`REPO_URLS` in the factory's `repos.py`, D29). Full as D9 decides, and since a
-  job without credentials (R32) diffs once its remote can't be reached: a blob-less clone fetches older file versions
-  from the remote when a diff needs them, and that fetch fails once the credentials are gone. In the job's repo, R35's
-  sparse checkout follows the clone. The ref resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>`
-  (a tag or a commit), each tried with `git rev-parse --verify --end-of-options <candidate>^{commit}`; then `git
-  checkout --detach <commit>` and `make init`, which downloads its dependencies (D28). Besides the job's repo, only its
-  context repos are cloned, without `make init` (R33). A repo the map doesn't hold (a job without `workspace`), a
-  failing clone, a ref that doesn't
-  resolve, or a failing `make init`: `failed` with reason `setup`. Every git command of the setup (this clone, R35's
-  sparse checkout, its `rev-parse` and its checkout, R33's clones and push-URL command) runs in the setup environment
-  (D18), which holds both tokens (R1), and authenticates through R4's helpers (D32). A directory already at that path
-  is removed first (the image holds none, R23). D24: after the checkout succeeds, the worker makes
-  `<clone>/local_state` a plain directory, in its own code and not as a setup command. A directory already there (the
-  checkout brought one) is kept as it is; a symlink at the path, even a broken one or one to a directory (its target
-  lies outside the clone, where `acceptEdits` doesn't reach), anything else that isn't a directory (a file, a FIFO), or
-  a failing `mkdir`: `failed` with reason `setup`.
+  from the spec's `workspace` (R43, D54). Full as D9 decides, and since a job without credentials (R32) diffs once its
+  remote can't be reached: a blob-less clone fetches older file versions from the remote when a diff needs them, and
+  that fetch fails once the credentials are gone. In the job's repo, R35's sparse checkout follows the clone. The ref
+  resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git
+  rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
+  which downloads its dependencies (D28). Besides the job's repo, only its context repos are cloned, without `make init`
+  (R33). A failing clone, a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`, as is a
+  job without `workspace`, before the clone (R43). Every git command of the setup (this clone, R35's sparse checkout,
+  its `rev-parse` and its checkout, R33's clones and push-URL command) runs in the setup environment (D18), which holds
+  both tokens (R1), and authenticates through R4's helpers (D32). A directory already at that path is removed first (the
+  image holds none, R23). D24: after the checkout succeeds, the worker makes `<clone>/local_state` a plain directory, in
+  its own code and not as a setup command. A directory already there (the checkout brought one) is kept as it is; a
+  symlink at the path, even a broken one or one to a directory (its target lies outside the clone, where `acceptEdits`
+  doesn't reach), anything else that isn't a directory (a file, a FIFO), or a failing `mkdir`: `failed` with reason
+  `setup`.
 
   The preparation runs in this order (`prepare` in `worker/job.py`):
   1. the clone, R35's sparse checkout and the checkout (above);
@@ -617,8 +565,7 @@ and the rules (D54).
   - `--allowedTools` and `--disallowedTools` when their lists aren't empty; `--max-turns`, `--max-budget-usd`,
     `--model` and `--effort` when set;
   - `--mcp-config <file>` with exactly the servers the tool policy names, when it names any, taken from the spec's
-    `workspace.mcp_servers` (R43, D54), or until M12's cleanup, for a job without it, from the workspace's catalog,
-    `/opt/factory/conf/mcp-servers.json` (D29). A name that isn't there: `failed` with reason `setup`. Each entry is
+    `workspace.mcp_servers` (R43, D54). A name that isn't there: `failed` with reason `setup`. Each entry is
     written as it is, a `${NAME}` in it left to Claude Code (D31). `--strict-mcp-config` keeps a repo's `.mcp.json`
     out, even when the repo's settings enable its servers (O8);
   - `--settings '{"disableAllHooks": true}'`, which keeps the repo's hooks from running, SessionEnd included, while
@@ -720,33 +667,28 @@ and the rules (D54).
 ### Image and deployment
 
 - **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs no plugin
-  (D26), and holds no workspace: none of a workspace's files (`repos.toml`, the MCP catalog `mcp-servers.json`, the
-  workspace's rules `workspace.md`, its own playbooks, [playbooks](playbooks.md) R1) is in it, the Dockerfile copies
-  no `conf` and `.dockerignore` has no `!conf`; until M12's cleanup a deployment mounts its own at
-  `/opt/factory/conf/` (D29; Christian, Nov 25 2026), and from M12 a job's spec carries its part of its `Workspace`
-  (D54). It installs the package's dependencies at `uv.lock`'s versions, the ones CI tested (`uv
-  export --frozen --no-dev`, with their hashes, then the package with `--no-deps`; `uv.lock` is in `.dockerignore`'s
-  allowlist; Christian, Nov 15 2026). It
-  holds no uv cache, every `uv` call with `--no-cache`, and the build clones no repo and reads no secret (D28). It
-  holds Ruby 3.4 from `ppa:mubiinc/ruby`, the package `ruby3.4` with bundler and Ruby's headers in it, and no gems
-  (D39). It holds a JDK 25, Eclipse Temurin's release tarball, pinned by its version and SHA-256 in build arguments and
-  checked against the SHA-256, at `/opt/java/openjdk` with `JAVA_HOME` set and `java` on `PATH` (D44). The image's
-  entrypoint is the factory worker (D11); it holds no clone of a target repo. M3: it also holds the factory's workspace
-  file (`docker/workspace.md`) at `/opt/factory/workspace.md` (R31), which is in `.dockerignore`'s allowlist; from
-  Dec 18 2026 it holds no playbooks, which reach a deployment as `Playbook`s ([playbooks](playbooks.md) R1). The
-  image's user `factory` has `/bin/bash` as login shell, so a job's Bash tool runs bash, and the image installs no zsh
-  (Christian, Nov 16 2026): zsh's defaults broke commands the model writes as bash, with zsh errors in 31 of
-  328 jobs (Nov 16 2026).
+  (D26), and holds no workspace: nothing of a workspace (its repos, its MCP catalog, its rules, its own playbooks,
+  [playbooks](playbooks.md) R1) is in it, the Dockerfile copies no `conf` and `.dockerignore` has no `!conf`; a job's
+  spec carries its part of its `Workspace` (D54). It installs the package's dependencies at `uv.lock`'s versions, the
+  ones CI tested (`uv export --frozen --no-dev`, with their hashes, then the package with `--no-deps`; `uv.lock` is in
+  `.dockerignore`'s allowlist; Christian, Nov 15 2026). It holds no uv cache, every `uv` call with `--no-cache`, and the
+  build clones no repo and reads no secret (D28). It holds Ruby 3.4 from `ppa:mubiinc/ruby`, the package `ruby3.4` with
+  bundler and Ruby's headers in it, and no gems (D39). It holds a JDK 25, Eclipse Temurin's release tarball, pinned by
+  its version and SHA-256 in build arguments and checked against the SHA-256, at `/opt/java/openjdk` with `JAVA_HOME`
+  set and `java` on `PATH` (D44). The image's entrypoint is the factory worker (D11); it holds no clone of a target
+  repo. M3: it also holds the factory's workspace file (`docker/workspace.md`) at `/opt/factory/workspace.md` (R31),
+  which is in `.dockerignore`'s allowlist; from Dec 18 2026 it holds no playbooks, which reach a deployment as
+  `Playbook`s ([playbooks](playbooks.md) R1). The image's user `factory` has `/bin/bash` as login shell, so a job's Bash
+  tool runs bash, and the image installs no zsh (Christian, Nov 16 2026): zsh's defaults broke commands the model writes
+  as bash, with zsh errors in 31 of 328 jobs (Nov 16 2026).
 - **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the operator fills and creates
   ([operator](operator.md) R9): the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11)
-  after `tini --`, and its container mounts no volume but, until M12's cleanup, the workspace's files ([k8s](k8s.md)
-  D34), the job file's ConfigMap and, from M8b, the directory it shares with its sidecar (R39). Its
-  environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
-  `FACTORY_JOB_FILE` (the operator's) and `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and
-  `FACTORY_GIT_EMAIL` from the chart's `git.name` and
-  `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25). From M8 its container has the
-  template's liveness and readiness probes (D46). From M8b its pod has the result sidecar (D49), and its environment
-  `FACTORY_RESULT_DIR` (R39).
+  after `tini --`, and its container mounts no volume but the job file's ConfigMap and, from M8b, the directory it
+  shares with its sidecar (R39). Its environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9)
+  plus the R1 variables `FACTORY_JOB_FILE` (the operator's) and `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and
+  `FACTORY_GIT_EMAIL` from the chart's `git.name` and `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops
+  `NET_RAW` (D25). From M8 its container has the template's liveness and readiness probes (D46). From M8b its pod has
+  the result sidecar (D49), and its environment `FACTORY_RESULT_DIR` (R39).
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
@@ -775,8 +717,7 @@ and the rules (D54).
   principle *Build the least that meets the spec*, D27), its trailing white space cut and one newline added; then the
   workspace's rules (D35; a deployment's hold, for one, the rules of sessions on Christian's host that don't apply, the
   host's `local_state/` and `.local/` absent, `uv run <tool>`, a pipeline's exit code, the `pgrep -f` pitfall, claims
-  verified before the result states them, and where another rule goes): the spec's `workspace.rules` (R43, D54), or
-  until M12's cleanup, for a job without it, `/opt/factory/conf/workspace.md` (the workspace's `workspace.md`, D29),
+  verified before the result states them, and where another rule goes): the spec's `workspace.rules` (R43, D54),
   their trailing white space cut and one newline added. The factory's file
   says that the context repos' line comes after the workspace's rules. When the job has context repos (R33), one line
   follows the workspace's rules: ``- **Context repos, read-only.** Beside the repo, at master's commit when the job
@@ -786,9 +727,8 @@ and the rules (D54).
   context repos' line when there is one: ``- **MCP servers.** This job has `<name>`, …. Start every `user_prompt` you
   pass to a tool of theirs with `factory <8 hex>: `, so the server's logs tell the factory's queries apart.``, the
   servers in the spec's order and `<8 hex>` the first 8 hex digits of the spec's `task_id`; without servers the file is
-  as above. The worker reads both files, or for a job with `workspace` the image's alone, before it writes anything:
-  an image file or a workspace's rules file that can't be read (the detail naming the file), or a file that can't be
-  written, fails the job with `setup`, before `make init`.
+  as above. The worker reads the image's file before it writes anything: an image file that can't be read (the detail
+  naming the file), or a file that can't be written, fails the job with `setup`, before `make init`.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's steps 1
   to 5 with the credentials (R9's setup environment), then runs `make init` and the rest of the preparation, whose
   environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`: the branch under review runs its
@@ -798,12 +738,9 @@ and the rules (D54).
 
 ### The context repos
 
-- **R33** The context repos (D30): the spec's `workspace.context`, each with its name and URL (R43, D54), or until
-  M12's cleanup, for a job without `workspace`, the repo map's `context` list of the job's repo (`REPO_CONTEXT`, empty
-  for a table without the key), the URLs the map's; the workspace's `repos.toml` fails at its first use (D29) when an
-  entry is no repo of the file or names its own repo, the message naming the repo and the entry. As step 3 of R9's
-  order, so with the credentials, which the private ones need, the worker takes each context repo in its list's order,
-  one after another:
+- **R33** The context repos (D30): the spec's `workspace.context`, each with its name and URL (R43, D54). As step 3
+  of R9's order, so with the credentials, which the private ones need, the worker takes each context repo in its list's
+  order, one after another:
   - R9's clone of it at `/home/factory/work/<name>`, from its URL, and the checkout of the commit
     `origin/master` resolves to when the job starts (R9's `rev-parse`, ref `master`);
   - `git remote set-url --push origin /dev/null/context-repo-read-only` in the clone, in the setup environment (D18).
@@ -818,9 +755,7 @@ and the rules (D54).
 
 - **R34** The MCP servers (D31): each repo's `mcpServers` list in its `Workspace` ([operator](operator.md) D37), in the
   list's order, which the orchestrator's check asks to name servers of the `Workspace`'s catalog
-  ([orchestrator](orchestrator.md) R65); or until M12's cleanup, for a repo no `Workspace` has, the repo map's
-  `mcp_servers` list of each repo (`REPO_MCP_SERVERS`, in the list's order, empty for a table without the key), read
-  without a check against the catalog (the workspace's other file, D29). The render reads it
+  ([orchestrator](orchestrator.md) R65). The render reads it
   ([playbooks](playbooks.md) R8, D43, D65) and merges it into every job spec of that repo, in `tools.mcp_servers` and,
   as `mcp__<name>`, in `tools.allowed_tools`; from M12 it also writes the catalog entries of every server the merged
   `tools.mcp_servers` names into the spec's `workspace.mcp_servers`, and a server the catalog lacks fails the render
@@ -946,20 +881,18 @@ and the rules (D54).
 ### M12: the job's workspace
 
 - **R43** (M12, D54) A job whose spec has `workspace` ([contracts](contracts.md) R25):
-  - R9's clone of the job's repo takes the field's `url`, not `REPO_URLS`;
+  - R9's clone of the job's repo takes the field's `url`;
   - R33's context repos are the field's `context`, in its order, each cloned from its `url` at
     `/home/factory/work/<name>`;
-  - R31's workspace's rules are the field's `rules`, in place of `/opt/factory/conf/workspace.md`, their trailing
-    white space cut and one newline added, as the file's were; an empty `rules` gives the file an empty file gave;
+  - R31's workspace's rules are the field's `rules`, their trailing white space cut and one newline added, so an
+    empty `rules` gives an empty line;
   - R14's `--mcp-config` holds, for each name of the spec's `tools.mcp_servers`, in its order, that server's entry in
-    the field's `mcp_servers`, as it is; a name the field lacks fails the job with `setup`, the detail naming it, as a
-    name the catalog lacked;
+    the field's `mcp_servers`, as it is; a name the field lacks fails the job with `setup`, the detail naming it;
   - nothing under `/opt/factory/conf/` is read, so no conf file's absence fails the job.
 
   The worker doesn't check the field's URLs or entries: the orchestrator checked the `Workspace` they come from
-  ([orchestrator](orchestrator.md) R65). A job without `workspace`: until M12's cleanup, R9, R14, R31 and R33 read the
-  conf directory's files as before (D29); after the cleanup it fails with `setup` before R9's clone, the detail saying
-  that the job's spec names no workspace.
+  ([orchestrator](orchestrator.md) R65). A job without `workspace` fails with `setup` before R9's clone, the detail
+  saying that the job's spec names no workspace.
 
 ## Not in scope
 
@@ -1004,13 +937,13 @@ Offline, in CI:
 - **A8** `tests/test_factory_worker_repo.py`: R9, offline.
 - **A9** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R9 and D24, offline.
 - **A10** Removed (M9's cleanup): R30 and D23 went.
-- **A11** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R10, R31 and D29, offline.
+- **A11** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R10 and R31, offline.
 - **A12** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_context.py`,
   `tests/test_factory_worker_repo.py`: R9, R32, R33 and D18, offline.
 - **A13** `tests/test_factory_worker_start.py`: R23, D26, D28 and D44, offline.
 - **A14** `test_factory_worker_context.py`, `test_factory_worker_command.py`, `test_factory_worker_repo.py` and
-  `test_factory_worker_start.py` in `tests/`: R9, R13, R14, R31, R33, D29 and D30, offline.
-- **A15** `tests/test_factory_worker_repo.py`, `tests/test_factory_worker_context.py`: R31, R34, D29 and D31, offline.
+  `test_factory_worker_start.py` in `tests/`: R9, R13, R14, R31, R33 and D30, offline.
+- **A15** `tests/test_factory_worker_repo.py`, `tests/test_factory_worker_context.py`: R31, R34 and D31, offline.
 - **A16** `tests/test_factory_worker_repo.py`: R4 and D32, offline.
 - **A17** `tests/test_factory_worker_job.py`: R20 and D33, offline.
 - **A18** `tests/test_factory_worker_stream.py`, `tests/test_factory_worker_live.py`,
@@ -1038,8 +971,8 @@ Offline, in CI:
 - **A28** (M12) `tests/test_factory_worker_repo.py`, `tests/test_factory_worker_context.py`,
   `tests/test_factory_worker_command.py`, `tests/test_factory_worker_job.py`: R43 and D54, with R9's, R14's, R31's,
   R33's and R34's M12 parts (a job with `workspace` clones from its URLs, writes its rules and its MCP entries and reads
-  no conf file, also with the conf directory empty; a name its `mcp_servers` lacks; a job without it reading the conf
-  directory as before), offline.
+  no conf file, also with the conf directory empty; a name its `mcp_servers` lacks; a job without it failing its setup
+  before any command, the detail saying that its spec names no workspace), offline.
 
 Integration runs with Haiku, by hand:
 
@@ -1060,9 +993,9 @@ Integration runs with Haiku, by hand:
   doesn't appear (O7), and the server isn't available to the job (O8). A control run by hand without the flags shows
   the markers and the server.
 - **I9** No workspace rules but the factory's (R10, R31): in the container of a job whose repo has a context repo and
-  an MCP server (say `web-app`, whose table in `repos.toml` has `context = ["shared-lib"]` and
-  `mcp_servers = ["docs-search"]`), read while the job runs, `/home/factory/work/CLAUDE.md` is `docker/workspace.md`,
-  then the workspace's `workspace.md`, then the context repos' line naming `shared-lib`, then the MCP servers' line
+  an MCP server (say `web-app`, whose entry in its `Workspace` has `context: [shared-lib]` and
+  `mcpServers: [docs-search]`), read while the job runs, `/home/factory/work/CLAUDE.md` is `docker/workspace.md`,
+  then the workspace's rules, then the context repos' line naming `shared-lib`, then the MCP servers' line
   naming `docs-search`, and nothing else. A job in runtime, which
   has no context repos, asked for a fact that only the host's workspace file holds (the scratch directories' table),
   doesn't know it, and knows one that only runtime's CLAUDE.md holds (O7). Its `effort` is `low`,

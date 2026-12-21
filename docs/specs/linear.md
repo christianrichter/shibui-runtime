@@ -285,7 +285,7 @@ Christian's, Dec 20 2026, with M12's spec:
   ([operator](operator.md) D37), or taken out of one, is among the next question's buttons without a restart
   (Christian, Dec 20 2026). Any answer but a 200 that reads as R35's fails for now (R8). From M12's step 3
   ([contracts](contracts.md) D36) the adapter reads no `repos.toml`, and its start doesn't ask for it; the chart
-  mounts it into `linear` until M12's cleanup ([k8s](k8s.md) D54). Why: the adapter does everything about tasks
+  mounts no file of a workspace into `linear` ([k8s](k8s.md) D54). Why: the adapter does everything about tasks
   through the API already, so the one pod the internet reaches (D1) needs no Kubernetes token for the `Workspace`s and
   reads no table but its own (D14); while the API is away, the adapter waits, as it does for everything else. Not
   taken: the adapter reading the resources or the tables.

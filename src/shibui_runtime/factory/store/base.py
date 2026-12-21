@@ -91,7 +91,7 @@ class TaskRow(_Row):
     stint_base_cost_usd: float = 0.0  # R24: the task's cost when its stint started
     run_uid: UUID | None = None  # R35: its `PlaybookRun`'s uid; none for a task without a run
     playbook_version: str | None = None  # R39: its playbook's version when recorded; none before 0014
-    workspace: str | None = None  # R44: the workspace of its repo when recorded; none for a repo of the mounted files
+    workspace: str | None = None  # R44: the workspace of its repo when recorded; none for a task recorded without one
     workspace_version: str | None = None  # R44: that workspace's version then
     created_at: datetime
     updated_at: datetime

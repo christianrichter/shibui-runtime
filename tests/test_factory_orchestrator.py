@@ -2137,6 +2137,7 @@ async def test_a_doubled_or_missing_credential_stops_the_start(
     assert not ready.exists()
 
 
+@pytest.mark.parametrize('conf', ['fixture', 'empty'])
 @pytest.mark.parametrize(
     'credential', [('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1'), ('ANTHROPIC_API_KEY', 'sk-1')], ids=['token', 'api key']
 )
@@ -2145,10 +2146,15 @@ async def test_the_ready_file_once_the_sync_server_listens(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     credential: tuple[str, str],
+    conf: str,
 ) -> None:
     """R42, R1, k8s D29: the start runs (the in-memory store), and the file exists once the sync calls' server listens,
     before the decisions due; the start's log names Claude Code's version, and with an empty record, the fixture conf
-    directory's `playbooks/` in place, no playbook (R1, R62). R40, R32: with each credential."""
+    directory's `playbooks/` in place, no playbook (R1, R62). R40, R32: with each credential. Contracts D37: also with
+    nothing under the conf directory."""
+    if conf == 'empty':
+        monkeypatch.setenv('FACTORY_CONF_DIR', str(tmp_path / 'conf'))
+        (tmp_path / 'conf').mkdir()
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
     seen: dict[str, Any] = {}
@@ -2180,8 +2186,8 @@ async def test_the_ready_file_once_the_sync_server_listens(
         await run(env)
     assert seen == {'take_due': (True, True), 'credential': credential}
     assert credential[1] not in caplog.text
-    # the fixture conf directory's `playbooks/sample`, in place
-    assert SAMPLE.is_relative_to(os.environ['FACTORY_CONF_DIR'])
+    # the fixture conf directory's `playbooks/sample` in place, or nothing there
+    assert SAMPLE.is_relative_to(os.environ['FACTORY_CONF_DIR']) or not any((tmp_path / 'conf').iterdir())
     messages = [r.getMessage() for r in caplog.records]
     assert 'Claude Code unknown' in messages
     assert 'deciding with no playbook' in messages

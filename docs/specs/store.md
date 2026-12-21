@@ -452,8 +452,8 @@ M2's first migration creates them. Each holds at least:
 - **R44** (M12, D20) `0016_workspaces.sql` adds `tasks.workspace` and `tasks.workspace_version`, the workspace that had
   the task's repo as a target when the task was recorded and its version then, and `jobs.workspace` and
   `jobs.workspace_version`, the name and the version of the job spec's `workspace` ([contracts](contracts.md) R25);
-  text, all four empty for the rows before it and, until M12's cleanup, for a task or a job whose repo came from the
-  mounted files ([orchestrator](orchestrator.md) D60). The orchestrator writes a task's with the task
+  text, all four empty for the rows before it and for a task or a job recorded without a workspace
+  ([orchestrator](orchestrator.md) R71). The orchestrator writes a task's with the task
   ([orchestrator](orchestrator.md) R48, R71) and a job's with the job ([orchestrator](orchestrator.md) R7, R34, R71); a
   retry keeps them ([orchestrator](orchestrator.md) R29), and nothing changes any of them afterwards: neither store's
   update of a task or a job takes them. No foreign key, as R39: every version the orchestrator writes is in

@@ -1270,7 +1270,7 @@ async def test_d25_a_reply_and_an_approval_on_the_timeline_are_forwarded_with_no
 # --- A4: R21 to R23 ---
 
 
-LISTED = ['web-app', 'alpha', 'omega']  # linear A12: `GET /repos`'s names, which differ from the fixture's repos.toml
+LISTED = ['web-app', 'alpha', 'omega']  # linear A12: `GET /repos`'s names, which differ from the fixture workspace's
 FIVE_SECONDS = {'connect': 5.0, 'read': 5.0, 'write': 5.0, 'pool': 5.0}  # R7
 
 
@@ -1291,7 +1291,7 @@ def options_of(*names: str) -> dict[str, Any]:
         ((), LISTED, ('alpha', 'omega', 'web-app')),
         (('repo:alpha', 'repo:omega'), LISTED, ('alpha', 'omega', 'web-app')),  # two
         (('repo:unknown',), LISTED, ('alpha', 'omega', 'web-app')),
-        (('repo:beta',), LISTED, ('alpha', 'omega', 'web-app')),  # only the fixture's repos.toml holds it
+        (('repo:beta',), LISTED, ('alpha', 'omega', 'web-app')),  # only the fixture workspace holds it
         (('repo:alpha',), [], ()),  # an empty list is an answer
     ],
     ids=['none', 'two', 'unknown', 'the-files-alone', 'an-empty-list'],
@@ -1299,7 +1299,7 @@ def options_of(*names: str) -> dict[str, Any]:
 async def test_the_options_of_which_repo(
     world: World, labels: tuple[str, ...], listed: list[str], names: tuple[str, ...]
 ) -> None:
-    """A12, R22, R49, D33: no label, two, an unknown name, a name only the fixture's repos.toml holds, and any label
+    """A12, R22, R49, D33: no label, two, an unknown name, a name only the fixture workspace holds, and any label
     when the list is empty: the session waits, with the request stored, and the question has one option per name
     `GET /repos` lists, sorted, read once, with R7's 5 seconds."""
     world.api.repos = listed

@@ -88,8 +88,7 @@ def router_call(checkout: Path = CHECKOUT, env: dict[str, str] | None = None) ->
 
 def workspace_playbooks(env: Mapping[str, str] | None = None) -> Path | None:
     """R12: the workspace's playbooks (playbooks R1), `$FACTORY_CONF_DIR/playbooks` when the variable is set and not
-    empty, else None, and replay loads the built-in playbooks alone; never the factory's default conf directory,
-    `/opt/factory/conf`, which is a pod's."""
+    empty, else None, and replay loads the built-in playbooks alone."""
     environ = os.environ if env is None else env
     conf = environ.get('FACTORY_CONF_DIR')
     return Path(conf) / 'playbooks' if conf else None

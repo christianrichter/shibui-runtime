@@ -1010,8 +1010,7 @@ M10's ([contracts](contracts.md) D31), after its third step:
   change's answer makes it `Ready` with the new version.
 
 M12's ([contracts](contracts.md) D36), I29 to I31 after its second step, I32 after the switch. The `Workspace` of I29
-to I31 targets a repo that no other `Workspace` targets and, until M12's cleanup, that the deployment's mounted
-`repos.toml` doesn't hold ([orchestrator](orchestrator.md) D60), so no task of the deployment changes its workspace:
+to I31 targets a repo that no other `Workspace` targets, so no task of the deployment changes its workspace:
 
 - **I29** (M12) A `Workspace` applied with `kubectl apply`, with one target, one context repo, one MCP server and a
   rule: it gets the finalizer and goes `Ready` `True` `Checked`, `kubectl get ws` showing its version and the counts 1,

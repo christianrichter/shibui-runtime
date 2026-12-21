@@ -195,13 +195,11 @@ lists their repos (D37).
   of every workspace from Postgres ([store](store.md) R43), which the orchestrator writes once it has checked the
   `Workspace` ([orchestrator](orchestrator.md) D56, R66), and takes from each only the names of its targets, the keys
   of its spec's `repos` (R34); and `GET /repos` lists those targets with their workspaces (R35), which the Linear
-  adapter asks for its repos ([linear](linear.md) D33). Until M12's cleanup the repos of the mounted `repos.toml`
-  count too, as the orchestrator's fallback ([orchestrator](orchestrator.md) D60). The API reads no `Workspace`
-  resource and gets no right on them ([k8s](k8s.md) D52), and nothing is kept between requests (Christian, Dec 20
-  2026). Why: a new or changed workspace reaches the API with no ConfigMap and no restart, as a playbook does (D31); the
-  check stays advisory (D24), and the orchestrator's at the run call decides ([orchestrator](orchestrator.md) R48,
-  R70); and the Linear adapter gets the list the factory uses without a Kubernetes token in the one pod the internet
-  reaches.
+  adapter asks for its repos ([linear](linear.md) D33). The API reads no `Workspace` resource and gets no right on
+  them ([k8s](k8s.md) D52), and nothing is kept between requests (Christian, Dec 20 2026). Why: a new or changed
+  workspace reaches the API with no ConfigMap and no restart, as a playbook does (D31); the check stays advisory (D24),
+  and the orchestrator's at the run call decides ([orchestrator](orchestrator.md) R48, R70); and the Linear adapter gets
+  the list the factory uses without a Kubernetes token in the one pod the internet reaches.
 
 ## Requirements
 
@@ -219,8 +217,7 @@ lists their repos (D37).
   no playbook, of a folder or of the record (D31, D36), so none stops it; M3's load of the built-in playbooks before it
   served, and M10's check of `FACTORY_DEFAULT_PLAYBOOK` against them, went with the image's playbooks on Dec 18 2026.
   (M11) No broker: it declares nothing, makes no account and has no queue of its own (D33). (M12) It reads no
-  workspace of the record at its start (D37); until M12's cleanup it still stops at a start without the mounted
-  `repos.toml`, with [worker](worker.md) D29's line.
+  workspace at its start, of the record (D37) or of a file, so none stops it.
 - **R3** `GET /health`: 200 when Postgres answers; 503, naming `postgres`, otherwise. (M11) No broker to check (D33).
 
 ### Tasks
@@ -240,14 +237,14 @@ lists their repos (D37).
   is uploaded or created (D35). (M9) The task is a `PlaybookRun` (R27).
 - **R5** The checks of D7, each a 422 with its reason: the playbook is, from M10, one the record holds with a current
   version (R33; the reason names them; until Dec 18 2026 a built-in one too, D36); the repo is, from M12, a target of a
-  workspace the record holds with a current version, or until M12's cleanup a repo of the mounted `repos.toml` (R34;
-  the reason names them). For a playbook with `task_template`: `tools` and `limits` hold no field that `ToolPolicy`
-  and `Limits` don't know, the reason naming each such field with its path (D35); the pool is `default`, the only one;
-  `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and its JSON is at most
-  256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a `linear_issue` matches
-  `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or `null` means none). It
-  isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's. (M9) The checks are advisory for a run
-  (D24): the orchestrator checks it again ([orchestrator](orchestrator.md) D46, R48).
+  workspace the record holds with a current version (R34; the reason names them). For a playbook with `task_template`:
+  `tools` and `limits` hold no field that `ToolPolicy` and `Limits` don't know, the reason naming each such field with
+  its path (D35); the pool is `default`, the only one; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from
+  the template validates, and its JSON is at most 256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB
+  of UTF-8. M4: a `linear_issue` matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is
+  refused (absent or `null` means none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's.
+  (M9) The checks are advisory for a run (D24): the orchestrator checks it again ([orchestrator](orchestrator.md) D46,
+  R48).
 - **R6** Removed (M9's cleanup, [contracts](contracts.md) D29): `POST /tasks` creates a `PlaybookRun` (R27) and writes
   no row.
 - **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
@@ -472,19 +469,17 @@ lists their repos (D37).
   playbook has `task_template`), reads in one read-only transaction ([store](store.md) R27) every row of `workspaces`
   with a current version ([store](store.md) R43) and that version's spec in `workspace_versions` ([store](store.md)
   R42), and takes the keys of each spec's `repos`, its targets, for every check; nothing is kept between requests. The
-  repo is known when it is one of them, or until M12's cleanup one of the mounted `repos.toml`'s repos (`REPO_URLS`,
-  [worker](worker.md) D29). Otherwise R5's 422, `no workspace has the repo '<name>': recorded: <names>`, whose reason
-  names those targets, until M12's cleanup with the file's repos, each once and sorted, or `none`. A repo the record
+  repo is known when it is one of them. Otherwise R5's 422, `no workspace has the repo '<name>': recorded: <names>`,
+  whose reason names those targets, each once and sorted, or `none`. A repo the record
   holds that the orchestrator doesn't hold for now (one whose workspace a new image's check refuses,
   [orchestrator](orchestrator.md) R69) is known here, and the orchestrator decides at the run call
   ([orchestrator](orchestrator.md) R48, R70). The read writes nothing; a database failure is answered 500, as R33's
   read.
 - **R35** (M12, D37) `GET /repos`: 200 with `{"repos": [{"name": <the repo>, "workspace": <its workspace>}, …]}`, one
   entry per target of a workspace the record holds with a current version, read as R34 reads them, with that
-  workspace's name; until M12's cleanup also one per repo of the mounted `repos.toml` that no such workspace has, with
-  `workspace` null ([orchestrator](orchestrator.md) D60); sorted by name. An empty record gives `{"repos": []}`. The
-  token as for every route (R24); a database failure is answered 500. Its model is in `api_models.py`, which the
-  Linear adapter reads it with ([linear](linear.md) R49).
+  workspace's name; sorted by name. An empty record gives `{"repos": []}`. The token as for every route (R24); a
+  database failure is answered 500. Its model is in `api_models.py`, which the Linear adapter reads it with
+  ([linear](linear.md) R49).
 
 ## Not in scope
 
@@ -531,8 +526,7 @@ R28's 409, one request after another) also over a `PgStore` on Postgres in CI, a
 - **A13** (M10) `tests/test_factory_api.py`: R2's and R5's M10 parts, R33, D31 and D36, with the record's playbooks in
   the in-memory store, offline; R33's reads of `playbooks` and `playbook_versions` also on Postgres in CI.
 - **A14** (M12) `tests/test_factory_api.py`: R2's and R5's M12 parts, R34, R35 and D37, with the record's workspaces in
-  the in-memory store, and until M12's cleanup the fixture's `repos.toml` beside them, offline; R34's and R35's reads
-  of `workspaces` and `workspace_versions` also on Postgres in CI.
+  the in-memory store, offline; R34's and R35's reads of `workspaces` and `workspace_versions` also on Postgres in CI.
 
 Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
