@@ -3,8 +3,10 @@
 The context is the task, its messages and its earlier jobs as the store holds them (R7); the decision adds the
 template's `params`, a fork's `source_job` and the router's `notes`, which reach the prompt only in the section code
 appends (D2, R8). Every job of a repo gets the repo's MCP servers in its tools (D43), and every job the inputs of the
-messages its render takes (inputs R10), which no prompt names. A rendering error is the decision's verdict
-(orchestrator R33's `render`).
+messages its render takes (inputs R10), which no prompt names. A repo of a workspace (orchestrator R70) renders from
+the workspace its caller passes, with the version the caller took (D65): its forge, its servers and the job spec's
+`workspace`; until M12's cleanup a repo of no workspace renders from `REPO_URLS` and `REPO_MCP_SERVERS`, without the
+field (orchestrator D60). A rendering error is the decision's verdict (orchestrator R33's `render`).
 """
 
 from __future__ import annotations
@@ -41,6 +43,16 @@ ENDED = ('finished', 'failed')  # an ended job a fork may name (D3, R9)
 
 class RenderError(Exception):
     """The job doesn't render, validate or fit (R7, R8): the decision's verdict, which goes back to the router."""
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """D65, orchestrator R69, R70: a workspace a job of one of its targets renders with, its name, its version
+    (orchestrator R65's, which its holder took) and its spec."""
+
+    name: str
+    version: str
+    spec: c.WorkspaceSpec
 
 
 @dataclass(frozen=True)
@@ -112,9 +124,10 @@ def context(
     session_id: UUID,
     resumed: bool,
     params: Mapping[str, Any],
+    url: str | None = None,
 ) -> dict[str, Any]:
-    """R7: what a template's prompt and `ref` are rendered with. Values are inserted as they are: a message's text is
-    never rendered as a template."""
+    """R7: what a template's prompt and `ref` are rendered with; `url` the repo's in its workspace (D65), none for a
+    repo of `REPO_URLS`. Values are inserted as they are: a message's text is never rendered as a template."""
     shown = visible_messages(messages)
     views = [_job_view(j) for j in jobs]
     finished: dict[str, Any] = dict.fromkeys(playbook.templates)
@@ -130,7 +143,7 @@ def context(
             'playbook': task.playbook,
             'spec': task_spec(task, shown),
             'phase': task.phase,
-            'forge': repos.forge(task.repo),  # D32: raises ForgeError for a repo or host the factory doesn't know
+            'forge': repos.forge(task.repo, url),  # D32, D65: ForgeError for a repo or host the factory doesn't know
             'linear_issue': task.linear_issue,  # D34, linear R41: none without one
         },
         'messages': [
@@ -251,6 +264,28 @@ def with_repo_servers(tools: dict[str, Any], servers: Sequence[str]) -> dict[str
     return {**tools, 'mcp_servers': mcp_servers, 'allowed_tools': allowed}
 
 
+def job_workspace(workspace: Workspace, repo: str, servers: Sequence[str]) -> dict[str, Any]:
+    """D65, contracts R25: the job's part of its workspace: its name and version, the repo's URL, its context repos in
+    its list's order with their URLs, the catalog's entry, as it is, of each of `servers` (the merged
+    `tools.mcp_servers`) and the rules. A server the catalog lacks raises RenderError."""
+    spec = workspace.spec
+    catalog = spec.mcpServers or {}
+    for server in servers:
+        if server not in catalog:
+            raise RenderError(f'the MCP server {server!r} is not in the catalog of the workspace {workspace.name!r}')
+    urls = {name: entry.url for name, entry in (spec.contextRepos or {}).items()}
+    urls |= {name: entry.url for name, entry in spec.repos.items()}
+    target = spec.repos[repo]
+    return {
+        'name': workspace.name,
+        'version': workspace.version,
+        'url': target.url,
+        'context': [{'name': name, 'url': urls[name]} for name in target.context or ()],
+        'mcp_servers': {server: catalog[server] for server in servers},
+        'rules': spec.rules or '',
+    }
+
+
 def render_job(
     playbook: Playbook,
     template_name: str,
@@ -264,9 +299,12 @@ def render_job(
     source_job: UUID | None = None,
     notes: str | None = None,
     inputs: Sequence[InputRow] = (),
+    workspace: Workspace | None = None,
 ) -> RenderedJob:
     """R7 to R9: the job spec of a new job of `template_name`, `attempt` 1. `jobs` are the task's jobs so far, oldest
-    first; `messages` its messages, oldest first; `inputs` the task's (inputs R10). Raises RenderError."""
+    first; `messages` its messages, oldest first; `inputs` the task's (inputs R10); `workspace` the one that has the
+    task's repo as a target (D65), none for a repo of `REPO_URLS` (orchestrator D60). Raises RenderError."""
+    target = workspace.spec.repos[task.repo] if workspace is not None else None
     template = playbook.templates.get(template_name)
     if template is None:
         raise RenderError(f'playbook {playbook.name} has no template {template_name!r}')
@@ -306,6 +344,7 @@ def render_job(
                 session_id=session_id,
                 resumed=session.mode == 'resume',
                 params=params,
+                url=target.url if target is not None else None,
             )
         except ForgeError as e:  # D32: the decision's verdict (R7), never a default forge
             raise RenderError(f'the forge of repo {task.repo!r}: {e}') from None
@@ -324,7 +363,10 @@ def render_job(
         }
         template_budget = template.limits.max_budget_usd
     fields['repo'] = task.repo
-    fields['tools'] = with_repo_servers(fields['tools'], repos.REPO_MCP_SERVERS.get(task.repo, ()))  # D43
+    servers = repos.REPO_MCP_SERVERS.get(task.repo, ()) if target is None else target.mcpServers or ()
+    fields['tools'] = with_repo_servers(fields['tools'], servers)  # D43, D65
+    if workspace is not None:  # D65: the field counts in R8's 256 KiB below
+        fields['workspace'] = job_workspace(workspace, task.repo, fields['tools']['mcp_servers'])
     fields['limits'] = {**fields['limits'], 'max_budget_usd': budget(template_budget, playbook, task)}
     try:
         spec = c.ClaudeJob.model_validate(
