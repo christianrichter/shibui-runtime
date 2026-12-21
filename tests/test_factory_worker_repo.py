@@ -1,9 +1,9 @@
 """Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
-clone without its remote, R9), A16 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
-(every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a `.claude/` folder nested below a
-`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the setup runner's process group),
-A28 (the clone of a job whose spec has `workspace`, R43, R9); the services' start without a conf file (contracts
-D37)."""
+clone without its remote, R9), A16 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code
+configuration, R35, D37), A20 (every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a
+`.claude/` folder nested below a `.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the
+setup runner's process group), A28 (the clone of a job whose spec has `workspace`, R43, R9); the services' start
+without a conf file (contracts D37)."""
 
 from __future__ import annotations
 

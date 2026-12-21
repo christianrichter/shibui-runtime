@@ -28,7 +28,8 @@ current versions (R69, in `load_record`). Every use of a repo takes the workspac
 `_repo_workspace`): a new run's and a reply's checks, through `checks.py`'s `repo_check`, a first job and a decision,
 whose render writes the job spec's `workspace` (D59, playbooks D65); a repo no current version names is refused. For
 `PLAYBOOK_WAIT` after the start, a repo of a recorded workspace it doesn't hold is missing for now (D58): a new run of
-it raises `WorkspaceMissingError`, answered 503, and its decision due stays due. Each task and each job records its workspace's name and version (R71).
+it raises `WorkspaceMissingError`, answered 503, and its decision due stays due. Each task and each job records its
+workspace's name and version (R71).
 
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
 (orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow

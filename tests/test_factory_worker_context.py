@@ -314,8 +314,9 @@ def workspace_runner() -> FakeRunner:
 
 
 async def test_a_jobs_workspace_gives_its_context_repos_from_their_urls(tmp_path: Path) -> None:
-    """A28, R43, R33, R13, R14: the field's context repos, which the fixture's Workspace doesn't have, in its order, each cloned from
-    its URL at its path, at master, without a push URL; context.json's commits and the settings from their names."""
+    """A28, R43, R33, R13, R14: the field's context repos, which the fixture's Workspace doesn't have, in its order,
+    each cloned from its URL at its path, at master, without a push URL; context.json's commits and the settings from
+    their names."""
     spec = job_spec(repo='web-app', workspace=job_workspace())
     runner = workspace_runner()
     code, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))

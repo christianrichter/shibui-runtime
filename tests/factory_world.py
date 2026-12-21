@@ -2,9 +2,8 @@
 for the scenarios that run on both (store I2), the operator's run call (R47) that brings each task as a run and each
 reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's result in them (R46), from M10 its
 playbook call (R57), from M12 its workspace call (R64), the stub `claude` behind the real router call (R32), the
-checkout's playbooks and the fixture workspace held in memory, as
-an orchestrator holds the record's current versions (R62, R64), and a clock the tests move. The status events are read from
-`status_events` (R54)."""
+checkout's playbooks and the fixture workspace held in memory, as an orchestrator holds the record's current versions
+(R62, R64), and a clock the tests move. The status events are read from `status_events` (R54)."""
 
 from __future__ import annotations
 
