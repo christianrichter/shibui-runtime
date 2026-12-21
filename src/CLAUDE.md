@@ -7,8 +7,9 @@ module's docstring cites the requirements it builds.
 contracts.py               The messages, S3 keys (contracts.md), the shapes and limits the parts share;
                            schemas.py: `make schemas`
 repos.py                   The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
-                           from the workspace's repos.toml, read through REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS;
-                           a repo's forge and clone path, git's credential helper
+                           from the workspace's repos.toml, read through REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS
+                           (the worker for a job whose spec has no `workspace`, worker R43); a repo's forge and clone
+                           path, git's credential helper
 proc.py, redact.py         A command in its own process group (the worker's setup, the router's call); the secrets'
                            redaction (worker R19)
 storage.py                 S3 (worker R2, R12, R20; inputs R6, R13; api R26), shared with the API
@@ -16,6 +17,8 @@ api_models.py              The API's request and response models; the Linear ada
 checks.py                  The checks of the API's requests, shared with the orchestrator's run call (orchestrator
                            D46): POST /tasks's, a reply's, an approval's, a cancel's, the files'; a CheckError
 api_client.py              The API's HTTP and SSE client: srt, the Linear adapter
+workspaces.py              orchestrator R65: a workspace's check and its version, which the orchestrator's workspace
+                           call and srt conf check share (clients D23); it reads no database and no file
 worker/                    worker.md: one job per container, the image's entrypoint
 sidecar/                   worker.md D49: the result sidecar of each worker's pod, which patches the job's JobResult;
                            the standard library and httpx, and nothing of the factory
