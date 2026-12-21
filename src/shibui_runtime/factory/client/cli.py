@@ -313,8 +313,9 @@ class Cli:
 
     async def conf_check(self, args: argparse.Namespace) -> int:
         """R2: a workspace's files, or with `--values` the workspace of a values file for the chart and the playbooks
-        in `<dir>`, checked as the factory reads them (`conf_check.py`); it writes nothing and calls no API (R13). Each
-        failure is one line, `<file>: <check>`; R4: 0 when every check passes, 11 when any fails."""
+        in `<dir>`, and from M12 the `Workspace` files of `<dir>/workspaces/` (D23), checked as the factory reads them
+        (`conf_check.py`); it writes nothing and calls no API (R13). Each failure is one line, `<file>: <check>`; R4: 0
+        when every check passes, 11 when any fails."""
         conf = Path(args.dir)
         if not conf.is_dir():
             raise UsageError(f'{conf} is not a directory')
@@ -437,8 +438,8 @@ def parser() -> argparse.ArgumentParser:
     check = conf_sub.add_parser('check', help="check a workspace's files as the factory reads them")
     check.add_argument(
         'dir',
-        help="the workspace's directory (repos.toml, mcp-servers.json, workspace.md, playbooks/); with --values, "
-        'the directory of its playbooks/',
+        help="the workspace's directory: workspaces/ (its Workspace files) or repos.toml, mcp-servers.json and "
+        'workspace.md, and playbooks/; with --values, the directory of its workspaces/ and playbooks/',
     )
     check.add_argument(
         '--values',
