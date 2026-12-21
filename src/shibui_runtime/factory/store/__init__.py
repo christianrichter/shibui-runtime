@@ -15,6 +15,8 @@ from shibui_runtime.factory.store.base import StoreUnavailableError
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.store.base import Trigger
 from shibui_runtime.factory.store.base import Tx
+from shibui_runtime.factory.store.base import WorkspaceRow
+from shibui_runtime.factory.store.base import WorkspaceVersionRow
 from shibui_runtime.factory.store.base import busy
 from shibui_runtime.factory.store.base import newest_question
 from shibui_runtime.factory.store.memory import MemoryStore
