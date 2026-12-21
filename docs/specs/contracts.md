@@ -349,12 +349,13 @@ code can't express: how messages move, when they are acknowledged, how they may 
   are: models in `contracts.py`, their JSON Schemas generated with `make schemas`, and the operator's Java classes
   generated from them ([operator](operator.md) R22). Two fields are added beside them: `RunAnswer`'s `workspace`, the
   name of the task's workspace (R22), and `ClaudeJob`'s `workspace`, the job's part of its workspace (R25). All of it
-  is added and optional, so `version` stays 1 (R9) (Christian, Dec 20 2026). They come into `contracts.py` with M12's
-  first step, the operator's (D36), which sends `WorkspaceObserved` and reads `RunAnswer`'s `workspace` before any
-  orchestrator sends it; the orchestrator serves the call and fills both fields from the second
+  is added and optional, so `version` stays 1 (R9) (Christian, Dec 20 2026). The call's shapes and `RunAnswer`'s
+  `workspace` come into `contracts.py` with M12's first step, the operator's (D36), which sends `WorkspaceObserved` and
+  reads `RunAnswer`'s `workspace` before any orchestrator sends it, and `ClaudeJob`'s `workspace` with the second
+  step's first MR, the worker's (D36); the orchestrator serves the call and fills both fields from the second
   ([orchestrator](orchestrator.md) R64, R71), and until then the operator's call for a `Workspace` applied by hand
-  fails and is tried again ([operator](operator.md) R39). A worker of an image before the second step ignores a job's
-  `workspace` and reads the mounted files, which until the switch hold every repo (D36). The name `workspace` was
+  fails and is tried again ([operator](operator.md) R39). A worker of an image before step 2's first MR ignores a
+  job's `workspace` and reads the mounted files, which until the switch hold every repo (D36). The name `workspace` was
   `ClaudeJob`'s until Nov 18 2026, with another shape (D15): a spec stored before then holds that field and doesn't
   validate as a `ClaudeJob` from M12 on. Nothing validates one: the orchestrator validates only a `queued` job's spec
   ([orchestrator](orchestrator.md) R53), and no job of a task without a run, as every task of that time is, was
@@ -362,19 +363,20 @@ code can't express: how messages move, when they are acknowledged, how they may 
   ([orchestrator](orchestrator.md) R29). Why: the shapes keep one home in two languages, as the other three calls' do;
   and a job carries what it needs of its workspace, so a worker reads no mounted file and a retry runs with what its
   attempt 1 had.
-- **D36** (M12) M12 is deployed in five steps, the fourth by hand and each other a factory task and its own MR
-  (Christian, Dec 20 2026):
+- **D36** (M12) M12 is deployed in five steps, the fourth by hand (Christian, Dec 20 2026):
   1. the operator: the definition of `Workspace`, applied before its deploy ([operator](operator.md) D15,
      [k8s](k8s.md) D53), the `Workspace` controller with its Role, and the run's label ([operator](operator.md) D37 to
      D39, R37 to R42; [k8s](k8s.md) D52, R2); `WorkspaceObserved`, `WorkspaceAnswer` and `RunAnswer`'s `workspace`
      (D35) come into `contracts.py`;
-  2. the orchestrator and the worker: the workspace call, its check in `src/shibui_runtime/factory/workspaces.py`, the
-     workspaces recorded at its start, a repo's workspace, the job's `workspace` built at the render and the versions on
-     tasks and jobs ([orchestrator](orchestrator.md) D56 to D60, R64 to R71; [playbooks](playbooks.md) D65), migration
-     `0016` ([store](store.md) D20, R42 to R45); the worker takes a job's `workspace` ([worker](worker.md) D54, R43);
-     `srt conf check` reads a directory's `workspaces/` ([clients](clients.md) D23, R2), with the example
-     `examples/workspaces/example.yaml`; the mounted files still serve every repo no `Workspace` has, until the
-     cleanup;
+  2. the orchestrator and the worker, in two MRs, each a factory task (Christian, Dec 21 2026). The first: the
+     workspace call's check in `src/shibui_runtime/factory/workspaces.py` ([orchestrator](orchestrator.md) R65),
+     `ClaudeJob`'s `workspace` (D35), which the worker takes ([worker](worker.md) D54, R43), and `srt conf check`'s
+     reading of a directory's `workspaces/` ([clients](clients.md) D23, R2), with the example
+     `examples/workspaces/example.yaml`. The second: the workspace call, the workspaces recorded at its start, a repo's
+     workspace, the job's `workspace` built at the render and the versions on tasks and jobs
+     ([orchestrator](orchestrator.md) D56 to D60, R64, R66 to R71; [playbooks](playbooks.md) D65), migration `0016`
+     ([store](store.md) D20, R42 to R45), and `Story`'s `workspace` ([playbooks](playbooks.md) R19). The step ends with
+     the second MR; the mounted files still serve every repo no `Workspace` has, until the cleanup;
   3. the API and the Linear adapter: a task's repo checked against the record, `GET /repos` ([api](api.md) D37, R34,
      R35), and the adapter's repos from it ([linear](linear.md) D33, R49); `charts/factory/Chart.yaml`'s `version`
      raised to 0.14.0, a published chart that holds both ways;

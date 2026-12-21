@@ -33,10 +33,12 @@ ALLOWED: dict[str, frozenset[str]] = {
     'router': frozenset({'playbooks', 'store', 'proc', 'redact'}),
     # orchestrator D46: the checks the API and the orchestrator share
     'checks': frozenset({'api_models', 'template', 'playbooks', 'repos', 'store'}),
+    # orchestrator R65: a workspace's check, which the orchestrator's call and `srt conf check` run (clients D23)
+    'workspaces': frozenset({'repos'}),
     'orchestrator': frozenset({'router', 'playbooks', 'store', 'envfile', 'repos', 'checks'}),
     'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'repos', 'storage', 'checks'}),
     'worker': frozenset({'repos', 'proc', 'redact', 'storage', 'envfile'}),
-    'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos'}),
+    'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos', 'workspaces'}),
     'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),
     'sidecar': frozenset(),  # worker D49: the result sidecar
     # the tools

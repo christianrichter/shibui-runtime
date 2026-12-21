@@ -11,7 +11,8 @@
 # adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without Linear;
 # to turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md, "The
 # Linear adapter's setup", k8s D36). The workspace is checked as the factory reads it, with the playbooks' folders under
-# examples/playbooks/ (docs/specs/clients.md R2):
+# examples/playbooks/ and the `Workspace` file examples/workspaces/example.yaml, which holds this workspace as a
+# resource (docs/specs/clients.md R2, D23):
 #
 #   uv run srt conf check --values examples/values.yaml examples/
 

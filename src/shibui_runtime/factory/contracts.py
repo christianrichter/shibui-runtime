@@ -170,6 +170,28 @@ class InputFile(_Model):
     bytes: int = Field(ge=0, le=MAX_INPUT_BYTES, description='Its size in bytes.')
 
 
+class JobContextRepo(_Model):
+    """A context repo of the job's repo in its workspace (R25): its name, a directory's (worker R33), and its URL."""
+
+    name: str = Field(pattern=NAME_PATTERN.pattern)
+    url: str
+
+
+class JobWorkspace(_Model):
+    """The job's part of the workspace that has its repo as a target (R25, D35), which the worker takes in place of the
+    mounted files (worker R43, D54)."""
+
+    name: str = Field(pattern=NAME_PATTERN.pattern, description="The workspace's name.")
+    version: str = Field(pattern=r'^[0-9a-f]{64}$', description="The workspace's version (orchestrator R65, R66).")
+    url: str = Field(description="The clone URL of the job's repo.")
+    context: tuple[JobContextRepo, ...] = Field(description="The repo's context repos, in its list's order.")
+    mcp_servers: dict[str, dict[str, Any]] = Field(
+        description="Each server the spec's `tools.mcp_servers` names to its entry in the workspace's catalog, an "
+        'object of any fields, kept whole.'
+    )
+    rules: str = Field(description="The workspace's rules; empty when it has none.")
+
+
 class ClaudeJob(_Message):
     """One run of Claude Code: everything a worker needs, nothing more (the worker has no database access)."""
 
@@ -196,6 +218,11 @@ class ClaudeJob(_Message):
         default=(),
         description="The files attached to the task's messages the job sees (inputs R10), which the worker downloads "
         'into `local_state/inputs/` and lists in `local_state/manifest.json` (inputs R13, R14).',
+    )
+    workspace: JobWorkspace | None = Field(
+        default=None,
+        description="The job's part of its workspace (R25), which the worker reads in place of the mounted files "
+        "(worker R43); none for a job of a repo the mounted files serve, until M12's cleanup.",
     )
 
     @model_validator(mode='after')

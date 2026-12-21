@@ -4,7 +4,8 @@ manifest, the preparation's last step (inputs R13, R14); from M8 the ready file,
 (R38, D51), the outcome as the termination message (R36, D45), and `upload` for a `finished` whose artifacts weren't
 written (R20, D48); from M8b the result's handover to the pod's sidecar before the outcome (R39, D48); from M9 the stop
 on SIGTERM, a cancel's only way to the worker (D51), which ends a job stopped before a valid result with its uploads,
-no handover, an emptied termination file and exit 143 (R41, D50, R22, R36)."""
+no handover, an emptied termination file and exit 143 (R41, D50, R22, R36); from M12 a job's part of its workspace,
+which its spec carries, in place of the conf directory's files (R43, D54)."""
 
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.worker.command import MCP_CATALOG
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
+from shibui_runtime.factory.worker.command import pick_servers
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import claude_env
@@ -86,10 +88,10 @@ class Paths:
 
     work_root: Path = WORK_ROOT
     claude_home: Path = field(default_factory=lambda: Path.home() / '.claude')
-    mcp_catalog: Path = MCP_CATALOG
+    mcp_catalog: Path = MCP_CATALOG  # R14, D15: conf's catalog, for a job without the spec's `workspace` (R43)
     scratch: Path | None = None  # the job's own files (artifacts, the MCP config); a new temp dir when None
     workspace_file: Path = WORKSPACE_FILE  # R31: the image's factory workspace file
-    workspace_rules: Path = WORKSPACE_RULES  # R31, D35: the workspace's rules, conf's file
+    workspace_rules: Path = WORKSPACE_RULES  # R31, D35: the workspace's rules, conf's file, for a job without it
     termination_log: Path = TERMINATION_LOG  # R36
     alive_file: Path = ALIVE_FILE  # R37
     ready_file: Path = READY_FILE  # R38
@@ -137,7 +139,8 @@ class JobRun:
         self.env = env
         self.redactor = config.redactor  # R19
         self.repo_path = repo_dir(job.repo, paths.work_root)
-        self.context_repos: tuple[str, ...] = ()  # R33: read in `prepare`, with the repo maps (D29)
+        # R33: read in `prepare`, from the spec's `workspace` (R43) or with the repo maps (D29)
+        self.context_repos: tuple[str, ...] = ()
         self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
         self.context: dict[str, Any] = {
             'repo': job.repo,
@@ -172,10 +175,18 @@ class JobRun:
 
     async def prepare(self) -> Path | None:
         """R9 to R13, R31 to R33; inputs R13, R14 last. Returns the `--mcp-config` file, if the job names MCP
-        servers. The repo maps are read here, not at import: without repos.toml the job fails its setup (D29)."""
-        if (missing := repos.missing_workspace_file()) is not None:
-            raise SetupError(missing)
-        self.context_repos = repos.REPO_CONTEXT.get(self.job.repo, ())  # R33
+        servers. A job whose spec has `workspace` takes its repo's URL, its context repos, its rules and its servers'
+        entries from it and reads none of the conf directory's files (R43, D54); for a job without it the repo maps
+        are read here, not at import: without repos.toml the job fails its setup (D29)."""
+        workspace = self.job.workspace
+        urls = None  # R33's URLs: the repo map's, without `workspace`
+        if workspace is None:
+            if (missing := repos.missing_workspace_file()) is not None:
+                raise SetupError(missing)
+            self.context_repos = repos.REPO_CONTEXT.get(self.job.repo, ())  # R33
+        else:
+            self.context_repos = tuple(repo.name for repo in workspace.context)  # R33, R43: in the field's order
+            urls = {repo.name: repo.url for repo in workspace.context}
         setup_env = job_env(self.env)  # D18; with both tokens, which git's helpers read (R9, D32)
         path, self.context['commit'] = await clone_repo(
             self.runner,
@@ -184,6 +195,7 @@ class JobRun:
             work_root=self.paths.work_root,
             env=setup_env,
             redactor=self.redactor,
+            url=None if workspace is None else workspace.url,  # R9, R43
         )
         create_local_state(path)  # D24
         # R33: in the setup environment, whose tokens the private context repos need (R9, D32)
@@ -193,6 +205,7 @@ class JobRun:
             work_root=self.paths.work_root,
             env=setup_env,
             redactor=self.redactor,
+            urls=urls,
         )
         rules = write_workspace_rules(  # R31
             task_id=self.job.task_id,
@@ -201,13 +214,18 @@ class JobRun:
             workspace_rules=self.paths.workspace_rules,
             context=self.context_repos,
             mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
+            rules=None if workspace is None else workspace.rules,  # R43
         )
         check_no_workspace_rules(path, allowed=rules)  # R10
         await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), redactor=self.redactor)
         mcp_config = None
-        if self.job.tools.mcp_servers:
+        if names := self.job.tools.mcp_servers:
+            if workspace is None:
+                servers = select_mcp_servers(names, self.paths.mcp_catalog)
+            else:  # R14, R43: the entries the spec carries
+                servers = pick_servers(names, workspace.mcp_servers, "the job's workspace")
             mcp_config = self.scratch / 'mcp-config.json'
-            mcp_config.write_text(json.dumps(select_mcp_servers(self.job.tools.mcp_servers, self.paths.mcp_catalog)))
+            mcp_config.write_text(json.dumps(servers))
         if self.job.session.mode != 'new':
             source = self.job.session.source_session_id
             assert source is not None

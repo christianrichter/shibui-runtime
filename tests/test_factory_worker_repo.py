@@ -2,7 +2,8 @@
 clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
 (every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a `.claude/` folder nested below a
-`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the setup runner's process group)."""
+`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the setup runner's process group),
+A28 (the clone of a job whose spec has `workspace`, R43, R9)."""
 
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ from shibui_runtime.factory.worker.repo import clone_repo
 from shibui_runtime.factory.worker.repo import configure_git
 from shibui_runtime.factory.worker.repo import describe_failure
 from shibui_runtime.factory.worker.repo import resolve_ref
+from tests.factory_fakes import COMMIT
 from tests.factory_fakes import GIT_ENV
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
@@ -46,6 +48,7 @@ from tests.factory_fakes import config
 from tests.factory_fakes import ended
 from tests.factory_fakes import git
 from tests.factory_fakes import job_spec
+from tests.factory_fakes import job_workspace
 from tests.factory_fakes import kill_if_alive
 from tests.factory_fakes import outcome_of
 from tests.factory_fakes import repo_tables
@@ -232,6 +235,23 @@ async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "unknown repo 'other'" in failed.detail
     assert runner.calls == []
+
+
+async def test_a_job_with_workspace_clones_its_repo_from_the_fields_url(tmp_path: Path) -> None:
+    """A28, R43, R9, R35: a repo that the conf directory's repos.toml doesn't have, cloned from the spec's
+    `workspace.url` as it is, unchecked, then R35's sparse checkout, the ref's resolution and the checkout."""
+    url = 'http://git.example.org/web-app.git'  # no URL the orchestrator's check takes: the worker checks none
+    spec = job_spec(repo='web-app', workspace=job_workspace(url=url, context=[]))
+    code, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    own = tmp_path / 'work' / 'shibui' / 'web-app'
+    assert runner.calls[:4] == [
+        (['git', 'clone', '--no-checkout', url, str(own)], None),
+        (SPARSE_CHECKOUT, own),
+        (['git', 'rev-parse', '--verify', '--end-of-options', 'origin/master^{commit}'], own),
+        (['git', 'checkout', '--detach', COMMIT], own),
+    ]
+    assert [args[:2] for args in runner.commands()[4:]] == [['make', 'init']]
 
 
 async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:

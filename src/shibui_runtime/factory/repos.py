@@ -1,7 +1,7 @@
 """The repos a job can target, their context repos and their MCP servers, from the conf directory's repos.toml, loaded
 on first use (worker R9, R33, R34, D29 to D31), where a job clones them (D7), git's credential helper (D32), and a
-repo's forge (playbooks D32). Every component reads them here: the worker, the API, the orchestrator, the playbooks'
-render and the Linear adapter."""
+repo's forge (playbooks D32). Every component reads them here: the worker, for a job whose spec has no `workspace`
+(R43, D54), the API, the orchestrator, the playbooks' render and the Linear adapter."""
 
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', str(DEFAULT_CONF_DIR)))
 def missing_workspace_file(path: Path | None = None) -> str | None:
     """D29: None when the workspace's file `path` is there (default CONF_DIR's repos.toml, read when called), else the
     one line that names it and FACTORY_CONF_DIR: the API, the orchestrator and the Linear adapter stop at start with it
-    (their `__main__.py`), and a worker's job fails its setup with it (repos.toml, workspace.md, the MCP catalog)."""
+    (their `__main__.py`), and a worker's job without the spec's `workspace` fails its setup with it (repos.toml,
+    workspace.md, the MCP catalog; R43)."""
     path = CONF_DIR / 'repos.toml' if path is None else path
     if path.is_file():
         return None
@@ -59,7 +60,7 @@ def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], d
 def repo_maps() -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     """D29: CONF_DIR's repos.toml through `load_repos`, read once, on first use: a module that imports a name below
     loads it at its own import (the API, the Linear adapter), the render when it renders (the orchestrator), the worker
-    in a job's setup, and `srt` never."""
+    in the setup of a job without the spec's `workspace` (R43), and `srt` never."""
     return load_repos((CONF_DIR / 'repos.toml').read_text())
 
 

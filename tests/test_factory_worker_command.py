@@ -11,6 +11,7 @@ from shibui_runtime.factory import repos
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
 from shibui_runtime.factory.worker.command import flag_settings
+from shibui_runtime.factory.worker.command import pick_servers
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import NO_HOOKS_SETTINGS
@@ -182,3 +183,18 @@ def test_mcp_selection_takes_only_the_named_servers(tmp_path: Path) -> None:
     (tmp_path / 'broken.json').write_text('not JSON')
     with pytest.raises(SetupError, match='unreadable'):
         select_mcp_servers(('x',), tmp_path / 'broken.json')
+
+
+def test_a_jobs_workspace_servers_are_its_entries_as_they_are() -> None:
+    """A28, R43, R14, D31: each named server's entry, whole, in the names' order; a name the field lacks fails,
+    named."""
+    entries = {
+        'docs-search': {'type': 'http', 'url': 'https://mcp.example.com/mcp', 'headers': {'A': 'Bearer ${DOCS_TOKEN}'}},
+        'wiki': {'type': 'http', 'url': 'https://wiki.example.com/mcp', 'nested': {'list': [1, {'x': None}]}},
+    }
+    picked = pick_servers(('wiki', 'docs-search'), entries, "the job's workspace")
+    assert picked == {'mcpServers': {'wiki': entries['wiki'], 'docs-search': entries['docs-search']}}
+    assert list(picked['mcpServers']) == ['wiki', 'docs-search']
+    with pytest.raises(SetupError) as raised:
+        pick_servers(('wiki', 'postgres', 'other'), entries, "the job's workspace")
+    assert str(raised.value) == "MCP servers not in the job's workspace: postgres, other"

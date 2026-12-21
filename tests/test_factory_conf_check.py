@@ -1,6 +1,7 @@
 """clients A9: `srt conf check` (R2, R4, R13) on the fixture workspace tests/fixtures/factory/conf/, and with `--values`
 on examples/values.yaml with examples/ (k8s D35), and on copies of either changed one way each, through `cli.run`
-without the API's token."""
+without the API's token; A11: `<dir>/workspaces/`'s `Workspace` files (R2, D23; orchestrator R65), examples/ among
+them."""
 
 from __future__ import annotations
 
@@ -18,6 +19,10 @@ import yaml
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.client import cli
 from shibui_runtime.factory.client.checkout import CHECKOUT
+from tests.factory_workspaces import CASES
+from tests.factory_workspaces import Case
+from tests.factory_workspaces import manifest
+from tests.factory_workspaces import spec
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'
@@ -392,3 +397,196 @@ async def test_a_values_file_that_is_not_a_file_is_a_usage_error(tmp_path: Path)
     for path in (tmp_path / 'missing.yaml', tmp_path):
         found = await conf_check(tmp_path, '--values', str(path), str(EXAMPLES))
         assert found == (2, '', f'srt: --values {path} is not a file\n')
+
+
+# --- A11: `<dir>/workspaces/`, a deployment's `Workspace` files (R2, D23; orchestrator R65) ---
+
+EXAMPLE_WORKSPACE = EXAMPLES / 'workspaces' / 'example.yaml'
+
+
+def workspaces_dir(tmp_path: Path, files: dict[str, Any]) -> Path:
+    """A `<dir>` without the three files whose `workspaces/` holds `files`, each a file name with its text, or with the
+    data YAML writes for it."""
+    conf = tmp_path / 'deployment'
+    (conf / 'workspaces').mkdir(parents=True)
+    for name, content in files.items():
+        (conf / 'workspaces' / name).write_text(content if isinstance(content, str) else yaml.safe_dump(content))
+    return conf
+
+
+async def test_a_dir_with_workspaces_and_without_the_three_files_passes(tmp_path: Path) -> None:
+    """A11, R2, D23: without `--values`, repos.toml, mcp-servers.json and workspace.md are neither asked for nor read;
+    the playbooks are checked as before."""
+    conf = workspaces_dir(tmp_path, {'example.yaml': manifest('example', spec())})
+    shutil.copytree(FIXTURE / 'playbooks', conf / 'playbooks')
+    assert await conf_check(tmp_path, str(conf)) == (0, f'{conf}: every check passed\n', '')
+    (conf / 'repos.toml').write_text('[repos.alpha\n')  # not read
+    (conf / 'workspace.md').write_text('# a heading\n')
+    assert await conf_check(tmp_path, str(conf)) == (0, f'{conf}: every check passed\n', '')
+
+
+def changed_manifest(change: Callable[[dict[str, Any]], object]) -> str:
+    data = manifest('example', spec())
+    change(data)
+    return yaml.safe_dump(data)
+
+
+NOT_MANIFESTS: list[tuple[str, str, str]] = [
+    (
+        'two-documents',
+        changed_manifest(lambda _: None) + '---\n' + changed_manifest(lambda _: None),
+        'not one YAML document: it holds 2',
+    ),
+    ('no-document', '', 'not one YAML document: it holds 0'),
+    ('a-list', '- a\n- b\n', 'not a mapping'),
+    ('a-text', 'a workspace\n', 'not a mapping'),
+    (
+        'another-api-version',
+        changed_manifest(lambda m: m.update(apiVersion='v1')),
+        '`apiVersion` is not shibui-runtime.crichter.io/v1alpha1',
+    ),
+    ('another-kind', changed_manifest(lambda m: m.update(kind='Playbook')), '`kind` is not Workspace'),
+    ('no-metadata', changed_manifest(lambda m: m.pop('metadata')), '`metadata.name` is not a text'),
+    ('no-name', changed_manifest(lambda m: m['metadata'].pop('name')), '`metadata.name` is not a text'),
+    ('a-number-as-name', changed_manifest(lambda m: m['metadata'].update(name=12)), '`metadata.name` is not a text'),
+    (
+        'no-spec',
+        changed_manifest(lambda m: m.pop('spec')),
+        '`spec` is not a WorkspaceSpec: (spec): Input should be a valid dictionary or instance of WorkspaceSpec',
+    ),
+    (
+        'a-repo-without-url',
+        changed_manifest(lambda m: m['spec']['repos']['web-app'].pop('url')),
+        '`spec` is not a WorkspaceSpec: repos.web-app.url: Field required',
+    ),
+    (
+        'two-wrong-types',
+        changed_manifest(lambda m: m['spec'].update(repos=[], rules=3)),
+        '`spec` is not a WorkspaceSpec: repos: Input should be a valid dictionary; rules: Input should be a valid string',
+    ),
+]
+
+
+@pytest.mark.parametrize(('text', 'line'), [case[1:] for case in NOT_MANIFESTS], ids=[c[0] for c in NOT_MANIFESTS])
+async def test_a_file_that_is_no_workspace_manifest_is_one_failure(tmp_path: Path, text: str, line: str) -> None:
+    """A11, R2, R4: a file that isn't one YAML document holding a `Workspace` manifest, one failure on one line."""
+    conf = workspaces_dir(tmp_path, {'example.yaml': text})
+    assert await conf_check(tmp_path, str(conf)) == (11, f'workspaces/example.yaml: {line}\n', '')
+
+
+async def test_a_file_that_is_no_yaml_and_a_directory_named_yaml_are_one_failure_each(tmp_path: Path) -> None:
+    """A11, R2: YAML's message with its marks on one line, and a directory named like a manifest unreadable."""
+    conf = workspaces_dir(tmp_path, {'broken.yaml': 'spec: [\n'})
+    (conf / 'workspaces' / 'folder.yaml').mkdir()
+    code, out, err = await conf_check(tmp_path, str(conf))
+    lines = out.splitlines()
+    assert (code, err, len(lines)) == (11, '', 2)
+    assert lines[0].startswith('workspaces/broken.yaml: not valid YAML: ')
+    assert lines[1].startswith('workspaces/folder.yaml: unreadable: ')
+
+
+@pytest.mark.parametrize('case', CASES, ids=[case.id for case in CASES])
+async def test_each_check_of_r65_through_a_manifest(tmp_path: Path, case: Case) -> None:
+    """A11, orchestrator R65's items 1 to 8 through a `Workspace` file, each broken alone, its line under its file."""
+    conf = workspaces_dir(tmp_path, {'example.yaml': manifest(case.name, spec(case.change))})
+    assert await conf_check(tmp_path, str(conf)) == (11, f'workspaces/example.yaml: {case.failure}\n', '')
+
+
+def broken_several_ways(s: dict[str, Any]) -> None:
+    s['repos']['web-app']['url'] = 'http://github.com/example-org/web-app.git'
+    s['repos']['web-app']['context'].append('nowhere')
+    s['rules'] = '# Rules\n' + s['rules']
+
+
+async def test_every_failure_of_a_manifest_is_printed(tmp_path: Path) -> None:
+    """A11, R2: every failure R65 gives, in its order, one line each."""
+    conf = workspaces_dir(tmp_path, {'example.yaml': manifest('Example', spec(broken_several_ways))})
+    pattern = '^[a-z0-9][a-z0-9-]*$'
+    assert await conf_check(tmp_path, str(conf)) == (
+        11,
+        f"workspaces/example.yaml: the name 'Example' is not a workspace name the factory takes ({pattern}, at most 63 "
+        'characters)\n'
+        "workspaces/example.yaml: repo 'web-app': its url has the scheme 'http', not https\n"
+        "workspaces/example.yaml: repo 'web-app' names the context repo 'nowhere', which is no repo of `repos` or "
+        '`contextRepos`\n'
+        'workspaces/example.yaml: `rules`: line 1 is a heading: the rules are a bullet list without one\n',
+        '',
+    )
+
+
+async def test_a_target_in_two_files_fails_in_the_later_one(tmp_path: Path) -> None:
+    """A11, R2, D23, orchestrator R65's item 9: in the order of the files' names, a file's targets against those of
+    every manifest before it, one that failed R65 too, naming that file's workspace; a file that is no manifest has
+    none; a target of the file's own workspace's name, in another file, is no other workspace's."""
+    url = 'https://github.com/example-org/{}.git'
+    conf = workspaces_dir(
+        tmp_path,
+        {
+            'd.yaml': manifest('fourth', {'repos': {'other': {'url': url.format('other')}}}),
+            'c.yaml': changed_manifest(lambda m: m.update(kind='Playbook')),
+            'b.yaml': manifest('second', {'repos': {'web-app': {'url': url.format('web-app')}}}),
+            'a.yaml': manifest('first', spec(lambda s: s.update(rules='# Rules\n'))),
+            'e.yaml': manifest('fourth', {'repos': {'other': {'url': url.format('other')}}}),
+        },
+    )
+    assert await conf_check(tmp_path, str(conf)) == (
+        11,
+        'workspaces/a.yaml: `rules`: line 1 is a heading: the rules are a bullet list without one\n'
+        "workspaces/b.yaml: repo 'web-app' is a target of the workspace 'first'\n"
+        'workspaces/c.yaml: `kind` is not Workspace\n',
+        '',
+    )
+
+
+async def test_other_files_of_workspaces_are_ignored_and_an_empty_one_passes(tmp_path: Path) -> None:
+    """A11, R2: an empty `workspaces/` passes; a file whose name doesn't end in `.yaml` isn't read."""
+    conf = workspaces_dir(tmp_path, {})
+    assert await conf_check(tmp_path, str(conf)) == (0, f'{conf}: every check passed\n', '')
+    conf = workspaces_dir(
+        tmp_path / 'other', {'notes.md': '# notes\n', 'example.yml': 'spec: [\n', 'example.yaml.orig': 'kind: x\n'}
+    )
+    (conf / 'workspaces' / 'drafts').mkdir()
+    assert await conf_check(tmp_path, str(conf)) == (0, f'{conf}: every check passed\n', '')
+
+
+async def test_the_workspace_lines_come_between_the_values_and_the_playbooks(tmp_path: Path) -> None:
+    """A11, R2: with `--values`, the values' workspace, the `Workspace` files and the playbooks all checked, the
+    `Workspace` files' lines after the values' and before the playbooks'; without it, before the playbooks'."""
+    values, conf = example_copy(tmp_path)
+    shutil.copytree(EXAMPLES / 'workspaces', conf / 'workspaces')
+    changed(values, workspace(lambda w: w.update(mcpServers=[])))
+    edit(conf / 'workspaces' / 'example.yaml', 'context: [shared-lib]', 'context: [nowhere]')
+    edit(conf / 'playbooks' / 'summarize' / 'summary.md', 'phase: summary\n', 'phase: summary\ncolour: blue\n')
+    workspace_line = (
+        "workspaces/example.yaml: repo 'web-app' names the context repo 'nowhere', which is no repo of `repos` or "
+        '`contextRepos`\n'
+    )
+    playbook_line = 'playbooks/summarize/summary.md: front matter: colour: not a field it takes\n'
+    found = await conf_check(tmp_path, '--values', str(values), str(conf))
+    assert found == (11, 'workspace.mcpServers: not a mapping\n' + workspace_line + playbook_line, '')
+    assert await conf_check(tmp_path, str(conf)) == (11, workspace_line + playbook_line, '')
+
+
+async def test_examples_pass_with_and_without_values(tmp_path: Path) -> None:
+    """A11, R2, D23: examples/, its `Workspace` file examples/workspaces/example.yaml among it, without `--values` and
+    with `--values examples/values.yaml`."""
+    for argv in ([str(EXAMPLES)], ['--values', str(EXAMPLE_VALUES), str(EXAMPLES)]):
+        assert await conf_check(tmp_path, *argv) == (0, f'{EXAMPLES}: every check passed\n', ''), argv
+
+
+def test_the_example_workspace_is_the_example_values_workspace() -> None:
+    """A11, D23: examples/workspaces/example.yaml is examples/values.yaml's `workspace` as a `Workspace` named after the
+    file, each repo's `mcp_servers` as `mcpServers`, with no context repo."""
+    data = yaml.safe_load(EXAMPLE_WORKSPACE.read_text())
+    values = yaml.safe_load(EXAMPLE_VALUES.read_text())['workspace']
+    renamed = {'mcp_servers': 'mcpServers'}
+    expected = {
+        'repos': {
+            name: {renamed.get(key, key): value for key, value in table.items()}
+            for name, table in values['repos'].items()
+        },
+        'mcpServers': values['mcpServers'],
+        'rules': values['rules'],
+    }
+    assert data['metadata']['name'] == EXAMPLE_WORKSPACE.stem == 'example'
+    assert data['spec'] == expected

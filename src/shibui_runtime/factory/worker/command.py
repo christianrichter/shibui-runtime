@@ -1,8 +1,10 @@
-"""The `claude -p` command line of a job (worker R14) and its MCP selection (D15)."""
+"""The `claude -p` command line of a job (worker R14) and its MCP selection (D15), from the catalog or from the spec's
+`workspace` (R43)."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,8 @@ from shibui_runtime.factory.repos import CONF_DIR
 from shibui_runtime.factory.repos import missing_workspace_file
 from shibui_runtime.factory.worker.repo import SetupError
 
-# The catalog of MCP servers a job may name, the conf directory's file (D15, D29, D31).
+# The catalog of MCP servers a job may name, the conf directory's file (D15, D29, D31), for a job without the spec's
+# `workspace`, whose entries it carries (R43).
 MCP_CATALOG = CONF_DIR / 'mcp-servers.json'
 
 
@@ -52,9 +55,16 @@ def select_mcp_servers(names: tuple[str, ...], catalog_path: Path = MCP_CATALOG)
         catalog = json.loads(catalog_path.read_text())['mcpServers']
     except (OSError, ValueError, KeyError) as e:
         raise SetupError(f'the MCP catalog {catalog_path} is unreadable: {e}') from e
+    return pick_servers(names, catalog, 'the catalog')
+
+
+def pick_servers(names: Sequence[str], catalog: Mapping[str, Any], source: str) -> dict[str, Any]:
+    """R14: the `--mcp-config` content, each named server's entry in `catalog` as it is, in the names' order (D31: a
+    `${NAME}` in it is Claude Code's to fill in); a name `catalog`, the file's or the spec's `workspace`'s `mcp_servers`
+    (R43), lacks is a setup failure naming it and `source`."""
     unknown = [name for name in names if name not in catalog]
     if unknown:
-        raise SetupError(f'MCP servers not in the catalog: {", ".join(unknown)}')
+        raise SetupError(f'MCP servers not in {source}: {", ".join(unknown)}')
     return {'mcpServers': {name: catalog[name] for name in names}}
 
 

@@ -47,12 +47,13 @@ delegated to the factory into a task.
   aren't in it: a deployment's come through the chart from its values (worker D29, k8s D34, D35), and its playbooks are
   `Playbook` resources it applies (playbooks D61). Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the worker,
-  the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
-  `mcp-servers.json`, the workspace's rules `workspace.md`) is its own, in the format `examples/values.yaml` documents,
-  mounted at `/opt/factory/conf/` (k8s D34, D35) from the deployment's values; its own playbooks are `Playbook`
-  resources it applies (playbooks D61). The tests run against the fixture workspace `tests/fixtures/factory/conf/`
-  (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a
-  `make init` target, which the worker runs in every job's clone.
+  the API, the orchestrator and the Linear adapter; from M12 a job whose spec has `workspace` carries its part of its
+  `Workspace`, and its worker reads no conf file (worker R43, D54). A deployment's workspace (`repos.toml`, the MCP
+  catalog `mcp-servers.json`, the workspace's rules `workspace.md`) is its own, in the format `examples/values.yaml`
+  documents, mounted at `/opt/factory/conf/` (k8s D34, D35) from the deployment's values; its own playbooks are
+  `Playbook` resources it applies (playbooks D61). The tests run against the fixture workspace
+  `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target
+  repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 
@@ -62,8 +63,9 @@ tests/                       test_factory_*.py, the fakes and helpers, fixtures/
 playbooks/                   The built-in playbooks: question, job, software-change, small-change, test-flow,
                              test-guards (playbooks.md); the chart installs question, job, software-change and
                              small-change from it (k8s D51)
-examples/                    values.yaml, an example values file for the chart with a workspace, and its example
-                             playbook, playbooks/summarize/ (worker D29, k8s D35); nothing reads them, and the image
+examples/                    values.yaml, an example values file for the chart with a workspace, its example
+                             playbook, playbooks/summarize/ (worker D29, k8s D35), and workspaces/example.yaml, the
+                             values' workspace as a `Workspace` (clients D23); nothing reads them, and the image
                              doesn't copy them
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
@@ -145,19 +147,21 @@ A job is a headless `claude -p` session in a fresh clone of its repo, at `/home/
 loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15, R33, R35):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/factory/work/CLAUDE.md`,
-  which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules,
-  `/opt/factory/conf/workspace.md`, then a line naming the job's context repos and one naming its MCP servers, when it
-  has them. Not the host's workspace file (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or
-  `.claude/rules/` above the repo fails the job (R10);
+  which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules, the spec's
+  `workspace.rules` (R43), or for a job without it `/opt/factory/conf/workspace.md`, then a line naming the job's
+  context repos and one naming its MCP servers, when it has them. Not the host's workspace file (D12). Any other
+  `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
-  MCP servers its tool policy names, from the workspace's catalog `/opt/factory/conf/mcp-servers.json` (D15);
+  MCP servers its tool policy names, their entries from the spec's `workspace.mcp_servers` (R43), or for a job without
+  it from the workspace's catalog `/opt/factory/conf/mcp-servers.json` (D15);
 - none of the repo's Claude Code configuration: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every
   `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` (R35, D37);
-- its repo's context repos (the `context` key of its table in the workspace's `repos.toml`, R33, D30), cloned at
-  master beside the repo: the same `--settings` JSON lists them as `permissions.additionalDirectories`, so the job
-  reads them, and denies `Edit` under them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no
-  CLAUDE.md, rules, skills, commands, agents, settings or hooks;
+- its repo's context repos (the spec's `workspace.context`, R43, or for a job without it the `context` key of its
+  table in the workspace's `repos.toml`, R33, D30), cloned at master beside the repo: the same `--settings` JSON lists
+  them as `permissions.additionalDirectories`, so the job reads them, and denies `Edit` under them, and they have no
+  push URL. Not `--add-dir`, so nothing of them loads: no CLAUDE.md, rules, skills, commands, agents, settings or
+  hooks;
 - no plugin its image installs (D26), and the image's `docker/settings.json`: max effort unless the job sets `effort`
   (D16);
 - its prompt on stdin, and its result schema as `--json-schema` (D2).

@@ -1,7 +1,10 @@
 """`srt conf check <dir>` and `srt conf check --values <file> <dir>` (docs/specs/clients.md R2, R4): a workspace's
 files, or the workspace a Helm values file gives the chart (k8s D35), checked as the factory reads them (worker D29 to
-D31, D35, R31; playbooks R1, R5). Both run the same checks on the parsed data: the values' `workspace` is checked as
-the files the chart renders from it, and `<dir>/playbooks/` holds the playbooks in both. Every check runs and each
+D31, D35, R31; playbooks R1, R5), and from M12 a deployment's `Workspace` files in `<dir>/workspaces/` with the
+orchestrator's own check (orchestrator R65, clients D23), with which `<dir>`'s three files aren't read without
+`--values`. Both run the same checks on the parsed data: the values' `workspace` is checked as the files the chart
+renders from it, and `<dir>/playbooks/` holds the playbooks and `<dir>/workspaces/` the `Workspace` files in both. The
+three files' checks run R65's code where they check the same thing, with their own texts. Every check runs and each
 failure is reported with its file (its path under `<dir>`, or the value's path) and the check; a check whose input
 failed to load is skipped. Other files of `<dir>`, and other keys of the values file, are ignored."""
 
@@ -15,9 +18,10 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import yaml
+from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos
+from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbook
 
@@ -25,6 +29,8 @@ REPOS = 'repos.toml'
 CATALOG = 'mcp-servers.json'
 RULES = 'workspace.md'
 PLAYBOOKS = 'playbooks'
+WORKSPACES = 'workspaces'  # clients D23: the deployment's `Workspace` files, `<name>.yaml`
+API_VERSION = 'shibui-runtime.crichter.io/v1alpha1'  # a `Workspace` manifest's (operator R37)
 # the values the chart renders the three files from (k8s D35)
 VALUES_REPOS = 'workspace.repos'
 VALUES_CATALOG = 'workspace.mcpServers'
@@ -39,21 +45,26 @@ class Failure(NamedTuple):
 
 
 def check_conf(conf: Path) -> list[Failure]:
-    """Every failure of the workspace's directory `conf`, each of its playbooks loaded alone."""
+    """Every failure of the workspace's directory `conf`: with `workspaces/` its `Workspace` files, and none of the three
+    files asked for or read (clients D23); without it the three files; then each of its playbooks, loaded alone."""
     failures: list[Failure] = []
-    servers = _repos(conf, failures)
-    _catalog(conf, servers, failures)
-    _rules(conf, failures)
+    if (conf / WORKSPACES).is_dir():
+        _workspaces(conf, failures)
+    else:
+        servers = _repos(conf, failures)
+        _catalog(conf, servers, failures)
+        _rules(conf, failures)
     _playbooks(conf, failures)
     return failures
 
 
 def check_values(values: Path, conf: Path) -> list[Failure]:
-    """Every failure of the values file `values`'s `workspace` (k8s D35), and of the playbooks in `conf`'s `playbooks/`,
-    each loaded alone: `workspace.repos` checked as `repos.toml`'s `repos` table,
-    `workspace.mcpServers` as the catalog's `mcpServers` (`{}` when absent), `workspace.rules`, when given, as
-    `workspace.md`'s text, and each folder of `playbooks/` but those playbooks R1 skips with the loader's checks;
-    `workspace.playbooks`, which the chart doesn't read (k8s D49), isn't read (clients R2)."""
+    """Every failure of the values file `values`'s `workspace` (k8s D35), of the `Workspace` files in `conf`'s
+    `workspaces/` (clients D23), and of the playbooks in `conf`'s `playbooks/`, each loaded alone: `workspace.repos`
+    checked as `repos.toml`'s `repos` table, `workspace.mcpServers` as the catalog's `mcpServers` (`{}` when absent),
+    `workspace.rules`, when given, as `workspace.md`'s text, the `Workspace` files as without `--values`, not compared
+    with the values' `workspace`, and each folder of `playbooks/` but those playbooks R1 skips with the loader's
+    checks; `workspace.playbooks`, which the chart doesn't read (k8s D49), isn't read (clients R2)."""
     shown = str(values)
     try:
         data = yaml.safe_load(values.read_text())
@@ -83,6 +94,8 @@ def check_values(values: Path, conf: Path) -> list[Failure]:
         failures.append(Failure(VALUES_RULES, 'not a text'))
     elif rules is not None:
         _rules_text(rules, VALUES_RULES, failures)
+    if (conf / WORKSPACES).is_dir():
+        _workspaces(conf, failures)
     _playbooks(conf, failures)
     return failures
 
@@ -134,24 +147,21 @@ def _repos_table(tables: dict[Any, Any], file: str, failures: list[Failure]) -> 
         fail(str(e))
         return None
     for name, table in tables.items():
-        if not c.NAME_PATTERN.fullmatch(str(name)):
+        if not workspaces.is_name(str(name)):
             fail(f'repo {name!r} is not a repo name the contracts take ({c.NAME_PATTERN.pattern})')
-        host = urlsplit(table['url']).hostname
-        if host not in repos.FORGES:
-            fail(f'repo {name!r} is on {host!r}, which is no forge the factory knows ({", ".join(repos.FORGES)})')
+        if (problem := workspaces.forge_problem(urlsplit(table['url']).hostname)) is not None:
+            fail(f'repo {name!r} {problem}')
     return servers
 
 
 def _context_and_servers(tables: dict[Any, Any]) -> Servers:
     """`repos.load_repos`'s checks on a parsed `repos` table (worker R33, D30), its messages without their file's
-    prefix: a context entry that names its own repo, or that is no repo of the table, raises ValueError (and an entry
-    or a list of the wrong type TypeError, as there). Returns each repo's `mcp_servers`, `()` for a table without."""
-    for name, table in tables.items():
-        for entry in table.get('context', ()):
-            if entry == name:
-                raise ValueError(f'repo {name!r} names itself as a context repo')
-            if entry not in tables:
-                raise ValueError(f'repo {name!r} names the context repo {entry!r}, which is no repo of the file')
+    prefix, through R65's code (orchestrator R65): a context entry that names its own repo, or that is no repo of the
+    table, raises ValueError (and an entry or a list of the wrong type TypeError, as there). Returns each repo's
+    `mcp_servers`, `()` for a table without."""
+    contexts = {name: table.get('context', ()) for name, table in tables.items()}
+    if (problem := next(workspaces.context_problems(contexts, tables, 'the file'), None)) is not None:
+        raise ValueError(problem)
     return {name: tuple(table.get('mcp_servers', ())) for name, table in tables.items()}
 
 
@@ -181,7 +191,7 @@ def _servers_named(
 ) -> None:
     """Every server a repo names is one of the catalog's `mcpServers` (worker D31), reported under `repos_file`."""
     for repo, names in servers.items():
-        unknown = [str(n) for n in names if not isinstance(n, str) or n not in catalog]
+        unknown = [str(n) for n in workspaces.unknown_servers(names, catalog)]
         if unknown:
             check = f'repo {repo!r} names MCP servers that {catalog_file} does not have: {", ".join(unknown)}'
             failures.append(Failure(repos_file, check))
@@ -201,23 +211,59 @@ def _rules(conf: Path, failures: list[Failure]) -> None:
 
 
 def _rules_text(text: str, file: str, failures: list[Failure]) -> None:
-    """The workspace's rules (worker R31, D35), reported under `file`: a bullet list without a heading, which the worker
-    writes after the factory's text: not empty, its first non-blank line a bullet (`- `), every other non-blank line a
-    bullet or a continuation (white space first), and no line a heading (`#`). One failure per line at most."""
+    """The workspace's rules (worker R31, D35), reported under `file`: not empty, then R65's item 8 (orchestrator R65), a
+    bullet list without a heading, which the worker writes after the factory's text. One failure per line at most."""
+    if not any(line.strip() for line in text.splitlines()):
+        failures.append(Failure(file, "empty: the workspace's rules are a bullet list"))
+    failures += [Failure(file, problem) for problem in workspaces.rules_problems(text)]
 
-    def fail(check: str) -> None:
-        failures.append(Failure(file, check))
 
-    filled = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
-    if not filled:
-        fail("empty: the workspace's rules are a bullet list")
-    for i, (n, line) in enumerate(filled):
-        if line.startswith('#'):
-            fail(f'line {n} is a heading: the rules are a bullet list without one')
-        elif i == 0 and not line.startswith('- '):
-            fail(f'line {n}, the first, is not a bullet (`- `)')
-        elif not line.startswith('- ') and not line[0].isspace():
-            fail(f'line {n} is neither a bullet (`- `) nor a continuation (white space first)')
+def _workspaces(conf: Path, failures: list[Failure]) -> None:
+    """clients D23, R2: each entry of `conf`'s `workspaces/` whose name ends in `.yaml`, in the order of the names, a
+    `Workspace` manifest (`_manifest`), and R65's check of its name and spec (orchestrator R65) with every failure, its
+    item 9 against the targets of the manifests before it, whether or not they passed, each with its manifest's name.
+    Each failure is reported as `workspaces/<file>`; other files are ignored."""
+    others: list[workspaces.Target] = []
+    for path in sorted((p for p in (conf / WORKSPACES).iterdir() if p.name.endswith('.yaml')), key=lambda p: p.name):
+        file = f'{WORKSPACES}/{path.name}'
+        found = _manifest(path)
+        if isinstance(found, str):
+            failures.append(Failure(file, found))
+            continue
+        name, spec = found
+        failures += [Failure(file, check) for check in workspaces.check(name, spec, others)]
+        others += [workspaces.Target(name, repo) for repo in spec.repos]
+
+
+def _manifest(path: Path) -> tuple[str, c.WorkspaceSpec] | str:
+    """clients R2: the file's one YAML document, a `Workspace` manifest: a mapping with R2's `apiVersion` and `kind`, a
+    `metadata.name` that is a text and a `spec` that validates as the contracts' `WorkspaceSpec`; its name and spec, or
+    the one failure's text, on one line."""
+    try:
+        documents = list(yaml.safe_load_all(path.read_text()))
+    except (OSError, UnicodeDecodeError) as e:
+        return f'unreadable: {e}'
+    except yaml.YAMLError as e:  # its message, with the marks, on one line (R2)
+        return f'not valid YAML: {" ".join(str(e).split())}'
+    if len(documents) != 1:
+        return f'not one YAML document: it holds {len(documents)}'
+    [data] = documents
+    if not isinstance(data, dict):
+        return 'not a mapping'
+    if data.get('apiVersion') != API_VERSION:
+        return f'`apiVersion` is not {API_VERSION}'
+    if data.get('kind') != 'Workspace':
+        return '`kind` is not Workspace'
+    metadata = data.get('metadata')
+    name = metadata.get('name') if isinstance(metadata, dict) else None
+    if not isinstance(name, str):
+        return '`metadata.name` is not a text'
+    try:
+        spec = c.WorkspaceSpec.model_validate(data.get('spec'))
+    except ValidationError as e:  # each error's dotted place and its message, without pydantic's URLs
+        errors = '; '.join(f'{".".join(map(str, err["loc"])) or "(spec)"}: {err["msg"]}' for err in e.errors())
+        return f'`spec` is not a WorkspaceSpec: {" ".join(errors.split())}'
+    return name, spec
 
 
 def _playbooks(conf: Path, failures: list[Failure]) -> None:

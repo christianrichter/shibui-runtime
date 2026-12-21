@@ -1,8 +1,8 @@
-"""Stand-ins for S3, git, `claude` and the result sidecar in the factory worker's tests (worker A1 to A27): no network.
+"""Stand-ins for S3, git, `claude` and the result sidecar in the factory worker's tests (worker A1 to A28): no network.
 Also the helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which
 installs the SIGTERM's handler), beside a stand-in sidecar that answers its handover (worker R39, R40), a real SIGTERM to
 it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's repos.toml read apart from the
-loader."""
+loader, and from M12 a job's part of its workspace (`job_workspace`, worker A28)."""
 
 from __future__ import annotations
 
@@ -98,6 +98,31 @@ def job_spec(**overrides: Any) -> dict[str, Any]:
 
 def make_job(**overrides: Any) -> c.ClaudeJob:
     return c.ClaudeJob.model_validate(job_spec(**overrides))
+
+
+def job_workspace(**overrides: Any) -> dict[str, Any]:
+    """A job's part of a made-up workspace (contracts R25, worker R43) for the repo `web-app`, which the fixture's
+    repos.toml doesn't have: two context repos the file doesn't have either, a catalog entry with a nested header and
+    a `${NAME}`, and rules with a trailing blank line, the worker's to strip."""
+    workspace: dict[str, Any] = {
+        'name': 'example',
+        'version': 'a' * 64,
+        'url': 'https://github.com/example-org/web-app.git',
+        'context': [
+            {'name': 'shared-lib', 'url': 'https://gitlab.com/example-org/shared-lib.git'},
+            {'name': 'style-guide', 'url': 'https://github.com/example-org/style-guide.git'},
+        ],
+        'mcp_servers': {
+            'docs-search': {
+                'type': 'http',
+                'url': 'https://mcp.example.com/mcp',
+                'headers': {'Authorization': 'Bearer ${DOCS_SEARCH_TOKEN}'},
+            }
+        },
+        'rules': "- **A workspace's rule.** From the job's spec,\n  not from conf's workspace.md.\n\n",
+    }
+    workspace.update(overrides)
+    return workspace
 
 
 JOB_FILE = '/opt/factory/job/job.json'  # where the operator mounts a worker's job file (operator R9)
@@ -406,17 +431,23 @@ TERMINATION_LOG = 'termination-log'  # the worker's termination file in a test's
 
 
 def paths(
-    tmp_path: Path, catalog: Mapping[str, Any] | None = None, workspace: bool = True, workspace_rules: bool = True
+    tmp_path: Path,
+    catalog: Mapping[str, Any] | None = None,
+    workspace: bool = True,
+    workspace_rules: bool = True,
+    conf: bool = True,
 ) -> Paths:
+    """The worker's paths under `tmp_path`; with `conf` False neither conf's catalog nor its workspace.md is there."""
     catalog_path = tmp_path / 'mcp-servers.json'
-    catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
+    if conf:
+        catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
     scratch = tmp_path / 'scratch'
     scratch.mkdir(exist_ok=True)
     workspace_file = tmp_path / 'workspace.md'
     if workspace:  # False: the image's file is missing (worker R31)
         workspace_file.write_text(WORKSPACE_TEXT)
     rules = tmp_path / 'conf' / 'workspace.md'
-    if workspace_rules:  # False: conf's file is missing (worker R31)
+    if workspace_rules and conf:  # False: conf's file is missing (worker R31)
         rules.parent.mkdir(exist_ok=True)
         rules.write_text(WORKSPACE_RULES_TEXT)
     return Paths(
@@ -478,6 +509,7 @@ async def run(
     catalog: dict[str, Any] | None = None,
     workspace: bool = True,
     workspace_rules: bool = True,
+    conf: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
     start: bool = False,
@@ -499,7 +531,7 @@ async def run(
     cfg = dataclasses.replace(cfg or config(), job_file=str(path), result_dir=result_dir)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
-    p = paths(tmp_path, catalog, workspace, workspace_rules)
+    p = paths(tmp_path, catalog, workspace, workspace_rules, conf)
     if write_transcript and isinstance(spec, dict):
         session = spec['session']
         own = session.get('session_id') or session.get('source_session_id')
