@@ -4863,7 +4863,7 @@ def workspace_body(data: dict[str, Any] | None = None, deleted: bool = False) ->
 
 
 async def current_workspaces(world: World) -> dict[str, tuple[str, dict[str, Any]]]:
-    """The record's current version of each workspace, with its spec (store R44)."""
+    """The record's current version of each workspace, with its spec (store R42, R43)."""
     async with world.store.transaction() as tx:
         return {row.name: (row.version, row.spec) for row in await tx.current_workspace_versions()}
 
@@ -5008,7 +5008,7 @@ async def test_a_workspace_call_error_that_is_no_database_failure_is_answered_50
 
 @ON_BOTH_STORES
 async def test_a_valid_workspace_is_recorded_once_made_current_and_cleared_by_a_delete(world: World) -> None:
-    """A24: R66, R68, store R42, R44: a valid spec recorded under its name and version as `spec_object` gives it, and
+    """A24: R66, R68, store R42, R43: a valid spec recorded under its name and version as `spec_object` gives it, and
     held; the same spec again; a delete, which leaves no current version and holds none; a delete again and one of a
     name never recorded; the spec applied again, its version recorded already."""
     recorded = {'example': (WV, workspaces.spec_object(workspace_spec()))}
@@ -5091,8 +5091,8 @@ async def test_a_target_of_another_workspace_is_refused_until_that_one_is_delete
 async def test_the_records_current_workspaces_are_held_at_the_start(
     start: Start, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A24: R69, R1, R42, store R44: each held with its recorded version, not computed again; a name whose version a
-    delete cleared is held by none; the log line after the playbooks', before the ready file; nothing recorded."""
+    """A24: R69, R1, R42, store R42, R43: each held with its recorded version, not computed again; a name whose version
+    a delete cleared is held by none; the log line after the playbooks', before the ready file; nothing recorded."""
     recorded = 'c' * 64  # a version an earlier image took
     other = {'repos': {'api': {'url': 'https://github.com/example-org/api.git'}}}
     await record_workspace(start.store, 'example', recorded, SPEC)
