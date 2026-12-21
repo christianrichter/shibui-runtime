@@ -2,6 +2,7 @@
 paths:
   - ".github/workflows/ci.yml"
   - ".github/workflows/docs.yml"
+  - ".github/workflows/cleanup.yml"
   - "Makefile"
   - "Dockerfile"
   - ".dockerignore"
@@ -26,7 +27,12 @@ fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
   `java -version` names that Temurin; no setup-java, Gradle action or cache.
 - **`build`**, after `test` and `operator`: `make build` and `make operator-build` (the operator's image, from
   `operator/Dockerfile`), on every run, without `network=host` (why a host might need it:
-  [docs/RUNTIME.md](../../docs/RUNTIME.md), "CI and releases"). Only on a push to master in
+  [docs/RUNTIME.md](../../docs/RUNTIME.md), "CI and releases"). The step "Build the image" reads the previous master
+  commit from the event's payload with `jq` (`before` on a push, `pull_request.base.sha` on a pull request) and passes
+  `make build` `cache_from=ghcr.io/christianrichter/shibui-runtime:<its first 8 hex digits>`, whose inline cache the
+  build reads without a login; only on a push to master in `christianrichter/shibui-runtime` it also passes
+  `inline_cache=1`, which writes the cache into the image the run pushes. Without that commit, its image or its cache
+  the build is a full one, never a failed one (k8s D56). Only on a push to master in
   `christianrichter/shibui-runtime` it then pushes the image (`make upload`,
   `ghcr.io/christianrichter/shibui-runtime:<commit>`), then the operator's (`make operator-upload`,
   `ghcr.io/christianrichter/shibui-runtime-operator:<commit>`), in one step with one login, each push tried up to
@@ -51,6 +57,19 @@ then `publish`, in the environment `github-pages`, deploys it with `actions/depl
 `publish`'s exactly `pages: write` and `id-token: write`; its only actions are `ci.yml`'s checkout and the two Pages
 actions, each pinned by its commit SHA with its version in a comment; one `concurrency` group never cancels a started
 run; it has no secret. `tests/test_factory_k8s.py` checks all of this (k8s A4: D38).
+
+The registry's cleanup has a workflow of its own too, `.github/workflows/cleanup.yml` (k8s D55), so that a failed
+cleanup never holds up `ci.yml`. It runs on the schedule `0 4 * * 1` and by hand (`workflow_dispatch`, its boolean input
+`dry_run`, default true: a run by hand deletes only with `dry_run` false, a scheduled one always), its one job
+`cleanup`, on `ubuntu-24.04`, only in `christianrichter/shibui-runtime`. Its one step installs nothing: it lists the
+versions of the two images and of the chart with `gh api` (every page), reads the `appVersion` of the chart's 5 highest
+versions from the registry with `curl` (an anonymous pull token, then each version's manifest and config blob), and,
+after every read, deletes each version of the two images that D55 doesn't keep, never one of the chart's. A failed read
+deletes nothing and fails the run; a refused delete fails it after the rest were tried. Its `permissions` are
+`contents: read`, but for its job's exactly `packages: write`; it has no checkout, no action and no secret, and its only
+expressions are the job's `if:` and the step's `env:` (the token, the event's name, `inputs.dry_run`).
+`tests/test_factory_k8s.py` checks the file and runs the step with a stub `gh` and a stub `curl` on made-up listings
+(k8s A4: D55).
 
 `make upload`, `make operator-upload` and `make commit-hash` are CI's. `make upload` pushes
 `<registry>/<scope>/<name>:<commit>` and `make operator-upload` `<registry>/<scope>/shibui-runtime-operator:<commit>`,
