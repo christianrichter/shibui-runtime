@@ -40,8 +40,9 @@ async def conf_check(tmp_path: Path, *argv: str) -> tuple[int, str, str]:
 
 
 def copy(tmp_path: Path) -> Path:
+    """The fixture workspace's three files and playbooks, without its `workspaces/`."""
     conf = tmp_path / 'conf'
-    shutil.copytree(FIXTURE, conf)
+    shutil.copytree(FIXTURE, conf, ignore=shutil.ignore_patterns('workspaces'))
     return conf
 
 

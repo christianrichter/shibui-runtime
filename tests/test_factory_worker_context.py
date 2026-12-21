@@ -97,7 +97,7 @@ async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
 async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31, D35: without conf's workspace.md the job fails with `setup` before `make init`, the detail naming the
     file, and nothing is written."""
-    code, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(workspace=None), workspace_rules=False, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert failed.detail == repos.missing_workspace_file(tmp_path / 'conf' / 'workspace.md')
@@ -108,7 +108,7 @@ async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) ->
 async def test_a_missing_repos_toml_fails_the_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """D29: without repos.toml in the conf directory."""
     monkeypatch.setattr(repos, 'CONF_DIR', tmp_path / 'empty')
-    code, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
+    code, _, runner = await run(tmp_path, job_spec(workspace=None), lines=success('x'))
     failed = outcome_of(tmp_path)
     line = repos.missing_workspace_file(tmp_path / 'empty' / 'repos.toml')
     assert line is not None
@@ -270,20 +270,18 @@ async def test_the_workspace_file_names_the_context_repos(tmp_path: Path) -> Non
 
 # --- A15: the MCP servers' line (R31, R34, D31) ---
 
-CATALOG = {'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}}
-
 
 def mcp_line(task_id: str) -> str:
     return (
-        '- **MCP servers.** This job has `example-mcp`. Start every `user_prompt` you pass to a tool of theirs with '
+        '- **MCP servers.** This job has `example`. Start every `user_prompt` you pass to a tool of theirs with '
         f"`factory {task_id[:8]}: `, so the server's logs tell the factory's queries apart."
     )
 
 
 async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
-    """A15, R31, R34: an alpha job (no context repos) with `example-mcp`."""
-    spec = job_spec(tools={'mcp_servers': ['example-mcp'], 'allowed_tools': ['mcp__example-mcp']})
-    code, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
+    """A15, R31, R34: an alpha job (no context repos) with the fixture workspace's `example`."""
+    spec = job_spec(tools={'mcp_servers': ['example'], 'allowed_tools': ['mcp__example']})
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     text = (work(tmp_path) / 'CLAUDE.md').read_text()
     assert text == WRITTEN + mcp_line(spec['task_id']) + '\n'
@@ -292,8 +290,8 @@ async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
 async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
     """A15, R31, R33, R34, D35: a beta job, whose context repo is alpha: the file in R31's order, the image's text, the
     workspace's rules, the context repos' line, then the MCP servers' line."""
-    spec = job_spec(repo='beta', tools={'mcp_servers': ['example-mcp']})
-    code, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
+    spec = job_spec(repo='beta', tools={'mcp_servers': ['example']})
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     w = work(tmp_path)
     context = (

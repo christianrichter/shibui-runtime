@@ -69,6 +69,7 @@ from tests.factory_fakes import sigterm
 from tests.factory_fakes import sigterm_at_the_uploads
 from tests.factory_fakes import success
 from tests.factory_fakes import until
+from tests.factory_workspaces import fixture_job_workspace
 
 # I1's session and result schema (worker I1, Nov 2 2026): the stream fixture is that run's stream.jsonl
 FIXTURE_SESSION = UUID('b79457d3-be3d-4000-aa98-0d919afe3669')
@@ -1155,13 +1156,15 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
 
 
 async def test_mcp_config_holds_only_the_named_servers(tmp_path: Path) -> None:
-    servers = {'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}, 'other': {'type': 'http'}}
-    spec = job_spec(tools={'mcp_servers': ['example-mcp']})
-    code, _, _ = await run(tmp_path, spec, catalog=servers, lines=success(spec['session']['session_id']))
+    """R14, R43: the entries of the spec's `tools.mcp_servers`, not every entry its workspace's part holds."""
+    servers = {'example': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}, 'other': {'type': 'http'}}
+    workspace = fixture_job_workspace('alpha') | {'mcp_servers': servers}
+    spec = job_spec(tools={'mcp_servers': ['example']}, workspace=workspace)
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     argv = recorded(tmp_path)['argv']
     config_path = Path(argv[argv.index('--mcp-config') + 1])
-    assert json.loads(config_path.read_text()) == {'mcpServers': {'example-mcp': servers['example-mcp']}}
+    assert json.loads(config_path.read_text()) == {'mcpServers': {'example': servers['example']}}
 
 
 async def test_an_unknown_mcp_server_fails_with_setup(tmp_path: Path) -> None:

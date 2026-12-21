@@ -28,6 +28,7 @@ import pytest
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
+from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.api import events as events_module
 from shibui_runtime.factory.api.app import Deps
 from shibui_runtime.factory.api.app import create_app
@@ -68,13 +69,17 @@ from tests.factory_http import Events
 from tests.factory_http import serve
 from tests.factory_pg import postgres_store
 from tests.factory_rows import decision_row
+from tests.factory_workspaces import FIXTURE_CONF
+from tests.factory_workspaces import FIXTURE_NAME
+from tests.factory_workspaces import FIXTURE_SPEC
+from tests.factory_workspaces import FIXTURE_VERSION
 from tests.factory_workspaces import spec as workspace_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 # the checkout's playbooks, each its files as a `Playbook` holds them, which `Api` records by default (R33)
 BOOKS = {folder.name: read_folder(folder) for folder in sorted((ROOT / 'playbooks').iterdir())}
 BOOK_NAMES = tuple(BOOKS)
-SAMPLE = repos.CONF_DIR / 'playbooks' / 'sample'  # the fixture workspace's own playbook, a recorded one's files (R33)
+SAMPLE = FIXTURE_CONF / 'playbooks' / 'sample'  # the fixture workspace's own playbook, a recorded one's files (R33)
 JOB = TEMPLATE | {'playbook': 'job'}  # M2's template, through the playbook that runs a task's template (api R4)
 M1_I1_JOB: dict[str, Any] = {  # M1's I1 job spec (api's stops)
     'repo': 'alpha',
@@ -167,15 +172,29 @@ def record_books(store: MemoryStore, books: Mapping[str, Mapping[str, str]]) -> 
         store.tables.playbooks[name] = PlaybookRow(name=name, version=version, changed_at=T0)
 
 
+def record_fixture(store: MemoryStore) -> None:
+    """The fixture workspace recorded as its name's current version, as the orchestrator records a `Workspace`'s
+    (orchestrator R66, store R42, R43), written into the memory store's tables, without a commit of its own."""
+    spec = workspaces.spec_object(c.WorkspaceSpec.model_validate(FIXTURE_SPEC))
+    row = WorkspaceVersionRow(name=FIXTURE_NAME, version=FIXTURE_VERSION, spec=spec, recorded_at=T0)
+    store.tables.workspace_versions[FIXTURE_NAME, FIXTURE_VERSION] = row
+    store.tables.workspaces[FIXTURE_NAME] = WorkspaceRow(name=FIXTURE_NAME, version=FIXTURE_VERSION, changed_at=T0)
+
+
 class Api:
-    def __init__(self, store: Store | None = None, books: Mapping[str, Mapping[str, str]] = BOOKS) -> None:
+    def __init__(
+        self, store: Store | None = None, books: Mapping[str, Mapping[str, str]] = BOOKS, *, fixture: bool = True
+    ) -> None:
         """The app over `store`, by default a `MemoryStore`, whose commits `log` records and which holds `books`, the
-        checkout's playbooks by default, as the record's current versions (R33); `cluster` is the fake cluster, which
-        holds nothing at first. A `PgStore` holds what its test records."""
+        checkout's playbooks by default, as the record's current versions (R33), and with `fixture` the fixture
+        workspace as its name's (R34); `cluster` is the fake cluster, which holds nothing at first. A `PgStore` holds
+        what its test records."""
         self.log: list[str] = []
         self.store: Any = MemoryStore() if store is None else store
         if isinstance(self.store, MemoryStore):
             record_books(self.store, books)
+            if fixture:
+                record_fixture(self.store)
             self.store.log = self.log
         self.clock = Clock()
         self.s3 = FakeS3()  # inputs R6: the bucket the API puts the files into
@@ -2580,8 +2599,9 @@ async def test_a_repo_no_current_version_has_gets_r5s_422(api: Api, workspace_re
     assert api.cluster.calls == []
 
 
-async def test_the_reason_ends_none_without_a_workspace_or_a_file(api: Api, no_file_repos: None) -> None:
+async def test_the_reason_ends_none_without_a_workspace_or_a_file(no_file_repos: None) -> None:
     """A14: R34: with no workspace recorded and no repo in the file, the reason names none."""
+    api = Api(fixture=False)
     response = await api.client.post('/tasks', json=NOTE)
     assert (response.status_code, response.json()['detail']) == (
         422,
@@ -2669,10 +2689,11 @@ def listed(*entries: tuple[str, str | None]) -> dict[str, Any]:
 
 
 async def test_get_repos_lists_the_targets_with_their_workspaces_and_the_files_other_repos(
-    api: Api, workspace_reads: list[str]
+    workspace_reads: list[str],
 ) -> None:
     """A14: R35, D37: each target with its workspace, each of the file's other repos with none, sorted by name; a
     repo the record and the file both hold once, with its workspace; each request reads the record again."""
+    api = Api(fixture=False)
     await record_workspace(api.store, 'example', EXAMPLE)
     await record_workspace(api.store, 'more', targets('zeta', 'alpha'))
     response = await api.client.get('/repos')
@@ -2701,9 +2722,10 @@ async def test_get_repos_lists_the_targets_with_their_workspaces_and_the_files_o
     assert workspace_reads == ['current_workspace_versions'] * 2
 
 
-async def test_get_repos_without_a_workspace(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_get_repos_without_a_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     """A14: R35: with no workspace recorded, the file's repos, each with none (what a deployment answers before the
     switch); with neither, an empty list."""
+    api = Api(fixture=False)
     response = await api.client.get('/repos')
     assert (response.status_code, response.json()) == (200, listed(*((name, None) for name in FILE_REPOS)))
     for name in list(repos.REPO_URLS):

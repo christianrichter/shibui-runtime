@@ -43,6 +43,8 @@ from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import Paths
 from shibui_runtime.factory.worker.job import Worker
 from shibui_runtime.factory.worker.main import run_worker
+from tests.factory_workspaces import FIXTURE_REPOS
+from tests.factory_workspaces import fixture_job_workspace
 
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 COMMIT = '3e1f2a9c0d4b5e6f708192a3b4c5d6e7f8091a2b'
@@ -80,6 +82,8 @@ SPARSE_CHECKOUT = [
 
 
 def job_spec(**overrides: Any) -> dict[str, Any]:
+    """A job's spec (contracts R6), on alpha by default; a target of the fixture workspace carries the fixture's part
+    for its `tools.mcp_servers` (worker R43) unless `workspace` is given, None for a spec without it."""
     spec: dict[str, Any] = {
         'job_id': str(uuid4()),
         'task_id': str(uuid4()),
@@ -93,6 +97,10 @@ def job_spec(**overrides: Any) -> dict[str, Any]:
         'created_at': NOW.isoformat(),
     }
     spec.update(overrides)
+    if 'workspace' not in overrides and spec['repo'] in FIXTURE_REPOS:
+        spec['workspace'] = fixture_job_workspace(spec['repo'], spec.get('tools', {}).get('mcp_servers', ()))
+    elif spec.get('workspace') is None:
+        spec.pop('workspace', None)
     return spec
 
 

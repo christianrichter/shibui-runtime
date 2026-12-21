@@ -2,8 +2,8 @@
 for the scenarios that run on both (store I2), the operator's run call (R47) that brings each task as a run and each
 reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's result in them (R46), from M10 its
 playbook call (R57), from M12 its workspace call (R64), the stub `claude` behind the real router call (R32), the
-checkout's playbooks held in memory, as
-an orchestrator holds the record's current versions (R62), and a clock the tests move. The status events are read from
+checkout's playbooks and the fixture workspace held in memory, as
+an orchestrator holds the record's current versions (R62, R64), and a clock the tests move. The status events are read from
 `status_events` (R54)."""
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import Workspace
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks.load import read_folder
 from shibui_runtime.factory.router.call import CallResult
@@ -38,13 +39,15 @@ from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
 from tests.factory_router import RouterStub
 from tests.factory_samples import sample
+from tests.factory_workspaces import FIXTURE_CONF
 from tests.factory_workspaces import SPEC
+from tests.factory_workspaces import fixture_held
 
 ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 BOOKS = load_playbooks(PLAYBOOKS)
 # the fixture workspace's own playbook (playbooks R1), as a `Playbook`'s files (orchestrator D51)
-SAMPLE = Path(__file__).resolve().parent / 'fixtures' / 'factory' / 'conf' / 'playbooks' / 'sample'
+SAMPLE = FIXTURE_CONF / 'playbooks' / 'sample'
 
 
 def db_failure(error: BaseException) -> bool:
@@ -104,8 +107,8 @@ def run_message(kind: str = 'reply', name: UUID | str | None = None, **fields: A
 
 class World:
     """The store, in memory unless `store` gives one (a `PgStore` on the suites' Postgres, store I2), the stub `claude`
-    behind the real call (orchestrator R32), the checkout's playbooks held in memory unless `books` says otherwise
-    (`orchestrator`), though the record doesn't hold them.
+    behind the real call (orchestrator R32), the checkout's playbooks and the fixture workspace held in memory unless
+    `books` and `held` say otherwise (`orchestrator`), though the record holds neither.
     `call_takes` moves the test's clock during each call (the lock's hold, D13). A task comes as a run, and each input
     as a `RunMessage`, through the operator's run call (R47 to R53); a test that wants the status events since a point
     calls `clear_events` there, as a follower would start following then. `log` and the status events since that point
@@ -139,9 +142,11 @@ class World:
         self.clock.advance(self.call_takes)
         return result
 
-    def orchestrator(self, books: Mapping[str, Playbook] = BOOKS, **fields: Any) -> Orchestrator:
+    def orchestrator(
+        self, books: Mapping[str, Playbook] = BOOKS, held: Mapping[str, Workspace] | None = None, **fields: Any
+    ) -> Orchestrator:
         """An orchestrator over the world's store and clock, holding `books` (R57, R62), the checkout's playbooks by
-        default."""
+        default, and the workspaces `held` (R64, R70), the fixture workspace by default."""
         values: dict[str, Any] = {
             'call': self.call,
             'claude_version': '2.1.316',
@@ -152,6 +157,7 @@ class World:
         values.update(fields)
         orchestrator = Orchestrator(self.store, **values)
         orchestrator.playbooks.update(books)
+        orchestrator.workspaces.update(fixture_held() if held is None else held)
         return orchestrator
 
     async def new_task(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> UUID:

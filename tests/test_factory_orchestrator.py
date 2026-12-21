@@ -87,7 +87,9 @@ from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
+from tests.factory_workspaces import FIXTURE_NAME
 from tests.factory_workspaces import SPEC
+from tests.factory_workspaces import fixture_held
 from tests.factory_workspaces import spec as spec_with
 from tests.factory_workspaces import workspace_spec
 from tests.factory_world import BOOKS
@@ -3226,6 +3228,7 @@ async def test_a_new_run_is_recorded_with_its_uid_prompt_inputs_and_first_job(wo
         factory_jobs=(
             c.FactoryJobToCreate(name=fj(job), job=c.ClaudeJob.model_validate(job.spec).model_dump(mode='json')),
         ),
+        workspace=FIXTURE_NAME,
     )
     assert [(e['kind'], e['seq'], e['state']) for e in await world.recorded_events(task_id)] == [
         ('task_status', 0, 'running'),
@@ -4911,7 +4914,7 @@ async def test_the_workspace_call_asks_for_its_token(world: World, headers: dict
             response = await client.post('/workspaces/example/sync', content=content, headers=headers)
             assert response.status_code == 401
     assert await tables(world) == before
-    assert world.orch.workspaces == {}
+    assert world.orch.workspaces == fixture_held()
 
 
 @pytest.mark.parametrize(
@@ -5000,7 +5003,7 @@ async def test_a_workspace_call_error_that_is_no_database_failure_is_answered_50
     [record] = [r for r in caplog.records if r.getMessage() == 'the workspace call of example failed']
     assert record.exc_info is not None
     assert world.store.tables.workspace_versions == {}
-    assert world.orch.workspaces == {}
+    assert world.orch.workspaces == fixture_held()
 
 
 # the call's outcomes (R66 to R68)
@@ -5014,13 +5017,13 @@ async def test_a_valid_workspace_is_recorded_once_made_current_and_cleared_by_a_
     recorded = {'example': (WV, workspaces.spec_object(workspace_spec()))}
     assert await world.workspace() == READY
     assert await current_workspaces(world) == recorded
-    assert world.orch.workspaces == {'example': Workspace('example', WV, workspace_spec())}
+    assert world.orch.workspaces == fixture_held() | {'example': Workspace('example', WV, workspace_spec())}
     assert await world.workspace() == READY
     assert await current_workspaces(world) == recorded
     for name in ('example', 'example', 'never'):
         assert await world.workspace(name, deleted=True) == c.WorkspaceAnswer(ready=False)
         assert await current_workspaces(world) == {}
-        assert world.orch.workspaces == {}
+        assert world.orch.workspaces == fixture_held()
     assert await world.workspace() == READY
     assert await current_workspaces(world) == recorded
 
@@ -5201,6 +5204,7 @@ async def test_a_workspace_and_the_mounted_file_side_by_side(world: World, tmp_p
     """A24: R70, D60, R71, playbooks D65 (decision 4): beta, which the fixture's repos.toml holds with the context repo
     alpha and the server example, as a target with other ones serves it whole; alpha, which only the file holds,
     renders as before, without the field and with no workspace recorded; deleted, beta is the file's again, whole."""
+    world.orch.workspaces.clear()  # without the fixture workspace
     data = spec_with(
         lambda s: s['repos'].update(
             beta={
@@ -5223,7 +5227,7 @@ async def test_a_workspace_and_the_mounted_file_side_by_side(world: World, tmp_p
     assert spec.workspace.rules == SPEC['rules']
     assert ((await world.task(task_id)).workspace, job.workspace) == ('example', 'example')
     (tmp_path / 'plain').mkdir()
-    plain = World(tmp_path / 'plain')  # an orchestrator without a workspace, its jobs rendered as before M12
+    plain = World(tmp_path / 'plain', held={})  # an orchestrator without a workspace, its jobs rendered as before M12
     for repo in ('alpha', 'beta'):
         _, before = await plain.submit('question', repo=repo)
         if repo == 'beta':
@@ -5243,6 +5247,7 @@ async def test_a_repo_with_no_workspace_is_refused_at_once(world: World, monkeyp
     """A24: R70, R48, R50, R30, R6a, D58: within `PLAYBOOK_WAIT` of the start, a new run, a reply to a `job` task and a
     decision of a repo no workspace and no file has; the list names the record's targets and the file's repos, each
     once and sorted, or none."""
+    world.orch.workspaces.clear()  # without the fixture workspace
     world.clock.advance(PLAYBOOK_WAIT.total_seconds() - 60)
     await world.workspace()
     task_id, uid, _ = await done_run(world, 'job')  # on alpha
@@ -5305,15 +5310,15 @@ async def test_after_a_start_without_a_recorded_workspace_its_target_waits_then_
 
 
 async def test_a_recorded_spec_that_does_not_load_still_names_its_targets(world: World) -> None:
-    """A24: R70, D58, D60 (decision 13): the keys of a recorded spec's `repos` that doesn't validate, alpha among them,
-    which the mounted file holds too: missing for now, then refused, and never the file's."""
-    await record_workspace(world.store, 'example', 'b' * 64, {'repos': {'alpha': {'url': 'x', 'owner': 'y'}}})
+    """A24: R70, D58 (decision 13): the keys of a recorded spec's `repos` that doesn't validate, zeta among them:
+    missing for now, then refused."""
+    await record_workspace(world.store, 'example', 'b' * 64, {'repos': {'zeta': {'url': 'x', 'owner': 'y'}}})
     restarted(world)
-    with pytest.raises(WorkspaceMissingError, match="the workspace 'example' of the repo 'alpha' yet"):
-        await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
+    with pytest.raises(WorkspaceMissingError, match="the workspace 'example' of the repo 'zeta' yet"):
+        await world.run_call(uuid4(), run_spec('question', repo='zeta'), uid=uuid4())
     world.clock.advance(PLAYBOOK_WAIT.total_seconds())
-    refused = await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
-    assert refused.refused == NOT_HELD.replace('web-app', 'alpha')
+    refused = await world.run_call(uuid4(), run_spec('question', repo='zeta'), uid=uuid4())
+    assert refused.refused == NOT_HELD.replace('web-app', 'zeta')
 
 
 async def test_a_deleted_workspaces_target_is_refused_waits_and_its_running_job_goes_on(world: World) -> None:
