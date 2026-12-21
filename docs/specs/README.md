@@ -79,7 +79,7 @@ paths of its Code line.
 | [linear.md](linear.md) | M4; M5 (the API's token, k8s) | implemented |
 | [k8s.md](k8s.md) | M5; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, the starter's spec, store.md and worker.md, named in each one's Milestone line; M11 (no broker) | implemented |
 | [inputs.md](inputs.md) | none | implemented |
-| [operator.md](operator.md) | M7, M8, M8b, M9, M10, M12; with M7's, M8's, M8b's, M9's, M10's and M12's parts of api.md, clients.md, contracts.md, inputs.md, k8s.md, linear.md, orchestrator.md, playbooks.md, store.md and worker.md, named in each one's Milestone line | agreed |
+| [operator.md](operator.md) | M7, M8, M8b, M9, M10, M12; with M7's, M8's, M8b's, M9's, M10's and M12's parts of api.md, clients.md, contracts.md, inputs.md, k8s.md, linear.md, orchestrator.md, playbooks.md, store.md and worker.md, named in each one's Milestone line | implemented |
 
 ## Implementing a spec
 
