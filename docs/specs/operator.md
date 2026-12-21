@@ -107,6 +107,13 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - The API server (microk8s 1.36.2) takes both rules: it refuses a run whose name isn't a UUID, and `self == oldSelf`
   on `spec` refuses a change inside a run's `template` too, though the definition keeps `template` under
   `x-kubernetes-preserve-unknown-fields` (I16, Dec 14 2026).
+- fabric8 8.0.0's generator writes a `Map<String, ObjectNode>` field (Jackson 3's `ObjectNode`) as `type: object`
+  with `additionalProperties: {type: object, x-kubernetes-preserve-unknown-fields: true}`, so each value is kept whole:
+  R37's `mcpServers` rests on it (the `Workspace`'s generated definition, Dec 21 2026).
+- fabric8 8.0.0's generator writes a definition's printer columns sorted by their JSON paths, case-insensitively,
+  whatever the order of the annotations (`AbstractCustomResourceHandler.handlePrinterColumns` in its jar, Dec 21 2026).
+  So `kubectl get` shows Age first, and the column lists of R4, R23, R24, R32 and R37 name the columns, not their
+  order.
 - fabric8 8.0.0's mock server, in CRUD mode, appends to an array on a JSON merge patch, where the API server replaces
   it (RFC 7386), so a merge patch that empties `finalizers` leaves them there; the operator writes a run's
   finalizers with a JSON Patch that replaces the list whole instead (R25, Dec 14 2026).

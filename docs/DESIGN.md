@@ -14,7 +14,7 @@ messages"), each playbook as a `Playbook` ("Playbooks") and, from M12, each work
 
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
 (menu, Open), edit it, save it back here and export the SVG next to it. It shows the factory as built, and in grey,
-dashed, what is still planned: the web UI, `ClaudeAgent` and M12's `Workspace`.
+dashed, what is still planned: the web UI and `ClaudeAgent`.
 
 This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
 component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
@@ -623,7 +623,7 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
 | M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, reconciled by the operator through the run's sync call; the status stream from Postgres; a cancel deletes the run's `FactoryJob`s; deployed in six steps ([specs/contracts.md](specs/contracts.md) D28) | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox's relay are gone, and the orchestrator holds no Kubernetes token and no broker connection ([specs/operator.md](specs/operator.md) I16 to I23, [specs/orchestrator.md](specs/orchestrator.md) I23) | built, Dec 15 2026 |
 | M10 | `Playbook` as a resource: a workspace's playbooks applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next decision without a restart; each task and job records its playbook's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D31) | A playbook applied with `kubectl` is used by the next task without a pod restarting, a broken change shows `Ready` false while the version before it stays in use, and no workspace playbook is mounted from a ConfigMap ([specs/operator.md](specs/operator.md) I24 to I28, [specs/orchestrator.md](specs/orchestrator.md) I24 to I26) | built, Dec 17 2026 |
 | M11 | No broker, no TUI: a worker's live output becomes its pod's log lines, the API's event stream holds the status events from Postgres alone, and RabbitMQ and the TUI go; deployed in four steps ([specs/contracts.md](specs/contracts.md) D34) | No RabbitMQ object is left on a deployment and a task runs end to end; a worker's live output shows in `kubectl logs`; `srt follow` shows the state and the status lines; `srt tui` is gone | built, Dec 18 2026 |
-| M12 | `Workspace` as a resource: a deployment's repos, context repos, MCP catalog and rules applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next job on without a restart; several workspaces in one factory, a repo a target of one; each job carries its workspace's part, and each task and job records its workspace's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D36) | A deployment's workspace is a `Workspace` and no pod mounts a workspace file; a task runs in a second workspace with a rule and a context repo of its own; a broken change shows `Ready` false while the version before it stays in use ([specs/operator.md](specs/operator.md) I29 to I32, [specs/orchestrator.md](specs/orchestrator.md) I27 to I29) | planned |
+| M12 | `Workspace` as a resource: a deployment's repos, context repos, MCP catalog and rules applied with `kubectl`, checked and recorded by the orchestrator through the operator's call, used from the next job on without a restart; several workspaces in one factory, a repo a target of one; each job carries its workspace's part, and each task and job records its workspace's version; deployed in five steps ([specs/contracts.md](specs/contracts.md) D36) | A deployment's workspace is a `Workspace` and no pod mounts a workspace file; a task runs in a second workspace with a rule and a context repo of its own; a broken change shows `Ready` false while the version before it stays in use ([specs/operator.md](specs/operator.md) I29 to I32, [specs/orchestrator.md](specs/orchestrator.md) I27 to I29) | built, Dec 21 2026 |
 | later | `ClaudeAgent` as a resource: an agent profile (model, effort, tools, MCP servers, credentials, image, resources, timeouts), once a second one is needed | Settled by its spec | planned |
 
 The later line is proposed; it is settled by its milestone's spec.
@@ -635,8 +635,8 @@ custom resources that one operator reconciles, so the factory reads like any ope
 GitOps), and building the operator is how to learn how one works. The operator reconciles every resource and is the
 only writer of their status; the orchestrator is a decision service the operator calls, and the only writer of the
 factory's record in Postgres; a job's outcome and result come back through Kubernetes, with S3 as the archive; a
-worker's live output is its pod's log. What follows is M12's `Workspace` ("Workspaces") and, once a second agent
-profile is needed, `ClaudeAgent` ("Milestones"), whose design comes into this document with its spec.
+worker's live output is its pod's log. What follows, once a second agent profile is needed, is `ClaudeAgent`
+("Milestones"), whose design comes into this document with its spec.
 
 ## Open decisions
 
