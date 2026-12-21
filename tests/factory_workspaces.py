@@ -32,7 +32,8 @@ SPEC: dict[str, Any] = {
 }
 
 NUL = chr(0)
-SURROGATE = chr(0xD800)  # a lone surrogate
+SURROGATE = chr(0xD800)  # a lone surrogate, a high one
+LOW_SURROGATE = chr(0xDFFF)  # a lone low surrogate, the last of R65's range
 PASSWORD = 's3cret-password'  # noqa: S105 (a fake, which no failure may show)
 PATTERN = c.NAME_PATTERN.pattern
 FORGES = '(github.com, gitlab.com)'
@@ -167,6 +168,12 @@ CASES: list[Case] = [
         'example',
         lambda s: s['mcpServers']['docs-search']['args'].append(SURROGATE),
         f"{ENTRY}['args'][2]" + ITEM_2,
+    ),
+    Case(
+        'low-surrogate-in-a-text',
+        'example',
+        lambda s: s['mcpServers']['docs-search'].update(url=f'https://mcp.example.com/mcp{LOW_SURROGATE}'),
+        f"{ENTRY}['url']" + ITEM_2,
     ),
     # 3. no repo
     Case(
