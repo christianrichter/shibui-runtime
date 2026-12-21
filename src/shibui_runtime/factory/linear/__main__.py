@@ -1,12 +1,7 @@
-"""`python -m shibui_runtime.factory.linear`: without the workspace's repos.toml, it stops at start with one line
-and exit 1, before `main` is imported (worker D29)."""
+"""`python -m shibui_runtime.factory.linear`: from M12's step 3 it reads no `repos.toml` and its start doesn't ask for
+it: the repos' names come from the API's `GET /repos` (linear D33, R49; worker D29)."""
 
 import sys
-
-from shibui_runtime.factory.repos import missing_workspace_file
-
-if (missing := missing_workspace_file()) is not None:
-    raise SystemExit(missing)
 
 from shibui_runtime.factory.linear.main import main
 

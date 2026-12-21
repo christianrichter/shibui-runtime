@@ -782,6 +782,6 @@ async def test_d31_a_stops_link_of_a_lost_start_holds_before_its_record(world: W
     assert (world.outcome(start.id), world.outcome(stop.id)) == ('ignored', 'forwarded')
     link = world.record.tables.links[task_id]
     assert (link.session_id, link.issue_id, link.seen_seq) == (SESSION, ISSUE, -1)
-    assert world.api.ops() == ['submit', 'cancel t1']
+    assert world.api.ops() == ['repos', 'submit', 'cancel t1']  # R49: the start's repo from the labels
     assert worker._bugs == {}
     assert world.posts() == [f'thought: {API_DOWN}']

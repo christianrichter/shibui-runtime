@@ -19,6 +19,7 @@ import pytest
 
 from shibui_runtime.factory import proc as proc_module
 from shibui_runtime.factory import repos
+from shibui_runtime.factory.linear.main import REQUIRED
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
@@ -187,7 +188,7 @@ def test_srt_imports_without_the_conf_directory(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
 
 
-@pytest.mark.parametrize('service', ['api', 'orchestrator', 'linear'])
+@pytest.mark.parametrize('service', ['api', 'orchestrator'])
 def test_each_service_stops_at_start_without_repos_toml(tmp_path: Path, service: str) -> None:
     """D29: with FACTORY_CONF_DIR at an empty directory."""
     empty = tmp_path / 'conf'
@@ -204,6 +205,25 @@ def test_each_service_stops_at_start_without_repos_toml(tmp_path: Path, service:
     assert line is not None
     assert ('repos.toml' in line, 'FACTORY_CONF_DIR' in line) == (True, True)
     assert (done.returncode, done.stdout, done.stderr) == (1, '', line + '\n')
+
+
+def test_the_linear_adapter_starts_without_repos_toml(tmp_path: Path) -> None:
+    """D29, linear D33: with FACTORY_CONF_DIR at an empty directory and none of linear R1's variables, it stops at its
+    configuration, not at the missing file."""
+    empty = tmp_path / 'conf'
+    empty.mkdir()
+    env = {name: value for name, value in os.environ.items() if name not in REQUIRED}
+    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
+        [sys.executable, '-m', 'shibui_runtime.factory.linear'],
+        env={**env, 'FACTORY_CONF_DIR': str(empty)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    line = repos.missing_workspace_file(empty / 'repos.toml')
+    assert line is not None
+    assert (done.returncode, 'missing configuration:' in done.stderr, line in done.stderr) == (1, True, False)
 
 
 @pytest.mark.parametrize(

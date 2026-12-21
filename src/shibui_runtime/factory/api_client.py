@@ -181,6 +181,10 @@ class ApiClient:
         """api R23 (M3): the task's decisions with their inputs and outputs."""
         return await self._request('GET', f'/tasks/{task_id}/decisions')
 
+    async def repos(self) -> Any:
+        """api R35 (M12): the repos a task can name, each with its workspace (linear R49)."""
+        return await self._request('GET', '/repos')
+
     async def session_files(self, session_id: UUID) -> Any:
         """api R26 (clients D19): the session's files, each with its path and its size."""
         return await self._request('GET', f'/sessions/{session_id}')

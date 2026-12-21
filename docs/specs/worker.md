@@ -162,19 +162,20 @@ and the rules (D54).
     mounted, and a workspace's playbooks in the API and the orchestrator are those the orchestrator records from
     `Playbook` resources ([playbooks](playbooks.md) D61).
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
-    and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
-    import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map
-    when it renders, so a broken one fails its first render (accepted); the worker reads it in a job's setup;
-    `srt` never reads it, so it works on the host without a workspace.
+    and `REPO_MCP_SERVERS` from it: the API imports the names, so it loads the file at its import and a broken one
+    fails its start; the orchestrator reaches it at its first use, a task's check of its repo
+    ([orchestrator](orchestrator.md) R70) or a render, which reads the map when it renders, so a broken one fails there
+    (accepted); the worker reads it in a job's setup; `srt` never reads it, so it works on the host without a
+    workspace, and from M12's step 3 the Linear adapter neither ([linear](linear.md) D33).
   - Without a workspace, the services stop at start (Christian, Nov 25 2026): a missing file gave a traceback
     at import, or the orchestrator's failure at its first render. `repos.py`'s `missing_workspace_file` gives the one
-    line `<path> is missing: FACTORY_CONF_DIR names the workspace's directory (default /opt/factory/conf)`. The API's,
-    the orchestrator's and the Linear adapter's `__main__.py` call it before they import their `main`, and without
-    `CONF_DIR`'s `repos.toml` end with that line on stderr and exit 1, no traceback; the orchestrator now stops at
-    start, not at its first render. The worker reads the repo maps in a job's setup, not at import: a missing
-    `repos.toml`, `workspace.md` (R31), or MCP catalog for a job that names servers (R14) fails the job with `setup` and
-    that line as the detail, and a broken `repos.toml` fails the setup too; its configuration check (R2) doesn't read
-    them. Nothing else is checked at start: a broken `repos.toml` still fails the API and the Linear adapter at import.
+    line `<path> is missing: FACTORY_CONF_DIR names the workspace's directory (default /opt/factory/conf)`. The API's
+    and the orchestrator's `__main__.py` (until M12's step 3 the Linear adapter's too) call it before they import their
+    `main`, and without `CONF_DIR`'s `repos.toml` end with that line on stderr and exit 1, no traceback; the
+    orchestrator now stops at start, not at its first render. The worker reads the repo maps in a job's setup, not at
+    import: a missing `repos.toml`, `workspace.md` (R31), or MCP catalog for a job that names servers (R14) fails the
+    job with `setup` and that line as the detail, and a broken `repos.toml` fails the setup too; its configuration
+    check (R2) doesn't read them. Nothing else is checked at start: a broken `repos.toml` still fails the API at import.
     From M12's step 3 ([contracts](contracts.md) D36) the Linear adapter reads no `repos.toml` and its start doesn't
     ask for it ([linear](linear.md) D33); a job with the spec's `workspace` reads none of the three files (D54).
   - `srt conf check <dir>` ([clients](clients.md) R2) checks a workspace's files, and `srt conf check --values <file>

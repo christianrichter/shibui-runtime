@@ -9,7 +9,7 @@ M5 (R48), D31: a read's `FailsForNowError` keeps an `ApiUnavailableError` as its
 that `log_for_now` logs a 401 at ERROR and a prompt posts R21's notice (`for_now.api_away`).
 
 The API's answers are read through the API's own models (`api_models`, api R7, R8, R23): an answer they refuse is R8's
-too."""
+too. M12 (R49, D33): the repos' names are `GET /repos`'s (api R35), read the same way, with each failure R8's."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from shibui_runtime.factory.api_client import ApiError
 from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import MessageView
+from shibui_runtime.factory.api_models import RepoList
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.linear.for_now import FailsForNowError
@@ -130,4 +131,22 @@ async def read_decisions(api: ApiClient, task_id: UUID) -> list[DecisionDetail]:
     except ValidationError:
         raise FailsForNowError(
             f"reading task {task_id}'s decisions: the API answered with something that is not a list"
+        ) from None
+
+
+async def read_repos(api: ApiClient) -> list[str]:
+    """R49 (M12, D33): the repos' names, `GET /repos`'s (api R35), the `name` of each entry in the answer's order; its
+    `workspace` isn't looked at. Any answer but a 200 that reads as R35's is R8's, as `read_task`'s: no answer, a 5xx
+    or a 401 as its cause (R21's notice), any other 4xx not."""
+    try:
+        data = await api.repos()
+    except (ApiError, ApiUnavailableError) as e:
+        raise FailsForNowError(f'listing the repos failed: {e}') from _cause(e)
+    except ValueError:  # a 200 whose body isn't JSON
+        data = None
+    try:
+        return [repo.name for repo in RepoList.model_validate(data).repos]
+    except ValidationError:
+        raise FailsForNowError(
+            'listing the repos: the API answered with something that is not a list of repos'
         ) from None

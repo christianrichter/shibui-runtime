@@ -584,7 +584,7 @@ async def test_refusals_of_a_start(world: World, refusal: Callable[[World], tupl
     assert world.posts() == [RECEIVED, f'error: The factory refused the task: {expected}']
     assert prompt_key(REFUSED_POST, prompt.id) in world.record.tables.posts
     assert world.linear.upload_requests() == requested
-    assert world.api.requests == []
+    assert world.api.ops() == ['repos']  # linear R49's read before the uploads, and no POST /tasks
 
 
 @pytest.mark.parametrize(
@@ -612,7 +612,7 @@ async def test_the_limits_at_20_mib(world: World, sizes: list[int], refusal: str
     else:
         assert world.outcome(prompt.id) == 'refused'
         assert world.posts()[-1] == f'error: The factory refused the task: {refusal}'
-        assert world.api.requests == []
+        assert world.api.ops() == ['repos']  # linear R49's read before the uploads, and no POST /tasks
 
 
 async def test_a_refused_start_while_waiting_for_a_repo_drops_the_request(world: World) -> None:
@@ -631,7 +631,7 @@ async def test_a_refused_start_while_waiting_for_a_repo_drops_the_request(world:
     )
     session = world.record.tables.sessions[SESSION]
     assert (session.waits_for_repo, session.request) == (False, None)
-    assert world.api.requests == []
+    assert world.api.ops() == ['repos', 'repos']  # linear R49's reads, R22's and R17's, and no POST /tasks
 
 
 # --- R18 to R22: a reply ---
@@ -792,7 +792,7 @@ async def test_a_failure_for_now_stops_the_downloads(world: World) -> None:
     assert world.outcome(prompt.id) is None
     assert world.posts() == [RECEIVED]
     assert world.linear.upload_requests() == [A]
-    assert world.api.requests == []
+    assert world.api.ops() == ['repos']  # linear R49's read before the uploads, and no POST /tasks
 
 
 @pytest.mark.parametrize(
@@ -806,7 +806,7 @@ async def test_a_5xx_a_429_and_no_answer_are_left_for_r8(world: World, failure: 
     prompt = world.prompt(f'@factory fix it, see [the log]({A})')
     await worker.round()
     assert world.outcome(prompt.id) is None
-    assert world.api.requests == []
+    assert world.api.ops() == ['repos']  # linear R49's read before the uploads, and no POST /tasks
     await worker.tick()
     assert world.outcome(prompt.id) == 'started'
     assert world.linear.upload_requests() == [A, A]

@@ -1,6 +1,7 @@
 """Starting a task from Linear (docs/specs/linear.md R21 to R23, R22a, D3, D24, D32): the playbook and the repo an
 issue's labels name, the request without its mention, the task's prompt, and the request to `POST /tasks`. Pure
-functions: the prompts' handling (`prompts.py`) reads the issue and the timelines and sends the request.
+functions: the prompts' handling (`prompts.py`) reads the issue, the timelines and the repos' names (M12: `GET /repos`,
+R49) and sends the request.
 
 The prompt is Markdown under fixed headings. It holds what the new task can't see by itself (D24): for a first task the
 issue and the request; for a follow-up also the task it follows, the MRs of the issue's tasks and the newest spec.
@@ -16,7 +17,6 @@ from typing import Any
 
 from shibui_runtime.factory.linear.client import LinearIssue
 from shibui_runtime.factory.linear.timeline import TaskView
-from shibui_runtime.factory.repos import REPO_URLS
 
 PLAYBOOK = 'software-change'  # D3: without a playbook label (R22a)
 REF = 'master'  # R21, D19: every task starts from master
@@ -76,14 +76,15 @@ DESCRIPTION_CUT = (
 )
 
 
-def repo_from_labels(names: Iterable[str]) -> str | None:
-    """R22: the repo when exactly one is named by labels `repo:<name>`, the name one of REPO_URLS in any case (a label
-    comes back by its own name, not its group's, R22); otherwise None, and the session waits for a repo."""
-    repos = {name.lower(): name for name in REPO_URLS}
+def repo_from_labels(names: Iterable[str], repos: Iterable[str]) -> str | None:
+    """R22: the repo when exactly one is named by labels `repo:<name>`, the name one of `repos`, R49's names, in any
+    case, and the repo that name as `repos` gives it (a label comes back by its own name, not its group's, R22);
+    otherwise None, and the session waits for a repo."""
+    by_lower = {name.lower(): name for name in repos}
     named = set()
     for label in names:
         if label[: len(REPO_LABEL)].lower() == REPO_LABEL:
-            repo = repos.get(label[len(REPO_LABEL) :].lower())
+            repo = by_lower.get(label[len(REPO_LABEL) :].lower())
             if repo is not None:
                 named.add(repo)
     return named.pop() if len(named) == 1 else None

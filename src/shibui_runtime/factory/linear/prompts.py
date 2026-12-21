@@ -6,11 +6,14 @@ and goes on; it ends with the prompt's outcome written (R9). A stop is the `stop
 R16, D21), the one test of a stop here and in the worker's round (R8). A reply to a `done` or `failed` task goes by the
 issue's state, read from Linear now (R19, D24), and `/new` always starts a new task (R18c). It raises when the prompt
 fails for now (R8): a call to Linear that fails for now (`LinearUnavailableError`), a call to the API that doesn't
-answer, whose answer was lost or that answered 5xx (`ApiUnavailableError`), a read of a task that failed
-(`FailsForNowError`), or a wait (`WaitingError`, below); the prompt then stays unhandled, and the worker tries it again
-at the next tick. When the API doesn't answer, answers 5xx or refuses the token, met directly or as a read's cause
-(`for_now.api_away`), whatever the rule, the prompt first gets R21's notice, keyed `api-down:<activity id>`, so once
-(R8, R21, D31).
+answer, whose answer was lost or that answered 5xx (`ApiUnavailableError`), a read of a task or (M12, R49) of the
+repos' names that failed (`FailsForNowError`), or a wait (`WaitingError`, below); the prompt then stays unhandled, and
+the worker tries it again at the next tick. When the API doesn't answer, answers 5xx or refuses the token, met directly
+or as a read's cause (`for_now.api_away`), whatever the rule, the prompt first gets R21's notice, keyed
+`api-down:<activity id>`, so once (R8, R21, D31).
+
+M12 (R49, D33): the repos' names are `GET /repos`'s, read where R17 or R22 needs them, once per try and kept for that
+try alone: R17 for the body it checks, R22 after the issue's labels and the playbook's; no `repos.toml` is read.
 
 D31: a linked task whose read is the API's own 404 (`timeline.TaskGoneError`) has ended, its run refused or gone; the
 rules leave it out of the session's and the issue's tasks, and post nothing about it (the pass does). A prompt waits
@@ -110,6 +113,7 @@ from shibui_runtime.factory.linear.timeline import UNFINISHED
 from shibui_runtime.factory.linear.timeline import TaskGoneError
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.linear.timeline import own_404
+from shibui_runtime.factory.linear.timeline import read_repos
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.uploads import ABOVE_ALL
 from shibui_runtime.factory.linear.uploads import ABOVE_FILE
@@ -119,7 +123,6 @@ from shibui_runtime.factory.linear.uploads import detail
 from shibui_runtime.factory.linear.uploads import find
 from shibui_runtime.factory.linear.uploads import input_name
 from shibui_runtime.factory.linear.uploads import rewrite
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.store import is_db_failure
 
 log = logging.getLogger(__name__)
@@ -206,9 +209,9 @@ def holds(task: TaskView, message_id: UUID) -> bool:
     return any(message.id == message_id for message in task.messages)
 
 
-def repo_options() -> dict[str, Any]:
-    """R22: one option per name of REPO_URLS, sorted; a click puts the value into the reply box (R17)."""
-    return {'options': [{'label': name, 'value': name} for name in sorted(REPO_URLS)]}
+def repo_options(repos: list[str]) -> dict[str, Any]:
+    """R22: one option per name of `repos`, R49's read, sorted; a click puts the value into the reply box (R17)."""
+    return {'options': [{'label': name, 'value': name} for name in sorted(repos)]}
 
 
 class Prompts:
@@ -547,16 +550,21 @@ class _Handling:
         return True
 
     async def repo_reply(self, session: LinearSessionRow) -> Outcome:
-        """R17: a repo's name goes to R20 with the request R22 stored; anything else gets R22's question again."""
+        """R17: a repo's name, one of R49's names read for this body, goes to R20 with the request R22 stored; anything
+        else gets R22's question again, with those names. A read that fails for now is raised (R8), and the wait and
+        the request stay as they are."""
+        repos = await read_repos(self.p.api)
         name = self.prompt.body.strip()
-        if name in REPO_URLS:
+        if name in repos:
             return await self.gate(session.request or '', repo=name)
-        await self.which_repo()
+        await self.which_repo(repos)
         return await self.finish('noted')
 
-    async def which_repo(self) -> None:
+    async def which_repo(self, repos: list[str]) -> None:
         """R22's `elicitation`, with the repos as buttons."""
-        await self.post(WHICH_REPO_POST, 'elicitation', WHICH_REPO, signal='select', signal_metadata=repo_options())
+        await self.post(
+            WHICH_REPO_POST, 'elicitation', WHICH_REPO, signal='select', signal_metadata=repo_options(repos)
+        )
 
     async def approval(self, approval: re.Match[str]) -> Outcome:
         """R18: `POST /tasks/{id}/approvals` on the session's task, the rest of the body its text; one that landed on a
@@ -773,9 +781,10 @@ class _Handling:
         return await self.finish('noted')
 
     async def start(self, request: str, repo: str | None, tasks: list[TaskView]) -> Outcome:
-        """R21 to R23: the repo, R17's, else the issue's newest task's (D24), else R22's; the issue read from Linear;
-        the playbook its labels name (R22a), read for every start, and with two or more none: `refused_start`, before
-        a wait for a repo begins and before any upload; `POST /tasks` with R10's ID; the link and the outcome in one
+        """R21 to R23: the repo, R17's, else the issue's newest task's (D24), else R22's from the labels and R49's
+        names, read only then, after the playbook's check; the issue read from Linear; the playbook its labels name (R22a),
+        read for every start, and with two or more none: `refused_start`, before the repos' names are read, before a
+        wait for a repo begins and before any upload; `POST /tasks` with R10's ID; the link and the outcome in one
         transaction, the link from the answer. A 4xx is `refused_start`'s, which ends a wait for a repo (R21); a call
         that fails for now leaves the wait and the request as they are, and the next try sends the same request with
         the same ID (R10)."""
@@ -789,10 +798,12 @@ class _Handling:
         playbook = playbook_from_labels(issue.labels)
         if isinstance(playbook, tuple):  # R22a: two or more playbooks named
             return await self.refused_start(TWO_PLAYBOOKS.format(labels=', '.join(f'`{label}`' for label in playbook)))
-        if repo is None:
-            repo = repo_from_labels(issue.labels)
+        repos: list[str] = []
+        if repo is None:  # R22, R49: the names read once the labels and the playbook are, a failure R8's
+            repos = await read_repos(self.p.api)
+            repo = repo_from_labels(issue.labels, repos)
         if repo is None:  # R22: the session waits for a repo, with the request as it came
-            await self.which_repo()
+            await self.which_repo(repos)
             async with self.p.record.transaction() as tx:
                 await tx.set_waiting(prompt.session_id, True, request)
             return await self.finish('noted')

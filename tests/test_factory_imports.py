@@ -39,7 +39,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'repos', 'storage', 'checks'}),
     'worker': frozenset({'repos', 'proc', 'redact', 'storage', 'envfile'}),
     'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos', 'workspaces'}),
-    'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),
+    'linear': frozenset({'api_client', 'api_models', 'store'}),  # linear D33: the repos from the API's GET /repos
     'sidecar': frozenset(),  # worker D49: the result sidecar
     # the tools
     'schemas': frozenset(),

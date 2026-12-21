@@ -1,7 +1,7 @@
 """What fails for now (docs/specs/linear.md R8): a call to Linear or the API that doesn't answer, answers 5xx or 429, or
-whose answer was lost, and a read of a task that failed (`FailsForNowError`), but for the API's own 404, which says the
-task has ended (`timeline.TaskGoneError`, D31). The prompt that met it stays unhandled and is tried again at the next
-tick, and the pass that met it ends. `FOR_NOW` holds these errors, for the worker, the prompts and the pass alike.
+whose answer was lost, and a read of a task, or (M12, R49) of the repos' names, that failed (`FailsForNowError`), but
+for the API's own 404, which says the task has ended (`timeline.TaskGoneError`, D31). The prompt that met it stays
+unhandled and is tried again at the next tick, and the pass that met it ends. `FOR_NOW` holds these errors, for the worker, the prompts and the pass alike.
 
 M5 (R48): the API's 401, `ApiTokenError`, fails for now like any other call, and `log_for_now` logs it at ERROR,
 naming FACTORY_API_TOKEN and never its value, wherever it is met, directly or as the cause of a read's
