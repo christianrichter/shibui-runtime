@@ -1,5 +1,5 @@
-"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A6, A9, A11 to A17), and one suite
-of queries (A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL`
+"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A6, A9, A11 to A17, A19), and one
+suite of queries (A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL`
 (I2)."""
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store import Tx
+from shibui_runtime.factory.store import WorkspaceRow
+from shibui_runtime.factory.store import WorkspaceVersionRow
 from shibui_runtime.factory.store.database import insert_sql
 from shibui_runtime.factory.store.migrate import LOCK_KEY
 from shibui_runtime.factory.store.migrate import Migration
@@ -261,33 +263,34 @@ def test_migration_0002_adds_the_decisions_and_a_tasks_playbook() -> None:
 def test_the_rows_hold_the_migrations_columns() -> None:
     """R26: the rows (store/base.py) hold the columns every migration creates or adds, less those they drop, so both
     stores read and write them, and the memory store's rows hold no dropped column (A15: 0012's three; A16: 0013's
-    `status_events` and `tasks.run_uid`; A17: 0014's two tables and the versions on tasks and jobs)."""
+    `status_events` and `tasks.run_uid`; A17: 0014's two tables and the versions on tasks and jobs; A19: 0016's two
+    tables and the workspaces on tasks and jobs)."""
     from shibui_runtime.factory.store.base import DECISION_COLUMNS
     from shibui_runtime.factory.store.base import JOB_COLUMNS
     from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
     from shibui_runtime.factory.store.base import TASK_COLUMNS
     from shibui_runtime.factory.store.base import StatusEventRow
 
-    texts = [m.sql for m in package_migrations()]
     tables: dict[str, list[str]] = {}
-    for sql in texts:
-        tables |= table_columns(sql)
-    added = [found for sql in texts for found in re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) ', sql)]
-    dropped = [
-        (table, column)
-        for sql in texts
-        for table, drops in re.findall(r'ALTER TABLE (\w+) ((?:DROP COLUMN \w+(?:, )?)+);', sql)
-        for column in re.findall(r'DROP COLUMN (\w+)', drops)
-    ]
+    columns: dict[str, set[str]] = {}
+    for sql in (m.sql for m in package_migrations()):  # in order: 0009 drops 0002's `tasks.workspace`, 0016 adds one
+        created = table_columns(sql)
+        tables |= created
+        columns |= {table: set(names) for table, names in created.items()}
+        for table, column in re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) ', sql):
+            columns[table].add(column)
+        for table, drops in re.findall(r'ALTER TABLE (\w+) ((?:DROP COLUMN \w+(?:, )?)+);', sql):
+            columns[table] -= set(re.findall(r'DROP COLUMN (\w+)', drops))
     for table, rows in (('tasks', TASK_COLUMNS), ('jobs', JOB_COLUMNS), ('messages', MESSAGE_COLUMNS)):
-        columns = set(tables[table]) | {column for t, column in added if t == table}
-        assert columns - {column for t, column in dropped if t == table} == set(rows), table
+        assert columns[table] == set(rows), table
     assert set(tables['decisions']) == set(DECISION_COLUMNS)
     assert set(tables['status_events']) - {'PRIMARY'} == set(StatusEventRow.model_fields)
     assert set(tables['playbook_versions']) - {'PRIMARY'} == set(PlaybookVersionRow.model_fields)
     assert set(tables['playbooks']) - {'FOREIGN'} == set(PlaybookRow.model_fields)
+    assert set(tables['workspace_versions']) - {'PRIMARY'} == set(WorkspaceVersionRow.model_fields)
+    assert set(tables['workspaces']) - {'FOREIGN'} == set(WorkspaceRow.model_fields)
     assert 'run_uid' in TASK_COLUMNS
-    assert 'playbook_version' in TASK_COLUMNS & JOB_COLUMNS
+    assert {'playbook_version', 'workspace', 'workspace_version'} <= TASK_COLUMNS & JOB_COLUMNS
 
 
 # --- A6: migration 0004's text (R21, linear R39) ---
@@ -435,6 +438,9 @@ async def test_migration_0012_on_postgres() -> None:
 
 # --- A16 (M9): migration 0013's text (R34, R35, D16), and on Postgres ---
 
+# the columns of tasks and jobs from 0014 and 0016 (R39, R44), which an older schema's insert leaves out
+VERSION_COLUMNS = {'playbook_version', 'workspace', 'workspace_version'}
+
 
 def test_migration_0013_adds_the_status_events_and_a_tasks_run() -> None:
     """store A16, R34, R35, D16: `status_events` with the row's columns, its task a foreign key, unique on the task and
@@ -468,7 +474,7 @@ async def test_migration_0013_on_the_tasks_before_it() -> None:
         for migration in migrations[:12]:
             await conn.execute(migration.sql)
         task = task_row(status_seq=3)
-        sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid', 'playbook_version'}))
+        sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid', *VERSION_COLUMNS}))
         await conn.execute(sql, *args)
         await conn.execute(migrations[12].sql)
         columns = await conn.fetch(
@@ -522,7 +528,7 @@ async def test_migration_0014_on_the_rows_before_it() -> None:
         task = task_row()
         job = job_row(task.id)
         for table, row in (('tasks', task), ('jobs', job)):
-            sql, args = insert_sql(table, row.model_dump(exclude={'playbook_version'}))
+            sql, args = insert_sql(table, row.model_dump(exclude=VERSION_COLUMNS))
             await conn.execute(sql, *args)
         await conn.execute(migrations[13].sql)
         async with PgStore(connection=conn).transaction() as tx:
@@ -533,6 +539,60 @@ async def test_migration_0014_on_the_rows_before_it() -> None:
             assert (stored_task.playbook_version, stored_job.playbook_version) == (None, None)
             assert await tx.current_playbooks() == []
             assert await tx.get_playbook('sample') is None
+
+
+# --- A19 (M12): migration 0016's text (R42 to R44, D20), and on Postgres ---
+
+
+def test_migration_0016_creates_the_workspaces_tables_and_the_columns() -> None:
+    """store A19, R42 to R44, D20: 0016's text."""
+    migration = package_migrations()[15]
+    assert migration.filename == '0016_workspaces.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md D20, R42 to R44' in header
+    tables = table_columns(sql)
+    assert list(tables) == ['workspace_versions', 'workspaces']
+    assert set(tables['workspace_versions']) - {'PRIMARY'} == set(WorkspaceVersionRow.model_fields)
+    assert set(tables['workspaces']) - {'FOREIGN'} == set(WorkspaceRow.model_fields)
+    assert re.search(r'spec\s+jsonb NOT NULL', sql)
+    assert 'PRIMARY KEY (name, version)' in sql
+    assert re.search(r'name\s+text PRIMARY KEY', sql)
+    assert re.search(r'\n    version\s+text,\n', sql)  # R43: empty once deleted
+    assert 'FOREIGN KEY (name, version) REFERENCES workspace_versions (name, version)' in sql
+    assert re.findall(r'ALTER TABLE (\w+) ADD COLUMN (.+);', sql) == [
+        ('tasks', 'workspace text'),
+        ('tasks', 'workspace_version text'),
+        ('jobs', 'workspace text'),
+        ('jobs', 'workspace_version text'),
+    ]
+    assert not re.search(r'UPDATE |INSERT |DELETE |DROP |DEFAULT|BEGIN;|COMMIT', sql)
+
+
+async def test_migration_0016_on_the_rows_before_it() -> None:
+    """store A19, R44, I2: 0001 to 0015 with a task and a job, then 0016."""
+    from shibui_runtime.factory.store.postgres import PgStore
+
+    migrations = package_migrations()
+    async with postgres_connection() as conn:
+        await conn.execute('CREATE SCHEMA migration_0016')
+        await conn.execute('SET LOCAL search_path TO migration_0016')
+        for migration in migrations[:15]:
+            await conn.execute(migration.sql)
+        task = task_row(playbook_version='v1')
+        job = job_row(task.id, playbook_version='v1')
+        for table, row in (('tasks', task), ('jobs', job)):
+            sql, args = insert_sql(table, row.model_dump(exclude={'workspace', 'workspace_version'}))
+            await conn.execute(sql, *args)
+        await conn.execute(migrations[15].sql)
+        async with PgStore(connection=conn).transaction() as tx:
+            stored_task = await tx.get_task(task.id)
+            stored_job = await tx.get_job(job.id)
+            assert stored_task == task
+            assert stored_job == job
+            assert (stored_task.workspace, stored_task.workspace_version) == (None, None)
+            assert (stored_job.workspace, stored_job.workspace_version) == (None, None)
+            assert await tx.current_workspace_versions() == []
 
 
 async def test_migration_0008_on_the_rows_0007_left() -> None:
@@ -561,8 +621,8 @@ async def test_migration_0008_on_the_rows_0007_left() -> None:
             {'kind': 'approval', 'received_id': received, 'message_id': str(yes.id)},
             {'kind': 'result', 'received_id': received, 'job_id': str(job.id), 'attempt': 1},
         ]
-        for task in tasks:  # without 0013's `run_uid` (R35) and 0014's `playbook_version` (R39), which it lacks
-            sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid', 'playbook_version'}))
+        for task in tasks:  # without 0013's `run_uid` (R35) and 0014's and 0016's columns (R39, R44), which it lacks
+            sql, args = insert_sql('tasks', task.model_dump(exclude={'run_uid', *VERSION_COLUMNS}))
             await conn.execute(sql, *args)
         async with store.transaction() as tx:
             for message in (reply, no, yes):
@@ -768,6 +828,102 @@ async def test_a_playbooks_version_must_be_recorded(store: Store) -> None:
     async with store.transaction() as tx:
         assert (await tx.get_playbook('new')).version is None  # type: ignore[union-attr]
         assert await tx.current_playbooks() == []
+
+
+async def test_a_tasks_and_a_jobs_workspace_is_written_with_it_and_no_update_takes_it(store: Store) -> None:
+    """store A19, R44."""
+    task = await add_task(store, workspace='example', workspace_version='v1')
+    plain = await add_task(store, later(1))
+    job = job_row(task, workspace='example', workspace_version='v1')
+    old = job_row(plain, later(1))
+    async with store.transaction() as tx:
+        await tx.insert_job(job)
+        await tx.insert_job(old)
+    async with store.transaction() as tx:
+        assert [(t.id, t.workspace, t.workspace_version) for t in await tx.list_tasks()] == [
+            (plain, None, None),
+            (task, 'example', 'v1'),
+        ]
+        assert [(j.workspace, j.workspace_version) for j in await tx.jobs_of_task(task)] == [('example', 'v1')]
+        stored = await tx.get_job(old.id)
+        assert stored is not None
+        assert (stored.workspace, stored.workspace_version) == (None, None)
+    writes: list[tuple[str, Write]] = [
+        ('workspace', lambda tx: tx.update_task(task, workspace='other')),
+        ('workspace_version', lambda tx: tx.update_task(task, workspace_version='v2')),
+        ('workspace', lambda tx: tx.update_job(job.id, workspace='other')),
+        ('workspace_version', lambda tx: tx.update_job(job.id, workspace_version='v2')),
+    ]
+    for column, write in writes:
+        with pytest.raises(ValueError, match=column):
+            async with store.transaction() as tx:
+                await write(tx)
+    async with store.transaction() as tx:
+        await tx.update_task(task, state='done')
+        await tx.update_job(job.id, state='finished')
+        stored_task = await tx.get_task(task)
+        stored_job = await tx.get_job(job.id)
+    assert stored_task is not None
+    assert stored_job is not None
+    assert (stored_task.workspace, stored_task.workspace_version) == ('example', 'v1')
+    assert (stored_job.workspace, stored_job.workspace_version) == ('example', 'v1')
+
+
+def workspace_version(
+    name: str = 'example', version: str = 'a' * 64, at: datetime = T0, **spec: Any
+) -> WorkspaceVersionRow:
+    return WorkspaceVersionRow(
+        name=name, version=version, spec=spec or {'repos': {'web-app': {'url': 'u'}}}, recorded_at=at
+    )
+
+
+async def test_a_workspace_version_is_recorded_once_and_read_back(store: Store) -> None:
+    """store A19, R42, R43: the same pair inserted twice keeps the first spec and time; the current versions by name,
+    a cleared one left out."""
+    first = workspace_version(repos={'web-app': {'url': 'https://github.com/example/web-app.git'}}, rules='r')
+    async with store.transaction() as tx:
+        await tx.insert_workspace_version(first)
+        await tx.insert_workspace_version(workspace_version(at=later(1), rules='other'))
+        await tx.insert_workspace_version(workspace_version(version='b' * 64, at=later(2)))
+        for name in ('zeta', 'mid'):
+            await tx.insert_workspace_version(workspace_version(name))
+            await tx.set_workspace(WorkspaceRow(name=name, version='a' * 64, changed_at=T0))
+        await tx.set_workspace(WorkspaceRow(name='example', version='a' * 64, changed_at=T0))
+        assert await tx.current_workspace_versions() == [first, workspace_version('mid'), workspace_version('zeta')]
+    async with store.transaction() as tx:
+        await tx.set_workspace(WorkspaceRow(name='mid', version=None, changed_at=later(3)))
+        await tx.set_workspace(WorkspaceRow(name='zeta', version='a' * 64, changed_at=later(3)))
+    async with store.transaction(read_only=True) as tx:
+        current = await tx.current_workspace_versions()
+    assert current == [first, workspace_version('zeta')]
+    assert current[0].spec == {'repos': {'web-app': {'url': 'https://github.com/example/web-app.git'}}, 'rules': 'r'}
+    assert current[0].recorded_at == T0
+
+
+async def test_a_workspaces_version_must_be_recorded(store: Store) -> None:
+    """store A19, R43, R26: the foreign key refused on insert and on update, a none passing on both; a row and its
+    versions stay once cleared (R12)."""
+    import asyncpg
+
+    refused = (ValueError, asyncpg.ForeignKeyViolationError)
+    async with store.transaction() as tx:
+        await tx.insert_workspace_version(workspace_version())
+        await tx.set_workspace(WorkspaceRow(name='example', version='a' * 64, changed_at=T0))
+    for row in (
+        WorkspaceRow(name='other', version='a' * 64, changed_at=later(1)),  # an insert: a version of another name
+        WorkspaceRow(name='example', version='c' * 64, changed_at=later(1)),  # an update
+    ):
+        with pytest.raises(refused):
+            async with store.transaction() as tx:
+                await tx.set_workspace(row)
+    async with store.transaction() as tx:
+        assert [r.name for r in await tx.current_workspace_versions()] == ['example']
+        await tx.set_workspace(WorkspaceRow(name='new', version=None, changed_at=later(2)))  # an insert with none
+        await tx.set_workspace(WorkspaceRow(name='example', version=None, changed_at=later(2)))  # an update to none
+    async with store.transaction() as tx:
+        assert await tx.current_workspace_versions() == []
+        await tx.set_workspace(WorkspaceRow(name='example', version='a' * 64, changed_at=later(3)))  # still recorded
+        assert await tx.current_workspace_versions() == [workspace_version()]
 
 
 def status_event(task: UUID, seq: int, at: datetime = T0, **fields: Any) -> StatusEventRow:

@@ -69,8 +69,8 @@ class Trigger(BaseModel):
 class TaskRow(_Row):
     """store R6; from M3 (R18) its playbook, its spec and the decision due; from 0004 (R21) its Linear issue, which the
     orchestrator writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start and cost base
-    (orchestrator R41); from 0013 (R35) its run's uid, and from 0014 (R39) its playbook's version, each written with the
-    task and never changed."""
+    (orchestrator R41); from 0013 (R35) its run's uid, from 0014 (R39) its playbook's version, and from 0016 (R44) its
+    workspace and that workspace's version, each written with the task and never changed."""
 
     id: UUID
     repo: str
@@ -91,6 +91,8 @@ class TaskRow(_Row):
     stint_base_cost_usd: float = 0.0  # R24: the task's cost when its stint started
     run_uid: UUID | None = None  # R35: its `PlaybookRun`'s uid; none for a task without a run
     playbook_version: str | None = None  # R39: its playbook's version when recorded; none before 0014
+    workspace: str | None = None  # R44: the workspace of its repo when recorded; none for a repo of the mounted files
+    workspace_version: str | None = None  # R44: that workspace's version then
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None = None
@@ -104,8 +106,9 @@ class TaskRow(_Row):
 class JobRow(_Row):
     """store R7. `session_id` is the session the spec writes to; `reported_session_id` the one the job reported.
     `cost_usd` is the job's own cost; `session_cost_usd` the running total its final message reported (store D8,
-    orchestrator R18). From 0014 (R39) `playbook_version`, the version of the playbook its spec was rendered from,
-    written with the job and never changed."""
+    orchestrator R18). From 0014 (R39) `playbook_version`, the version of the playbook its spec was rendered from, and
+    from 0016 (R44) `workspace` and `workspace_version`, those its spec's `workspace` holds, each written with the job
+    and never changed."""
 
     id: UUID
     task_id: UUID
@@ -135,6 +138,8 @@ class JobRow(_Row):
     second_worker: str | None = None  # R33: the worker of a second `started` of the attempt, before M8's cleanup
     params: dict[str, Any] = {}  # R19: the decision's parameters
     playbook_version: str | None = None  # R39: none before 0014
+    workspace: str | None = None  # R44: its spec's `workspace`'s name; none for a spec without one
+    workspace_version: str | None = None  # R44: its spec's `workspace`'s version
 
 
 class MessageRow(_Row):
@@ -218,6 +223,24 @@ class PlaybookRow(_Row):
     changed_at: datetime
 
 
+class WorkspaceVersionRow(_Row):
+    """R42 (orchestrator R66, R69): a workspace's version with its spec, as the orchestrator's check read it; inserted
+    once, never changed."""
+
+    name: str
+    version: str
+    spec: dict[str, Any]
+    recorded_at: datetime
+
+
+class WorkspaceRow(_Row):
+    """R43 (orchestrator R66, R68): a `Workspace`'s current version, none once its `Workspace` was deleted."""
+
+    name: str
+    version: str | None = None
+    changed_at: datetime
+
+
 def busy(jobs: Sequence[JobRow]) -> bool:
     """A job of the task is `queued` or `running` (orchestrator R8, R9, R38; api R9, R10)."""
     return any(j.state in ACTIVE_JOB_STATES for j in jobs)
@@ -229,10 +252,11 @@ def newest_question(messages: Sequence[MessageRow]) -> MessageRow | None:
 
 
 TASK_COLUMNS = frozenset(TaskRow.model_fields)
-# R21, R35, R39: written with the task, never changed
-TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue', 'run_uid', 'playbook_version'}
+# R21, R35, R39, R44: written with the task, never changed
+TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue', 'run_uid', 'playbook_version', 'workspace', 'workspace_version'}
 JOB_COLUMNS = frozenset(JobRow.model_fields)
-JOB_UPDATABLE = JOB_COLUMNS - {'playbook_version'}  # R39: written with the job, never changed
+# R39, R44: written with the job, never changed
+JOB_UPDATABLE = JOB_COLUMNS - {'playbook_version', 'workspace', 'workspace_version'}
 MESSAGE_COLUMNS = frozenset(MessageRow.model_fields)
 DECISION_COLUMNS = frozenset(DecisionRow.model_fields)
 
@@ -258,8 +282,9 @@ def check_prefix(prefix: str) -> str:
 
 
 def check_columns(columns: frozenset[str], fields: dict[str, Any]) -> None:
-    """An update sets only the columns its table's update takes (R21, R35, R39: never a task's `linear_issue`,
-    `run_uid` or `playbook_version`, nor a job's `playbook_version`)."""
+    """An update sets only the columns its table's update takes (R21, R35, R39, R44: never a task's `linear_issue`,
+    `run_uid`, `playbook_version`, `workspace` or `workspace_version`, nor a job's `playbook_version`, `workspace` or
+    `workspace_version`)."""
     unknown = set(fields) - columns
     if unknown:
         raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
@@ -343,6 +368,20 @@ class Tx(Protocol):
     async def set_playbook(self, row: PlaybookRow) -> None:
         """R38: the name's row inserted, or its `version` and `changed_at` set; a version that isn't in
         `playbook_versions` is refused, a none passes."""
+        ...
+
+    # workspaces (R42, R43): written by the orchestrator, no row deleted
+    async def insert_workspace_version(self, row: WorkspaceVersionRow) -> None:
+        """R42: the version, unless its name and version are there already, which are left as they are."""
+        ...
+
+    async def current_workspace_versions(self) -> list[WorkspaceVersionRow]:
+        """R43: the version of each row of `workspaces` with a current one, with its spec, by name."""
+        ...
+
+    async def set_workspace(self, row: WorkspaceRow) -> None:
+        """R43: the name's row inserted, or its `version` and `changed_at` set; a version that isn't in
+        `workspace_versions` is refused, a none passes."""
         ...
 
 

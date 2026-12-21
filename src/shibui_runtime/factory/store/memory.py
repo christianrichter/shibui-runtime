@@ -2,9 +2,10 @@
 it and against Postgres. On the memory base (`database.py`), it behaves like Postgres wherever a caller can tell: a
 missing row raises `LookupError` (R25); every JSON column goes through `json`, its objects' keys in `jsonb`'s order,
 and the foreign keys to `tasks` and `jobs` are checked (R26), and an input's to its task and its message, with its
-key, one name per task (inputs R8), a status event's to its task, with its key, one `seq` per task (R34), and a
-playbook's current version to `playbook_versions`, on insert and on update, a none passing (R38); a version already in
-`playbook_versions` is left as it is (R37); a write in a read-only transaction is refused (R27)."""
+key, one name per task (inputs R8), a status event's to its task, with its key, one `seq` per task (R34), a
+playbook's current version to `playbook_versions` and a workspace's to `workspace_versions`, on insert and on update, a
+none passing (R38, R43); a version already in `playbook_versions` or `workspace_versions` is left as it is (R37, R42); a
+write in a read-only transaction is refused (R27)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ from shibui_runtime.factory.store.base import PlaybookRow
 from shibui_runtime.factory.store.base import PlaybookVersionRow
 from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import TaskRow
+from shibui_runtime.factory.store.base import WorkspaceRow
+from shibui_runtime.factory.store.base import WorkspaceVersionRow
 from shibui_runtime.factory.store.base import check_columns
 from shibui_runtime.factory.store.base import check_prefix
 from shibui_runtime.factory.store.database import MemoryDatabase
@@ -45,6 +48,9 @@ class _Tables:
     # by (name, version) and by name: 0014's keys
     playbook_versions: dict[tuple[str, str], PlaybookVersionRow] = field(default_factory=dict)
     playbooks: dict[str, PlaybookRow] = field(default_factory=dict)
+    # by (name, version) and by name: 0016's keys
+    workspace_versions: dict[tuple[str, str], WorkspaceVersionRow] = field(default_factory=dict)
+    workspaces: dict[str, WorkspaceRow] = field(default_factory=dict)
 
 
 def _order(row: Any) -> tuple[datetime, str]:
@@ -225,6 +231,23 @@ class MemoryTx:
         if row.version is not None and (row.name, row.version) not in self.t.playbook_versions:
             raise ValueError(f'playbook {row.name} has no version {row.version}')  # 0014's foreign key (R38)
         self.t.playbooks[row.name] = stored_row(row)
+
+    # --- workspaces ---
+
+    async def insert_workspace_version(self, row: WorkspaceVersionRow) -> None:
+        if (row.name, row.version) not in self.t.workspace_versions:  # R42: one already there is left as it is
+            self.t.workspace_versions[row.name, row.version] = stored_row(row)
+
+    async def current_workspace_versions(self) -> list[WorkspaceVersionRow]:
+        rows = sorted(self.t.workspaces.values(), key=lambda r: r.name)
+        return [
+            self.t.workspace_versions[r.name, r.version].model_copy(deep=True) for r in rows if r.version is not None
+        ]
+
+    async def set_workspace(self, row: WorkspaceRow) -> None:
+        if row.version is not None and (row.name, row.version) not in self.t.workspace_versions:
+            raise ValueError(f'workspace {row.name} has no version {row.version}')  # 0016's foreign key (R43)
+        self.t.workspaces[row.name] = stored_row(row)
 
 
 class MemoryStore(MemoryDatabase[_Tables, MemoryTx]):

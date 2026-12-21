@@ -3,10 +3,12 @@
 spec read as `POST /tasks`'s body (orchestrator R48), its messages checked as their routes check a request
 (orchestrator R50), and the references to their files (inputs R23). A refusal is a `CheckError`, its text the reason in
 the API's words; the API answers it with a 422 (`api/app.py`), and the orchestrator refuses the run or the message
-with it."""
+with it. The repo's check is `check_repo`, on `REPO_URLS`, unless a caller passes its own `repo_check`: the
+orchestrator passes R70's for a run and a reply (orchestrator R48, R50), in the same place of the checks' order."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from datetime import datetime
@@ -53,10 +55,13 @@ def check_repo(repo: str) -> None:
         raise CheckError(f'repo {repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
 
 
-def check_template(template: JobTemplate, prompt: str | None = None) -> None:
+RepoCheck = Callable[[str], None]  # a repo's check, which raises to refuse it
+
+
+def check_template(template: JobTemplate, prompt: str | None = None, *, repo_check: RepoCheck = check_repo) -> None:
     """api R5 (and R9 for a reply, whose text is the prompt). The time limit of 3 hours is `Limits`'s, so the
     template's validation refuses it (api D7)."""
-    check_repo(template.repo)
+    repo_check(template.repo)
     if template.pool != c.DEFAULT_POOL:
         raise CheckError(f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists')
     try:
@@ -123,7 +128,12 @@ def unknown_fields(data: Mapping[str, Any]) -> list[str]:
 
 
 def task_template_of(
-    new: NewTask, playbook: str, task_template: bool, run_template: Mapping[str, Any] | None = None
+    new: NewTask,
+    playbook: str,
+    task_template: bool,
+    run_template: Mapping[str, Any] | None = None,
+    *,
+    repo_check: RepoCheck = check_repo,
 ) -> JobTemplate | None:
     """api R4, R5: the job template of a playbook with `task_template`, its `tools` and `limits` holding no field the
     contracts don't know (api D35), validated by the template's model; for any other playbook, none, and a template's
@@ -150,7 +160,7 @@ def task_template_of(
     except ValidationError as e:
         problems = '; '.join(f'{".".join(map(str, err["loc"]))}: {err["msg"]}' for err in e.errors())
         raise CheckError(f'the job template does not validate: {problems}') from None
-    check_template(template)
+    check_template(template, repo_check=repo_check)
     return template
 
 
@@ -161,15 +171,16 @@ def check_task(
     default: str | None,
     loader: str,
     run_template: Mapping[str, Any] | None = None,
+    repo_check: RepoCheck = check_repo,
 ) -> tuple[str, JobTemplate | None]:
     """api R5's checks of `POST /tasks`, in its order: the playbook, the repo, then the template's or the prompt's.
     `playbooks` holds each name with whether it has `task_template`; returns the playbook's name and the template."""
     playbook, task_template = check_playbook(new.playbook, playbooks, default=default, loader=loader)
-    check_repo(new.repo)
-    return playbook, task_template_of(new, playbook, task_template, run_template)
+    repo_check(new.repo)
+    return playbook, task_template_of(new, playbook, task_template, run_template, repo_check=repo_check)
 
 
-def check_reply(task: TaskRow, text: str) -> None:
+def check_reply(task: TaskRow, text: str, *, repo_check: RepoCheck = check_repo) -> None:
     """api R9's 422 for the reply's text: for a task with a job template, the job it would start passes api R5 (the
     reply is its prompt), and a stored template that no longer validates refuses it; for any other, the reply is at
     most 64 KiB of UTF-8."""
@@ -178,7 +189,7 @@ def check_reply(task: TaskRow, text: str) -> None:
             template = JobTemplate.model_validate(task.template)
         except ValidationError as e:
             raise CheckError(f"the task's job template does not validate: {validation_errors(e)}") from None
-        check_template(template, prompt=text)
+        check_template(template, prompt=text, repo_check=repo_check)
     else:
         check_text(text, 'the reply')
 
@@ -241,7 +252,9 @@ def check_files(
     return checked
 
 
-def check_message(message: c.ObservedMessage, task: TaskRow, held: Sequence[InputRow]) -> list[c.InputFile]:
+def check_message(
+    message: c.ObservedMessage, task: TaskRow, held: Sequence[InputRow], *, repo_check: RepoCheck = check_repo
+) -> list[c.InputFile]:
     """orchestrator R50: a run's new message of a known `type`, checked as its route checks the API's request (api R9
     to R11), in its order: the route's body model (its fields, `source` one of the contracts' values; a reply's text,
     an approval's `approved`, which a reply or a cancel doesn't take; no files on an approval or a cancel), then the
@@ -255,7 +268,7 @@ def check_message(message: c.ObservedMessage, task: TaskRow, held: Sequence[Inpu
     except ValidationError as e:
         raise CheckError(validation_errors(e)) from None
     if message.type == 'reply':
-        check_reply(task, message.text or '')
+        check_reply(task, message.text or '', repo_check=repo_check)
         return check_files(message.files or (), task_id=task.id, message_id=UUID(message.name), held=held)
     check_text(message.text, 'the text' if message.type == 'approval' else 'the reason')
     return []

@@ -22,6 +22,8 @@ from shibui_runtime.factory.store.base import PlaybookVersionRow
 from shibui_runtime.factory.store.base import StatusEventRow
 from shibui_runtime.factory.store.base import StoreUnavailableError
 from shibui_runtime.factory.store.base import TaskRow
+from shibui_runtime.factory.store.base import WorkspaceRow
+from shibui_runtime.factory.store.base import WorkspaceVersionRow
 from shibui_runtime.factory.store.base import check_columns
 from shibui_runtime.factory.store.base import check_prefix
 from shibui_runtime.factory.store.database import PgDatabase
@@ -190,6 +192,25 @@ class PgTx:
 
     async def set_playbook(self, row: PlaybookRow) -> None:
         sql, args = insert_sql('playbooks', row.model_dump())
+        await self.conn.execute(
+            f'{sql} ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, changed_at = EXCLUDED.changed_at',
+            *args,
+        )
+
+    # --- workspaces ---
+
+    async def insert_workspace_version(self, row: WorkspaceVersionRow) -> None:
+        sql, args = insert_sql('workspace_versions', row.model_dump())
+        await self.conn.execute(f'{sql} ON CONFLICT (name, version) DO NOTHING', *args)  # R42: left as it is
+
+    async def current_workspace_versions(self) -> list[WorkspaceVersionRow]:
+        records = await self.conn.fetch(
+            'SELECT v.* FROM workspaces w JOIN workspace_versions v USING (name, version) ORDER BY v.name'
+        )
+        return [WorkspaceVersionRow.model_validate(dict(r)) for r in records]
+
+    async def set_workspace(self, row: WorkspaceRow) -> None:
+        sql, args = insert_sql('workspaces', row.model_dump())
         await self.conn.execute(
             f'{sql} ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, changed_at = EXCLUDED.changed_at',
             *args,

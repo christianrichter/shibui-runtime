@@ -1,7 +1,8 @@
 """The repos a job can target, their context repos and their MCP servers, from the conf directory's repos.toml, loaded
 on first use (worker R9, R33, R34, D29 to D31), where a job clones them (D7), git's credential helper (D32), and a
 repo's forge (playbooks D32). Every component reads them here: the worker, for a job whose spec has no `workspace`
-(R43, D54), the API, the orchestrator, the playbooks' render and the Linear adapter."""
+(R43, D54), the API, the orchestrator and the playbooks' render, for a repo no `Workspace` has (orchestrator D60), and
+the Linear adapter."""
 
 from __future__ import annotations
 
@@ -91,13 +92,14 @@ class ForgeError(ValueError):
     """A repo outside REPO_URLS, or one whose URL's host is no forge the factory knows (playbooks D32)."""
 
 
-def forge(repo: str) -> Forge:
-    """playbooks D32, R7: `github` or `gitlab`, from the host of the repo's URL in REPO_URLS. An unknown repo or host
-    raises ForgeError: there is no default."""
-    urls = repo_maps()[0]
-    url = urls.get(repo)
+def forge(repo: str, url: str | None = None) -> Forge:
+    """playbooks D32, R7: `github` or `gitlab`, from the host of the repo's URL: `url`, its URL in its workspace
+    (playbooks D65), or else its URL in REPO_URLS. An unknown repo or host raises ForgeError: there is no default."""
     if url is None:
-        raise ForgeError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(urls))}')
+        urls = repo_maps()[0]
+        url = urls.get(repo)
+        if url is None:
+            raise ForgeError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(urls))}')
     host = urlsplit(url).hostname
     found = FORGES.get(host or '')
     if found is None:

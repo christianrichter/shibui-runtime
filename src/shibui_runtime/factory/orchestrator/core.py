@@ -21,6 +21,16 @@ For `PLAYBOOK_WAIT` after its start, a playbook whose recorded current version i
 which rolls their unit back and is answered 503, and its decision due stays due. Each decision takes the task's spec
 before the router's call (R30, D55; playbooks D5).
 
+From M12 the operator's workspace call (R64 to R68, D56, D57) brings each `Workspace`'s spec, which R65's check
+(`workspaces.py`) checks against the other names' targets in the record; a valid version is recorded with its spec and
+made current, and the workspaces it holds follow the record from the next unit on. At the start it loads the record's
+current versions (R69, in `load_record`). Every use of a repo takes the workspace that has it as a target (R70,
+`_repo_workspace`): a new run's and a reply's checks, through `checks.py`'s `repo_check`, a first job and a decision,
+whose render writes the job spec's `workspace` (D59, playbooks D65); until M12's cleanup a repo no current version
+names comes from the mounted `repos.toml`, whole (D60). For `PLAYBOOK_WAIT` after the start, a repo of a recorded
+workspace it doesn't hold is missing for now (D58): a new run of it raises `WorkspaceMissingError`, answered 503, and
+its decision due stays due. Each task and each job records its workspace's name and version (R71).
+
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
 (orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
 needs comes from the playbooks' front matter.
@@ -50,6 +60,8 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory import checks
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
+from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.orchestrator.questions import approve_line
 from shibui_runtime.factory.orchestrator.questions import broke_twice_question
 from shibui_runtime.factory.orchestrator.questions import decision_failed_question
@@ -61,6 +73,7 @@ from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import Template
+from shibui_runtime.factory.playbooks import Workspace
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.playbooks.files import check_playbook_files
@@ -96,6 +109,8 @@ from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store import Tx
+from shibui_runtime.factory.store import WorkspaceRow
+from shibui_runtime.factory.store import WorkspaceVersionRow
 from shibui_runtime.factory.store import busy
 from shibui_runtime.factory.store import newest_question
 from shibui_runtime.factory.store.base import MessageKind
@@ -113,7 +128,8 @@ _UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 _JOB_NAME = re.compile(rf'({_UUID})-a([1-9][0-9]*)')
 _NAME = re.compile(_UUID)
 SOURCES = frozenset(get_args(c.Source))
-# D55: how long after the start a playbook whose recorded current version isn't held is missing for now, a constant
+# D55, D58: how long after the start a playbook, or a repo of a workspace, whose recorded current version isn't held is
+# missing for now, a constant
 PLAYBOOK_WAIT = timedelta(minutes=15)
 _DATETIME = TypeAdapter(datetime)  # R29: a retry's `created_at` as `ClaudeJob`'s JSON holds it
 
@@ -129,6 +145,56 @@ class PlaybookMissingError(Exception):
 
     def __init__(self, name: str) -> None:
         super().__init__(f"the orchestrator doesn't hold the recorded version of the playbook {name} yet")
+
+
+class WorkspaceMissingError(Exception):
+    """D58, R70: the repo is a target of a current version of the workspace in the record that the orchestrator doesn't
+    hold, within `PLAYBOOK_WAIT` of its start; a new run's unit rolls back, and the call is answered 503 (R47, R48), so
+    the operator calls again (operator R27)."""
+
+    def __init__(self, workspace: str, repo: str) -> None:
+        super().__init__(
+            f"the orchestrator doesn't hold the recorded version of the workspace {workspace!r} of the repo {repo!r} yet"
+        )
+
+
+# R70: what a repo's workspace is in a unit: the workspace held, none for a repo of the mounted file (D60), or why it
+# has none, a refusal or a repo missing for now (D58)
+RepoWorkspace = Workspace | None | checks.CheckError | WorkspaceMissingError
+
+
+def recorded_targets(spec: Mapping[str, Any]) -> list[str]:
+    """R70, R65's item 9 (D58): the targets of a recorded spec, the keys of its `repos`, whatever a check now says of
+    the rest of it."""
+    found = spec.get('repos')
+    return list(found) if isinstance(found, Mapping) else []
+
+
+def workspace_answer(ready: bool, workspace: Workspace | None, message: str | None = None) -> c.WorkspaceAnswer:
+    """R66 to R68: the answer, with the version of `workspace` and the numbers of its targets, context repos and
+    catalog entries, an absent field counting 0; no version and no counts without a workspace."""
+    if workspace is None:
+        return c.WorkspaceAnswer(ready=ready, message=message)
+    spec = workspace.spec
+    return c.WorkspaceAnswer(
+        ready=ready,
+        message=message,
+        workspace_version=workspace.version,
+        repos=len(spec.repos),
+        context_repos=len(spec.contextRepos or {}),
+        mcp_servers=len(spec.mcpServers or {}),
+    )
+
+
+def repo_check(found: RepoWorkspace, *, missing_passes: bool = False) -> checks.RepoCheck:
+    """R48, R50: R70's outcome in the place of `checks.py`'s repo check: a refusal raises its `CheckError`, a repo
+    missing for now its `WorkspaceMissingError`, but for a reply's check, which takes it as known (`missing_passes`)."""
+
+    def check(repo: str) -> None:
+        if isinstance(found, checks.CheckError) or (isinstance(found, WorkspaceMissingError) and not missing_passes):
+            raise found
+
+    return check
 
 
 def name_id(name: str) -> UUID | None:
@@ -190,6 +256,8 @@ class Orchestrator:
         self.store = store
         # what it decides with: each name's current version in the record that loads (R57, R62; D55)
         self.playbooks: dict[str, Playbook] = {}
+        # the workspaces it holds: each name's current version in the record that passes R65's check (R64, R69)
+        self.workspaces: dict[str, Workspace] = {}
         self.call = call
         self.claude_version = claude_version
         self.frame_version = frame_version()
@@ -417,7 +485,9 @@ class Orchestrator:
         first failure's reason returned and nothing written; otherwise its task, `running`, with its uid, its prompt
         message under the task's ID and its files' rows (inputs D18), then R7's first job, recorded as the prompt's,
         which gets no `FactoryJob` from the orchestrator (R56). Every row takes the orchestrator's clock. A playbook
-        missing for now raises `PlaybookMissingError` where the check of the playbook is (D55)."""
+        missing for now raises `PlaybookMissingError` where the check of the playbook is (D55), and a repo missing for
+        now `WorkspaceMissingError` where the check of the repo is (D58): R70's, which gives the task its workspace
+        (R71) and its first job's render (R7)."""
         task_id = name_id(name)
         if task_id is None:
             return f'the name {name} is not a UUID in lower case'
@@ -427,13 +497,20 @@ class Orchestrator:
             new = checks.run_task(spec)
             if await self._missing_for_now(tx, new.playbook or ''):
                 raise PlaybookMissingError(new.playbook or '')
+            found = await self._repo_workspace(tx, new.repo)
             flags = {name: loaded.front.task_template for name, loaded in self.playbooks.items()}
             chosen, template = checks.check_task(
-                new, flags, default=None, loader='the orchestrator', run_template=spec.template
+                new,
+                flags,
+                default=None,
+                loader='the orchestrator',
+                run_template=spec.template,
+                repo_check=repo_check(found),
             )
             files = checks.check_files(spec.files or (), task_id=task_id, message_id=task_id, held=())
         except checks.CheckError as e:
             return str(e)
+        assert found is None or isinstance(found, Workspace)  # R70: `repo_check` raised for any other
         playbook = self.playbooks[chosen]
         now = self.now()
         task = TaskRow(
@@ -447,6 +524,8 @@ class Orchestrator:
             linear_issue=new.linear_issue,
             run_uid=uid,
             playbook_version=playbook.version,  # R63: the version it decides with now
+            workspace=found.name if found is not None else None,  # R71: none for a repo of the mounted file
+            workspace_version=found.version if found is not None else None,
             created_at=now,
             updated_at=now,
         )
@@ -456,7 +535,7 @@ class Orchestrator:
         )
         await tx.insert_message(prompt)
         await self._insert_inputs(tx, prompt, files)
-        job = await self._first_job(tx, task, playbook, prompt, await tx.inputs_of_task(task_id))
+        job = await self._first_job(tx, task, playbook, prompt, await tx.inputs_of_task(task_id), found)
         if job is not None:
             await tx.update_message(prompt.id, job_id=job.id)
         log.info('the run %s is recorded as its task, of playbook %s', name, playbook.name)
@@ -520,8 +599,13 @@ class Orchestrator:
         if message_id is None:
             return refused(f'the name {name} is not a UUID in lower case')
         kind = cast(MessageKind, message.type)  # one of `MESSAGE_BODIES`' types, checked above
+        # R50, R70: a reply's job template's repo as R70 checks it, a repo missing for now taken as known (D58)
+        replied = message.type == 'reply' and task.template is not None
+        served = await self._repo_workspace(tx, task.repo) if replied else None
         try:
-            files = checks.check_message(message, task, await tx.inputs_of_task(task_id))
+            files = checks.check_message(
+                message, task, await tx.inputs_of_task(task_id), repo_check=repo_check(served, missing_passes=True)
+            )
         except checks.CheckError as e:  # R6a: recorded refused, so the timeline shows it
             source = message.source if message.source is not None and message.source in SOURCES else 'kubectl'
             row = MessageRow(
@@ -566,7 +650,8 @@ class Orchestrator:
     ) -> c.RunAnswer:
         """R53, read in the unit's transaction after its changes: the task's state, phase, question and cost; each
         message's verdict; each `queued` job whose `FactoryJob` the call doesn't list, with its stored spec (one that
-        no longer validates fails as R21a has it, and isn't listed); and whether a decision is due."""
+        no longer validates fails as R21a has it, and isn't listed); whether a decision is due; and the task's
+        workspace (R71)."""
         create = []
         for job in await tx.jobs_of_task(task_id):
             name = job_name(job.id, job.attempt)
@@ -591,6 +676,7 @@ class Orchestrator:
             deciding=task.decision_due_at is not None,
             messages=tuple(verdicts),
             factory_jobs=tuple(create),
+            workspace=task.workspace,  # R71: none for a task without one
         )
 
     # --- M10: the playbook call (R57 to R61; D51 to D53) and the record's playbooks at the start (R62) ---
@@ -686,7 +772,9 @@ class Orchestrator:
         """R62 (D52, D55): in one read-only transaction, each row of `playbooks` with a current version and its files;
         nothing is recorded. Each, whatever its name, is checked and loaded as R58 checks a call's (`_recorded`),
         skipped when it fails (it is then missing for now, D55), and else held under its name. Then a log line names
-        the playbooks it decides with, or says there is none."""
+        the playbooks it decides with, or says there is none. R69 (D57): in the same transaction, each row of
+        `workspaces` with a current version and its spec, each checked and held as `_recorded_workspace` has it, and a
+        log line after the playbooks' naming the workspaces it holds, or saying there is none."""
         async with self.store.transaction(read_only=True) as tx:
             recorded = []
             for current in await tx.current_playbooks():
@@ -694,6 +782,7 @@ class Orchestrator:
                 version = await tx.get_playbook_version(current.name, current.version)
                 assert version is not None  # 0014's foreign key
                 recorded.append(version)
+            recorded_workspaces = await tx.current_workspace_versions()
         for version in recorded:
             playbook = self._recorded(version.name, version.version, version.files)
             if playbook is not None:
@@ -702,6 +791,14 @@ class Orchestrator:
             log.info('deciding with the playbooks %s', ', '.join(sorted(self.playbooks)))
         else:
             log.info('deciding with no playbook')
+        for row in recorded_workspaces:
+            workspace = self._recorded_workspace(row)
+            if workspace is not None:
+                self.workspaces[row.name] = workspace
+        if self.workspaces:
+            log.info('deciding with the workspaces %s', ', '.join(sorted(self.workspaces)))
+        else:
+            log.info('deciding with no workspace')
 
     async def _missing_for_now(self, tx: Tx, name: str) -> bool:
         """D55: whether the playbook `name` is missing for now: memory doesn't hold it (R57, R62), `PLAYBOOK_WAIT`
@@ -714,6 +811,125 @@ class Orchestrator:
             return False
         row = await tx.get_playbook(name)
         return row is not None and row.version is not None
+
+    # --- M12: the workspace call (R64 to R68; D56, D57), the record's workspaces at the start (R69), a repo's (R70) ---
+
+    async def workspace_sync(self, name: str, observed: c.WorkspaceObserved) -> c.WorkspaceAnswer:
+        """R64 (D56): the call of the `Workspace` `name`, as one unit (R2) under the lock: for a call that doesn't say
+        `deleted`, R65's check, then R66 or R67; for one that does, R68; its reads and writes in one transaction. Once
+        that has committed, the workspace it holds under the name follows the record (`_follow_workspace`), then the
+        answer, whose version and counts are that workspace's, none when it holds none. A database failure changes
+        nothing in memory, and is logged and raised (D9)."""
+        async with self.lock:
+            try:
+                async with self.store.transaction() as tx:
+                    failures, current, checked = await self._workspace_unit(tx, name, observed)
+            except Exception as e:
+                if self.is_db_failure(e):
+                    log.error('the workspace call of %s hit a database failure: %r', name, e)
+                raise
+            self._follow_workspace(name, current, checked)
+            held = self.workspaces.get(name)
+        if observed.deleted:  # R68
+            return workspace_answer(False, None)
+        if checked is not None:  # R66
+            return workspace_answer(True, checked)
+        return workspace_answer(False, held, workspaces.message(failures))  # R67
+
+    async def _workspace_unit(
+        self, tx: Tx, name: str, observed: c.WorkspaceObserved
+    ) -> tuple[list[str], WorkspaceVersionRow | None, Workspace | None]:
+        """R65 to R68's transaction, which reads the record's current versions first: the name's own, and the other
+        names' targets for R65's item 9 (`recorded_targets`). Returns R65's failures, the name's current version after
+        it with its spec, which `_follow_workspace` loads when memory doesn't hold it (R64), and the workspace a valid
+        spec gives."""
+        rows = await tx.current_workspace_versions()
+        current = next((row for row in rows if row.name == name), None)
+        now = self.now()
+        if observed.deleted:  # R68: the row and the name's versions stay
+            if current is None:
+                log.info('the workspace %s is deleted and has no current version: nothing written', name)
+            else:
+                await tx.set_workspace(WorkspaceRow(name=name, version=None, changed_at=now))
+                log.info('the workspace %s is deleted: its current version %s cleared', name, current.version)
+            return [], None, None
+        others = [workspaces.Target(row.name, repo) for row in rows for repo in recorded_targets(row.spec)]
+        failures = workspaces.check(name, observed.spec, others)
+        if failures:  # R67
+            log.warning('the workspace %s fails its check, nothing written: %s', name, workspaces.message(failures))
+            return failures, current, None
+        checked = Workspace(name, workspaces.version(observed.spec), observed.spec)
+        if current is not None and current.version == checked.version:  # R66
+            log.info('the workspace %s: version %s is current already, nothing written', name, checked.version)
+            return [], current, checked
+        version = WorkspaceVersionRow(
+            name=name, version=checked.version, spec=workspaces.spec_object(observed.spec), recorded_at=now
+        )
+        await tx.insert_workspace_version(version)  # store R42: one already there is left as it is
+        await tx.set_workspace(WorkspaceRow(name=name, version=checked.version, changed_at=now))
+        log.info('the workspace %s: version %s recorded and made current', name, checked.version)
+        return [], version, checked
+
+    def _follow_workspace(self, name: str, current: WorkspaceVersionRow | None, checked: Workspace | None) -> None:
+        """R64: once the unit has committed, the workspace held under `name` is the record's current version: the one
+        the call checked (R66), the one memory holds already, or one loaded from its recorded spec as R69 loads one;
+        without one, or when that load fails, none."""
+        held = self.workspaces.get(name)
+        workspace: Workspace | None = None
+        if current is not None and checked is not None and checked.version == current.version:
+            workspace = checked
+        elif current is not None and held is not None and held.version == current.version:
+            workspace = held
+        elif current is not None:
+            workspace = self._recorded_workspace(current)
+        if workspace is None:
+            self.workspaces.pop(name, None)
+        else:
+            self.workspaces[name] = workspace
+
+    def _recorded_workspace(self, row: WorkspaceVersionRow) -> Workspace | None:
+        """R69, R64 (D57): a recorded version checked as R65 checks a call's spec but for its item 9, one whose spec no
+        longer validates as a `WorkspaceSpec` failing too; one that fails is skipped, logged as a WARNING naming the
+        workspace, its version and the check. One that passes is held with its recorded version, not computed
+        again."""
+        try:
+            spec = c.WorkspaceSpec.model_validate(row.spec)
+        except ValidationError as e:
+            failure: str | None = validation_errors(e)
+        else:
+            failure = workspaces.message(workspaces.check(row.name, spec))
+        if failure is not None:
+            log.warning(
+                "the workspace %s: the record's current version %s fails its check and is skipped: %s",
+                row.name,
+                row.version,
+                failure,
+            )
+            return None
+        return Workspace(row.name, row.version, spec)
+
+    async def _repo_workspace(self, tx: Tx, repo: str) -> RepoWorkspace:
+        """R70 (D58, D60): the workspace held that has `repo` as a target; without one, the targets of the record's
+        current versions, read in the unit's transaction: a repo one of them names is missing for now within
+        `PLAYBOOK_WAIT` of the start, and refused after it; until M12's cleanup a repo none names comes from the mounted
+        `repos.toml` when it has it, none returned; else it is refused, the list naming every recorded target and the
+        file's repos."""
+        held = next((w for w in self.workspaces.values() if repo in w.spec.repos), None)
+        if held is not None:
+            return held
+        rows = await tx.current_workspace_versions()
+        recorded = {target: row.name for row in rows for target in recorded_targets(row.spec)}
+        owner = recorded.get(repo)
+        if owner is not None:
+            if self.now() < self.started_at + PLAYBOOK_WAIT:
+                return WorkspaceMissingError(owner, repo)
+            return checks.CheckError(
+                f"the workspace {owner!r} of the repo {repo!r}: the orchestrator doesn't hold its recorded version"
+            )
+        if repo in repos.REPO_URLS:
+            return None
+        names = sorted({*recorded, *repos.REPO_URLS})
+        return checks.CheckError(f'no workspace has the repo {repo!r}: recorded: {", ".join(names) or "none"}')
 
     # --- events (R22, R54) ---
 
@@ -808,7 +1024,8 @@ class Orchestrator:
         return playbook.templates.get(job.template or '') if playbook is not None else None
 
     async def _insert_rendered(self, tx: Tx, task: TaskRow, rendered: RenderedJob, version: str) -> JobRow:
-        """R7, R34: the rendered job's row, with the version of the playbook it was rendered from (R63)."""
+        """R7, R34: the rendered job's row, with the version of the playbook it was rendered from (R63), and the name and
+        version of its spec's `workspace`, none for a spec without one (R71)."""
         spec = rendered.spec
         row = JobRow(
             id=spec.job_id,
@@ -822,6 +1039,8 @@ class Orchestrator:
             resumes_job_id=rendered.resumes_job_id,
             params=rendered.params,
             playbook_version=version,
+            workspace=spec.workspace.name if spec.workspace is not None else None,
+            workspace_version=spec.workspace.version if spec.workspace is not None else None,
             created_at=self.now(),
         )
         await tx.insert_job(row)
@@ -843,11 +1062,18 @@ class Orchestrator:
     # --- a run's task and messages (R7 to R10, R48, R50) ---
 
     async def _first_job(
-        self, tx: Tx, task: TaskRow, playbook: Playbook, prompt: MessageRow, inputs: list[InputRow]
+        self,
+        tx: Tx,
+        task: TaskRow,
+        playbook: Playbook,
+        prompt: MessageRow,
+        inputs: list[InputRow],
+        workspace: Workspace | None,
     ) -> JobRow | None:
         """R7: the first template of the task's playbook, `playbook`, the one R48 checked (playbooks R7 to R9; R4 for a
-        `task_template` playbook), rendered from the task's prompt alone (D29), with its inputs (inputs R10); a job that
-        doesn't render or validate puts the task into waiting with R7's question."""
+        `task_template` playbook), rendered from the task's prompt alone (D29), with its inputs (inputs R10) and the
+        workspace R70 gave its repo (D59); a job that doesn't render or validate puts the task into waiting with R7's
+        question."""
         try:
             rendered = render_job(
                 playbook,
@@ -857,6 +1083,7 @@ class Orchestrator:
                 jobs=[],
                 created_at=self.now(),
                 inputs=inputs,
+                workspace=workspace,
             )
         except RenderError as e:
             await self._ask(tx, task, first_job_question(task.playbook, str(e)))
@@ -1040,9 +1267,10 @@ class Orchestrator:
 
     async def _decide(self, task_id: UUID) -> None:
         """R30, R38 (D55): its first transaction reads the task, checks that its decision is still due and that its
-        playbook is held, and takes the task's spec (`_take_spec`), so the router's input and every job the decision
-        renders use it. A playbook missing for now leaves the decision due, logged as a WARNING; any other that isn't
-        held fails the decision (R30's question)."""
+        playbook is held, then its repo's workspace (R70, D58), and takes the task's spec (`_take_spec`), so the
+        router's input and every job the decision renders use it. A playbook or a repo missing for now leaves the
+        decision due, logged as a WARNING; any other playbook that isn't held, and a repo R70 refuses, fail the decision
+        (R30's question). The decision's render takes that workspace (R33, R34)."""
         async with self.store.transaction() as tx:
             task = await tx.get_task(task_id)
             jobs = await tx.jobs_of_task(task_id)
@@ -1058,6 +1286,12 @@ class Orchestrator:
                     )
                     return
                 raise LookupError(f'playbook {task.playbook} is not loaded')
+            workspace = await self._repo_workspace(tx, task.repo)
+            if isinstance(workspace, WorkspaceMissingError):
+                log.warning('task %s: its decision stays due: %s', short(task_id), workspace)
+                return
+            if isinstance(workspace, checks.CheckError):
+                raise LookupError(str(workspace))
             task = await self._take_spec(tx, task, playbook, jobs)
             messages = await tx.messages_of_task(task_id)
             decisions = await tx.decisions_of_task(task_id)
@@ -1075,7 +1309,7 @@ class Orchestrator:
             mr_guard=mr,
             inputs=inputs,
         )
-        guards = self._guards(playbook, task, jobs, messages, inputs, mr, task.cost_usd)
+        guards = self._guards(playbook, task, jobs, messages, inputs, mr, task.cost_usd, workspace)
         first = await make_attempt(full, self.call, MODEL, guards)
         if first.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, first, 1)
@@ -1083,7 +1317,7 @@ class Orchestrator:
         await self._record_broken(task_id, playbook, trigger, first)  # R26: in a transaction of its own
         spent = task.cost_usd + (first.result.cost_usd or 0.0)
         second_full = with_broken(full, first.result.output, first.result.failure, first.verdict.text)
-        guards = self._guards(playbook, task, jobs, messages, inputs, mr, spent)
+        guards = self._guards(playbook, task, jobs, messages, inputs, mr, spent, workspace)
         second = await make_attempt(second_full, self.call, MODEL, guards)
         if second.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, second, 2)
@@ -1099,10 +1333,12 @@ class Orchestrator:
         inputs: list[InputRow],
         mr: Mapping[str, Any] | None,
         spent: float,
+        workspace: Workspace | None,
     ) -> list[Check]:
         """R33's guards 2 to 6, in order, for `make_attempt`. `spent` is the task's cost before the call, which the
         call's own adds to: guard 3 counts the stint's jobs and cost (R41), and a job renders with every job of the
-        task, the task's inputs (inputs R10) and its budget from that cost (R33's `render`, R37)."""
+        task, the task's inputs (inputs R10), its budget from that cost (R33's `render`, R37) and the workspace R70
+        gave its repo (D59), none for a repo of the mounted file (D60)."""
         facts = [JobFact.of(j) for j in jobs]
         stint = stint_jobs(jobs, task.stint_started_at)
 
@@ -1121,6 +1357,7 @@ class Orchestrator:
                     source_job=decision.source_job,
                     notes=decision.notes,
                     inputs=inputs,
+                    workspace=workspace,
                 )
             except RenderError as e:
                 return Verdict('render', str(e))

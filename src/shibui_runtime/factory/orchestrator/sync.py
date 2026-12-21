@@ -3,13 +3,15 @@
 D45), `POST /runs/{name}/sync`, with a `PlaybookRun`, its new messages and its `FactoryJob`s, which the orchestrator
 records and answers with the run's state and the `FactoryJob`s to create; and from M10 the playbook call (R57, D51),
 `POST /playbooks/{name}/sync`, with a `Playbook`'s files, which the orchestrator checks and records and answers with the
-version it then decides with. FastAPI in the orchestrator's process, on its event loop, on all interfaces, on port
-8020, with no other route (no docs pages, no health check). The `Authorization` header is compared in constant time
-with `Bearer <FACTORY_OPERATOR_TOKEN>`, before the body is read; no log line holds the token or the header, uvicorn's
-access log off. A valid call is a unit under the lock (R2, R44, R47, R57), R46's check of a `finished` outcome's
-result in a report's: its transaction, its status events written in it (R54), then the answer; the decisions due it
-marked follow the answer (R30, R38). A run call or a report whose unit a playbook missing for now rolled back is
-answered 503, logged as a WARNING (D55)."""
+version it then decides with; and from M12 the workspace call (R64, D56), `POST /workspaces/{name}/sync`, with a
+`Workspace`'s spec, which the orchestrator checks and records and answers with the version it then holds. FastAPI in
+the orchestrator's process, on its event loop, on all interfaces, on port 8020, with no other route (no docs pages, no
+health check). The `Authorization` header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before
+the body is read; no log line holds the token or the header, uvicorn's access log off. A valid call is a unit under the
+lock (R2, R44, R47, R57, R64), R46's check of a `finished` outcome's result in a report's: its transaction, its status
+events written in it (R54), then the answer; the decisions due it marked follow the answer (R30, R38). A run call or a
+report whose unit a playbook missing for now rolled back is answered 503, logged as a WARNING (D55), and so is a run
+call whose unit a repo missing for now rolled back (D58)."""
 
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ from starlette.background import BackgroundTask
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import PlaybookMissingError
+from shibui_runtime.factory.orchestrator.core import WorkspaceMissingError
 from shibui_runtime.factory.playbooks import validation_errors
 
 log = logging.getLogger(__name__)
@@ -63,12 +66,13 @@ def observed_report(name: str, body: bytes) -> c.JobObserved:
 
 
 def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
-    """R43: the per-job route, from M9 the run call's (R47) and from M10 the playbook call's (R57). A missing or wrong
-    token: 401, nothing read or changed; a body that isn't a `JobObserved` (contracts R19), an outcome that isn't one
-    aside (`observed_report`), a `RunObserved` (contracts R22) or a `PlaybookObserved` (contracts R23): 422; a database
-    failure (D9), or a run call's or a report's playbook missing for now (D55, its text the body's `detail`): 503; any
-    other error: 500, logged with its traceback; else 200 with `recorded` true, the run's `RunAnswer`, or the
-    `PlaybookAnswer`."""
+    """R43: the per-job route, from M9 the run call's (R47), from M10 the playbook call's (R57) and from M12 the
+    workspace call's (R64). A missing or wrong token: 401, nothing read or changed; a body that isn't a `JobObserved`
+    (contracts R19), an outcome that isn't one aside (`observed_report`), a `RunObserved` (contracts R22), a
+    `PlaybookObserved` (contracts R23) or a `WorkspaceObserved` (contracts R24): 422; a database failure (D9), a run
+    call's or a report's playbook missing for now (D55), or a run call's repo missing for now (D58), its text the body's
+    `detail`: 503; any other error: 500, logged with its traceback; else 200 with `recorded` true, the run's
+    `RunAnswer`, the `PlaybookAnswer` or the `WorkspaceAnswer`."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     expected = f'Bearer {token}'.encode()
 
@@ -87,7 +91,7 @@ def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
             return JSONResponse({'detail': validation_errors(e)}, status_code=422)
         try:
             answer, marked = await orchestrator.run_sync(name, run)
-        except PlaybookMissingError as e:  # D55: nothing written; the operator calls again (operator R27)
+        except (PlaybookMissingError, WorkspaceMissingError) as e:  # D55, D58: nothing written; called again (R27)
             log.warning('the run call of %s is answered 503: %s', name, e)
             return JSONResponse({'detail': str(e)}, status_code=503)
         except Exception as e:
@@ -114,6 +118,24 @@ def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
                 return JSONResponse({'detail': 'the database failed'}, status_code=503)
             log.exception('the playbook call of %s failed', name)
             return JSONResponse({'detail': 'the playbook call failed'}, status_code=500)
+        return JSONResponse(answer.model_dump(mode='json'))
+
+    @app.post('/workspaces/{name}/sync')
+    async def workspace_sync(name: str, request: Request) -> Response:
+        """R64 (D56): the workspace call; no decision follows it, since a version is used from the next unit on."""
+        if not authorized(request):
+            return Response(status_code=401)
+        try:
+            observed = c.WorkspaceObserved.model_validate_json(await request.body())
+        except ValidationError as e:
+            return JSONResponse({'detail': validation_errors(e)}, status_code=422)
+        try:
+            answer = await orchestrator.workspace_sync(name, observed)
+        except Exception as e:
+            if orchestrator.is_db_failure(e):
+                return JSONResponse({'detail': 'the database failed'}, status_code=503)
+            log.exception('the workspace call of %s failed', name)
+            return JSONResponse({'detail': 'the workspace call failed'}, status_code=500)
         return JSONResponse(answer.model_dump(mode='json'))
 
     @app.post('/jobs/{name}/observed')

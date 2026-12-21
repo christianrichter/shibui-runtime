@@ -1,7 +1,8 @@
-"""The playbooks (docs/specs/playbooks.md A1 to A10): every playbook in `playbooks/` loads, each check of R5 refuses a
-playbook built in a temporary directory, from its folder and from its names and texts, rendering (R7 to R9) gives the
-job specs software-change's loop needs, with the repo's MCP servers (D43), the version (R6) follows the files, and a
-folder's names and texts give its playbook and version (D61). A prompt's wording is its playbook file's: the
+"""The playbooks (docs/specs/playbooks.md A1 to A12): every playbook in `playbooks/` loads, each check of R5
+refuses a playbook built in a temporary directory, from its folder and from its names and texts, rendering (R7 to R9)
+gives the job specs software-change's loop needs, with the repo's MCP servers (D43) and, for a workspace's target, its
+part of its workspace (D65), the version (R6) follows the files, and a folder's names and texts give its playbook and
+version (D61). A prompt's wording is its playbook file's: the
 tests check the properties a playbook keeps by facts, a field, a value, a command or the order of named items, never
 by a whole sentence (D46)."""
 
@@ -22,11 +23,13 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.playbooks import NOTES_HEADING
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
+from shibui_runtime.factory.playbooks import Workspace
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
@@ -69,6 +72,10 @@ from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
+from tests.factory_workspaces import CASES
+from tests.factory_workspaces import SPEC
+from tests.factory_workspaces import Case
+from tests.factory_workspaces import workspace_spec
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 # the fixture workspace's own playbooks (R1), its conf directory's `playbooks/`
@@ -746,6 +753,131 @@ def test_a_template_that_names_the_server_gets_it_once(books: dict[str, Playbook
     assert job.render('job').spec.tools == c.ToolPolicy(
         allowed_tools=('Read', 'mcp__example'), mcp_servers=('example',)
     )
+
+
+# --- A12 (M12): a repo of a workspace (D65, R7, R8, D32, D43) ---
+
+WIKI = {'type': 'stdio', 'command': 'wiki-mcp', 'env': {'WIKI_TOKEN': '${WIKI_TOKEN}'}}
+
+
+def held(spec: c.WorkspaceSpec | None = None, name: str = 'example') -> Workspace:
+    """A workspace as the orchestrator holds it, its version R65's."""
+    spec = spec or workspace_spec()
+    return Workspace(name, workspaces.version(spec), spec)
+
+
+def beta_as_a_target(data: dict[str, Any]) -> None:
+    """The fixture's `beta` (github, context alpha, server example in repos.toml) as a target on GitLab, without
+    context repos or servers."""
+    data['repos']['beta'] = {'url': 'https://gitlab.com/example-org/beta.git'}
+
+
+def with_wiki(data: dict[str, Any]) -> None:
+    data['mcpServers']['wiki'] = WIKI
+
+
+def job_template_task(books: dict[str, Playbook], repo: str, servers: list[str]) -> History:
+    """A task of the `job` playbook on `repo`, its job template naming `servers`."""
+    tools = {'allowed_tools': ['Read'], 'mcp_servers': servers}
+    return History(books['job'], repo=repo, template={**TEMPLATE, 'repo': repo, 'tools': tools})
+
+
+def test_a_workspaces_target_takes_its_forge_from_the_workspaces_url(tmp_path: Path) -> None:
+    """A12, D65, D32, R7: web-app and shared-lib, which repos.toml lacks, and beta, on github in repos.toml, a target
+    on gitlab."""
+    book = context_playbook(tmp_path, '{{ task.forge }}')
+    assert History(book, repo='web-app').render('one', workspace=held()).spec.prompt == 'github'
+    assert History(book, repo='shared-lib').render('one', workspace=held()).spec.prompt == 'gitlab'
+    workspace = held(workspace_spec(beta_as_a_target))
+    assert History(book, repo='beta').render('one', workspace=workspace).spec.prompt == 'gitlab'
+    assert History(book, repo='beta').render('one').spec.prompt == 'github'
+
+
+def test_a_workspaces_target_gets_its_servers_from_the_workspace(books: dict[str, Playbook]) -> None:
+    """A12, D65, D43, R8: shared-lib's `docs-search`, of a playbook template and of a task template; beta as a target
+    without servers gets none of repos.toml's `example`."""
+    history = sc(books, repo='shared-lib')
+    history.add('shape')
+    history.add('plan')
+    own = books['software-change'].templates['implement'].tools
+    assert own is not None
+    assert history.render('implement', workspace=held()).spec.tools == own.model_copy(
+        update={'allowed_tools': (*own.allowed_tools, 'mcp__docs-search'), 'mcp_servers': ('docs-search',)}
+    )
+    job = job_template_task(books, 'shared-lib', [])
+    assert job.render('job', workspace=held()).spec.tools == c.ToolPolicy(
+        allowed_tools=('Read', 'mcp__docs-search'), mcp_servers=('docs-search',)
+    )
+    beta = sc(books, repo='beta')
+    beta.add('shape')
+    beta.add('plan')
+    assert beta.render('implement', workspace=held(workspace_spec(beta_as_a_target))).spec.tools == own
+
+
+def test_the_job_spec_carries_the_workspaces_part(books: dict[str, Playbook], tmp_path: Path) -> None:
+    """A12, D65, R8, contracts R25: the name, the version, the repo's URL, its context repos in order with their URLs,
+    the entries of the template's servers and the repo's, as they are, and the rules, `""` without; for a task
+    template's job too."""
+    spec = workspace_spec(with_wiki)
+    workspace = held(spec)
+    book = context_playbook(tmp_path, 'x', tools="{mcp_servers: [wiki], allowed_tools: ['mcp__wiki']}")
+    web_app = History(book, repo='web-app').render('one', workspace=workspace).spec
+    assert web_app.workspace == c.JobWorkspace(
+        name='example',
+        version=workspaces.version(spec),
+        url=SPEC['repos']['web-app']['url'],
+        context=(
+            c.JobContextRepo(name='shared-lib', url=SPEC['repos']['shared-lib']['url']),
+            c.JobContextRepo(name='style-guide', url=SPEC['contextRepos']['style-guide']['url']),
+        ),
+        mcp_servers={'wiki': WIKI},
+        rules=SPEC['rules'],
+    )
+    shared_lib = History(book, repo='shared-lib').render('one', workspace=workspace).spec
+    assert shared_lib.workspace is not None
+    assert (shared_lib.workspace.url, shared_lib.workspace.context) == (SPEC['repos']['shared-lib']['url'], ())
+    assert list(shared_lib.workspace.mcp_servers.items()) == [
+        ('wiki', WIKI),
+        ('docs-search', SPEC['mcpServers']['docs-search']),
+    ]
+    job = job_template_task(books, 'web-app', ['wiki']).render('job', workspace=workspace).spec
+    assert job.workspace is not None
+    assert job.workspace.mcp_servers == {'wiki': WIKI}
+    unruled = held(workspace_spec(lambda s: (with_wiki(s), s.pop('rules'))))
+    rendered = History(book, repo='web-app').render('one', workspace=unruled).spec
+    assert rendered.workspace is not None
+    assert rendered.workspace.rules == ''
+
+
+def test_a_server_the_catalog_lacks_fails_the_render(books: dict[str, Playbook], tmp_path: Path) -> None:
+    """A12, D65, R7: a template's own server and a task template's, a RenderError naming it."""
+    lacking = "the MCP server 'wiki' is not in the catalog of the workspace 'example'"
+    book = context_playbook(tmp_path, 'x', tools='{mcp_servers: [wiki]}')
+    with pytest.raises(RenderError, match=re.escape(lacking)):
+        History(book, repo='web-app').render('one', workspace=held())
+    with pytest.raises(RenderError, match=re.escape(lacking)):
+        job_template_task(books, 'web-app', ['wiki']).render('job', workspace=held())
+
+
+def test_the_workspaces_part_counts_in_the_specs_256_kib(tmp_path: Path) -> None:
+    """A12, R8, D65: rules that fit beside the prompt alone, but not in the field."""
+    book = context_playbook(tmp_path, 'x')
+    rules = '- ' + 'x' * (256 * 1024) + '\n'
+    workspace = held(workspace_spec(lambda s: (beta_as_a_target(s), s.update(rules=rules))))
+    with pytest.raises(RenderError, match=r'above 262144 \(256 KiB\)'):
+        History(book, repo='beta').render('one', workspace=workspace)
+    assert History(book, repo='beta').render('one').spec.workspace is None
+
+
+@pytest.mark.parametrize('repo', ['alpha', 'beta', 'gamma', 'delta'])
+def test_a_repo_from_the_mounted_file_renders_without_the_field(
+    books: dict[str, Playbook], tmp_path: Path, repo: str
+) -> None:
+    """A12, D65, orchestrator D60: without a workspace, a repo of repos.toml renders as before (A8's cases), and its
+    job has no `workspace`."""
+    book = context_playbook(tmp_path, '{{ task.forge }}')
+    assert History(book, repo=repo).render('one').spec.workspace is None
+    assert job_template_task(books, repo, []).render('job').spec.workspace is None
 
 
 def test_a_ref_that_renders_invalid_is_refused(tmp_path: Path) -> None:
@@ -2361,6 +2493,35 @@ def test_samples_version_and_prompt_are_pinned(tmp_path: Path) -> None:
             assert isinstance(book, Playbook), book
             assert book.version == version, folder
             assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, folder
+    assert Story(load_playbook(SAMPLE), 'alpha', prompt='Note it.').job('note').spec.workspace is None  # R19, A9
+
+
+def test_a_story_with_a_workspace_renders_as_the_orchestrator_does(tmp_path: Path) -> None:
+    """A9, R19, D65: its job's spec as `render_job` gives it with the workspace held under its name, its version
+    R65's."""
+    book = load_playbook(SAMPLE)
+    spec = workspace_spec()
+    story = Story(book, 'web-app', prompt='Note it.', workspace=('example', spec))
+    rendered = story.job('note').spec
+    expected = History(book, repo='web-app').render('note', workspace=held(spec)).spec
+    assert rendered.workspace == expected.workspace
+    assert rendered.workspace is not None
+    assert rendered.workspace.version == workspaces.version(spec)
+    assert (rendered.tools, rendered.prompt) == (expected.tools, expected.prompt)
+
+
+@pytest.mark.parametrize('case', CASES, ids=[case.id for case in CASES])
+def test_a_story_refuses_a_spec_that_fails_r65(case: Case) -> None:
+    """A9, R19 (orchestrator R65): R65's text, also where the change renames the story's repo."""
+    with pytest.raises(ValueError, match=f'^{re.escape(case.failure)}$'):
+        Story(load_playbook(SAMPLE), 'web-app', prompt='Note it.', workspace=(case.name, workspace_spec(case.change)))
+
+
+def test_a_story_refuses_a_repo_that_isnt_a_target() -> None:
+    """A9, R19: alpha, a repo of repos.toml, and shared-lib's context repo style-guide."""
+    for repo in ('alpha', 'style-guide'):
+        with pytest.raises(ValueError, match=f"^the repo '{repo}' is not a target of the workspace 'example'$"):
+            Story(load_playbook(SAMPLE), repo, prompt='Note it.', workspace=('example', workspace_spec()))
 
 
 def test_the_version_follows_the_files(tmp_path: Path) -> None:

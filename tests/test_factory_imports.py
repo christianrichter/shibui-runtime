@@ -35,7 +35,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     'checks': frozenset({'api_models', 'template', 'playbooks', 'repos', 'store'}),
     # orchestrator R65: a workspace's check, which the orchestrator's call and `srt conf check` run (clients D23)
     'workspaces': frozenset({'repos'}),
-    'orchestrator': frozenset({'router', 'playbooks', 'store', 'envfile', 'repos', 'checks'}),
+    'orchestrator': frozenset({'router', 'playbooks', 'store', 'envfile', 'repos', 'checks', 'workspaces'}),
     'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'repos', 'storage', 'checks'}),
     'worker': frozenset({'repos', 'proc', 'redact', 'storage', 'envfile'}),
     'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos', 'workspaces'}),
@@ -44,7 +44,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     # the tools
     'schemas': frozenset(),
     # a workspace playbook's tests (playbooks R19); no row lists it
-    'testing': frozenset({'playbooks', 'store'}),
+    'testing': frozenset({'playbooks', 'store', 'workspaces'}),
     # the package's own module: its docstring
     '__init__': frozenset(),
 }
