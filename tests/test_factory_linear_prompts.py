@@ -1,6 +1,7 @@
 """A prompt, from its arrival to its outcome (docs/specs/linear.md A3: R11 to R20 and D21's typed `/stop`, A4: R21 to
-R23, and A5's two parts that belong to the prompts), over the fake Linear, the fake API and the in-memory record,
-through a worker's round. R18b's check of a released prompt is test_factory_linear_released.py's.
+R23, A5's two parts that belong to the prompts, and A12: R49's repos from `GET /repos`), over the fake Linear, the fake
+API and the in-memory record, through a worker's round. R18b's check of a released prompt is
+test_factory_linear_released.py's.
 
 linear A3: what the pass posts after a prompt (an end after a stop, a question R18a sent back) is tested with the pass,
 in test_factory_linear_follow.py; here a stop is `forwarded` with no post, and R18a's reset leaves the link's
@@ -54,7 +55,6 @@ from shibui_runtime.factory.linear.uploads import TOO_MANY
 from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.testing import T0
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
@@ -353,7 +353,7 @@ CASES = [
         lambda w: w.api.fail('submit', api_read_timeout()),
         None,
         [RECEIVED, f'thought: {API_DOWN}'],
-        ['submit'],
+        ['repos', 'submit'],
         check=first_api_call_after_the_thought,
     ),
     # R16
@@ -541,7 +541,7 @@ CASES = [
         waiting_for_repo,
         'started',
         [],
-        ['submit'],
+        ['repos', 'submit'],  # R49: read for this body, and not again for the start
         body=' delta\n',
         check=lambda w: (
             submitted(w, 'delta', '\nFix the sweep\n', absent=('@factory',)),
@@ -554,7 +554,7 @@ CASES = [
         waiting_for_repo,
         'noted',
         [f'elicitation[select]: {WHICH_REPO}'],
-        [],
+        ['repos'],
         body='the second one',
         check=lambda w: session_waits(w, True, '@factory Fix the sweep'),
     ),
@@ -563,7 +563,7 @@ CASES = [
         lambda w: (waiting_for_repo(w), w.task('running', session=OTHER_SESSION)),
         'noted',
         [f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t1}")}'],
-        ['read t1'],
+        ['repos', 'read t1'],
         body='alpha',
         check=lambda w: session_waits(w, False),
     ),
@@ -659,7 +659,7 @@ CASES = [
         lambda w: w.session(),
         'started',
         [],
-        ['submit'],
+        ['repos', 'submit'],
         body='/new fix the sweep',
         check=lambda w: (submitted(w, 'alpha', '\nfix the sweep\n', absent=('/new', 'It follows')), started(w)),
     ),
@@ -723,7 +723,7 @@ CASES = [
         waiting_for_repo,
         'noted',
         [f'elicitation[select]: {WHICH_REPO}'],
-        [],
+        ['repos'],
         body='/new alpha',
         check=lambda w: session_waits(w, True, '@factory Fix the sweep'),
     ),
@@ -888,7 +888,7 @@ CASES = [
         nothing,
         'started',
         [RECEIVED],
-        ['submit'],
+        ['repos', 'submit'],
         body='@factory fix the sweep',
         check=lambda w: (submitted(w, 'alpha', '\nfix the sweep\n', absent=('@factory', 'It follows')), started(w)),
     ),
@@ -1270,28 +1270,139 @@ async def test_d25_a_reply_and_an_approval_on_the_timeline_are_forwarded_with_no
 # --- A4: R21 to R23 ---
 
 
-async def test_the_options_of_which_repo(world: World) -> None:
-    """R22: no label, two, or an unknown name: the session waits, with the request stored, and the question has one
-    option per repo, sorted."""
-    for labels in ((), ('repo:alpha', 'repo:delta'), ('repo:unknown',)):
-        w = World()
-        w.issues[ISSUE] = issue_node(labels=labels)
-        worker = await w.started()
-        prompt = w.prompt('Fix it')
-        await worker.round()
-        assert w.outcome(prompt.id) == 'noted'
-        [_, question] = w.activities()
-        assert (question['content'], question['signal']) == ({'type': 'elicitation', 'body': WHICH_REPO}, 'select')
-        names = sorted(REPO_URLS)
-        assert question['signalMetadata'] == {'options': [{'label': n, 'value': n} for n in names]}
-        session_waits(w, True, 'Fix it')
-        assert w.api.requests == []
-        await w.close()
+LISTED = ['web-app', 'alpha', 'omega']  # linear A12: `GET /repos`'s names, which differ from the fixture's repos.toml
+FIVE_SECONDS = {'connect': 5.0, 'read': 5.0, 'write': 5.0, 'pool': 5.0}  # R7
+
+
+def which_repo_options(w: World) -> Any:
+    """The `signalMetadata` of R22's question, the newest activity."""
+    question = w.activities()[-1]
+    assert (question['content'], question['signal']) == ({'type': 'elicitation', 'body': WHICH_REPO}, 'select')
+    return question['signalMetadata']
+
+
+def options_of(*names: str) -> dict[str, Any]:
+    return {'options': [{'label': n, 'value': n} for n in names]}
+
+
+@pytest.mark.parametrize(
+    ('labels', 'listed', 'names'),
+    [
+        ((), LISTED, ('alpha', 'omega', 'web-app')),
+        (('repo:alpha', 'repo:omega'), LISTED, ('alpha', 'omega', 'web-app')),  # two
+        (('repo:unknown',), LISTED, ('alpha', 'omega', 'web-app')),
+        (('repo:beta',), LISTED, ('alpha', 'omega', 'web-app')),  # only the fixture's repos.toml holds it
+        (('repo:alpha',), [], ()),  # an empty list is an answer
+    ],
+    ids=['none', 'two', 'unknown', 'the-files-alone', 'an-empty-list'],
+)
+async def test_the_options_of_which_repo(
+    world: World, labels: tuple[str, ...], listed: list[str], names: tuple[str, ...]
+) -> None:
+    """A12, R22, R49, D33: no label, two, an unknown name, a name only the fixture's repos.toml holds, and any label
+    when the list is empty: the session waits, with the request stored, and the question has one option per name
+    `GET /repos` lists, sorted, read once, with R7's 5 seconds."""
+    world.api.repos = listed
+    world.issues[ISSUE] = issue_node(labels=labels)
+    worker = await world.started()
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'noted'
+    assert which_repo_options(world) == options_of(*names)
+    session_waits(world, True, 'Fix it')
+    assert world.api.ops() == ['repos']
+    assert world.api.timeouts == [('repos', FIVE_SECONDS)]
+
+
+async def test_a_repo_label_chooses_a_listed_repo_in_any_case(world: World) -> None:
+    """A12, R22, R49: a label naming a repo `GET /repos` lists, in any case, chooses it, by the name as listed."""
+    world.api.repos = ['omega', 'Web-App']
+    world.issues[ISSUE] = issue_node(labels=('Repo:OMEGA',))
+    worker = await world.started()
+    world.session()
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'started'
+    submitted(world, 'omega', '\nFix it\n')
+    assert world.api.ops() == ['repos', 'submit']
+
+
+async def test_r17_checks_a_typed_name_against_the_read_for_that_body(world: World) -> None:
+    """A12, R17, R49, D33: a list that changes while the session waits, with no restart: a typed name is checked
+    against the names read for that body, and the question comes again with them, the request unchanged; a name of
+    the new list starts the stored request."""
+    worker = await waits_for_a_repo(world, 'Fix it')
+    world.api.repos = ['omega']
+    typed = world.prompt('alpha')
+    await worker.round()
+    assert world.outcome(typed.id) == 'noted'
+    assert which_repo_options(world) == options_of('omega')
+    session_waits(world, True, 'Fix it')
+    chosen = world.prompt(' omega\n')
+    await worker.round()
+    assert world.outcome(chosen.id) == 'started'
+    submitted(world, 'omega', '\nFix it\n')
+    assert world.api.ops() == ['repos', 'repos', 'repos', 'submit']
+
+
+def fails(failure: Any) -> Callable[[World], None]:
+    return lambda w: w.api.fail('repos', failure)
+
+
+REPOS_FAILURES = [  # R49, R8: each answer but a 200 that reads as api R35's, and whether it gets R21's notice
+    pytest.param(fails(api_refused()), True, id='no-answer'),
+    pytest.param(fails(api_answer(503, 'the database does not answer')), True, id='5xx'),
+    pytest.param(fails(api_token_refused()), True, id='401'),
+    pytest.param(fails(api_answer(404, 'Not Found')), False, id='404'),  # an API before M12's step 3
+    pytest.param(fails(api_answer(200, 'no list')), False, id='an-object-without-repos'),
+    pytest.param(fails(api_text(200, 'not JSON')), False, id='not-json'),
+    pytest.param(lambda w: setattr(w.api, 'repos', [5]), False, id='a-name-not-a-string'),
+]
+
+
+@pytest.mark.parametrize(('broken', 'notice'), REPOS_FAILURES)
+async def test_a_failing_read_of_the_repos_fails_r22s_start_for_now(
+    world: World, broken: Callable[[World], None], notice: bool
+) -> None:
+    """A12, R22, R49, R8, R21: the prompt stays unhandled, no wait begun, no request stored, nothing submitted; R21's
+    notice for no answer, a 5xx and a 401 alone. The next tick starts the task once the read passes."""
+    worker = await world.started()
+    world.session()
+    broken(world)
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) is None
+    session_waits(world, False)
+    assert world.api.ops() == ['repos']
+    assert world.posts() == ([f'thought: {API_DOWN}'] if notice else [])
+    world.api.repos = ['alpha', 'beta', 'delta', 'gamma']
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'started'
+
+
+@pytest.mark.parametrize(('broken', 'notice'), REPOS_FAILURES)
+async def test_a_failing_read_of_the_repos_leaves_r17s_body_unhandled(
+    world: World, broken: Callable[[World], None], notice: bool
+) -> None:
+    """A12, R17, R49, R8, R21: the typed name stays unhandled, the wait and the request as they are; R21's notice for
+    no answer, a 5xx and a 401 alone. The next tick takes the name once the read passes."""
+    worker = await waits_for_a_repo(world, 'Fix it')
+    broken(world)
+    click = world.prompt('alpha')
+    await worker.round()
+    assert world.outcome(click.id) is None
+    session_waits(world, True, 'Fix it')
+    assert world.api.ops() == ['repos', 'repos']
+    assert world.posts()[2:] == ([f'thought: {API_DOWN}'] if notice else [])
+    world.api.repos = ['alpha', 'beta', 'delta', 'gamma']
+    await worker.tick()
+    assert world.outcome(click.id) == 'started'
+    session_waits(world, False)
 
 
 async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
-    """R21: R17's repo over the labels; else the issue's newest task's (D24) over the labels; else the labels. The
-    issue is closed, so that the reply starts a task (D24)."""
+    """R21: R17's repo over the labels; else the issue's newest task's (D24) over the labels, with no read of the
+    repos (R49); else the labels. The issue is closed, so that the reply starts a task (D24)."""
     worker = await world.started()
     issue_in(world, 'completed')
     ended(world, repo='gamma')
@@ -1300,6 +1411,7 @@ async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
     await worker.round()
     assert world.outcome(prompt.id) == 'started'
     submitted(world, 'beta')
+    assert 'repos' not in world.api.ops()
 
 
 # --- R22a (D32): the playbook a label names ---
@@ -1336,7 +1448,8 @@ TWO_REFUSED = 'error: ' + TASK_REFUSED.format(
 
 async def test_two_playbook_labels_start_nothing(world: World) -> None:
     """A4, R22a: two playbooks named: no `POST /tasks`, an `error` activity naming the labels and saying to leave one
-    and send the request again, the prompt `refused`, and no wait for a repo begins, though no label names one."""
+    and send the request again, the prompt `refused`, and no wait for a repo begins, though no label names one; the
+    repos aren't read (A12, R49)."""
     world.issues[ISSUE] = issue_node(labels=TWO)
     worker = await world.started()
     world.session()
@@ -1344,7 +1457,7 @@ async def test_two_playbook_labels_start_nothing(world: World) -> None:
     await worker.round()
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts() == [TWO_REFUSED]
-    assert 'submit' not in world.api.ops()
+    assert world.api.ops() == []
     session_waits(world, False)
 
 
@@ -1410,7 +1523,7 @@ async def test_a_4xx_on_post_tasks_is_an_error_activity_and_refused(world: World
     await worker.tick()
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts() == ['error: The factory refused the task: the prompt is above 64 KiB of UTF-8']
-    assert world.api.ops() == ['submit', 'submit']
+    assert world.api.ops() == ['repos', 'submit'] * 2  # R49: the names read at each try
     first, second = world.api.bodies('submit')
     assert first['request_id'] == second['request_id']
     session_waits(world, False)  # R21: a session that never waited for a repo, so nothing was dropped
@@ -1460,7 +1573,7 @@ async def test_a_refused_start_ends_the_wait_for_a_repo(world: World) -> None:
     again = world.prompt('alpha')
     await worker.round()
     assert world.outcome(again.id) == 'noted'
-    assert world.api.ops() == ['submit']
+    assert world.api.ops() == ['repos', 'repos', 'submit', 'repos']  # R22's, R17's, then R22's again (R49)
     session_waits(world, True, 'alpha')
     assert world.posts()[2:] == [DROPPED, f'elicitation[select]: {WHICH_REPO}']
 
@@ -1557,7 +1670,7 @@ async def test_a_failed_write_before_the_refusals_outcome_changes_neither(
     await worker.tick()
     assert world.outcome(click.id) == 'refused'
     session_waits(world, False)
-    assert world.api.ops() == ['submit', 'submit']
+    assert world.api.ops() == ['repos', 'repos', 'submit', 'repos', 'submit']  # R22's read, then R17's at each try
     assert [post for post in world.posts() if post.startswith('error:')] == [DROPPED]
 
 
@@ -1575,7 +1688,7 @@ async def test_the_api_down_then_back_with_its_one_notice(world: World) -> None:
     await worker.tick()
     assert world.outcome(prompt.id) == 'started'
     assert world.posts() == [f'thought: {API_DOWN}', RUNNING_LINE]  # the tick's pass reads the new task (R34)
-    assert world.api.ops() == ['submit'] * 4 + ['list', 'read t1']
+    assert world.api.ops() == ['repos', 'submit'] * 4 + ['list', 'read t1']  # R49: the names read at each try
 
 
 async def test_the_api_down_and_the_notice_failing_for_now(world: World) -> None:
@@ -1737,7 +1850,7 @@ async def test_d31_a_start_whose_task_is_not_recorded_links_at_once(world: World
     assert world.outcome(start.id) == 'started'
     [task_id] = world.api.tasks
     assert task_id in world.api.runs  # not recorded, so not listed (api R29)
-    assert world.api.ops() == ['submit']
+    assert world.api.ops() == ['repos', 'submit']  # R49: the repo from the labels
     assert world.linear.upload_requests() == [UPLOAD_URLS[0]]
     link = world.record.tables.links[task_id]
     assert (link.session_id, link.issue_id, link.seen_seq) == (SESSION, ISSUE, -1)
@@ -1761,7 +1874,7 @@ async def test_d31_a_404_task_is_left_out_of_the_prompts_rules(world: World) -> 
     reply = world.prompt('Fix it')
     await worker.round()
     assert (world.outcome(stop.id), world.outcome(reply.id)) == ('noted', 'started')
-    assert world.api.ops() == ['read t1', 'read t1', 'read t2', 'submit']
+    assert world.api.ops() == ['read t1', 'read t1', 'read t2', 'repos', 'submit']
     submitted(world, 'alpha', '\nFix it\n', absent=('It follows',))
     assert world.posts() == [f'response: {NOTHING_RUNNING}']
 

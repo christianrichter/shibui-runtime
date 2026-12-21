@@ -562,7 +562,9 @@ deployment ([specs/contracts.md](specs/contracts.md) D36, step 4): write its val
 `workspace.rules` as they are), check it with `srt conf check conf/`, apply it as above in the deployment's deploy,
 after the chart, and wait for it as the `Playbook`s are waited for; then its check drops `--values`. Until the cleanup
 a change goes into the `Workspace`, while the chart still needs the values' `workspace` to render. The way back before
-the cleanup: delete the `Workspace`, and the values serve its repos again.
+the cleanup: delete the `Workspace`, and the values serve its repos again. A deployment that installs the published
+chart makes the switch on 0.14.0, M12's step 3, and upgrades to 0.15.0, the cleanup's, only once each of its
+`Workspace`s is `Ready` ([specs/k8s.md](specs/k8s.md) D54).
 
 Merge M12's cleanup only when every repo of the deployment's `workspace.repos` is a target of a `Workspace` that is
 `Ready`, the deployment's check no longer passes `--values`, its playbook tests give `Story` their `Workspace`

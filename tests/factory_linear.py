@@ -16,7 +16,9 @@ body, whole or streamed), a scripted failure by URL (`fail(url, ...)`), a 401 wi
 it doesn't serve; `upload_requests` lists the upload URLs requested.
 
 `FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, lists them as `GET /tasks` does, gives a
-task's decisions, answers the calls the adapter makes with the API's rules for a 409, records each request with its
+task's decisions, lists its `repos` as `GET /repos` does (linear R49, api R35; by default the names the API lists before
+M12's switch, the fixture's `repos.toml`'s, each with no workspace), answers the calls the adapter makes with the
+API's rules for a 409 and its refusal of a repo it doesn't list (api R34), records each request with its
 body and its timeouts (`timeouts`, inputs R21), and can be scripted to raise httpx's real errors or to answer a 5xx
 or a 4xx. As the API does (api R24), it answers 401 to a request without `Authorization: Bearer <token>` (its `token`,
 the tests' API_TOKEN unless a test changes it), after recording it, so every adapter test shows that the header is
@@ -65,7 +67,6 @@ from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.worker import Worker
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.testing import T0
 from shibui_runtime.factory.testing import Clock
 from tests.factory_http import API_TOKEN
@@ -751,11 +752,12 @@ def api_token_refused() -> ApiFailure:
 class FakeApi:
     """The API's endpoints the adapter calls, by operation: `list` (GET /tasks, the timelines as the API's summaries,
     newest first, `limit` honoured), `read` (GET /tasks/{id}), `decisions` (GET /tasks/{id}/decisions, from
-    `decisions`), `submit` (POST /tasks), `reply`, `approve` and `cancel`. Each request is recorded as (operation,
-    task name or ID, body) before it is answered; `names` gives tasks readable names in `ops()`. `after(operation)`
-    runs once a request was answered, as a test's crash right after the API acted. As the API does (api R25), a write
-    with a `request_id` it took before gets the first answer, and a reply, an approval or a cancel adds its message to
-    the task's timeline, the request's ID its own.
+    `decisions`), `repos` (GET /repos, `repos` in its order, each with no workspace; a value that isn't a string makes
+    an answer that doesn't read), `submit` (POST /tasks), `reply`, `approve` and `cancel`. Each request is recorded as
+    (operation, task name or ID, body) before it is answered; `names` gives tasks readable names in `ops()`.
+    `after(operation)` runs once a request was answered, as a test's crash right after the API acted. As the API does
+    (api R25), a write with a `request_id` it took before gets the first answer, and a reply, an approval or a cancel
+    adds its message to the task's timeline, the request's ID its own.
 
     linear D31, api R29: with `lag` on, the gap until the orchestrator records what the API took. A new task is in
     `runs`: readable from its run, `status_seq` 0, not listed; a taken message is in `held`, off its task's timeline.
@@ -765,6 +767,7 @@ class FakeApi:
     def __init__(self) -> None:
         self.tasks: dict[UUID, dict[str, Any]] = {}
         self.decisions: dict[UUID, list[dict[str, Any]]] = {}  # a task's decisions as api R23 gives them
+        self.repos: list[Any] = ['alpha', 'beta', 'delta', 'gamma']  # api R35's names, before M12's switch
         self.limits: list[int] = []  # each list request's `limit`
         self.names: dict[UUID, str] = {}
         self.requests: list[tuple[str, UUID | None, Any]] = []
@@ -823,6 +826,8 @@ class FakeApi:
             return 'submit', None
         if request.method == 'GET' and parts == ['tasks']:
             return 'list', None
+        if request.method == 'GET' and parts == ['repos']:
+            return 'repos', None
         if request.method == 'GET' and len(parts) == 2:
             return 'read', UUID(parts[1])
         if request.method == 'GET' and len(parts) == 3 and parts[2] == 'decisions':
@@ -852,6 +857,8 @@ class FakeApi:
         if operation == 'list':
             self.limits.append(int(request.url.params.get('limit', '50')))
             return httpx.Response(200, json=self.listed(self.limits[-1]))
+        if operation == 'repos':  # api R35
+            return httpx.Response(200, json={'repos': [{'name': name, 'workspace': None} for name in self.repos]})
         response = self._answer(operation, task_id, body)
         if self.after is not None:
             self.after(operation)
@@ -868,8 +875,10 @@ class FakeApi:
         if operation == 'submit':
             if request_id in self.taken:
                 return httpx.Response(201, json={'id': request_id})
-            if body['repo'] not in REPO_URLS:
-                return httpx.Response(422, json={'detail': f'repo {body["repo"]!r} is not one the worker knows'})
+            if body['repo'] not in self.repos:  # api R34
+                names = ', '.join(sorted(map(str, self.repos))) or 'none'
+                detail = f'no workspace has the repo {body["repo"]!r}: recorded: {names}'
+                return httpx.Response(422, json={'detail': detail})
             if len(body['prompt'].encode()) > 64 * 1024:
                 return httpx.Response(422, json={'detail': 'the prompt is above 64 KiB of UTF-8'})
             created = self.add(

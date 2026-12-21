@@ -1,15 +1,17 @@
-"""The API (docs/specs/api.md A1 to A13): requests through httpx's ASGI transport, the event streams through uvicorn on
-127.0.0.1:0, with the in-memory store, a fake cluster (`FakeCluster`, A12), the checkout's playbooks, and the fixture
-workspace's `sample` as a recorded playbook's files; a few scenarios also over a `PgStore` on the suites' Postgres
-connection (store I2), R30's read of `status_events` and R33's of the record's playbooks among them. The status events
-and the playbooks' rows a test writes go into Postgres, as the orchestrator writes them (`Api.status`,
-`record_playbook`); a stream holds nothing else (D33)."""
+"""The API (docs/specs/api.md A1 to A14): requests through httpx's ASGI transport, the event streams through uvicorn on
+127.0.0.1:0, with the in-memory store, a fake cluster (`FakeCluster`, A12), the checkout's playbooks, the fixture
+workspace's `sample` as a recorded playbook's files, and its `repos.toml` beside the record's workspaces (A14); a few
+scenarios also over a `PgStore` on the suites' Postgres connection (store I2), R30's read of `status_events`, R33's of
+the record's playbooks and R34's and R35's of its workspaces among them. The status events and the playbooks' and
+workspaces' rows a test writes go into Postgres, as the orchestrator writes them (`Api.status`, `record_playbook`,
+`record_workspace`); a stream holds nothing else (D33)."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import copy
+import hashlib
 import json
 import signal
 import sys
@@ -50,6 +52,8 @@ from shibui_runtime.factory.store import PlaybookVersionRow
 from shibui_runtime.factory.store import StatusEventRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
+from shibui_runtime.factory.store import WorkspaceRow
+from shibui_runtime.factory.store import WorkspaceVersionRow
 from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.testing import T0
 from shibui_runtime.factory.testing import TEMPLATE
@@ -64,6 +68,7 @@ from tests.factory_http import Events
 from tests.factory_http import serve
 from tests.factory_pg import postgres_store
 from tests.factory_rows import decision_row
+from tests.factory_workspaces import spec as workspace_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 # the checkout's playbooks, each its files as a `Playbook` holds them, which `Api` records by default (R33)
@@ -261,12 +266,12 @@ async def api() -> Api:
 
 
 async def test_a_valid_template_gives_201_and_one_run(api: Api) -> None:
-    """R4, R27, D24: a `PlaybookRun` with the template, and no row; one read-only transaction, R33's read of the
-    playbook."""
+    """R4, R27, D24: a `PlaybookRun` with the template, and no row; two read-only transactions, R33's read of the
+    playbook and R34's of the workspaces."""
     response = await api.client.post('/tasks', json=JOB | {'source': 'tui'})
     assert response.status_code == 201
     task_id = UUID(response.json()['id'])
-    assert api.log == ['commit']
+    assert api.log == ['commit', 'commit']
     assert api.cluster.calls == [f'create playbookruns/{task_id}']
     spec = api.cluster.spec(RUNS, task_id)
     assert (spec['playbook'], spec['repo'], spec['ref'], spec['source']) == ('job', 'alpha', 'master', 'tui')
@@ -291,7 +296,7 @@ async def test_m1s_job_spec_serves_as_a_template_without_its_session(api: Api) -
 @pytest.mark.parametrize(
     ('change', 'reason'),
     [
-        ({'repo': 'elsewhere'}, 'is not one the worker knows'),
+        ({'repo': 'elsewhere'}, "no workspace has the repo 'elsewhere': recorded: alpha, beta, delta, gamma"),
         ({'pool': 'remote'}, "only 'default'"),
         ({'limits': {'timeout_s': 10_801}}, 'limits.timeout_s: Input should be less than or equal to 10800'),
         ({'prompt': 'x' * (256 * 1024)}, 'above 256 KiB'),
@@ -302,7 +307,7 @@ async def test_each_check_gives_422(api: Api, change: dict[str, Any], reason: st
     response = await api.client.post('/tasks', json=JOB | change)
     assert response.status_code == 422
     assert reason in response.json()['detail']
-    assert api.log == ['commit']  # R33's read-only read of the playbook, before R5's other checks
+    assert api.log == ['commit', 'commit']  # R33's and R34's read-only reads, before R5's other checks
     assert api.cluster.calls == []
 
 
@@ -907,7 +912,7 @@ async def test_question_is_the_default_and_needs_a_current_version(case: str) ->
         ({'model': 'claude-opus-5-5'}, "playbook question declares its templates: model is a job template's field"),
         ({'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}, 'result_schema, limits is a job'),
         ({'prompt': 'ä' * (32 * 1024 + 1)}, 'the prompt is above 64 KiB of UTF-8'),
-        ({'repo': 'elsewhere'}, 'is not one the worker knows'),
+        ({'repo': 'elsewhere'}, "no workspace has the repo 'elsewhere': recorded: alpha, beta, delta, gamma"),
         ({'playbook': 'job', 'result_schema': None}, 'the job template does not validate'),
     ],
 )
@@ -1306,6 +1311,7 @@ ROUTES = [  # every route but GET /health (R24), FastAPI's own and an unknown pa
     ('POST', '/tasks/{task}/cancel', {'reason': 'enough'}),
     ('GET', '/tasks/{task}/decisions', None),
     ('GET', '/tasks/{task}/events', None),
+    ('GET', '/repos', None),  # R35 (M12)
     ('GET', '/queues', None),  # gone (D34): an unknown path
     ('GET', '/sessions/{task}', None),
     ('GET', '/sessions/{task}/files/{task}.jsonl', None),
@@ -1380,6 +1386,7 @@ async def test_with_the_token_each_route_answers_as_before(api: Api) -> None:
         'GET /tasks/{id}': (await api.client.get(f'/tasks/{task_id}')).status_code,
         'POST messages': (await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go.'})).status_code,
         'GET decisions': (await api.client.get(f'/tasks/{task_id}/decisions')).status_code,
+        'GET /repos': (await api.client.get('/repos')).status_code,  # A14, R35
         'GET /queues': (await api.client.get('/queues')).status_code,  # A5, D34: gone
         'GET /docs': (await api.client.get('/docs')).status_code,
         'GET /redoc': (await api.client.get('/redoc')).status_code,
@@ -1395,6 +1402,7 @@ async def test_with_the_token_each_route_answers_as_before(api: Api) -> None:
         'GET /tasks/{id}': 200,
         'POST messages': 202,
         'GET decisions': 200,
+        'GET /repos': 200,
         'GET /queues': 404,
         'GET /docs': 200,
         'GET /redoc': 200,
@@ -1954,7 +1962,7 @@ async def test_a_new_task_is_one_playbookrun_and_no_row() -> None:
         'source': 'api',
     }
     assert api.cluster.objects[RUNS][str(job_id)]['metadata']['name'] == str(job_id)
-    assert api.log == ['commit', 'commit']  # R33's read-only read of each task's playbook, and nothing else
+    assert api.log == ['commit'] * 4  # R33's and R34's read-only reads for each task, and nothing else
     assert await written(api) == (0, 0, 0)
     assert (await api.client.get(f'/tasks/{job_id}')).json()['template']['ref'] == 'dev'  # R29 reads it back
 
@@ -2459,3 +2467,263 @@ async def test_r33s_reads_on_postgres() -> None:
         for name in ('gone', 'a\x00b'):
             refused = await api.client.post('/tasks', json=NOTE | {'playbook': name})
             assert (refused.status_code, refused.json()['detail']) == (422, unknown(name, 'recorded'))
+
+
+# --- A14 (M12): a task's repo from the record's workspaces (R2, R5, R34, R35, D37) ---
+
+FILE_REPOS = ('alpha', 'beta', 'delta', 'gamma')  # the fixture workspace's repos.toml
+EXAMPLE = workspace_spec()  # the targets web-app and shared-lib
+# a spec orchestrator R65's check refuses (a host no forge has, no URL at all): its targets are known all the same
+REFUSED_SPEC: dict[str, Any] = {'repos': {'odd-one': {'url': 'https://bitbucket.org/example-org/odd-one.git'}, 'x': {}}}
+WEB_APP = {'repo': 'web-app', 'prompt': 'What is it?'}
+
+
+def none_has(repo: str, *names: str) -> str:
+    """R34's reason, orchestrator R70's: the record's targets and the file's repos, each once and sorted, or none."""
+    return f'no workspace has the repo {repo!r}: recorded: {", ".join(sorted(set(names))) or "none"}'
+
+
+def targets(*names: str) -> dict[str, Any]:
+    """A spec whose targets are `names`, each on GitHub."""
+    return {'repos': {name: {'url': f'https://github.com/example-org/{name}.git'} for name in names}}
+
+
+async def record_workspace(store: Store, name: str, spec: dict[str, Any], version: str | None = None) -> str:
+    """A `Workspace`'s spec recorded and made current, as orchestrator R66 records it (store R42, R43); returns the
+    version, one of the spec by default."""
+    version = version or hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+    async with store.transaction() as tx:
+        await tx.insert_workspace_version(WorkspaceVersionRow(name=name, version=version, spec=spec, recorded_at=T0))
+        await tx.set_workspace(WorkspaceRow(name=name, version=version, changed_at=T0))
+    return version
+
+
+async def delete_workspace(store: Store, name: str) -> None:
+    """orchestrator R68: the name's current version cleared, its row and its versions staying."""
+    async with store.transaction() as tx:
+        await tx.set_workspace(WorkspaceRow(name=name, version=None, changed_at=T0))
+
+
+@pytest.fixture
+def workspace_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each read of the record's workspaces through the memory store (R34, R35)."""
+    from shibui_runtime.factory.store.memory import MemoryTx
+
+    found: list[str] = []
+    real = MemoryTx.current_workspace_versions
+
+    async def recording(self: MemoryTx) -> list[WorkspaceVersionRow]:
+        found.append('current_workspace_versions')
+        return await real(self)
+
+    monkeypatch.setattr(MemoryTx, 'current_workspace_versions', recording)
+    return found
+
+
+@pytest.fixture
+def no_file_repos(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mounted `repos.toml`'s repos taken out of the one map every reader shares (worker D29), for the test."""
+    for name in list(repos.REPO_URLS):
+        monkeypatch.delitem(repos.REPO_URLS, name)
+
+
+def run_repo(api: Api, response: httpx.Response) -> str:
+    assert response.status_code == 201, response.text
+    return str(api.cluster.spec(RUNS, UUID(response.json()['id']))['repo'])
+
+
+async def test_a_target_of_a_recorded_version_is_accepted_even_one_a_check_refuses(api: Api) -> None:
+    """A14: R34, D37, orchestrator R69: a target of a recorded current version is accepted, a question task and a `job`
+    template alike, and so is one of a version whose spec a check refuses: the orchestrator decides at the run call."""
+    await record_workspace(api.store, 'example', EXAMPLE)
+    await record_workspace(api.store, 'broken', REFUSED_SPEC)
+    assert run_repo(api, await api.client.post('/tasks', json=WEB_APP)) == 'web-app'
+    assert run_repo(api, await api.client.post('/tasks', json=JOB | {'repo': 'shared-lib'})) == 'shared-lib'
+    for repo in ('odd-one', 'x'):
+        assert run_repo(api, await api.client.post('/tasks', json=WEB_APP | {'repo': repo})) == repo
+
+
+async def test_a_repo_of_the_file_no_workspace_has_is_accepted(api: Api) -> None:
+    """A14: R34, R5 (until M12's cleanup): a repo of the mounted `repos.toml` that no workspace has, beside one."""
+    await record_workspace(api.store, 'example', EXAMPLE)
+    for repo in FILE_REPOS:
+        assert run_repo(api, await api.client.post('/tasks', json=JOB | {'repo': repo})) == repo
+
+
+async def test_a_repo_added_to_a_recorded_workspace_is_accepted_at_the_next_task(
+    api: Api, workspace_reads: list[str]
+) -> None:
+    """A14: R34, D37: nothing is kept between requests: a repo added to a workspace's new current version is accepted
+    at the next task, and each request reads the record once."""
+    await record_workspace(api.store, 'example', targets('web-app'))
+    refused = await api.client.post('/tasks', json=WEB_APP | {'repo': 'new-one'})
+    assert (refused.status_code, refused.json()['detail']) == (422, none_has('new-one', 'web-app', *FILE_REPOS))
+    await record_workspace(api.store, 'example', targets('web-app', 'new-one'))
+    assert run_repo(api, await api.client.post('/tasks', json=WEB_APP | {'repo': 'new-one'})) == 'new-one'
+    assert workspace_reads == ['current_workspace_versions'] * 2
+
+
+@pytest.mark.parametrize('case', ['never recorded', 'deleted'])
+async def test_a_repo_no_current_version_has_gets_r5s_422(api: Api, workspace_reads: list[str], case: str) -> None:
+    """A14: R34, R5: a repo no current version has (never recorded, or its workspace deleted, orchestrator R68) and
+    the file doesn't hold: R5's 422, naming the record's targets and the file's repos, each once and sorted; nothing
+    created."""
+    await record_workspace(api.store, 'other', targets('zeta', 'alpha'))  # alpha: the file's too
+    if case == 'deleted':
+        await record_workspace(api.store, 'gone', EXAMPLE)
+        await delete_workspace(api.store, 'gone')
+    for body in (WEB_APP, JOB | {'repo': 'web-app'}):
+        response = await api.client.post('/tasks', json=body)
+        assert (response.status_code, response.json()['detail']) == (422, none_has('web-app', 'zeta', *FILE_REPOS))
+        assert response.json()['detail'].count('alpha') == 1
+    assert workspace_reads == ['current_workspace_versions'] * 2
+    assert api.cluster.calls == []
+
+
+async def test_the_reason_ends_none_without_a_workspace_or_a_file(api: Api, no_file_repos: None) -> None:
+    """A14: R34: with no workspace recorded and no repo in the file, the reason names none."""
+    response = await api.client.post('/tasks', json=NOTE)
+    assert (response.status_code, response.json()['detail']) == (
+        422,
+        "no workspace has the repo 'alpha': recorded: none",
+    )
+    assert api.cluster.calls == []
+
+
+async def test_r5s_order_and_a_repeat_read_no_workspace(api: Api, workspace_reads: list[str]) -> None:
+    """A14: R5's order (the playbook, then the repo, then the template's checks) and R25: a refused playbook and a
+    repeat read no workspace; an unknown repo is refused before the template's pool."""
+    refused = await api.client.post('/tasks', json=JOB | {'playbook': 'nope', 'repo': 'elsewhere'})
+    assert (refused.status_code, refused.json()['detail'].startswith("no playbook 'nope'")) == (422, True)
+    assert workspace_reads == []
+    first = await api.client.post('/tasks', json=JOB)
+    again = await api.client.post('/tasks', json=JOB | {'request_id': first.json()['id']})
+    assert (again.status_code, again.json()['id']) == (201, first.json()['id'])
+    assert workspace_reads == ['current_workspace_versions']
+    both = await api.client.post('/tasks', json=JOB | {'repo': 'elsewhere', 'pool': 'remote'})
+    assert (both.status_code, both.json()['detail']) == (422, none_has('elsewhere', *FILE_REPOS))
+
+
+async def test_a_reply_checks_its_templates_repo_against_the_record(api: Api, workspace_reads: list[str]) -> None:
+    """A14: R9, R34: a reply to a task whose job template's repo is a target of a current version is taken; once its
+    workspace is deleted, R5's 422 with R34's reason, and no `RunMessage`. A reply to a task without a job template
+    reads no workspace."""
+    await record_workspace(api.store, 'example', EXAMPLE)
+    task_id = await api.task_with_run(state='done', repo='web-app', template=TEMPLATE | {'repo': 'web-app'})
+    taken = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go on.'})
+    assert taken.status_code == 202, taken.text
+    await delete_workspace(api.store, 'example')
+    refused = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go on.'})
+    assert (refused.status_code, refused.json()['detail']) == (422, none_has('web-app', *FILE_REPOS))
+    assert list(api.cluster.objects[MESSAGES]) == [taken.json()['id']]
+    assert workspace_reads == ['current_workspace_versions'] * 2
+    question = await api.task_with_run(state='done', playbook='question', template=None)
+    assert (await api.client.post(f'/tasks/{question}/messages', json={'text': 'Why?'})).status_code == 202
+    assert workspace_reads == ['current_workspace_versions'] * 2
+
+
+async def test_a_reply_to_a_task_not_yet_recorded_reads_the_workspaces_for_a_template_alone(
+    api: Api, workspace_reads: list[str]
+) -> None:
+    """A14: R9, R29, R34: a task Postgres doesn't hold is read from its run, `running`, so its reply is R9's 409; the
+    workspaces are read for one whose run has a job template, and for no other."""
+    question = api.run()
+    job = api.run(playbook='job', repo='web-app', template=TEMPLATE | {'repo': 'web-app'})
+    for task_id, reads in ((question, []), (job, ['current_workspace_versions'])):
+        response = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go on.'})
+        assert response.status_code == 409
+        assert workspace_reads == reads
+
+
+async def test_a_failure_of_r34s_and_r35s_read_answers_500(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A14: R34, R35: a database failure in the read is answered as R33's read, unhandled: 500, and nothing created."""
+    from shibui_runtime.factory.store.memory import MemoryTx
+
+    task_id = await api.task_with_run(state='done')
+
+    async def down(self: MemoryTx) -> list[WorkspaceVersionRow]:
+        raise StoreUnavailableError('down')
+
+    monkeypatch.setattr(MemoryTx, 'current_workspace_versions', down)
+    transport = httpx.ASGITransport(app=api.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url='http://api', headers=AUTH) as client:
+        assert (await client.post('/tasks', json=NOTE)).status_code == 500
+        assert (await client.post(f'/tasks/{task_id}/messages', json={'text': 'Go on.'})).status_code == 500
+        assert (await client.get('/repos')).status_code == 500
+    assert created(api) == []
+
+
+async def test_the_start_reads_no_workspace_of_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A14: R2, D37: a recorded workspace whose spec a check refuses doesn't stop the start, which opens no
+    transaction."""
+    store = MemoryStore()
+    await record_workspace(store, 'broken', REFUSED_SPEC)
+    store.log = []
+    start = Start(monkeypatch, store)
+    await start.run(START_ENV)
+    assert (start.steps, store.log) == (['serve'], [])
+
+
+def listed(*entries: tuple[str, str | None]) -> dict[str, Any]:
+    return {'repos': [{'name': name, 'workspace': workspace} for name, workspace in entries]}
+
+
+async def test_get_repos_lists_the_targets_with_their_workspaces_and_the_files_other_repos(
+    api: Api, workspace_reads: list[str]
+) -> None:
+    """A14: R35, D37: each target with its workspace, each of the file's other repos with none, sorted by name; a
+    repo the record and the file both hold once, with its workspace; each request reads the record again."""
+    await record_workspace(api.store, 'example', EXAMPLE)
+    await record_workspace(api.store, 'more', targets('zeta', 'alpha'))
+    response = await api.client.get('/repos')
+    assert (response.status_code, response.json()) == (
+        200,
+        listed(
+            ('alpha', 'more'),
+            ('beta', None),
+            ('delta', None),
+            ('gamma', None),
+            ('shared-lib', 'example'),
+            ('web-app', 'example'),
+            ('zeta', 'more'),
+        ),
+    )
+    await delete_workspace(api.store, 'more')
+    after = (await api.client.get('/repos')).json()
+    assert after == listed(
+        ('alpha', None),
+        ('beta', None),
+        ('delta', None),
+        ('gamma', None),
+        ('shared-lib', 'example'),
+        ('web-app', 'example'),
+    )
+    assert workspace_reads == ['current_workspace_versions'] * 2
+
+
+async def test_get_repos_without_a_workspace(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A14: R35: with no workspace recorded, the file's repos, each with none (what a deployment answers before the
+    switch); with neither, an empty list."""
+    response = await api.client.get('/repos')
+    assert (response.status_code, response.json()) == (200, listed(*((name, None) for name in FILE_REPOS)))
+    for name in list(repos.REPO_URLS):
+        monkeypatch.delitem(repos.REPO_URLS, name)
+    assert (await api.client.get('/repos')).json() == {'repos': []}
+
+
+async def test_r34s_and_r35s_reads_on_postgres() -> None:
+    """A14: R34's and R35's reads of `workspaces` and `workspace_versions` over a `PgStore` (store I2): a target of a
+    recorded current version accepted and listed with its workspace; once deleted, R5's 422 and no longer listed."""
+    async with postgres_store() as pg:
+        api = Api(store=pg)
+        await record_playbook(pg, 'recorded', SAMPLE_FILES)
+        await record_workspace(pg, 'example', EXAMPLE)
+        accepted = await api.client.post('/tasks', json=WEB_APP | {'playbook': 'recorded'})
+        assert run_repo(api, accepted) == 'web-app'
+        listing = (await api.client.get('/repos')).json()['repos']
+        assert {'name': 'web-app', 'workspace': 'example'} in listing
+        await delete_workspace(pg, 'example')
+        refused = await api.client.post('/tasks', json=WEB_APP | {'playbook': 'recorded'})
+        assert (refused.status_code, refused.json()['detail']) == (422, none_has('web-app', *FILE_REPOS))
+        names = [entry['name'] for entry in (await api.client.get('/repos')).json()['repos']]
+        assert names == list(FILE_REPOS)

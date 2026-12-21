@@ -408,7 +408,7 @@ async def test_a_refusal_exits_1_with_the_reason(fake: FakeApi) -> None:
     code, _, err = await srt(fake, 'reply', str(TASK), 'go on')
     assert code == 1
     assert 'a job of task abcd1234 is queued or running' in err
-    fake.refuse = {('POST', '/tasks'): (422, 'repo elsewhere is not one the worker knows')}
+    fake.refuse = {('POST', '/tasks'): (422, "no workspace has the repo 'elsewhere': recorded: alpha, beta")}
     assert (await srt(fake, 'submit', 'elsewhere', 'hi'))[0] == 1
 
 

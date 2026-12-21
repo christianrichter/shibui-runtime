@@ -109,7 +109,7 @@ async def test_a_new_tasks_401_posts_r21s_notice_once_and_starts_once_it_passes(
     assert world.outcome(prompt.id) == 'started'
     assert world.posts()[0] == f'thought: {API_DOWN}'
     assert world.posts().count(f'thought: {API_DOWN}') == 1
-    assert world.api.ops()[:3] == ['submit'] * 3
+    assert world.api.ops()[:6] == ['repos', 'submit'] * 3  # linear R49: the names read again at each try
     one_id(world, 'submit')
     assert len(world.api.tasks) == 1
     nothing_ended(world)

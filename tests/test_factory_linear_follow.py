@@ -293,7 +293,7 @@ async def test_d31_a_task_not_yet_recorded_posts_nothing_keyed(world: World) -> 
     assert world.outcome(start.id) == 'started'
     [task_id] = world.api.tasks
     await worker.tick()
-    assert world.api.ops() == ['submit', 'list', 'read t1']
+    assert world.api.ops() == ['repos', 'submit', 'list', 'read t1']  # R49: the start's repo from the labels
     assert world.posts() == [f'ephemeral thought: {DECIDING}']
     assert (world.linear.reads('IssueState'), world.linear.calls('IssueUpdate')) == ([], [])
     assert world.record.tables.posts == {}

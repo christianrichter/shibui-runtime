@@ -1,6 +1,6 @@
-"""Starting a task from Linear, its pure parts (docs/specs/linear.md A4: R21 to R23): the repo from the labels, the
-request without its mention (R23), the task's prompt and its 64 KiB cut (R23), and the timeline as the adapter reads
-it."""
+"""Starting a task from Linear, its pure parts (docs/specs/linear.md A4: R21 to R23): the repo from the labels among
+the names `GET /repos` lists (A12, R49), the request without its mention (R23), the task's prompt and its 64 KiB cut
+(R23), and the timeline as the adapter reads it."""
 
 from __future__ import annotations
 
@@ -50,32 +50,41 @@ def task(task_id: UUID, state: str = 'done', spec: str | None = None, mrs: tuple
 
 # --- R22: the repo from the labels ---
 
+LISTED = ['alpha', 'gamma', 'omega', 'Web-App']  # R49: `GET /repos`'s names, which differ from the fixture's file
+
 
 @pytest.mark.parametrize(
     ('labels', 'repo'),
     [
         (('repo:alpha',), 'alpha'),
         (('Repo:GAMMA',), 'gamma'),  # in any case
-        (('REPO:Delta', 'bug'), 'delta'),
+        (('REPO:Omega', 'bug'), 'omega'),
+        (('repo:web-app',), 'Web-App'),  # the name as listed
         (('repo:alpha', 'repo:Alpha'), 'alpha'),  # one repo, named twice
         ((), None),  # none
         (('bug', 'Other'), None),
-        (('repo:alpha', 'repo:delta'), None),  # two
+        (('repo:alpha', 'repo:omega'), None),  # two
         (('repo:unknown',), None),  # an unknown name
-        (('repo:unknown', 'repo:beta'), 'beta'),  # the unknown name names no repo
+        (('repo:beta',), None),  # only the fixture's repos.toml holds it
+        (('repo:delta', 'repo:omega'), 'omega'),  # the unlisted name names no repo
         (('repo: alpha',), None),
         (('alpha',), None),
     ],
 )
 def test_the_repo_from_one_label_in_any_case_none_two_and_an_unknown_name(labels: tuple[str, ...], repo: str) -> None:
-    """A4, R22: exactly one repo named by labels `repo:<name>`, the name one of REPO_URLS in any case."""
-    assert repo_from_labels(labels) == repo
+    """A4, A12, R22, R49."""
+    assert repo_from_labels(labels, LISTED) == repo
+
+
+def test_no_label_names_a_repo_of_an_empty_list() -> None:
+    """A12, R22, R49."""
+    assert repo_from_labels(['repo:alpha'], []) is None
 
 
 def test_a_repo_label_in_a_group_matches_by_its_own_name() -> None:
     """A4, R22: a label in a group comes back by its own name, so `repo:alpha` in the group `Repos` is found as
     `repo:alpha`; the group's name is never part of it."""
-    assert repo_from_labels(['Other', 'repo:alpha']) == 'alpha'
+    assert repo_from_labels(['Other', 'repo:alpha'], LISTED) == 'alpha'
 
 
 # --- R22a: the playbook from the labels ---
