@@ -1,0 +1,130 @@
+# runtime's registry cleanup (docs/specs/k8s.md D55): every Monday and by hand, it deletes the versions of the two
+# images, ghcr.io/christianrichter/shibui-runtime and ghcr.io/christianrichter/shibui-runtime-operator, that no one
+# needs any more. It keeps the newest commits, the commits the highest versions of the chart run by default and any
+# image tagged by hand, and only reads the chart. A run by hand is a dry run unless its input `dry_run` is false; the
+# job runs only in christianrichter/shibui-runtime, so a fork's run skips it. A workflow of its own, so that a failed
+# cleanup never holds up ci.yml.
+name: Cleanup
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what the run would delete, and delete nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The only job with packages: write: it lists and deletes, and a dry run lists too (k8s D55)
+  cleanup:
+    if: github.repository == 'christianrichter/shibui-runtime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      # Every read first: the three packages' versions, then the appVersion of the chart's 5 highest versions, from
+      # the registry with an anonymous pull token. A failed read fails the run with nothing deleted; a refused delete
+      # fails it after the rest were tried (k8s D55)
+      - name: Delete the versions no one needs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          api=/users/christianrichter/packages/container
+          chart=https://ghcr.io/v2/christianrichter/charts/shibui-runtime
+          pull='https://ghcr.io/token?scope=repository:christianrichter/charts/shibui-runtime:pull&service=ghcr.io'
+          commit='^[0-9a-f]{8,}$'
+          fail() {
+            echo "::error::$*"
+            exit 1
+          }
+          # A package's versions, every page, each its id, created_at and tags
+          versions() {
+            gh api --paginate "$api/$1/versions?per_page=100" |
+              jq -sc '[.[][] | {id, created_at, tags: .metadata.container.tags}]'
+          }
+          # A manifest or a blob of the chart's repository in the registry
+          chart_read() {
+            curl -fsSL -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$chart/$1"
+          }
+
+          runtime=$(versions shibui-runtime) || fail "the versions of shibui-runtime can't be read"
+          operator=$(versions shibui-runtime-operator) || fail "the versions of shibui-runtime-operator can't be read"
+          charts=$(versions charts%2Fshibui-runtime) || fail "the versions of the chart can't be read"
+          [ "$runtime" != '[]' ] || fail 'shibui-runtime has no version'
+          highest=$(jq -r '.[].tags[]' <<< "$charts" | sort -uV | tail -n 5)
+          [ -n "$highest" ] || fail 'the chart has no version'
+          token=$(curl -fsS "$pull" | jq -er .token) || fail "the registry's pull token for the chart can't be read"
+          apps=()
+          for version in $highest; do
+            digest=$(chart_read "manifests/$version" | jq -er .config.digest) \
+              || fail "the chart $version's manifest can't be read"
+            app=$(chart_read "blobs/$digest" | jq -er .appVersion) \
+              || fail "the chart $version's appVersion can't be read"
+            [[ $app =~ $commit ]] || fail "the chart $version's appVersion isn't a commit: '$app'"
+            echo "The chart $version runs $app"
+            apps+=("$app")
+          done
+
+          # The kept commits: the 20 newest by their runtime version's created_at, a tie going to the higher id; those
+          # of every version with a tag that isn't a commit tag; and those the 5 highest chart versions run
+          kept=$(jq -nc --argjson runtime "$runtime" --argjson operator "$operator" --arg commit "$commit" '
+            def commits: [.tags[] | select(test($commit))];
+            ([$runtime[] | select(commits != [])] | sort_by([.created_at, .id]) | reverse | .[:20] | map(commits[]))
+            + [($runtime[], $operator[]) | select(any(.tags[]; test($commit) | not)) | commits[]]
+            + $ARGS.positional
+            | unique' --args "${apps[@]}")
+          if [ "$EVENT_NAME" = schedule ] || { [ "$EVENT_NAME" = workflow_dispatch ] && [ "$DRY_RUN" = false ]; }; then
+            delete=yes
+          else
+            delete=
+            echo 'A dry run: it lists what it would delete, and deletes nothing'
+          fi
+
+          refused=()
+          for package in shibui-runtime shibui-runtime-operator; do
+            if [ "$package" = shibui-runtime ]; then listing=$runtime; else listing=$operator; fi
+            # a version is kept when any of its tags is a kept commit or isn't a commit tag; untagged ones go too
+            doomed=$(jq -c --argjson kept "$kept" --arg commit "$commit" \
+              '[.[] | select(any(.tags[]; (test($commit) | not) or IN($kept[])) | not)]' <<< "$listing")
+            lines=$(jq -r '.[] | "\(.id) \(.tags | join(","))"' <<< "$doomed")
+            total=$(jq length <<< "$listing")
+            count=$(jq length <<< "$doomed")
+            deleted=0
+            failed=0
+            while read -r id tags; do
+              [ -n "$id" ] || continue
+              if [ -z "$delete" ]; then
+                echo "$package: would delete $id (${tags:-untagged})"
+              elif answer=$(gh api --method DELETE "$api/$package/versions/$id" 2>&1 < /dev/null); then
+                echo "$package: deleted $id (${tags:-untagged})"
+                deleted=$((deleted + 1))
+              else
+                refused+=("$package $id (${tags:-untagged}) refused: $(tr '\n' ' ' <<< "$answer")")
+                failed=$((failed + 1))
+              fi
+            done <<< "$lines"
+            if [ -z "$delete" ]; then
+              echo "$package: $((total - count)) kept, $count would be deleted"
+            elif [ "$failed" = 0 ]; then
+              echo "$package: $((total - count)) kept, $deleted deleted"
+            else
+              echo "$package: $((total - count)) kept, $deleted deleted, $failed refused"
+            fi
+          done
+          if [ "${#refused[@]}" != 0 ]; then
+            for line in "${refused[@]}"; do echo "::error::$line"; done
+            exit 1
+          fi

@@ -9,8 +9,9 @@
   to D54).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the workflows
-  `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37) and
-  `.github/workflows/docs.yml` (the docs site's publishing, D38), `tests/test_factory_k8s.py` and the chart's test
+  `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37),
+  `.github/workflows/docs.yml` (the docs site's publishing, D38) and `.github/workflows/cleanup.yml` (the images'
+  cleanup, D55), `tests/test_factory_k8s.py` and the chart's test
   values `tests/fixtures/factory/chart-values.yaml`; from M7 the definition of `FactoryJob` in `charts/factory/crds/`,
   from M8b `JobResult`'s, from M9 `PlaybookRun`'s and `RunMessage`'s, from M10 `Playbook`'s, and from M12
   `Workspace`'s, which the operator's build generates ([operator](operator.md) R22).
@@ -69,7 +70,8 @@ Proposed with this spec:
   deployed by that tag, and CI triggers the deploy of every merge to master (Christian, Nov 10 2026; the deploy of every
   merge kept, Nov 11 2026; the workflow and ghcr.io since Dec 4 2026, D37):
   - the workflow pushes the image only from master: pull requests, forks' included, build it, to show it builds, and
-    push nothing, so the registry holds only merged commits, the versions that are deployed;
+    push nothing, so the registry holds only merged commits, the versions that are deployed, until the cleanup (D55)
+    deletes those no one needs;
   - a master run's last step, after the image's push and the chart's publishing, triggers the deployment's deploy
     pipeline (R5), always, a merge that brings a migration included: the services apply it at their start
     ([store](store.md) R4), with no dump taken first. The workflow doesn't wait for the deploy: a deploy that fails, or
@@ -247,7 +249,8 @@ Christian's, Dec 4 2026:
   `github.com/christianrichter/shibui-runtime`, and it publishes the image and the chart to ghcr.io. Why: runtime moves
   to that public repo, and another deployment installs what it publishes.
   - The image is `ghcr.io/christianrichter/shibui-runtime:<commit hash>`, the Makefile's `COMMIT_HASH` (R5), pushed
-    from master only; no `latest` and no release tags.
+    from master only; no `latest` and no release tags, but for a tag added by hand that keeps an image from the
+    cleanup (D55).
   - A push to master and every pull request, forks' included, run the job `test`, `make check` on `ubuntu-24.04` with
     a `postgres:16` service and its CI-only login ([store](store.md) I2), helm and uv installed from their release
     tarballs at the Dockerfile's versions, each checked against its SHA-256; then the job `build`, `make build`, without
@@ -515,6 +518,48 @@ Christian's, Dec 20 2026, with M12's spec:
 
 Christian's, Dec 21 2026:
 
+- **D55** The versions of the two images, `ghcr.io/christianrichter/shibui-runtime` and
+  `ghcr.io/christianrichter/shibui-runtime-operator`, that no one needs any more are deleted by a workflow of its own,
+  `.github/workflows/cleanup.yml`, not by `ci.yml`, so that a failed cleanup never holds up CI. Why: nothing deleted
+  one, and on Dec 21 2026 the registry held 82 runtime images of about 750 MB each (61 GB of distinct layers) and 71
+  operator images, from 18 days of pushes.
+  - It runs on the schedule `0 4 * * 1` (Mondays, 04:00 UTC) and by hand (`workflow_dispatch`), its one job only in the
+    repository `christianrichter/shibui-runtime` (`if: github.repository == …`), so a fork's run skips it. A run by
+    hand is a dry run unless its boolean input `dry_run`, by default true, is false: it lists what it would delete and
+    deletes nothing. A run deletes only when it is a `schedule` run, which has no input, or a `workflow_dispatch` run
+    with `dry_run` false.
+  - Which commits are kept is decided once for both images. A commit is kept when it is one of the 20 newest, by its
+    runtime version's `created_at`, a tie going to the higher version id; when it is the `appVersion` of one of the 5
+    highest versions of the chart in semantic-version order (0.12.1 above 0.12.0, 0.10.0 above 0.9.0), which runs that
+    commit's images by default (D35, D37); or when its version in either image also carries a tag that isn't a commit
+    tag, such as one added by hand to keep the image a deployment is pinned to. A commit tag is R5's `COMMIT_HASH`, 8
+    or more lowercase hex digits (`^[0-9a-f]{8,}$`).
+  - In each of the two images a version is kept when any of its tags is a kept commit or isn't a commit tag; every
+    other version, an untagged one included, is deleted, with all its tags. A kept commit with no version in one image
+    is no failure: the chart 0.1.0's `0bf7d628` has no operator image. A commit with an operator image but no runtime
+    image is kept only by the chart or by a tag added by hand.
+  - The chart is only read: its versions are the tags of its package's versions, an untagged one ignored. The
+    `appVersion` of each of the 5 highest is read from the registry with `curl`, with an anonymous pull token for
+    `repository:christianrichter/charts/shibui-runtime:pull` from ghcr.io's token endpoint: the version's manifest,
+    then its config blob, which holds `appVersion`. The workflow installs nothing and deletes from no package but the
+    two images.
+  - It fails closed: every read is made before the first delete, and a version list that can't be read, an empty one of
+    the runtime image or of the chart, or an `appVersion` of the 5 that can't be read, is empty or isn't a commit tag
+    fails the run with nothing deleted. A delete GitHub refuses (its rule against deleting a public version with more
+    than 5,000 downloads, missing rights, any other answer) doesn't stop the run: it tries the rest, then fails,
+    listing each refused version with GitHub's answer.
+  - It calls GitHub's REST API with `gh` and the workflow's own token: `GET
+    /users/christianrichter/packages/container/{package}/versions`, every page (`--paginate`, `per_page=100`), for
+    `shibui-runtime`, `shibui-runtime-operator` and `charts%2Fshibui-runtime`, a version's tags its
+    `metadata.container.tags`, and `DELETE …/versions/{id}` for the two images. The workflow's `permissions` are
+    `contents: read`, and its job's exactly `packages: write`, a dry run's too. It has no checkout, no action and no
+    secret, and names no deployment; its only expressions are the job's `if:` and the step's `env:` (the token, the
+    event's name, `inputs.dry_run`). GitHub's docs (Dec 21 2026) say a workflow's `GITHUB_TOKEN` can delete a version
+    through the REST API when it has admin permission to the package, which the repository whose workflow published
+    it has by default; they don't say whether that token is "the authenticated user" of the `/user/…` paths, so the
+    paths name the user.
+  - The log names, for each image, every version the run deletes, or would delete, with its tags, and the counts of the
+    versions kept and deleted; a dry run says it is one.
 - **D56** CI's build of the runtime image reads an inline cache, which the master push that pushes the image writes into
   it. Why: CI builds on a fresh runner without a cache, and a step run again never gives the same bytes, if only because
   of the files' times, so every master push pushed about 760 MB of new layers; with the cache, a change to `src/` or
@@ -909,7 +954,7 @@ the test of D56's step "Build the image" does, naming it.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17, D18, D23, D24, D28, D29, D34, orchestrator
   R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [operator](operator.md) D8, offline.
-- **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37, D38 and D56, offline.
+- **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37, D38, D55 and D56, offline.
 - **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
 - **A6** `tests/test_factory_k8s.py`: R9 and R10, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.
