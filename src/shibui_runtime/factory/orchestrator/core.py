@@ -26,10 +26,9 @@ From M12 the operator's workspace call (R64 to R68, D56, D57) brings each `Works
 made current, and the workspaces it holds follow the record from the next unit on. At the start it loads the record's
 current versions (R69, in `load_record`). Every use of a repo takes the workspace that has it as a target (R70,
 `_repo_workspace`): a new run's and a reply's checks, through `checks.py`'s `repo_check`, a first job and a decision,
-whose render writes the job spec's `workspace` (D59, playbooks D65); until M12's cleanup a repo no current version
-names comes from the mounted `repos.toml`, whole (D60). For `PLAYBOOK_WAIT` after the start, a repo of a recorded
-workspace it doesn't hold is missing for now (D58): a new run of it raises `WorkspaceMissingError`, answered 503, and
-its decision due stays due. Each task and each job records its workspace's name and version (R71).
+whose render writes the job spec's `workspace` (D59, playbooks D65); a repo no current version names is refused. For
+`PLAYBOOK_WAIT` after the start, a repo of a recorded workspace it doesn't hold is missing for now (D58): a new run of
+it raises `WorkspaceMissingError`, answered 503, and its decision due stays due. Each task and each job records its workspace's name and version (R71).
 
 The router's call is behind `Call`, so the tests run every unit with the in-memory store and a stub `claude`
 (orchestrator A1 to A23). The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow
@@ -60,7 +59,6 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory import checks
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos
 from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.orchestrator.questions import approve_line
 from shibui_runtime.factory.orchestrator.questions import broke_twice_question
@@ -158,9 +156,9 @@ class WorkspaceMissingError(Exception):
         )
 
 
-# R70: what a repo's workspace is in a unit: the workspace held, none for a repo of the mounted file (D60), or why it
-# has none, a refusal or a repo missing for now (D58)
-RepoWorkspace = Workspace | None | checks.CheckError | WorkspaceMissingError
+# R70: what a repo's workspace is in a unit: the workspace held, or why it has none, a refusal or a repo missing for now
+# (D58)
+RepoWorkspace = Workspace | checks.CheckError | WorkspaceMissingError
 
 
 def workspace_answer(ready: bool, workspace: Workspace | None, message: str | None = None) -> c.WorkspaceAnswer:
@@ -179,9 +177,10 @@ def workspace_answer(ready: bool, workspace: Workspace | None, message: str | No
     )
 
 
-def repo_check(found: RepoWorkspace, *, missing_passes: bool = False) -> checks.RepoCheck:
+def repo_check(found: RepoWorkspace | None, *, missing_passes: bool = False) -> checks.RepoCheck:
     """R48, R50: R70's outcome in the place of `checks.py`'s repo check: a refusal raises its `CheckError`, a repo
-    missing for now its `WorkspaceMissingError`, but for a reply's check, which takes it as known (`missing_passes`)."""
+    missing for now its `WorkspaceMissingError`, but for a reply's check, which takes it as known (`missing_passes`);
+    none for a message whose check takes no repo."""
 
     def check(repo: str) -> None:
         if isinstance(found, checks.CheckError) or (isinstance(found, WorkspaceMissingError) and not missing_passes):
@@ -503,7 +502,7 @@ class Orchestrator:
             files = checks.check_files(spec.files or (), task_id=task_id, message_id=task_id, held=())
         except checks.CheckError as e:
             return str(e)
-        assert found is None or isinstance(found, Workspace)  # R70: `repo_check` raised for any other
+        assert isinstance(found, Workspace)  # R70: `repo_check` raised for any other
         playbook = self.playbooks[chosen]
         now = self.now()
         task = TaskRow(
@@ -517,8 +516,8 @@ class Orchestrator:
             linear_issue=new.linear_issue,
             run_uid=uid,
             playbook_version=playbook.version,  # R63: the version it decides with now
-            workspace=found.name if found is not None else None,  # R71: none for a repo of the mounted file
-            workspace_version=found.version if found is not None else None,
+            workspace=found.name,  # R71
+            workspace_version=found.version,
             created_at=now,
             updated_at=now,
         )
@@ -594,7 +593,7 @@ class Orchestrator:
         kind = cast(MessageKind, message.type)  # one of `MESSAGE_BODIES`' types, checked above
         # R50, R70: a reply's job template's repo as R70 checks it, a repo missing for now taken as known (D58)
         replied = message.type == 'reply' and task.template is not None
-        served = await self._repo_workspace(tx, task.repo) if replied else None
+        served: RepoWorkspace | None = await self._repo_workspace(tx, task.repo) if replied else None
         try:
             files = checks.check_message(
                 message, task, await tx.inputs_of_task(task_id), repo_check=repo_check(served, missing_passes=True)
@@ -902,11 +901,10 @@ class Orchestrator:
         return Workspace(row.name, row.version, spec)
 
     async def _repo_workspace(self, tx: Tx, repo: str) -> RepoWorkspace:
-        """R70 (D58, D60): the workspace held that has `repo` as a target; without one, the targets of the record's
-        current versions, read in the unit's transaction: a repo one of them names is missing for now within
-        `PLAYBOOK_WAIT` of the start, and refused after it; until M12's cleanup a repo none names comes from the mounted
-        `repos.toml` when it has it, none returned; else it is refused, the list naming every recorded target and the
-        file's repos (`checks.no_workspace`, api R34's refusal too)."""
+        """R70 (D58): the workspace held that has `repo` as a target; without one, the targets of the record's current
+        versions, read in the unit's transaction: a repo one of them names is missing for now within `PLAYBOOK_WAIT` of
+        the start, and refused after it; a repo none names is refused, the list naming every recorded target
+        (`checks.no_workspace`, api R34's refusal too)."""
         held = next((w for w in self.workspaces.values() if repo in w.spec.repos), None)
         if held is not None:
             return held
@@ -919,8 +917,6 @@ class Orchestrator:
             return checks.CheckError(
                 f"the workspace {owner!r} of the repo {repo!r}: the orchestrator doesn't hold its recorded version"
             )
-        if repo in repos.REPO_URLS:
-            return None
         return checks.no_workspace(repo, recorded)
 
     # --- events (R22, R54) ---
@@ -1060,7 +1056,7 @@ class Orchestrator:
         playbook: Playbook,
         prompt: MessageRow,
         inputs: list[InputRow],
-        workspace: Workspace | None,
+        workspace: Workspace,
     ) -> JobRow | None:
         """R7: the first template of the task's playbook, `playbook`, the one R48 checked (playbooks R7 to R9; R4 for a
         `task_template` playbook), rendered from the task's prompt alone (D29), with its inputs (inputs R10) and the
@@ -1325,12 +1321,12 @@ class Orchestrator:
         inputs: list[InputRow],
         mr: Mapping[str, Any] | None,
         spent: float,
-        workspace: Workspace | None,
+        workspace: Workspace,
     ) -> list[Check]:
         """R33's guards 2 to 6, in order, for `make_attempt`. `spent` is the task's cost before the call, which the
         call's own adds to: guard 3 counts the stint's jobs and cost (R41), and a job renders with every job of the
         task, the task's inputs (inputs R10), its budget from that cost (R33's `render`, R37) and the workspace R70
-        gave its repo (D59), none for a repo of the mounted file (D60)."""
+        gave its repo (D59)."""
         facts = [JobFact.of(j) for j in jobs]
         stint = stint_jobs(jobs, task.stint_started_at)
 

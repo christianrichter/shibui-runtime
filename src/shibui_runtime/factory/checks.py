@@ -23,7 +23,6 @@ from pydantic import BaseModel
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos  # the file's repos when a refusal is built, never at import (worker D29)
 from shibui_runtime.factory.api_models import MAX_REQUEST_FILE_BYTES
 from shibui_runtime.factory.api_models import MAX_REQUEST_FILES
 from shibui_runtime.factory.api_models import TEMPLATE_FIELDS
@@ -63,10 +62,9 @@ def recorded_targets(spec: Mapping[str, Any]) -> list[str]:
 
 
 def no_workspace(repo: str, recorded: Iterable[str]) -> CheckError:
-    """orchestrator R70, api R34: the refusal of a repo that no current version names and, until M12's cleanup, that
-    the mounted `repos.toml` doesn't hold, naming the recorded targets and the file's repos, each once and sorted, or
-    none."""
-    names = sorted({*recorded, *repos.REPO_URLS})
+    """orchestrator R70, api R34: the refusal of a repo that no current version names, naming the recorded targets,
+    each once and sorted, or none."""
+    names = sorted(set(recorded))
     return CheckError(f'no workspace has the repo {repo!r}: recorded: {", ".join(names) or "none"}')
 
 

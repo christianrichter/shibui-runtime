@@ -643,13 +643,11 @@ def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyP
 def test_a_render_for_an_unknown_forge_is_refused(
     books: dict[str, Playbook], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D32, R7: `task.forge` in the context; a repo or a host without a forge is a RenderError naming the repo, the
-    decision's verdict, not an unhandled exception."""
+    """D32, R7, D65: `task.forge` in the context, by the host of the repo's URL in its workspace; a host without a forge
+    is a RenderError naming the repo, the decision's verdict, not an unhandled exception."""
     book = context_playbook(tmp_path, '{{ task.forge }}')
     assert History(book, repo='beta').render('one').spec.prompt == 'github'
     assert History(book, repo='gamma').render('one').spec.prompt == 'gitlab'
-    with pytest.raises(RenderError, match="the forge of repo 'elsewhere': unknown repo"):
-        sc(books, repo='elsewhere').render('shape')
     on_bitbucket = held(fixture_spec(lambda s: s['repos']['alpha'].update(url=BITBUCKET)), FIXTURE_NAME)
     with pytest.raises(RenderError, match=r"the forge of repo 'alpha': .*'bitbucket\.org'"):
         sc(books).render('implement', workspace=on_bitbucket)
@@ -777,8 +775,8 @@ def held(spec: c.WorkspaceSpec | None = None, name: str = 'example') -> Workspac
 
 
 def beta_as_a_target(data: dict[str, Any]) -> None:
-    """The fixture's `beta` (github, context alpha, server example in repos.toml) as a target on GitLab, without
-    context repos or servers."""
+    """The fixture workspace's `beta` (on GitHub, context alpha, server example) as a target on GitLab, without context
+    repos or servers."""
     data['repos']['beta'] = {'url': 'https://gitlab.com/example-org/beta.git'}
 
 
@@ -793,7 +791,7 @@ def job_template_task(books: dict[str, Playbook], repo: str, servers: list[str])
 
 
 def test_a_workspaces_target_takes_its_forge_from_the_workspaces_url(tmp_path: Path) -> None:
-    """A12, D65, D32, R7: web-app and shared-lib, which repos.toml lacks, and beta, on github in repos.toml, a target
+    """A12, D65, D32, R7: web-app and shared-lib, which the fixture lacks, and beta, on github in the fixture, a target
     on gitlab."""
     book = context_playbook(tmp_path, '{{ task.forge }}')
     assert History(book, repo='web-app').render('one', workspace=held()).spec.prompt == 'github'
@@ -805,7 +803,7 @@ def test_a_workspaces_target_takes_its_forge_from_the_workspaces_url(tmp_path: P
 
 def test_a_workspaces_target_gets_its_servers_from_the_workspace(books: dict[str, Playbook]) -> None:
     """A12, D65, D43, R8: shared-lib's `docs-search`, of a playbook template and of a task template; beta as a target
-    without servers gets none of repos.toml's `example`."""
+    without servers gets none of the fixture's `example`."""
     history = sc(books, repo='shared-lib')
     history.add('shape')
     history.add('plan')
@@ -877,17 +875,6 @@ def test_the_workspaces_part_counts_in_the_specs_256_kib(tmp_path: Path) -> None
     with pytest.raises(RenderError, match=r'above 262144 \(256 KiB\)'):
         History(book, repo='beta').render('one', workspace=workspace)
     assert History(book, repo='beta').render('one').spec.workspace is not None  # the fixture's rules fit
-
-
-@pytest.mark.parametrize('repo', ['alpha', 'beta', 'gamma', 'delta'])
-def test_a_repo_from_the_mounted_file_renders_without_the_field(
-    books: dict[str, Playbook], tmp_path: Path, repo: str
-) -> None:
-    """A12, D65, orchestrator D60: without a workspace, a repo of repos.toml renders as before (A8's cases), and its
-    job has no `workspace`."""
-    book = context_playbook(tmp_path, '{{ task.forge }}')
-    assert History(book, repo=repo).render('one', workspace=None).spec.workspace is None
-    assert job_template_task(books, repo, []).render('job', workspace=None).spec.workspace is None
 
 
 def test_a_ref_that_renders_invalid_is_refused(tmp_path: Path) -> None:
@@ -2517,21 +2504,27 @@ def test_samples_version_and_prompt_are_pinned(tmp_path: Path) -> None:
             assert (
                 Story(book, 'alpha', prompt='Note it.', workspace=fixture_workspace()).render('note') == NOTE_PROMPT
             ), folder
-    assert Story(load_playbook(SAMPLE), 'alpha', prompt='Note it.').job('note').spec.workspace is None  # R19, A9
+
+
+def test_a_story_without_a_workspace_is_refused() -> None:
+    """A9, R19: `workspace` is required."""
+    with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'workspace'"):
+        Story(load_playbook(SAMPLE), 'alpha', prompt='Note it.')
 
 
 def test_a_story_with_a_workspace_renders_as_the_orchestrator_does(tmp_path: Path) -> None:
     """A9, R19, D65: its job's spec as `render_job` gives it with the workspace held under its name, its version
-    R65's."""
+    R65's: a made-up workspace's target, and the fixture workspace's."""
     book = load_playbook(SAMPLE)
     spec = workspace_spec()
-    story = Story(book, 'web-app', prompt='Note it.', workspace=('example', spec))
-    rendered = story.job('note').spec
-    expected = History(book, repo='web-app').render('note', workspace=held(spec)).spec
-    assert rendered.workspace == expected.workspace
-    assert rendered.workspace is not None
-    assert rendered.workspace.version == workspaces.version(spec)
-    assert (rendered.tools, rendered.prompt) == (expected.tools, expected.prompt)
+    for repo, workspace in (('web-app', ('example', spec)), ('beta', fixture_workspace())):
+        name, given = workspace
+        rendered = Story(book, repo, prompt='Note it.', workspace=workspace).job('note').spec
+        expected = History(book, repo=repo).render('note', workspace=held(given, name)).spec
+        assert rendered.workspace == expected.workspace
+        assert rendered.workspace is not None
+        assert (rendered.workspace.name, rendered.workspace.version) == (name, workspaces.version(given))
+        assert (rendered.tools, rendered.prompt) == (expected.tools, expected.prompt)
 
 
 @pytest.mark.parametrize('case', CASES, ids=[case.id for case in CASES])
@@ -2542,7 +2535,7 @@ def test_a_story_refuses_a_spec_that_fails_r65(case: Case) -> None:
 
 
 def test_a_story_refuses_a_repo_that_isnt_a_target() -> None:
-    """A9, R19: alpha, a repo of repos.toml, and shared-lib's context repo style-guide."""
+    """A9, R19: alpha, the fixture workspace's target, and shared-lib's context repo style-guide."""
     for repo in ('alpha', 'style-guide'):
         with pytest.raises(ValueError, match=f"^the repo '{repo}' is not a target of the workspace 'example'$"):
             Story(load_playbook(SAMPLE), repo, prompt='Note it.', workspace=('example', workspace_spec()))

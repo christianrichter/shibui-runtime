@@ -88,8 +88,11 @@ from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
 from tests.factory_workspaces import FIXTURE_NAME
+from tests.factory_workspaces import FIXTURE_VERSION
 from tests.factory_workspaces import SPEC
 from tests.factory_workspaces import fixture_held
+from tests.factory_workspaces import fixture_job_workspace
+from tests.factory_workspaces import fixture_spec
 from tests.factory_workspaces import spec as spec_with
 from tests.factory_workspaces import workspace_spec
 from tests.factory_world import BOOKS
@@ -3337,9 +3340,9 @@ MIB = 2**20
 REFUSED_RUNS = [
     pytest.param(lambda t: run_spec('nope'), f"no playbook 'nope': the orchestrator loaded {LOADED}", id='playbook'),
     pytest.param(lambda t: run_spec(''), f"no playbook '': the orchestrator loaded {LOADED}", id='empty playbook'),
-    pytest.param(  # R70: the record holds no workspace, so the list is the mounted file's repos (D60)
+    pytest.param(  # R70: the record holds no workspace, though the orchestrator holds the fixture's
         lambda t: run_spec(repo='nope'),
-        "no workspace has the repo 'nope': recorded: alpha, beta, delta, gamma",
+        "no workspace has the repo 'nope': recorded: none",
         id='repo',
     ),
     pytest.param(lambda t: run_spec(repo=None), 'repo: Field required', id='no repo'),
@@ -4504,6 +4507,8 @@ async def test_a_start_with_an_empty_record_decides_with_no_playbook_until_a_cal
     assert (answer.recorded, answer.refused) == (False, "no playbook 'question': the orchestrator loaded ")
     observed = c.PlaybookObserved(files=QUESTION, deleted=False)
     assert await orchestrator.playbook_sync('question', observed) == c.PlaybookAnswer(ready=True, playbook_version=Q1)
+    fixture = c.WorkspaceObserved(spec=fixture_spec(), deleted=False)  # alpha's workspace
+    assert (await orchestrator.workspace_sync(FIXTURE_NAME, fixture)).ready
     answer, _ = await orchestrator.run_sync(str(task_id), run)
     assert answer.recorded
     async with start.store.transaction() as tx:
@@ -4838,7 +4843,6 @@ ANOTHER_RULE = spec_with(lambda s: s.update(rules='- Another rule.\n'))
 WV2 = workspaces.version(c.WorkspaceSpec.model_validate(ANOTHER_RULE))
 HEADING = spec_with(lambda s: s.update(rules='# Rules\n'))  # R65's item 8 fails
 HEADING_TEXT = '`rules`: line 1 is a heading: the rules are a bullet list without one'
-FILE_REPOS = 'alpha, beta, delta, gamma'  # the fixture workspace's repos.toml
 UNHELD = "the orchestrator doesn't hold the recorded version of the workspace 'example' of the repo 'web-app' yet"
 NOT_HELD = "the workspace 'example' of the repo 'web-app': the orchestrator doesn't hold its recorded version"
 WIKI = {'type': 'stdio', 'command': 'wiki-mcp'}
@@ -5200,62 +5204,42 @@ async def test_a_retry_keeps_attempt_1s_workspace(world: World) -> None:
     assert job.spec['workspace']['version'] == WV
 
 
-async def test_a_workspace_and_the_mounted_file_side_by_side(world: World, tmp_path: Path) -> None:
-    """A24: R70, D60, R71, playbooks D65 (decision 4): beta, which the fixture's repos.toml holds with the context repo
-    alpha and the server example, as a target with other ones serves it whole; alpha, which only the file holds,
-    renders as before, without the field and with no workspace recorded; deleted, beta is the file's again, whole."""
-    world.orch.workspaces.clear()  # without the fixture workspace
-    data = spec_with(
-        lambda s: s['repos'].update(
-            beta={
-                'url': 'https://gitlab.com/example-org/beta.git',
-                'context': ['style-guide'],
-                'mcpServers': ['docs-search'],
-            }
-        )
-    )
-    await world.workspace(spec=data)
-    version = workspaces.version(c.WorkspaceSpec.model_validate(data))
-    task_id, job = await world.submit('question', repo='beta')
-    spec = job_spec_of(job)
-    assert spec.workspace is not None
-    assert (spec.workspace.version, spec.workspace.url) == (version, 'https://gitlab.com/example-org/beta.git')
-    assert spec.workspace.context == (
-        c.JobContextRepo(name='style-guide', url=SPEC['contextRepos']['style-guide']['url']),
-    )
-    assert (spec.tools.mcp_servers, list(spec.workspace.mcp_servers)) == (('docs-search',), ['docs-search'])
-    assert spec.workspace.rules == SPEC['rules']
-    assert ((await world.task(task_id)).workspace, job.workspace) == ('example', 'example')
-    (tmp_path / 'plain').mkdir()
-    plain = World(tmp_path / 'plain', held={})  # an orchestrator without a workspace, its jobs rendered as before M12
-    for repo in ('alpha', 'beta'):
-        _, before = await plain.submit('question', repo=repo)
-        if repo == 'beta':
-            await world.workspace(deleted=True)
-        task_id, job = await world.submit('question', repo=repo)
-        task = await world.task(task_id)
-        assert (task.workspace, task.workspace_version, job.workspace, job.workspace_version) == (None,) * 4
-        spec, expected = job_spec_of(job), job_spec_of(before)
-        assert (spec.workspace, spec.tools, spec.prompt) == (None, expected.tools, expected.prompt)
-    assert job_spec_of(job).tools.mcp_servers == ('example',)
+async def test_every_rendered_job_carries_its_workspaces_part(world: World) -> None:
+    """A24: R70, D59, R7, R33, R71, playbooks D65: on a target of the workspace held, the first job and a decision's
+    job each carry its part, its version the one held."""
+    task_id, first = await world.submit('question', repo='beta')
+    await world.finished(first, cost=None, result={'answer': 'a'})
+    world.router.decide(begin('answer'))
+    await world.reply(task_id, 'Go on.')
+    jobs = await world.jobs(task_id)
+    assert len(jobs) == 2
+    part = c.JobWorkspace.model_validate(fixture_job_workspace('beta', ['example']))
+    for job in jobs:
+        assert job_spec_of(job).workspace == part
+        assert (job.workspace, job.workspace_version) == (FIXTURE_NAME, FIXTURE_VERSION)
 
 
-# a repo with none, one missing for now, a deleted workspace (R70, D58, D60)
+# a repo with none, one missing for now, a deleted workspace (R70, D58)
 
 
-async def test_a_repo_with_no_workspace_is_refused_at_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_repo_with_no_workspace_is_refused_at_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A24: R70, R48, R50, R30, R6a, D58: within `PLAYBOOK_WAIT` of the start, a new run, a reply to a `job` task and a
-    decision of a repo no workspace and no file has; the list names the record's targets and the file's repos, each
-    once and sorted, or none."""
-    world.orch.workspaces.clear()  # without the fixture workspace
+    decision of a repo no workspace has, while a repos.toml that has it is where FACTORY_CONF_DIR points; the list
+    names the record's targets alone, each once and sorted, or none."""
+    conf = tmp_path / 'conf'
+    conf.mkdir()
+    (conf / 'repos.toml').write_text('[repos.alpha]\nurl = "https://gitlab.com/example/alpha.git"\n')
+    monkeypatch.setenv('FACTORY_CONF_DIR', str(conf))
     world.clock.advance(PLAYBOOK_WAIT.total_seconds() - 60)
     await world.workspace()
-    task_id, uid, _ = await done_run(world, 'job')  # on alpha
+    task_id, uid, _ = await done_run(world, 'job')  # on alpha, the fixture's
     asker, job = await world.submit('question')  # on alpha too
     await world.started(job)
     calls = len(world.router.calls())
-    monkeypatch.setattr(repos, 'REPO_URLS', {k: v for k, v in repos.REPO_URLS.items() if k != 'alpha'})  # a copy
-    reason = none_has('alpha', 'beta, delta, gamma, shared-lib, web-app')
+    del world.orch.workspaces[FIXTURE_NAME]  # alpha is a target of no workspace held or recorded
+    reason = none_has('alpha', 'shared-lib, web-app')
     refused = await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
     assert (refused.recorded, refused.refused, refused.workspace) == (False, reason, None)
     answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply')])
@@ -5264,7 +5248,6 @@ async def test_a_repo_with_no_workspace_is_refused_at_once(world: World, monkeyp
     await world.finished(job)
     assert (await world.task(asker)).question == failed_decision(reason)
     assert len(world.router.calls()) == calls
-    monkeypatch.setattr(repos, 'REPO_URLS', {})
     await world.workspace(deleted=True)
     refused = await world.run_call(uuid4(), run_spec('question', repo='web-app'), uid=uuid4())
     assert (refused.recorded, refused.refused) == (False, none_has('web-app', 'none'))
@@ -5329,7 +5312,7 @@ async def test_a_deleted_workspaces_target_is_refused_waits_and_its_running_job_
     task_id, job = await world.submit('question', repo='web-app')
     await world.started(job)
     await world.workspace(deleted=True)
-    reason = none_has('web-app', FILE_REPOS)
+    reason = none_has('web-app', 'none')
     refused = await world.run_call(uuid4(), run_spec('question', repo='web-app'), uid=uuid4())
     assert (refused.recorded, refused.refused) == (False, reason)
     running = await world.job(job.id)

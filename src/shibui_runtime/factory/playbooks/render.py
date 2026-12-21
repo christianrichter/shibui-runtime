@@ -3,10 +3,9 @@
 The context is the task, its messages and its earlier jobs as the store holds them (R7); the decision adds the
 template's `params`, a fork's `source_job` and the router's `notes`, which reach the prompt only in the section code
 appends (D2, R8). Every job of a repo gets the repo's MCP servers in its tools (D43), and every job the inputs of the
-messages its render takes (inputs R10), which no prompt names. A repo of a workspace (orchestrator R70) renders from
-the workspace its caller passes, with the version the caller took (D65): its forge, its servers and the job spec's
-`workspace`; until M12's cleanup a repo of no workspace renders from `REPO_URLS` and `REPO_MCP_SERVERS`, without the
-field (orchestrator D60). A rendering error is the decision's verdict (orchestrator R33's `render`).
+messages its render takes (inputs R10), which no prompt names. A repo renders from the workspace that has it as a
+target (orchestrator R70), which its caller passes, with the version the caller took (D65): its forge, its servers and
+the job spec's `workspace`. A rendering error is the decision's verdict (orchestrator R33's `render`).
 """
 
 from __future__ import annotations
@@ -24,13 +23,13 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos  # the repo map when a job renders, never at import (worker D29)
 from shibui_runtime.factory.playbooks.load import Fork
 from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import Resume
 from shibui_runtime.factory.playbooks.load import Template
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import ForgeError
+from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
@@ -124,10 +123,10 @@ def context(
     session_id: UUID,
     resumed: bool,
     params: Mapping[str, Any],
-    url: str | None = None,
+    url: str,
 ) -> dict[str, Any]:
-    """R7: what a template's prompt and `ref` are rendered with; `url` the repo's in its workspace (D65), none for a
-    repo of `REPO_URLS`. Values are inserted as they are: a message's text is never rendered as a template."""
+    """R7: what a template's prompt and `ref` are rendered with; `url` the repo's in its workspace (D65). Values are
+    inserted as they are: a message's text is never rendered as a template."""
     shown = visible_messages(messages)
     views = [_job_view(j) for j in jobs]
     finished: dict[str, Any] = dict.fromkeys(playbook.templates)
@@ -143,7 +142,7 @@ def context(
             'playbook': task.playbook,
             'spec': task_spec(task, shown),
             'phase': task.phase,
-            'forge': repos.forge(task.repo, url),  # D32, D65: ForgeError for a repo or host the factory doesn't know
+            'forge': forge(task.repo, url),  # D32, D65: ForgeError for a host the factory doesn't know
             'linear_issue': task.linear_issue,  # D34, linear R41: none without one
         },
         'messages': [
@@ -299,12 +298,12 @@ def render_job(
     source_job: UUID | None = None,
     notes: str | None = None,
     inputs: Sequence[InputRow] = (),
-    workspace: Workspace | None = None,
+    workspace: Workspace,
 ) -> RenderedJob:
     """R7 to R9: the job spec of a new job of `template_name`, `attempt` 1. `jobs` are the task's jobs so far, oldest
     first; `messages` its messages, oldest first; `inputs` the task's (inputs R10); `workspace` the one that has the
-    task's repo as a target (D65), none for a repo of `REPO_URLS` (orchestrator D60). Raises RenderError."""
-    target = workspace.spec.repos[task.repo] if workspace is not None else None
+    task's repo as a target (D65, orchestrator R70). Raises RenderError."""
+    target = workspace.spec.repos[task.repo]
     template = playbook.templates.get(template_name)
     if template is None:
         raise RenderError(f'playbook {playbook.name} has no template {template_name!r}')
@@ -344,7 +343,7 @@ def render_job(
                 session_id=session_id,
                 resumed=session.mode == 'resume',
                 params=params,
-                url=target.url if target is not None else None,
+                url=target.url,
             )
         except ForgeError as e:  # D32: the decision's verdict (R7), never a default forge
             raise RenderError(f'the forge of repo {task.repo!r}: {e}') from None
@@ -363,10 +362,9 @@ def render_job(
         }
         template_budget = template.limits.max_budget_usd
     fields['repo'] = task.repo
-    servers = repos.REPO_MCP_SERVERS.get(task.repo, ()) if target is None else target.mcpServers or ()
-    fields['tools'] = with_repo_servers(fields['tools'], servers)  # D43, D65
-    if workspace is not None:  # D65: the field counts in R8's 256 KiB below
-        fields['workspace'] = job_workspace(workspace, task.repo, fields['tools']['mcp_servers'])
+    fields['tools'] = with_repo_servers(fields['tools'], target.mcpServers or ())  # D43, D65
+    # D65: the field counts in R8's 256 KiB below
+    fields['workspace'] = job_workspace(workspace, task.repo, fields['tools']['mcp_servers'])
     fields['limits'] = {**fields['limits'], 'max_budget_usd': budget(template_budget, playbook, task)}
     try:
         spec = c.ClaudeJob.model_validate(

@@ -20,8 +20,7 @@ M11 (D33, D34): `GET /health` checks Postgres alone (R3), and a stream holds the
 from the record alone (R15, R30).
 
 M12 (D37, R34, R35): a task's repo, for `POST /tasks` and for a reply's job template, is a target of a workspace the
-record holds with a current version, read from Postgres for each request, or until M12's cleanup a repo of the mounted
-`repos.toml` (`REPO_URLS`, which this module's import loads, worker D29); `GET /repos` lists them with their
+record holds with a current version, read from Postgres for each request; `GET /repos` lists them with their
 workspaces."""
 
 from __future__ import annotations
@@ -97,7 +96,6 @@ from shibui_runtime.factory.checks import run_task
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.playbooks.files import recorded_task_template
-from shibui_runtime.factory.repos import REPO_URLS  # D37, R34: until M12's cleanup; loads repos.toml (worker D29)
 from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
@@ -321,13 +319,12 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
 
     async def repo_check() -> RepoCheck:
         """R34 (D37): R5's check of a repo against one read of the record: a target of a current version is known,
-        whether or not the orchestrator holds its workspace for now (orchestrator R69), and until M12's cleanup so is a
-        repo of the mounted `repos.toml`; any other is refused with R5's 422, the reason orchestrator R70's
-        (`no_workspace`)."""
+        whether or not the orchestrator holds its workspace for now (orchestrator R69); any other is refused with R5's
+        422, the reason orchestrator R70's (`no_workspace`)."""
         targets = [target for target, _ in await recorded_repos()]
 
         def check(repo: str) -> None:
-            if repo not in targets and repo not in REPO_URLS:
+            if repo not in targets:
                 raise no_workspace(repo, targets)
 
         return check
@@ -625,11 +622,8 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
     @app.get('/repos')
     async def list_repos() -> RepoList:
         """R35 (M12, D37): each target of a workspace the record holds with a current version, with that workspace's
-        name, read as R34 reads them; until M12's cleanup also each repo of the mounted `repos.toml` that no such
-        workspace has, with none; sorted by name, two entries of one name in their workspaces' order."""
+        name, read as R34 reads them; sorted by name, two entries of one name in their workspaces' order."""
         found = [RepoView(name=target, workspace=workspace) for target, workspace in await recorded_repos()]
-        targets = {view.name for view in found}
-        found += [RepoView(name=name) for name in REPO_URLS if name not in targets]  # orchestrator D60
         return RepoList(repos=sorted(found, key=lambda view: view.name))
 
     @app.get('/tasks/{task_id}/decisions')

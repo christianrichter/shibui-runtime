@@ -248,8 +248,9 @@ class SessionFile(BaseModel):
 
 
 class RepoView(BaseModel):
-    """api R35 (M12): a repo a task can name, and the workspace that has it as a target; none, until M12's cleanup, for
-    a repo of the mounted `repos.toml` that no workspace has."""
+    """api R35 (M12): a repo a task can name, and the workspace that has it as a target, which the API gives for every
+    repo; optional, so that a client of this image reads an API of the chart's 0.14.0 too, which gave none for a repo
+    of the mounted `repos.toml`."""
 
     name: str
     workspace: str | None = None
