@@ -254,10 +254,10 @@ Christian's, Dec 4 2026:
   - A push to master and every pull request, forks' included, run the job `test`, `make check` on `ubuntu-24.04` with
     a `postgres:16` service and its CI-only login ([store](store.md) I2), helm and uv installed from their release
     tarballs at the Dockerfile's versions, each checked against its SHA-256; then the job `build`, `make build`, without
-    `network=host`. A push to another branch, or a tag, runs nothing: a branch is checked through its pull request
-    (Christian, Dec 4 2026). Only a `push` to `refs/heads/master` in the repository `christianrichter/shibui-runtime`,
-    after both succeeded, pushes the image, then publishes the chart, then triggers the deploy; a pull request's run, a
-    fork's included, only checks and builds.
+    `network=host`, with D56's cache. A push to another branch, or a tag, runs nothing: a branch is checked through its
+    pull request (Christian, Dec 4 2026). Only a `push` to `refs/heads/master` in the repository
+    `christianrichter/shibui-runtime`, after both succeeded, pushes the image, then publishes the chart, then triggers
+    the deploy; a pull request's run, a fork's included, only checks and builds.
   - The chart is an OCI chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, under `charts/` so that it
     doesn't share the image's name, and each version is published once: the workflow asks the registry whether
     `Chart.yaml`'s `version` exists. Only a clear "not found" counts as absent: the chart is then packaged with the
@@ -560,6 +560,43 @@ Christian's, Dec 21 2026:
     paths name the user.
   - The log names, for each image, every version the run deletes, or would delete, with its tags, and the counts of the
     versions kept and deleted; a dry run says it is one.
+- **D56** CI's build of the runtime image reads an inline cache, which the master push that pushes the image writes into
+  it. Why: CI builds on a fresh runner without a cache, and a step run again never gives the same bytes, if only because
+  of the files' times, so every master push pushed about 760 MB of new layers; with the cache, a change to `src/` or
+  `README.md` rebuilds and pushes only the steps from the package's copy on, about 26 MB.
+  - The cache is inline, in each runtime image a master push pushes, and a build reads it from the runtime image of the
+    previous master commit: on a master push, the commit master was at before the push; on a pull request, its base
+    commit. No separate cache image and no new package.
+  - A pull request's build reads the cache and writes nothing; a pull request still pushes nothing (D37).
+  - A missing or unreadable cache image means a full build, never a failed one: the first master push with the cache,
+    a commit whose run pushed no image, an image deleted from the registry.
+  - The cached steps rerun only when the cache misses: when `ubuntu:24.04`'s digest changes, when a step or an earlier
+    step changes, or when there's no cache image. No timed refresh. Accepted: between two updates of the base image,
+    the image picks up no Ubuntu package updates.
+  - The `Dockerfile`'s steps stay as they are, the package and its dependencies one step, so a change to `src/` or
+    `README.md` still rebuilds and pushes that step. Only the runtime image: the operator's build is unchanged, since
+    its image already shares its layers.
+  - A host's `make build` without arguments builds as before, without a cache, and `network=host` keeps working.
+  - No new action: `ci.yml` keeps `actions/checkout` as its only action, the build uses the runner's own Docker and
+    buildx, and the pushed images keep their names and tags (D9, D37).
+  - The step "Build the image" reads the previous master commit from the event's payload, `$GITHUB_EVENT_PATH`, with
+    `jq`: `before` on a `push`, `pull_request.base.sha` on a `pull_request`. The cache image is
+    `ghcr.io/christianrichter/shibui-runtime:<the commit's first 8 hex digits>`, R5's tag from the default shallow
+    clone; a payload without a commit passes none, and an image pushed under a longer tag (R5) misses. The read needs no
+    login, since the images are public, so a fork's pull request reads the cache too; the workflow gains no expression,
+    secret, URL or action.
+  - The build writes the cache with the build argument `BUILDKIT_INLINE_CACHE=1`, which Docker's docs give as
+    equivalent to `--cache-to type=inline`: no pull request writes, so no run before a master push shows that the
+    runner's Docker accepts a write, and every builder accepts a build argument; at worst the pushed image holds no
+    cache and the next build is a full one.
+  - It writes exactly when the run pushes the images, D37's push to `refs/heads/master` in
+    `christianrichter/shibui-runtime`; every other run, a fork's master push included, only reads.
+  - The Makefile's `build` takes `cache_from=<image>`, which adds `--cache-from` with that image, read only, and
+    `inline_cache=1`, which adds `--build-arg BUILDKIT_INLINE_CACHE=1`, both empty by default, so its command without
+    them is unchanged; they are CI's. `make upload` is unchanged: the cache is in the image's config, which `docker tag`
+    and `docker push` keep, and the layers taken from the cache came from the registry, so the push skips them.
+  - No `--pull`: from the `FROM` step on, BuildKit's cache keys hold the digest of `ubuntu:24.04` that the build
+    resolved, so a cache image built on another digest misses from the first step.
 
 ## Requirements
 
@@ -910,13 +947,14 @@ Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads wha
 the chart `charts/factory/` (D35) with `tests/fixtures/factory/chart-values.yaml`, which holds a deployment's settings
 (a node for `postgres`, the orchestrator's Linear keys, `linear.enabled: true` (D36), both Ingresses as R7 has them) and
 no workspace (D54), and what it renders with other values, and checks the rendered objects alone, copying no value that
-a requirement or decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
+a requirement or decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it, and without `jq`
+the test of D56's step "Build the image" does, naming it.
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, with D35's ServiceAccount off and on, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17, D18, D23, D24, D28, D29, D34, orchestrator
   R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [operator](operator.md) D8, offline.
-- **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37, D38 and D55, offline.
+- **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37, D38, D55 and D56, offline.
 - **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
 - **A6** `tests/test_factory_k8s.py`: R9 and R10, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.

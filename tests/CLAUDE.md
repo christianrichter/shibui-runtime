@@ -20,7 +20,8 @@
   `factory_linear_server.py` (a fake Linear, the service served), `factory_pg.py` (the record suites' Postgres),
   `factory_sidecar_child.py` (the result sidecar in a child process, for its SIGTERM cases), `conftest.py` (the
   fixtures the suites share, `fake_api` and `live_lines`), `fixtures/factory/`.
-- `test_factory_k8s.py` renders the chart `charts/factory/` with `helm template`, so the suite needs `helm` on PATH.
+- `test_factory_k8s.py` renders the chart `charts/factory/` with `helm template`, and runs CI's step "Build the image",
+  which reads the event's payload with `jq`, so the suite needs `helm` and `jq` on PATH.
 - The Postgres side by hand, against a deployment's Postgres: `kubectl -n <namespace> port-forward svc/postgres
   5433:5432`, then, with the URL built from `docker/.env` by the shell (store I2):
   `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
