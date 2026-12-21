@@ -1,5 +1,6 @@
-"""Worker A11: the workspace file (R31, R10), A14: the context repos (R33, D30), and A15: the MCP servers' line in
-the workspace file (R31, R34, D31), with the fake runner and the stub `claude`."""
+"""Worker A11: the workspace file (R31, R10), A14: the context repos (R33, D30), A15: the MCP servers' line in the
+workspace file (R31, R34, D31), and A28: a job whose spec has `workspace`, its context repos and its rules (R43, D54),
+with the fake runner and the stub `claude`."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
 from tests.factory_fakes import job_spec
+from tests.factory_fakes import job_workspace
 from tests.factory_fakes import outcome_of
 from tests.factory_fakes import recorded
 from tests.factory_fakes import run
@@ -323,3 +325,82 @@ async def test_a_job_without_context_runs_as_before(tmp_path: Path) -> None:
     assert (work(tmp_path) / 'CLAUDE.md').read_text() == WRITTEN
     context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
     assert context['context'] == {}
+
+
+# --- A28: a job whose spec has `workspace` (R43, D54): its context repos, its settings and its rules ---
+
+WORKSPACE_CONTEXT = {repo['name']: repo['url'] for repo in job_workspace()['context']}
+
+
+def workspace_runner() -> FakeRunner:
+    runner = FakeRunner()
+    runner.repo_refs = {name: {'origin/master': str(i) * 40} for i, name in enumerate(WORKSPACE_CONTEXT, 1)}
+    return runner
+
+
+async def test_a_jobs_workspace_gives_its_context_repos_from_their_urls(tmp_path: Path) -> None:
+    """A28, R43, R33, R13, R14: the field's context repos, which repos.toml doesn't have, in its order, each cloned from
+    its URL at its path, at master, without a push URL; context.json's commits and the settings from their names."""
+    spec = job_spec(repo='web-app', workspace=job_workspace())
+    runner = workspace_runner()
+    code, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    own = work(tmp_path) / 'web-app'
+    expected: list[tuple[list[str], Path | None]] = [
+        (['git', 'clone', '--no-checkout', job_workspace()['url'], str(own)], None),
+        (SPARSE_CHECKOUT, own),
+        (REV_PARSE_MASTER, own),
+        (['git', 'checkout', '--detach', COMMIT], own),
+    ]
+    for name, url in WORKSPACE_CONTEXT.items():
+        path = work(tmp_path) / name
+        expected += [
+            (['git', 'clone', '--no-checkout', url, str(path)], None),
+            (REV_PARSE_MASTER, path),
+            (['git', 'checkout', '--detach', runner.repo_refs[name]['origin/master']], path),
+            (SET_PUSH_URL, path),
+        ]
+    assert runner.calls[: len(expected)] == expected
+    context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
+    assert context['context'] == {name: refs['origin/master'] for name, refs in runner.repo_refs.items()}
+    paths = [str(work(tmp_path) / name) for name in WORKSPACE_CONTEXT]
+    assert settings_of(recorded(tmp_path)['argv']) == {
+        'disableAllHooks': True,
+        'permissions': {'additionalDirectories': paths, 'deny': [f'Edit(/{path}/**)' for path in paths]},
+    }
+
+
+async def test_a_failing_context_clone_of_a_jobs_workspace_names_the_repo(tmp_path: Path) -> None:
+    """A28, R43, R33, R19: as for a context repo of the map."""
+    runner = workspace_runner()
+    runner.failing_clones = {WORKSPACE_CONTEXT['style-guide']}
+    code, _, _ = await run(tmp_path, job_spec(repo='web-app', workspace=job_workspace()), runner=runner)
+    failed = outcome_of(tmp_path)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert failed.detail.startswith('context repo style-guide: ')
+    assert 'gl-secret' not in failed.detail
+
+
+async def test_a_jobs_workspace_gives_the_workspace_file_its_rules(tmp_path: Path) -> None:
+    """A28, R43, R31: the field's rules in place of conf's workspace.md, their trailing white space cut and one newline
+    added, then the context repos' line."""
+    spec = job_spec(repo='web-app', workspace=job_workspace())
+    code, _, _ = await run(tmp_path, spec, runner=workspace_runner(), lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    w = work(tmp_path)
+    context = (
+        "- **Context repos, read-only.** Beside the repo, at master's commit when the job started: "
+        f"`shared-lib` (`{w}/shared-lib`), `style-guide` (`{w}/style-guide`). Read their code, docs and history; don't "
+        'change them: edits there are denied and they have no push URL.'
+    )
+    rules = "- **A workspace's rule.** From the job's spec,\n  not from conf's workspace.md."
+    assert (w / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n' + rules + '\n' + context + '\n'
+
+
+@pytest.mark.parametrize('rules', ['', '\n  \n'], ids=['empty', 'blank'])
+async def test_a_jobs_workspace_without_rules_gives_what_an_empty_file_gave(tmp_path: Path, rules: str) -> None:
+    """A28, R43, R31: an empty `rules`, the image's text and an empty line, as an empty workspace.md gave."""
+    spec = job_spec(repo='web-app', workspace=job_workspace(context=[], rules=rules))
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert (work(tmp_path) / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n\n'

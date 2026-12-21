@@ -1,7 +1,8 @@
 """The worker end to end, with a stubbed S3, git and `claude` (worker A2 to A7, A17), a job without credentials (A12,
 R32), the job file (A23, D42), the outcome and the ready file (A24, R20, R36, R38, D45, D46 and D48), the stop on
 SIGTERM before the job is read and around the preparation, a cancel's only way to the worker (A26, R41, D50, D51; the
-run's other cases are in test_factory_worker_outcome), and the live lines of a run (A27, R42, D53)."""
+run's other cases are in test_factory_worker_outcome), the live lines of a run (A27, R42, D53), and a job whose spec has
+`workspace`, its MCP entries and no conf file read (A28, R43, D54)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.storage import Storage
@@ -53,6 +55,7 @@ from tests.factory_fakes import config
 from tests.factory_fakes import ended
 from tests.factory_fakes import init_event
 from tests.factory_fakes import job_spec
+from tests.factory_fakes import job_workspace
 from tests.factory_fakes import kill_if_alive
 from tests.factory_fakes import outcome_of
 from tests.factory_fakes import paths
@@ -1164,6 +1167,78 @@ async def test_mcp_config_holds_only_the_named_servers(tmp_path: Path) -> None:
 async def test_an_unknown_mcp_server_fails_with_setup(tmp_path: Path) -> None:
     code, _, _ = await run(tmp_path, job_spec(tools={'mcp_servers': ['nope']}))
     assert (code, outcome_of(tmp_path).reason) == (EXIT_FAILED, 'setup')
+
+
+# --- A28: a job whose spec has `workspace` (R43, D54): its MCP entries, and no conf file read ---
+
+WIKI = {'type': 'http', 'url': 'https://wiki.example.com/mcp', 'nested': {'list': [1, {'x': None}], 'flag': True}}
+
+
+def workspace_job(**tools: Any) -> dict[str, Any]:
+    """A web-app job (no table of repos.toml) with its workspace's two servers, no context repo, and `tools`."""
+    entries = job_workspace()['mcp_servers'] | {'wiki': WIKI}
+    return job_spec(repo='web-app', workspace=job_workspace(context=[], mcp_servers=entries), tools=tools)
+
+
+async def test_a_jobs_workspace_gives_the_mcp_config_its_entries(tmp_path: Path) -> None:
+    """A28, R43, R14, D31: the field's entries of the spec's `tools.mcp_servers`, in their order, each as it is; conf's
+    catalog, which holds another `docs-search`, isn't read."""
+    spec = workspace_job(mcp_servers=['wiki', 'docs-search'])
+    conf_entry = {'type': 'http', 'url': 'https://conf.example.com/mcp'}
+    code, _, _ = await run(
+        tmp_path, spec, catalog={'docs-search': conf_entry}, lines=success(spec['session']['session_id'])
+    )
+    assert code == EXIT_FINISHED
+    argv = recorded(tmp_path)['argv']
+    written = json.loads(Path(argv[argv.index('--mcp-config') + 1]).read_text())
+    entries = spec['workspace']['mcp_servers']
+    assert written == {'mcpServers': {'wiki': WIKI, 'docs-search': entries['docs-search']}}
+    assert list(written['mcpServers']) == ['wiki', 'docs-search']
+
+
+async def test_a_server_the_jobs_workspace_lacks_fails_with_setup(tmp_path: Path) -> None:
+    """A28, R43, R14: a name the field's `mcp_servers` lacks, even one conf's catalog has, fails the job with `setup`,
+    the detail naming it."""
+    spec = workspace_job(mcp_servers=['docs-search', 'postgres'])
+    code, _, _ = await run(tmp_path, spec, catalog={'postgres': {'type': 'http'}}, lines=success('x'))
+    failed = outcome_of(tmp_path)
+    assert (code, failed.reason, failed.detail) == (
+        EXIT_FAILED,
+        'setup',
+        "MCP servers not in the job's workspace: postgres",
+    )
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+
+
+@pytest.mark.parametrize('conf_dir', ['absent', 'empty'])
+async def test_a_job_with_workspace_reads_no_conf_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conf_dir: str
+) -> None:
+    """A28, R43, D54: with the conf directory absent or empty, neither repos.toml, read through the repo maps, nor
+    `missing_workspace_file`, nor conf's catalog and workspace.md, a job with `workspace` and servers finishes; the same
+    job without the field fails with D29's line."""
+    conf = tmp_path / 'conf-dir'
+    if conf_dir == 'empty':
+        conf.mkdir()
+    monkeypatch.setattr(repos, 'CONF_DIR', conf)
+
+    def refuse(*args: object) -> Any:
+        raise AssertionError('a conf file is read')
+
+    spec = workspace_job(mcp_servers=['docs-search'])
+    (tmp_path / 'with').mkdir()
+    (tmp_path / 'without').mkdir()
+    with monkeypatch.context() as patched:
+        patched.setattr(repos, 'repo_maps', refuse)
+        patched.setattr(repos, 'missing_workspace_file', refuse)
+        code, _, _ = await run(tmp_path / 'with', spec, conf=False, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert not (tmp_path / 'with' / 'mcp-servers.json').exists()
+    assert not (tmp_path / 'with' / 'conf' / 'workspace.md').exists()
+    without = job_spec(repo='web-app', tools={'mcp_servers': ['docs-search']})
+    code, _, _ = await run(tmp_path / 'without', without, conf=False, lines=success('x'))
+    failed = outcome_of(tmp_path / 'without')
+    assert (code, failed.reason, failed.detail) == (EXIT_FAILED, 'setup', repos.missing_workspace_file())
 
 
 async def test_setup_failures_and_redaction(tmp_path: Path) -> None:

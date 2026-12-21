@@ -1,7 +1,8 @@
 """The job's repo: git's credential helpers and identity (R4, D32, D40), the clone at the job's ref without the repo's
 Claude Code configuration (R9, R35, D37, D38) and its `local_state/` (R9, D24), the context repos' clones (R33) and the
 workspace file with the workspace's rules (R10, R31, D35). The repo map, the conf directory, the clone paths and the
-forge are the factory's `repos.py`."""
+forge are the factory's `repos.py`; for a job whose spec has `workspace`, the URLs and the rules are the field's, and
+no conf file is read (R43, D54)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ log = logging.getLogger(__name__)
 
 # The image's factory workspace file (R23, R31): what holds for every job, written above the repo
 WORKSPACE_FILE = Path('/opt/factory/workspace.md')
-# The workspace's rules, conf's file (R31, D35), which follow the factory's text
+# The workspace's rules, conf's file (R31, D35), which follow the factory's text, for a job without the spec's
+# `workspace` (R43)
 WORKSPACE_RULES = CONF_DIR / 'workspace.md'
 OUTPUT_TAIL = 2000
 
@@ -123,14 +125,16 @@ async def clone_repo(
     env: Mapping[str, str] | None = None,
     redactor: Redactor,
     sparse: bool = True,
+    url: str | None = None,
 ) -> tuple[Path, str]:
-    """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at its path under the work root,
-    then with `sparse` R35's sparse checkout with D37's and D38's patterns, and the checkout of the resolved commit.
-    Returns the path and the commit."""
-    urls = repos.REPO_URLS  # read when a job runs, not at import (D29)
-    url = urls.get(repo)
+    """R9, R33: the full clone (D9) of a repo, the job's or a context repo, from `url`, the spec's `workspace`'s (R43),
+    or else from the repo map's, at its path under the work root, then with `sparse` R35's sparse checkout with D37's
+    and D38's patterns, and the checkout of the resolved commit. Returns the path and the commit."""
     if url is None:
-        raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(urls))}')
+        urls = repos.REPO_URLS  # read when a job runs, not at import (D29)
+        url = urls.get(repo)
+        if url is None:
+            raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(urls))}')
     path = repo_dir(repo, work_root)
     if path.exists():
         # the image holds none; a guard, so a clone never lands on an older checkout
@@ -161,15 +165,18 @@ async def clone_context_repos(
     work_root: Path = WORK_ROOT,
     env: Mapping[str, str] | None = None,
     redactor: Redactor,
+    urls: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """R33, D30: each context repo, in order, cloned at its path under the work root and checked out at the commit
-    `origin/master` resolves to (R9's full clone), then given a push URL that can't exist. No `make init`, no
-    `local_state/` and no sparse checkout (R35). A failure names the context repo. Returns each repo's commit."""
+    """R33, D30: each context repo, in order, cloned from its URL in `urls`, the spec's `workspace`'s (R43), or else
+    the repo map's, at its path under the work root and checked out at the commit `origin/master` resolves to (R9's
+    full clone), then given a push URL that can't exist. No `make init`, no `local_state/` and no sparse checkout (R35).
+    A failure names the context repo. Returns each repo's commit."""
     commits = {}
     for name in names:
+        url = None if urls is None else urls[name]
         try:
             path, commits[name] = await clone_repo(
-                run, name, 'master', work_root=work_root, env=env, redactor=redactor, sparse=False
+                run, name, 'master', work_root=work_root, env=env, redactor=redactor, sparse=False, url=url
             )
             args = ['git', 'remote', 'set-url', '--push', 'origin', NO_PUSH_URL]
             result = await run(args, cwd=path, env=env)
@@ -228,21 +235,23 @@ def write_workspace_rules(
     workspace_rules: Path = WORKSPACE_RULES,
     context: Sequence[str] = (),
     mcp_servers: Sequence[str] = (),
+    rules: str | None = None,
 ) -> Path:
-    """R31: `<work root>/CLAUDE.md` from the image's workspace file, then the workspace's rules (D35), then one line
-    naming the job's `context` repos when it has any (R33), then one naming its `mcp_servers` when it has any (R34,
-    D31). Both files are read before anything is written; a missing workspace's rules fail with D29's line. Returns
-    the file written."""
+    """R31: `<work root>/CLAUDE.md` from the image's workspace file, then the workspace's rules (D35), `rules`, the
+    spec's `workspace`'s (R43), or else the file `workspace_rules`, then one line naming the job's `context` repos when
+    it has any (R33), then one naming its `mcp_servers` when it has any (R34, D31). The files are read before anything
+    is written; a missing workspace's rules file fails with D29's line. Returns the file written."""
     try:
         own = workspace_file.read_text()
     except OSError as e:
         raise SetupError(f"the factory's workspace file: {e}") from e
-    if (missing := repos.missing_workspace_file(workspace_rules)) is not None:
-        raise SetupError(missing)  # D29
-    try:
-        rules = workspace_rules.read_text()
-    except OSError as e:  # its text names the file
-        raise SetupError(f"the workspace's rules: {e}") from e
+    if rules is None:
+        if (missing := repos.missing_workspace_file(workspace_rules)) is not None:
+            raise SetupError(missing)  # D29
+        try:
+            rules = workspace_rules.read_text()
+        except OSError as e:  # its text names the file
+            raise SetupError(f"the workspace's rules: {e}") from e
     target = work_root / 'CLAUDE.md'
     lines = f'{context_line(context, work_root)}{mcp_line(mcp_servers, task_id)}'
     try:
