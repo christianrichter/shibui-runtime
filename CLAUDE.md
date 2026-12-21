@@ -47,13 +47,14 @@ delegated to the factory into a task.
   aren't in it: a deployment's come through the chart from its values (worker D29, k8s D34, D35), and its playbooks are
   `Playbook` resources it applies (playbooks D61). Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the worker,
-  the API, the orchestrator and the Linear adapter; from M12 a job whose spec has `workspace` carries its part of its
-  `Workspace`, and its worker reads no conf file (worker R43, D54). A deployment's workspace (`repos.toml`, the MCP
-  catalog `mcp-servers.json`, the workspace's rules `workspace.md`) is its own, in the format `examples/values.yaml`
-  documents, mounted at `/opt/factory/conf/` (k8s D34, D35) from the deployment's values; its own playbooks are
-  `Playbook` resources it applies (playbooks D61). The tests run against the fixture workspace
-  `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target
-  repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
+  the API, the orchestrator and the Linear adapter; from M12 the orchestrator takes a repo that is a `Workspace`'s
+  target from that workspace, and from the file only a repo no `Workspace` has (orchestrator R70, D60), and a job
+  whose spec has `workspace` carries its part of its `Workspace`, and its worker reads no conf file (worker R43, D54).
+  A deployment's workspace (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`) is
+  its own, in the format `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35) from the
+  deployment's values; its own playbooks are `Playbook` resources it applies (playbooks D61). The tests run against
+  the fixture workspace `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md)
+  ("Adding a target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 

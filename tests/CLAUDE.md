@@ -4,12 +4,13 @@
   message's rows, the clock, a prompt's steps, a template's allow and deny rules, the prose's sections, `RESTATED`),
   `factory_fakes.py` (stub claude, S3, git; the result sidecar's stand-in, `stand_in_sidecar`; a real SIGTERM to a
   worker in the test's process, `sigterm`; a job's part of its workspace, `job_workspace`), `factory_workspaces.py` (a
-  `Workspace`'s spec and manifest, and orchestrator R65's cases, for `test_factory_workspaces.py` and `srt conf
-  check`'s suite),
+  `Workspace`'s spec and manifest, and orchestrator R65's cases, for `test_factory_workspaces.py`, `srt conf
+  check`'s suite, the orchestrator's and the playbooks'),
   `test_factory_api.py`'s `FakeCluster` (the API's Kubernetes client, api A12), `factory_rows.py` (the decision rows,
   `later`), `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world: each task a
   run and each input a `RunMessage` through the run call, each playbook a `Playbook` through the playbook call
-  (`World.playbook()`), the status events from the record; the in-memory store, or the `store` a test gives, a
+  (`World.playbook()`), each workspace a `Workspace` through the workspace call (`World.workspace()`), the status
+  events from the record; the in-memory store, or the `store` a test gives, a
   `PgStore` for the scenarios `ON_BOTH_STORES` runs on Postgres too),
   `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
   `FakeApi`, used by the `srt` suites), `factory_samples.py` (software-change's results, which small-change's
