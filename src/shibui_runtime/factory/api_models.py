@@ -1,6 +1,6 @@
 """The API's request and response models (docs/specs/api.md; FastAPI serves them at /openapi.json). The Linear adapter
-reads the API's answers with them (linear R16 to R23, R28 to R34). They depend on the contracts alone; the API builds
-them from the store's rows (`api/app.py`)."""
+reads the API's answers with them (linear R16 to R23, R28 to R34; M12: R49's repos). They depend on the contracts
+alone; the API builds them from the store's rows (`api/app.py`)."""
 
 from __future__ import annotations
 
@@ -245,3 +245,17 @@ class SessionFile(BaseModel):
 
     path: str
     bytes: int
+
+
+class RepoView(BaseModel):
+    """api R35 (M12): a repo a task can name, and the workspace that has it as a target; none, until M12's cleanup, for
+    a repo of the mounted `repos.toml` that no workspace has."""
+
+    name: str
+    workspace: str | None = None
+
+
+class RepoList(BaseModel):
+    """api R35 (M12): `GET /repos`'s answer, sorted by name; the Linear adapter reads it (linear R49)."""
+
+    repos: list[RepoView]

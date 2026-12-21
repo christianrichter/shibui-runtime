@@ -163,13 +163,6 @@ class WorkspaceMissingError(Exception):
 RepoWorkspace = Workspace | None | checks.CheckError | WorkspaceMissingError
 
 
-def recorded_targets(spec: Mapping[str, Any]) -> list[str]:
-    """R70, R65's item 9 (D58): the targets of a recorded spec, the keys of its `repos`, whatever a check now says of
-    the rest of it."""
-    found = spec.get('repos')
-    return list(found) if isinstance(found, Mapping) else []
-
-
 def workspace_answer(ready: bool, workspace: Workspace | None, message: str | None = None) -> c.WorkspaceAnswer:
     """R66 to R68: the answer, with the version of `workspace` and the numbers of its targets, context repos and
     catalog entries, an absent field counting 0; no version and no counts without a workspace."""
@@ -840,9 +833,9 @@ class Orchestrator:
         self, tx: Tx, name: str, observed: c.WorkspaceObserved
     ) -> tuple[list[str], WorkspaceVersionRow | None, Workspace | None]:
         """R65 to R68's transaction, which reads the record's current versions first: the name's own, and the other
-        names' targets for R65's item 9 (`recorded_targets`). Returns R65's failures, the name's current version after
-        it with its spec, which `_follow_workspace` loads when memory doesn't hold it (R64), and the workspace a valid
-        spec gives."""
+        names' targets for R65's item 9 (`checks.recorded_targets`). Returns R65's failures, the name's current version
+        after it with its spec, which `_follow_workspace` loads when memory doesn't hold it (R64), and the workspace a
+        valid spec gives."""
         rows = await tx.current_workspace_versions()
         current = next((row for row in rows if row.name == name), None)
         now = self.now()
@@ -853,7 +846,7 @@ class Orchestrator:
                 await tx.set_workspace(WorkspaceRow(name=name, version=None, changed_at=now))
                 log.info('the workspace %s is deleted: its current version %s cleared', name, current.version)
             return [], None, None
-        others = [workspaces.Target(row.name, repo) for row in rows for repo in recorded_targets(row.spec)]
+        others = [workspaces.Target(row.name, repo) for row in rows for repo in checks.recorded_targets(row.spec)]
         failures = workspaces.check(name, observed.spec, others)
         if failures:  # R67
             log.warning('the workspace %s fails its check, nothing written: %s', name, workspaces.message(failures))
@@ -913,12 +906,12 @@ class Orchestrator:
         current versions, read in the unit's transaction: a repo one of them names is missing for now within
         `PLAYBOOK_WAIT` of the start, and refused after it; until M12's cleanup a repo none names comes from the mounted
         `repos.toml` when it has it, none returned; else it is refused, the list naming every recorded target and the
-        file's repos."""
+        file's repos (`checks.no_workspace`, api R34's refusal too)."""
         held = next((w for w in self.workspaces.values() if repo in w.spec.repos), None)
         if held is not None:
             return held
         rows = await tx.current_workspace_versions()
-        recorded = {target: row.name for row in rows for target in recorded_targets(row.spec)}
+        recorded = {target: row.name for row in rows for target in checks.recorded_targets(row.spec)}
         owner = recorded.get(repo)
         if owner is not None:
             if self.now() < self.started_at + PLAYBOOK_WAIT:
@@ -928,8 +921,7 @@ class Orchestrator:
             )
         if repo in repos.REPO_URLS:
             return None
-        names = sorted({*recorded, *repos.REPO_URLS})
-        return checks.CheckError(f'no workspace has the repo {repo!r}: recorded: {", ".join(names) or "none"}')
+        return checks.no_workspace(repo, recorded)
 
     # --- events (R22, R54) ---
 

@@ -16,8 +16,9 @@ proc.py, redact.py         A command in its own process group (the worker's setu
 storage.py                 S3 (worker R2, R12, R20; inputs R6, R13; api R26), shared with the API
 api_models.py              The API's request and response models; the Linear adapter reads its answers with them
 checks.py                  The checks of the API's requests, shared with the orchestrator's run call (orchestrator
-                           D46, which passes R70's check of the repo): POST /tasks's, a reply's, an approval's, a
-                           cancel's, the files'; a CheckError
+                           D46): POST /tasks's, a reply's, an approval's, a cancel's, the files'; a CheckError; the
+                           check of the repo is the caller's (api R34's, orchestrator R70's), with the targets of a
+                           workspace's spec and the refusal both share
 api_client.py              The API's HTTP and SSE client: srt, the Linear adapter
 workspaces.py              orchestrator R65: a workspace's check and its version, which the orchestrator's workspace
                            call and start, testing.py's Story and srt conf check share (clients D23); it reads no

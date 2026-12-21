@@ -3,12 +3,15 @@
 spec read as `POST /tasks`'s body (orchestrator R48), its messages checked as their routes check a request
 (orchestrator R50), and the references to their files (inputs R23). A refusal is a `CheckError`, its text the reason in
 the API's words; the API answers it with a 422 (`api/app.py`), and the orchestrator refuses the run or the message
-with it. The repo's check is `check_repo`, on `REPO_URLS`, unless a caller passes its own `repo_check`: the
-orchestrator passes R70's for a run and a reply (orchestrator R48, R50), in the same place of the checks' order."""
+with it. The repo's check is the caller's `repo_check`, in the same place of the checks' order: the API passes api
+R34's, against the record's workspaces, and the orchestrator R70's for a run and a reply (orchestrator R48, R50). Both
+read a recorded version's targets with `recorded_targets` and refuse a repo no workspace has with `no_workspace`, so
+that the two give the same words and the same list for the same record."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from datetime import datetime
@@ -20,6 +23,7 @@ from pydantic import BaseModel
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos  # the file's repos when a refusal is built, never at import (worker D29)
 from shibui_runtime.factory.api_models import MAX_REQUEST_FILE_BYTES
 from shibui_runtime.factory.api_models import MAX_REQUEST_FILES
 from shibui_runtime.factory.api_models import TEMPLATE_FIELDS
@@ -28,7 +32,6 @@ from shibui_runtime.factory.api_models import NewCancel
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
 from shibui_runtime.factory.playbooks import validation_errors
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.template import JobTemplate
@@ -49,16 +52,25 @@ class CheckError(Exception):
     """A check refused the input; the text is its reason, in the API's words."""
 
 
-def check_repo(repo: str) -> None:
-    """api R5: the repo is in the factory's map."""
-    if repo not in REPO_URLS:
-        raise CheckError(f'repo {repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
-
-
 RepoCheck = Callable[[str], None]  # a repo's check, which raises to refuse it
 
 
-def check_template(template: JobTemplate, prompt: str | None = None, *, repo_check: RepoCheck = check_repo) -> None:
+def recorded_targets(spec: Mapping[str, Any]) -> list[str]:
+    """orchestrator R70, R65's item 9 (D58), api R34: the targets of a recorded spec, the keys of its `repos`, whatever
+    a check now says of the rest of it."""
+    found = spec.get('repos')
+    return list(found) if isinstance(found, Mapping) else []
+
+
+def no_workspace(repo: str, recorded: Iterable[str]) -> CheckError:
+    """orchestrator R70, api R34: the refusal of a repo that no current version names and, until M12's cleanup, that
+    the mounted `repos.toml` doesn't hold, naming the recorded targets and the file's repos, each once and sorted, or
+    none."""
+    names = sorted({*recorded, *repos.REPO_URLS})
+    return CheckError(f'no workspace has the repo {repo!r}: recorded: {", ".join(names) or "none"}')
+
+
+def check_template(template: JobTemplate, prompt: str | None = None, *, repo_check: RepoCheck) -> None:
     """api R5 (and R9 for a reply, whose text is the prompt). The time limit of 3 hours is `Limits`'s, so the
     template's validation refuses it (api D7)."""
     repo_check(template.repo)
@@ -133,7 +145,7 @@ def task_template_of(
     task_template: bool,
     run_template: Mapping[str, Any] | None = None,
     *,
-    repo_check: RepoCheck = check_repo,
+    repo_check: RepoCheck,
 ) -> JobTemplate | None:
     """api R4, R5: the job template of a playbook with `task_template`, its `tools` and `limits` holding no field the
     contracts don't know (api D35), validated by the template's model; for any other playbook, none, and a template's
@@ -171,7 +183,7 @@ def check_task(
     default: str | None,
     loader: str,
     run_template: Mapping[str, Any] | None = None,
-    repo_check: RepoCheck = check_repo,
+    repo_check: RepoCheck,
 ) -> tuple[str, JobTemplate | None]:
     """api R5's checks of `POST /tasks`, in its order: the playbook, the repo, then the template's or the prompt's.
     `playbooks` holds each name with whether it has `task_template`; returns the playbook's name and the template."""
@@ -180,7 +192,7 @@ def check_task(
     return playbook, task_template_of(new, playbook, task_template, run_template, repo_check=repo_check)
 
 
-def check_reply(task: TaskRow, text: str, *, repo_check: RepoCheck = check_repo) -> None:
+def check_reply(task: TaskRow, text: str, *, repo_check: RepoCheck) -> None:
     """api R9's 422 for the reply's text: for a task with a job template, the job it would start passes api R5 (the
     reply is its prompt), and a stored template that no longer validates refuses it; for any other, the reply is at
     most 64 KiB of UTF-8."""
@@ -253,7 +265,7 @@ def check_files(
 
 
 def check_message(
-    message: c.ObservedMessage, task: TaskRow, held: Sequence[InputRow], *, repo_check: RepoCheck = check_repo
+    message: c.ObservedMessage, task: TaskRow, held: Sequence[InputRow], *, repo_check: RepoCheck
 ) -> list[c.InputFile]:
     """orchestrator R50: a run's new message of a known `type`, checked as its route checks the API's request (api R9
     to R11), in its order: the route's body model (its fields, `source` one of the contracts' values; a reply's text,

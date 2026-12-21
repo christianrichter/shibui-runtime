@@ -17,7 +17,12 @@ which the API reads only `task_template`, from its `playbook.md`'s front matter 
 one is no playbook, whatever the name.
 
 M11 (D33, D34): `GET /health` checks Postgres alone (R3), and a stream holds the task's `state` and its status events
-from the record alone (R15, R30)."""
+from the record alone (R15, R30).
+
+M12 (D37, R34, R35): a task's repo, for `POST /tasks` and for a reply's job template, is a target of a workspace the
+record holds with a current version, read from Postgres for each request, or until M12's cleanup a repo of the mounted
+`repos.toml` (`REPO_URLS`, which this module's import loads, worker D29); `GET /repos` lists them with their
+workspaces."""
 
 from __future__ import annotations
 
@@ -75,18 +80,24 @@ from shibui_runtime.factory.api_models import NewCancel
 from shibui_runtime.factory.api_models import NewFile
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
+from shibui_runtime.factory.api_models import RepoList
+from shibui_runtime.factory.api_models import RepoView
 from shibui_runtime.factory.api_models import SessionFile
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.checks import CheckError
+from shibui_runtime.factory.checks import RepoCheck
 from shibui_runtime.factory.checks import check_inputs
 from shibui_runtime.factory.checks import check_reply
 from shibui_runtime.factory.checks import check_task
 from shibui_runtime.factory.checks import check_text
+from shibui_runtime.factory.checks import no_workspace
+from shibui_runtime.factory.checks import recorded_targets
 from shibui_runtime.factory.checks import run_task
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.playbooks.files import recorded_task_template
+from shibui_runtime.factory.repos import REPO_URLS  # D37, R34: until M12's cleanup; loads repos.toml (worker D29)
 from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
@@ -137,6 +148,12 @@ def unknown_playbook(name: str, recorded: Collection[str]) -> str:
     """R5, R33 (M10): the reason for a playbook the API doesn't have, naming the names the record holds with a current
     version, or none."""
     return f'no playbook {name!r}: recorded: {", ".join(sorted(recorded)) or "none"}'
+
+
+def no_repo_check(repo: str) -> None:
+    """R9, R34: the repo check of a reply to a task without a job template, which R9 doesn't check a repo for, so it
+    reads no workspace; never called."""
+    raise AssertionError(f'a reply to a task without a job template checks no repo ({repo})')
 
 
 def task_summary(task: TaskRow) -> TaskSummary:
@@ -294,6 +311,27 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             )
         return read
 
+    async def recorded_repos() -> list[tuple[str, str]]:
+        """R34, R35 (M12, D37): each target of a workspace the record holds with a current version, with that
+        workspace's name, in one read-only transaction (store R27, R43): the keys of each current version's spec's
+        `repos`. Nothing is written, nothing kept; a database failure is not caught (500, as R33's read)."""
+        async with deps.store.transaction(read_only=True) as tx:
+            rows = await tx.current_workspace_versions()
+        return [(target, row.name) for row in rows for target in recorded_targets(row.spec)]
+
+    async def repo_check() -> RepoCheck:
+        """R34 (D37): R5's check of a repo against one read of the record: a target of a current version is known,
+        whether or not the orchestrator holds its workspace for now (orchestrator R69), and until M12's cleanup so is a
+        repo of the mounted `repos.toml`; any other is refused with R5's 422, the reason orchestrator R70's
+        (`no_workspace`)."""
+        targets = [target for target, _ in await recorded_repos()]
+
+        def check(repo: str) -> None:
+            if repo not in targets and repo not in REPO_URLS:
+                raise no_workspace(repo, targets)
+
+        return check
+
     async def get_object(plural: str, name: UUID) -> dict[str, Any] | None:
         """R25, R28, R29: a run or a message by its name; a call that fails is a 503 naming it."""
         try:
@@ -394,12 +432,14 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         check: Callable[[TaskRow, Tx], Any],
         spec: Mapping[str, Any],
         files: Sequence[NewFile] = (),
+        prepare: Callable[[TaskRow], Awaitable[None]] | None = None,
     ) -> UUID:
         """R9 to R12, R25, R28: R12's 404, or R29's answer from the run, for a task Postgres doesn't hold; then R25's
         repeat from Postgres, a message of this task and of the route's `kind` answered with its ID and nothing
         written or created, one of another task or kind a 422; then, for a task Postgres holds without a run, one made
         before runs, a 409, before R9 to R11's checks, any upload and any cluster call, with nothing written; then
-        R25's lookup of the cluster's `RunMessage` of that name; then R28's `RunMessage` (`run_command`)."""
+        R25's lookup of the cluster's `RunMessage` of that name; then R28's `RunMessage` (`run_command`), after the
+        route's `prepare`, a read of its own before the checks' transaction (R34)."""
         async with deps.store.transaction(read_only=True) as tx:
             task = await tx.get_task(task_id)
             held = await tx.get_message(request_id) if request_id is not None else None
@@ -416,7 +456,7 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             raise HTTPException(409, f'task {task_id} was made before runs: it takes no reply, approval or cancel')
         if request_id is not None and await message_repeat(request_id, task_id, kind):  # R25 (M9): the cluster
             return request_id
-        return await run_command(task, recorded, request_id or uuid4(), kind, check, spec, files)
+        return await run_command(task, recorded, request_id or uuid4(), kind, check, spec, files, prepare)
 
     async def run_command(
         task: TaskRow,
@@ -426,13 +466,16 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         check: Callable[[TaskRow, Tx], Any],
         spec: Mapping[str, Any],
         files: Sequence[NewFile],
+        prepare: Callable[[TaskRow], Awaitable[None]] | None = None,
     ) -> UUID:
         """R28 (D24, D25): a task with a run, one whose `run_uid` Postgres holds or one Postgres doesn't hold (R29),
-        after R25's lookup and R12's 404: the route's checks on the record, or on R29's state, then a reply's files
-        under the message's ID (inputs D18), then the run's `get`, then the `RunMessage` named by the message's ID,
-        with the run's label and an owner reference to it. Nothing is written in Postgres. A recorded task whose run
-        the `get` doesn't find, or finds with another uid, gets 409; an unrecorded one whose run is refused or gone,
-        R29's 404."""
+        after R25's lookup and R12's 404: the route's `prepare`, a read in a read-only transaction of its own (R34),
+        then the route's checks on the record, or on R29's state, then a reply's files under the message's ID (inputs
+        D18), then the run's `get`, then the `RunMessage` named by the message's ID, with the run's label and an owner
+        reference to it. Nothing is written in Postgres. A recorded task whose run the `get` doesn't find, or finds
+        with another uid, gets 409; an unrecorded one whose run is refused or gone, R29's 404."""
+        if prepare is not None:
+            await prepare(task)
         async with deps.store.transaction() as tx:
             await check(task, tx)
         rows = await upload(task.id, message_id, files) if files else []
@@ -462,7 +505,8 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         task's own ID (inputs D18), and no row. R25: a `request_id` that names a task is a repeat, answered with its ID
         before R5's checks, with nothing created; Postgres first, then the cluster's run of that name. inputs R6: R5's
         checks, then the uploads, then the run. M10 (R33): R5's playbook is `task_playbook`'s, then `check_task`'s other
-        checks."""
+        checks. M12 (R34): after the playbook's read, one read of the record's workspaces, which the repo's check and
+        the template's both use; a refused playbook reads none."""
         task_id = new.request_id or uuid4()
         if new.request_id is not None:
             async with deps.store.transaction(read_only=True) as tx:
@@ -473,7 +517,10 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
         with as_422():
             name = new.playbook or DEFAULT_PLAYBOOK  # R4, D36: `question` for none, or an empty name
             task_template = await task_playbook(name)
-            playbook, template = check_task(new, {name: task_template}, default=DEFAULT_PLAYBOOK, loader='the API')
+            repos = await repo_check()  # R34, after R33's read (R5's order)
+            playbook, template = check_task(
+                new, {name: task_template}, default=DEFAULT_PLAYBOOK, loader='the API', repo_check=repos
+            )
         rows = await upload(task_id, task_id, new.files) if new.files else []
         spec = {
             'playbook': playbook,
@@ -514,20 +561,28 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
     async def reply(task_id: UUID, new: NewMessage) -> Created:
         """R9: 409 unless the task can take a reply (a task is `running` while a decision is due, orchestrator R30);
         422 when the job it would start fails R5 (a task that carries a job template: the reply is its next job's
-        prompt), or for a reply above 64 KiB of UTF-8; then inputs R5's checks of its files."""
+        prompt), or for a reply above 64 KiB of UTF-8; then inputs R5's checks of its files. M12 (R34): the template's
+        repo is checked against the record's workspaces, read before the checks' transaction, in a read-only one of its
+        own; a task without a job template reads none."""
+        repos: RepoCheck = no_repo_check
+
+        async def prepare(task: TaskRow) -> None:
+            nonlocal repos
+            if task.template is not None:
+                repos = await repo_check()
 
         async def check(task: TaskRow, tx: Tx) -> None:
             if task.state not in ('done', 'failed', 'waiting'):
                 raise HTTPException(409, f'task {task_id} is {task.state}: a reply waits for its end')
             await check_idle(task, tx)
             with as_422():
-                check_reply(task, new.text)
+                check_reply(task, new.text, repo_check=repos)
                 if new.files:
                     files = [(file.name, len(file.content)) for file in new.files]
                     check_inputs(await tx.inputs_of_task(task_id), files)
 
         message_id = await post_input(
-            task_id, new.request_id, 'reply', check, {'text': new.text, 'source': new.source}, new.files
+            task_id, new.request_id, 'reply', check, {'text': new.text, 'source': new.source}, new.files, prepare
         )
         return Created(id=message_id)
 
@@ -566,6 +621,16 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
             task_id, new.request_id, 'cancel', check, {'text': new.reason, 'source': new.source}
         )
         return Created(id=message_id)
+
+    @app.get('/repos')
+    async def list_repos() -> RepoList:
+        """R35 (M12, D37): each target of a workspace the record holds with a current version, with that workspace's
+        name, read as R34 reads them; until M12's cleanup also each repo of the mounted `repos.toml` that no such
+        workspace has, with none; sorted by name, two entries of one name in their workspaces' order."""
+        found = [RepoView(name=target, workspace=workspace) for target, workspace in await recorded_repos()]
+        targets = {view.name for view in found}
+        found += [RepoView(name=name) for name in REPO_URLS if name not in targets]  # orchestrator D60
+        return RepoList(repos=sorted(found, key=lambda view: view.name))
 
     @app.get('/tasks/{task_id}/decisions')
     async def decisions(task_id: UUID) -> list[DecisionDetail]:
