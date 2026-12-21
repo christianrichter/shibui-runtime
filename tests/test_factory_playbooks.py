@@ -1,7 +1,8 @@
-"""The playbooks (docs/specs/playbooks.md A1 to A10): every playbook in `playbooks/` loads, each check of R5 refuses a
-playbook built in a temporary directory, from its folder and from its names and texts, rendering (R7 to R9) gives the
-job specs software-change's loop needs, with the repo's MCP servers (D43), the version (R6) follows the files, and a
-folder's names and texts give its playbook and version (D61). A prompt's wording is its playbook file's: the
+"""The playbooks (docs/specs/playbooks.md A1 to A12): every playbook in `playbooks/` loads, each check of R5
+refuses a playbook built in a temporary directory, from its folder and from its names and texts, rendering (R7 to R9)
+gives the job specs software-change's loop needs, with the repo's MCP servers (D43) and, for a workspace's target, its
+part of its workspace (D65), the version (R6) follows the files, and a folder's names and texts give its playbook and
+version (D61). A prompt's wording is its playbook file's: the
 tests check the properties a playbook keeps by facts, a field, a value, a command or the order of named items, never
 by a whole sentence (D46)."""
 
