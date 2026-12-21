@@ -217,12 +217,11 @@ def test_the_outcomes_schema_requires_version_and_state() -> None:
     assert schema['required'] == ['version', 'state']
 
 
-def test_a_spec_queued_with_the_removed_workspace_still_validates() -> None:
-    """contracts D15, R9: a spec queued or stored before `workspace` was removed validates as version 1, the field
-    ignored: the worker validates a queued spec this way, and the orchestrator a stored one (orchestrator R21a, R29)."""
-    spec = c.ClaudeJob.model_validate(job(workspace={'commit': 'a' * 40, 'path': 'rules/SHARED.md'}))
-    assert spec.version == 1
-    assert 'workspace' not in spec.model_dump()
+def test_a_spec_with_the_workspace_removed_on_nov_18_no_longer_validates() -> None:
+    """contracts D35, D15: a spec stored before Nov 18 2026 holds `workspace` with its old shape, which doesn't
+    validate as a `ClaudeJob` from M12 on."""
+    with pytest.raises(ValidationError):
+        c.ClaudeJob.model_validate(job(workspace={'commit': 'a' * 40, 'path': 'rules/SHARED.md'}))
 
 
 def test_credentials_default_to_true() -> None:
@@ -766,6 +765,66 @@ def test_a_workspace_observed_takes_any_value() -> None:
         constraints = ('"enum"', '"pattern"', '"maxLength"', '"minLength"', '"maxProperties"', '"propertyNames"')
         for constraint in (*constraints, '"patternProperties"', '"minimum"', '"maximum"', '"format"'):
             assert constraint not in text, (name, constraint)
+
+
+# --- the job's workspace (M12): contracts A9, R25, D35 ---
+
+JOB_WORKSPACE = {
+    'name': 'example',
+    'version': VERSION,
+    'url': 'https://github.com/example-org/web-app.git',
+    'context': [{'name': 'shared-lib', 'url': 'https://gitlab.com/example-org/shared-lib.git'}],
+    'mcp_servers': {'docs-search': CATALOG_ENTRY},
+    'rules': '- **Run the checks.**\n',
+}
+
+
+def test_a_job_is_valid_with_and_without_its_workspace() -> None:
+    """contracts A9: R25, D35: `workspace` optional, none when absent, `version` still 1; given, it round-trips with its
+    catalog entry kept whole."""
+    without = c.ClaudeJob.model_validate(job())
+    assert (without.workspace, without.version) == (None, 1)
+    spec = c.ClaudeJob.model_validate(job(workspace=JOB_WORKSPACE))
+    assert spec.version == 1
+    assert c.ClaudeJob.model_validate_json(spec.model_dump_json()) == spec
+    assert json.loads(spec.model_dump_json())['workspace'] == JOB_WORKSPACE
+    assert spec.workspace is not None
+    assert spec.workspace.context == (c.JobContextRepo(name='shared-lib', url=JOB_WORKSPACE['context'][0]['url']),)
+    empty = c.ClaudeJob.model_validate(job(workspace=JOB_WORKSPACE | {'context': [], 'mcp_servers': {}, 'rules': ''}))
+    assert empty.workspace is not None
+    assert (empty.workspace.context, empty.workspace.mcp_servers, empty.workspace.rules) == ((), {}, '')
+
+
+@pytest.mark.parametrize('field', list(JOB_WORKSPACE))
+def test_each_field_of_a_jobs_workspace_is_required(field: str) -> None:
+    """contracts A9: R25."""
+    given = {key: value for key, value in JOB_WORKSPACE.items() if key != field}
+    with pytest.raises(ValidationError):
+        c.ClaudeJob.model_validate(job(workspace=given))
+    with pytest.raises(ValidationError):
+        c.ClaudeJob.model_validate(job(workspace=JOB_WORKSPACE | {'context': [{'name': 'shared-lib'}]}))
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'name': 'Example'},
+        {'name': 'web_app'},
+        {'name': '-example'},
+        {'name': 'example\n'},
+        {'context': [{'name': 'Shared-Lib', 'url': 'u'}]},
+        {'context': [{'name': '../shared-lib', 'url': 'u'}]},
+        {'version': 'A' * 64},
+        {'version': 'a' * 63},
+        {'version': 'a' * 65},
+        {'version': 'g' * 64},
+    ],
+)
+def test_a_jobs_workspace_refuses_a_name_or_a_version_off_its_pattern(change: dict) -> None:
+    """contracts A9: R25: `name` and each context repo's `name` match NAME_PATTERN, `version` is 64 lower-case hex
+    digits."""
+    with pytest.raises(ValidationError):
+        c.ClaudeJob.model_validate(job(workspace=JOB_WORKSPACE | change))
 
 
 def test_source_takes_kubectl() -> None:
