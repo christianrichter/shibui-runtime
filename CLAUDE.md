@@ -129,8 +129,9 @@ make docs-serve             # the docs site's preview on localhost:8000
 On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
 swallows the rest of the page. Write placeholders in backticks.
 
-The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The chart's notes,
-with where a deployment's Secrets are made: `charts/CLAUDE.md`.
+The test suite needs `helm` and `jq` on PATH (`test_factory_k8s.py` renders the chart with `helm template`, and runs
+CI's step "Build the image", which reads the event's payload with `jq`). The chart's notes, with where a deployment's
+Secrets are made: `charts/CLAUDE.md`.
 
 ## Running the factory
 

@@ -566,6 +566,10 @@ dependencies at `uv.lock`'s versions, the ones CI tested: the lock exported with
 hashes, then the package with `--no-deps`, without a uv cache. The build reads no secret and clones no repo, and a
 job's `make init` downloads its dependencies (worker D28).
 
+A host's `make build` reads and writes no build cache. Its variables `cache_from=<image>` (`--cache-from`: that
+image's inline cache, read only) and `inline_cache=1` (`--build-arg BUILDKIT_INLINE_CACHE=1`: the inline cache written
+into the built image) are CI's ("CI and releases", below; [specs/k8s.md](specs/k8s.md) D56).
+
 ## CI and releases
 
 CI is the GitHub Actions workflow `.github/workflows/ci.yml` ([specs/k8s.md](specs/k8s.md) D37, R5). A push to master
@@ -576,6 +580,17 @@ checked against its SHA-256. Beside it the job `operator` runs `make operator-ch
 with the JDK from Temurin's release tarball at the Dockerfile's version, checked against its SHA-256. After both, the
 job `build` builds the two images, the runtime's (`make build`) and the operator's (`make operator-build`, from
 `operator/Dockerfile`), to show they build.
+
+The runtime image's build reads an inline cache ([specs/k8s.md](specs/k8s.md) D56): the one in the image of the
+previous master commit, `ghcr.io/christianrichter/shibui-runtime:<commit>`, the commit master was at before a push, or
+a pull request's base. The step "Build the image" reads that commit from the event's payload with `jq`, and the build
+pulls the cache without a login, so a fork's pull request reads it too. The build then reruns only the steps whose
+inputs changed, and the steps after them: a change to `src/` or `README.md` rebuilds and pushes only the steps from the
+package's copy on, about 26 MB instead of about 760 MB. It misses, and builds every step, when that image is missing or
+holds no cache, when `ubuntu:24.04`'s digest changed, or when the payload names no commit; a miss never fails the
+build. Nothing refreshes the cached steps on a schedule, so between two updates of the base image the image picks up no
+Ubuntu package updates. Only a master push that pushes the images writes the cache, into the image it pushes; a pull
+request's run, a fork's included, reads it and writes nothing.
 
 Only a push to master in `christianrichter/shibui-runtime` publishes, after these jobs succeeded, in this order:
 

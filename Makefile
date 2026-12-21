@@ -10,6 +10,12 @@ name ?= shibui-runtime
 # Launchpad's PPA (docs/RUNTIME.md, "CI and releases")
 network ?=
 
+# CI's build cache (docs/specs/k8s.md D56), both unset by default, so a host's build reads and writes none:
+# cache_from=<image> reads that image's inline cache, read only (--cache-from); inline_cache=1 writes the inline cache
+# into the built image (--build-arg BUILDKIT_INLINE_CACHE=1)
+cache_from ?=
+inline_cache ?=
+
 .PHONY: init
 init:
 	uv sync
@@ -95,10 +101,10 @@ docs-serve:
 check: lock-check init lint format-check typecheck test
 
 # shibui-runtime is the local name a shell in the image runs (docs/RUNTIME.md, "Run"); the other tag is what upload
-# pushes
+# pushes; cache_from and inline_cache are CI's (k8s D56)
 .PHONY: build
 build:
-	docker build \
+	docker build$(if $(cache_from), --cache-from=$(cache_from))$(if $(inline_cache), --build-arg BUILDKIT_INLINE_CACHE=1) \
 	$(if $(network),--network=$(network)) \
 	-f Dockerfile \
 	-t shibui-runtime \

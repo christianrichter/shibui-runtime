@@ -1,13 +1,13 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes, A12's operator Role, the workers'
 ServiceAccount and Role, and their result sidecar): what `helm template`
 renders of the chart charts/factory/ with the test values (D35), and with other values, checked directly; the
-Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
-in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator
-D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
-M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
-ConfigMap (D49); A15's chart without RabbitMQ (D50); A9's built-in playbooks as the chart's `Playbook`s (D51); from
-M12 `Workspace`'s definition, with A16's rights of the operator's Role for it (D52, D53, R2), and from its cleanup
-A16's chart without a workspace (D54). Nothing reaches a cluster."""
+Dockerfile and the workflows .github/workflows/ci.yml (D37, D56) and .github/workflows/docs.yml (D38); the operator's
+build in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s
+(operator D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2),
+and from M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a
+playbook's ConfigMap (D49); A15's chart without RabbitMQ (D50); A9's built-in playbooks as the chart's `Playbook`s
+(D51); from M12 `Workspace`'s definition, with A16's rights of the operator's Role for it (D52, D53, R2), and from its
+cleanup A16's chart without a workspace (D54). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -857,8 +857,8 @@ TEMURIN_RELEASES = 'https://github.com/adoptium/temurin25-binaries/releases/down
 
 
 def test_ci_pushes_and_deploys_only_master() -> None:
-    """k8s A4: R5's CI, D9, D37 (its M7 bullet: the operator's image); store I2's `test` job; k8s A10: D37's job
-    `operator`."""
+    """k8s A4: R5's CI, D9, D37 (its M7 bullet: the operator's image), D56's step; store I2's `test` job; k8s A10:
+    D37's job `operator`."""
     text = WORKFLOW.read_text()
     ci = yaml.safe_load(text)
     dockerfile = (ROOT / 'Dockerfile').read_text()
@@ -931,7 +931,10 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     assert build['needs'] == ['test', 'operator']
     assert 'if' not in build
     checkout, made, operator_made, push, helm_install, publish = build['steps']
-    assert made == {'name': 'Build the image', 'run': 'make build'}  # without network=host
+    assert set(made) == {'name', 'run'}
+    assert made['name'] == 'Build the image'
+    assert 'network' not in made['run']  # without network=host
+    # what it passes `make build` (D56): test_the_image_build_reads_the_previous_master_commits_cache
     assert operator_made == {'name': "Build the operator's image", 'run': 'make operator-build'}
     for step in (push, helm_install, publish):
         assert step['if'] == MASTER, step['name']
@@ -1083,16 +1086,28 @@ def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
     """k8s A4: R5, D37: `make commit-hash` prints the commit's tag; `make build` tags `<scope>/<name>:<tag>`, which
     `make upload` pushes as `<registry>/<scope>/<name>:<tag>`, by default the chart's default image; a command line
     sets each name. Operator R21: `make operator-build` and `make operator-upload` do the same for the operator's
-    image, built from operator/Dockerfile, under the same tag, registry and scope."""
+    image, built from operator/Dockerfile, under the same tag, registry and scope. D56: `make build` without
+    `cache_from` and `inline_cache` runs the command it ran before them, and each adds exactly its option."""
     repo, tag = make_repo
     env = child_env(tmp_path)
     assert yaml.safe_load((CHART / 'values.yaml').read_text())['image']['repository'] == PUBLISHED_IMAGE
     assert make(repo, env, '-s', 'commit-hash') == f'{tag}\n'
-    build = make(repo, env, '-n', 'build').replace('\\\n', ' ').split()
+    printed = make(repo, env, '-n', 'build')
+    assert printed == (
+        f'docker build \\\n \\\n-f Dockerfile \\\n-t shibui-runtime \\\n-t christianrichter/shibui-runtime:{tag} .\n'
+    )
+    build = printed.replace('\\\n', ' ').split()
     assert [build[i + 1] for i, word in enumerate(build) if word == '-t'] == [
         'shibui-runtime',
         f'christianrichter/shibui-runtime:{tag}',
     ]
+    options = {
+        f'cache_from={PUBLISHED_IMAGE}:01234567': [f'--cache-from={PUBLISHED_IMAGE}:01234567'],
+        'inline_cache=1': ['--build-arg', 'BUILDKIT_INLINE_CACHE=1'],
+        'network=host': ['--network=host'],
+    }
+    for variable, added in options.items():
+        assert make(repo, env, '-n', 'build', variable).replace('\\\n', ' ').split() == [*build[:2], *added, *build[2:]]
     assert make(repo, env, '-n', 'upload').splitlines() == [
         f'docker tag christianrichter/shibui-runtime:{tag} {PUBLISHED_IMAGE}:{tag}',
         f'docker push {PUBLISHED_IMAGE}:{tag}',
@@ -1103,7 +1118,12 @@ def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
         f'docker push registry.example.com/example-org/runtime:{tag}',
     ]
 
-    operator_build = make(repo, env, '-n', 'operator-build').replace('\\\n', ' ').split()
+    operator_printed = make(repo, env, '-n', 'operator-build')
+    assert operator_printed == (
+        'docker build \\\n \\\n-f operator/Dockerfile \\\n-t shibui-runtime-operator \\\n'
+        f'-t christianrichter/shibui-runtime-operator:{tag} .\n'
+    )
+    operator_build = operator_printed.replace('\\\n', ' ').split()
     assert operator_build[:2] == ['docker', 'build']
     assert operator_build[operator_build.index('-f') + 1] == 'operator/Dockerfile'
     assert [operator_build[i + 1] for i, word in enumerate(operator_build) if word == '-t'] == [
@@ -1302,6 +1322,92 @@ def test_each_image_push_is_tried_up_to_three_times(tmp_path: Path, case: str) -
     assert log.read_text().splitlines() == [login, *calls]
     assert [line for line in done.stdout.splitlines() if line.startswith('::')] == warnings
     assert (done.returncode == 0) == succeeds, done.stderr
+
+
+BEFORE = '0123456789abcdef0123456789abcdef01234567'  # the commit master was at before a push
+AFTER = 'fedcba9876543210fedcba9876543210fedcba98'
+BASE = '89abcdef0123456789abcdef0123456789abcdef'  # a pull request's base
+OWN = 'christianrichter/shibui-runtime'  # D37's repository
+
+# The build step's cases (D56): the event, GITHUB_REF, GITHUB_REPOSITORY, the event's payload (None: no payload file),
+# the `cache_from` and the `inline_cache` it passes `make build`, and whether it says that the build reads no cache
+BUILD_CASES = {
+    'master-push': (
+        'push',
+        'refs/heads/master',
+        OWN,
+        {'before': BEFORE, 'after': AFTER},
+        f'{PUBLISHED_IMAGE}:01234567',
+        '1',
+        False,
+    ),
+    'pull-request': (
+        'pull_request',
+        'refs/pull/7/merge',
+        OWN,
+        {'before': BEFORE, 'after': AFTER, 'pull_request': {'base': {'sha': BASE}, 'head': {'sha': AFTER}}},
+        f'{PUBLISHED_IMAGE}:89abcdef',
+        '',
+        False,
+    ),
+    'forks-master-push': (
+        'push',
+        'refs/heads/master',
+        'someone/shibui-runtime',
+        {'before': BEFORE, 'after': AFTER},
+        f'{PUBLISHED_IMAGE}:01234567',
+        '',
+        False,
+    ),
+    'other-branch-push': (  # D37's push condition holds the ref too: a push to another branch writes no cache
+        'push',
+        'refs/heads/feature',
+        OWN,
+        {'before': BEFORE, 'after': AFTER},
+        f'{PUBLISHED_IMAGE}:01234567',
+        '',
+        False,
+    ),
+    'first-master-push': (
+        'push',
+        'refs/heads/master',
+        OWN,
+        {'before': '0' * 40, 'after': AFTER},
+        f'{PUBLISHED_IMAGE}:00000000',
+        '1',
+        False,
+    ),
+    'no-commit': ('push', 'refs/heads/master', OWN, {}, '', '1', True),
+    'no-payload': ('push', 'refs/heads/master', OWN, None, '', '1', True),
+}
+
+
+@pytest.mark.parametrize('case', BUILD_CASES)
+def test_the_image_build_reads_the_previous_master_commits_cache(tmp_path: Path, case: str) -> None:
+    """k8s A4: D56: the workflow's step "Build the image", run as GitHub runs it with make stubbed, in each case of
+    BUILD_CASES."""
+    event, ref, repository, payload, cache_from, inline_cache, reads_none = BUILD_CASES[case]
+    if shutil.which('jq') is None:
+        pytest.fail('jq is not on PATH: the step "Build the image" reads the event\'s payload with jq (k8s D56)')
+    event_path = tmp_path / 'event.json'
+    if payload is not None:
+        event_path.write_text(json.dumps(payload))
+    args = tmp_path / 'make.args'
+    done = run_build_step(
+        'Build the image',
+        tmp_path,
+        tmp_path,
+        {'make': '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$MAKE_ARGS"\n'},
+        timeout=60,
+        MAKE_ARGS=str(args),
+        GITHUB_EVENT_NAME=event,
+        GITHUB_REF=ref,
+        GITHUB_REPOSITORY=repository,
+        GITHUB_EVENT_PATH=str(event_path),
+    )
+    assert done.returncode == 0, done.stderr
+    assert args.read_text().splitlines() == ['build', f'cache_from={cache_from}', f'inline_cache={inline_cache}']
+    assert ('the build reads no cache' in done.stderr) == reads_none, done.stderr
 
 
 # The chart push's cases (D37): the registry's first answer, the failing pushes, the registry's answer after a failed
