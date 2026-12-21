@@ -782,12 +782,12 @@ class _Handling:
 
     async def start(self, request: str, repo: str | None, tasks: list[TaskView]) -> Outcome:
         """R21 to R23: the repo, R17's, else the issue's newest task's (D24), else R22's from the labels and R49's
-        names, read only then, after the playbook's check; the issue read from Linear; the playbook its labels name (R22a),
-        read for every start, and with two or more none: `refused_start`, before the repos' names are read, before a
-        wait for a repo begins and before any upload; `POST /tasks` with R10's ID; the link and the outcome in one
-        transaction, the link from the answer. A 4xx is `refused_start`'s, which ends a wait for a repo (R21); a call
-        that fails for now leaves the wait and the request as they are, and the next try sends the same request with
-        the same ID (R10)."""
+        names, read only then, after the playbook's check; the issue read from Linear; the playbook its labels name
+        (R22a), read for every start, and with two or more none: `refused_start`, before the repos' names are read,
+        before a wait for a repo begins and before any upload; `POST /tasks` with R10's ID; the link and the outcome in
+        one transaction, the link from the answer. A 4xx is `refused_start`'s, which ends a wait for a repo (R21); a
+        call that fails for now leaves the wait and the request as they are, and the next try sends the same request
+        with the same ID (R10)."""
         prompt = self.prompt
         if repo is None and tasks:
             repo = tasks[-1].repo
