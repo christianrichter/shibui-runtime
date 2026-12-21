@@ -56,6 +56,7 @@ from tests.factory_fakes import repo_tables
 from tests.factory_fakes import run
 from tests.factory_fakes import success
 from tests.factory_fakes import until
+from tests.factory_workspaces import FIXTURE_URLS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -248,18 +249,19 @@ def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
     assert '--secret' not in (ROOT / 'Makefile').read_text()
 
 
-async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
-    """A9, R9."""
-    code, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
+async def test_a_job_without_workspace_fails_before_any_command(tmp_path: Path) -> None:
+    """A9, R9, R43, D54: a job whose spec has no `workspace` fails its setup, the detail saying so, and runs no command,
+    no `git clone` among them."""
+    code, _, runner = await run(tmp_path, job_spec(workspace=None), lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
-    assert "unknown repo 'other'" in failed.detail
+    assert failed.detail.startswith("the job's spec names no workspace")
     assert runner.calls == []
 
 
 async def test_a_job_with_workspace_clones_its_repo_from_the_fields_url(tmp_path: Path) -> None:
-    """A28, R43, R9, R35: a repo that the conf directory's repos.toml doesn't have, cloned from the spec's
-    `workspace.url` as it is, unchecked, then R35's sparse checkout, the ref's resolution and the checkout."""
+    """A28, R43, R9, R35: a repo cloned from the spec's `workspace.url` as it is, unchecked, then R35's sparse
+    checkout, the ref's resolution and the checkout."""
     url = 'http://git.example.org/web-app.git'  # no URL the orchestrator's check takes: the worker checks none
     spec = job_spec(repo='web-app', workspace=job_workspace(url=url, context=[]))
     code, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
@@ -278,7 +280,9 @@ async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
     """R9: a directory already at the repo path is replaced by a fresh clone."""
     old = tmp_path / 'alpha'
     (old / 'stale').mkdir(parents=True)
-    await clone_repo(FakeRunner(), 'alpha', 'master', work_root=tmp_path, redactor=NO_SECRETS)
+    await clone_repo(
+        FakeRunner(), 'alpha', 'master', work_root=tmp_path, redactor=NO_SECRETS, url=FIXTURE_URLS['alpha']
+    )
     assert not (old / 'stale').exists()
     assert (old / '.git').is_dir()
 
@@ -568,7 +572,7 @@ async def test_the_runner_kills_its_process_group_when_cancelled(tmp_path: Path)
         kill_if_alive(pid_file)
 
 
-async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path) -> None:
     """A12, R9, D9: R9's clone, its remote gone afterwards, diffs against an older commit."""
     origin = tmp_path / 'origin'
     origin.mkdir()
@@ -579,8 +583,10 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
     bare = tmp_path / 'origin.git'
     git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
 
-    monkeypatch.setitem(REPO_URLS, 'alpha', f'file://{bare}')
-    clone, _ = await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
+    url = f'file://{bare}'
+    clone, _ = await clone_repo(
+        GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS, url=url
+    )
     bare.rename(tmp_path / 'gone.git')
     git(clone, 'reset', '-q', '--soft', base)
     diff = subprocess.run(
@@ -610,9 +616,7 @@ LEFT_OUT = (
 KEPT = ('CLAUDE.md', '.claude/rules/style.md', 'other.txt')
 
 
-async def clone_origin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: Sequence[str], links: Sequence[tuple[str, str]] = ()
-) -> Path:
+async def clone_origin(tmp_path: Path, files: Sequence[str], links: Sequence[tuple[str, str]] = ()) -> Path:
     """R9's clone of the job's repo, through `clone_repo` and real git, from a bare origin without a .gitignore that
     commits `files`, each file's text its path, and `links`, each a symlink and its target; GIT_ENV reads no global
     config, so there is no global gitignore either."""
@@ -628,15 +632,16 @@ async def clone_origin(
     git(origin, 'commit', '-q', '-m', 'all')
     bare = tmp_path / 'origin.git'
     git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
-    monkeypatch.setitem(REPO_URLS, 'alpha', f'file://{bare}')
-    clone, _ = await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
-    return clone
+    url = f'file://{bare}'
+    return (
+        await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS, url=url)
+    )[0]
 
 
 @pytest.fixture
-async def sparse_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+async def sparse_clone(tmp_path: Path) -> Path:
     """A19's origin."""
-    return await clone_origin(tmp_path, monkeypatch, (*LEFT_OUT, *KEPT))
+    return await clone_origin(tmp_path, (*LEFT_OUT, *KEPT))
 
 
 def files_of(clone: Path) -> list[str]:
@@ -723,9 +728,9 @@ A20_KEPT = (
 
 
 @pytest.fixture
-async def allowlist_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+async def allowlist_clone(tmp_path: Path) -> Path:
     """A20's origin."""
-    return await clone_origin(tmp_path, monkeypatch, A20_FILES, A20_LINKS)
+    return await clone_origin(tmp_path, A20_FILES, A20_LINKS)
 
 
 async def test_every_claude_folder_keeps_only_rules_and_claude_md(allowlist_clone: Path) -> None:
@@ -769,11 +774,9 @@ A21_NESTED = (
 A21_KEPT = ('.claude/rules/r.md', '.claude/CLAUDE.md', 'sub/.claude/rules/r.md', 'sub/.claude/CLAUDE.md')
 
 
-async def test_a_claude_folder_nested_below_a_claude_folder_stays_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_claude_folder_nested_below_a_claude_folder_stays_out(tmp_path: Path) -> None:
     """A21, R35, D38."""
-    clone = await clone_origin(tmp_path, monkeypatch, (*A21_NESTED, *A21_KEPT))
+    clone = await clone_origin(tmp_path, (*A21_NESTED, *A21_KEPT))
     assert files_of(clone) == sorted(A21_KEPT)
     assert git(clone, 'status', '--porcelain') == ''
 

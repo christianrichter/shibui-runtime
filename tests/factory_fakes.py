@@ -57,9 +57,6 @@ RESULT_SCHEMA = {
 FIXTURES = Path(__file__).parent / 'fixtures' / 'factory'
 # the image's file, in the tests; its trailing blank line is the worker's to strip (R31)
 WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n\n"
-# the workspace's rules, the fixture workspace's file, which follows the image's (worker R31, D35); its trailing blank
-# line is the worker's to strip too
-WORKSPACE_RULES_TEXT = (FIXTURES / 'conf' / 'workspace.md').read_text()
 # long enough that a cut through it leaves a recognisable part (R19's redaction before the cut)
 LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
 NO_SECRETS = Redactor(())  # for the calls whose test isn't about the redaction
@@ -109,9 +106,9 @@ def make_job(**overrides: Any) -> c.ClaudeJob:
 
 
 def job_workspace(**overrides: Any) -> dict[str, Any]:
-    """A job's part of a made-up workspace (contracts R25, worker R43) for the repo `web-app`, which the fixture's
-    repos.toml doesn't have: two context repos the file doesn't have either, a catalog entry with a nested header and
-    a `${NAME}`, and rules with a trailing blank line, the worker's to strip."""
+    """A job's part of a made-up workspace (contracts R25, worker R43) for the repo `web-app`, which the fixture
+    workspace doesn't have as a target: two context repos it doesn't have either, a catalog entry with a nested header
+    and a `${NAME}`, and rules with a trailing blank line, the worker's to strip."""
     workspace: dict[str, Any] = {
         'name': 'example',
         'version': 'a' * 64,
@@ -438,33 +435,18 @@ def result_event(session_id: object, subtype: str = 'success', **fields: Any) ->
 TERMINATION_LOG = 'termination-log'  # the worker's termination file in a test's `tmp_path` (`paths`)
 
 
-def paths(
-    tmp_path: Path,
-    catalog: Mapping[str, Any] | None = None,
-    workspace: bool = True,
-    workspace_rules: bool = True,
-    conf: bool = True,
-) -> Paths:
-    """The worker's paths under `tmp_path`; with `conf` False neither conf's catalog nor its workspace.md is there."""
-    catalog_path = tmp_path / 'mcp-servers.json'
-    if conf:
-        catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
+def paths(tmp_path: Path, workspace: bool = True) -> Paths:
+    """The worker's paths under `tmp_path`."""
     scratch = tmp_path / 'scratch'
     scratch.mkdir(exist_ok=True)
     workspace_file = tmp_path / 'workspace.md'
     if workspace:  # False: the image's file is missing (worker R31)
         workspace_file.write_text(WORKSPACE_TEXT)
-    rules = tmp_path / 'conf' / 'workspace.md'
-    if workspace_rules and conf:  # False: conf's file is missing (worker R31)
-        rules.parent.mkdir(exist_ok=True)
-        rules.write_text(WORKSPACE_RULES_TEXT)
     return Paths(
         work_root=tmp_path / 'work' / 'shibui',
         claude_home=tmp_path / 'home' / '.claude',
-        mcp_catalog=catalog_path,
         scratch=scratch,
         workspace_file=workspace_file,
-        workspace_rules=rules,
         # worker R36 to R38: never the real /dev/termination-log, /tmp/factory-alive or /tmp/factory-ready
         termination_log=tmp_path / TERMINATION_LOG,
         alive_file=tmp_path / 'factory-alive',
@@ -514,10 +496,7 @@ async def run(
     lines: list[Any] | None = None,
     s3: FakeS3 | None = None,
     runner: FakeRunner | None = None,
-    catalog: dict[str, Any] | None = None,
     workspace: bool = True,
-    workspace_rules: bool = True,
-    conf: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
     start: bool = False,
@@ -539,7 +518,7 @@ async def run(
     cfg = dataclasses.replace(cfg or config(), job_file=str(path), result_dir=result_dir)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
-    p = paths(tmp_path, catalog, workspace, workspace_rules, conf)
+    p = paths(tmp_path, workspace)
     if write_transcript and isinstance(spec, dict):
         session = spec['session']
         own = session.get('session_id') or session.get('source_session_id')

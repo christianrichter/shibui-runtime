@@ -24,7 +24,6 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.storage import Storage
@@ -47,7 +46,6 @@ from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
-from tests.factory_fakes import WORKSPACE_RULES_TEXT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
@@ -69,6 +67,7 @@ from tests.factory_fakes import sigterm
 from tests.factory_fakes import sigterm_at_the_uploads
 from tests.factory_fakes import success
 from tests.factory_fakes import until
+from tests.factory_workspaces import FIXTURE_RULES
 from tests.factory_workspaces import fixture_job_workspace
 
 # I1's session and result schema (worker I1, Nov 2 2026): the stream fixture is that run's stream.jsonl
@@ -1178,19 +1177,16 @@ WIKI = {'type': 'http', 'url': 'https://wiki.example.com/mcp', 'nested': {'list'
 
 
 def workspace_job(**tools: Any) -> dict[str, Any]:
-    """A web-app job (no table of repos.toml) with its workspace's two servers, no context repo, and `tools`."""
+    """A web-app job (no target of the fixture workspace) with its workspace's two servers, no context repo, and
+    `tools`."""
     entries = job_workspace()['mcp_servers'] | {'wiki': WIKI}
     return job_spec(repo='web-app', workspace=job_workspace(context=[], mcp_servers=entries), tools=tools)
 
 
 async def test_a_jobs_workspace_gives_the_mcp_config_its_entries(tmp_path: Path) -> None:
-    """A28, R43, R14, D31: the field's entries of the spec's `tools.mcp_servers`, in their order, each as it is; conf's
-    catalog, which holds another `docs-search`, isn't read."""
+    """A28, R43, R14, D31: the field's entries of the spec's `tools.mcp_servers`, in their order, each as it is."""
     spec = workspace_job(mcp_servers=['wiki', 'docs-search'])
-    conf_entry = {'type': 'http', 'url': 'https://conf.example.com/mcp'}
-    code, _, _ = await run(
-        tmp_path, spec, catalog={'docs-search': conf_entry}, lines=success(spec['session']['session_id'])
-    )
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     argv = recorded(tmp_path)['argv']
     written = json.loads(Path(argv[argv.index('--mcp-config') + 1]).read_text())
@@ -1200,10 +1196,9 @@ async def test_a_jobs_workspace_gives_the_mcp_config_its_entries(tmp_path: Path)
 
 
 async def test_a_server_the_jobs_workspace_lacks_fails_with_setup(tmp_path: Path) -> None:
-    """A28, R43, R14: a name the field's `mcp_servers` lacks, even one conf's catalog has, fails the job with `setup`,
-    the detail naming it."""
+    """A28, R43, R14: a name the field's `mcp_servers` lacks fails the job with `setup`, the detail naming it."""
     spec = workspace_job(mcp_servers=['docs-search', 'postgres'])
-    code, _, _ = await run(tmp_path, spec, catalog={'postgres': {'type': 'http'}}, lines=success('x'))
+    code, _, _ = await run(tmp_path, spec, lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason, failed.detail) == (
         EXIT_FAILED,
@@ -1213,35 +1208,28 @@ async def test_a_server_the_jobs_workspace_lacks_fails_with_setup(tmp_path: Path
     assert not (tmp_path / 'record.json').exists()  # claude never started
 
 
-@pytest.mark.parametrize('conf_dir', ['absent', 'empty'])
-async def test_a_job_with_workspace_reads_no_conf_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conf_dir: str
-) -> None:
-    """A28, R43, D54: with the conf directory absent or empty, neither repos.toml, read through the repo maps, nor
-    `missing_workspace_file`, nor conf's catalog and workspace.md, a job with `workspace` and servers finishes; the same
-    job without the field fails with D29's line."""
+async def test_a_job_reads_no_conf_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A28, R43, D54: with FACTORY_CONF_DIR at a directory whose repos.toml, mcp-servers.json and workspace.md each
+    give other values, a job takes its clone's URL, its servers' entries and its rules from its spec's `workspace`
+    alone."""
     conf = tmp_path / 'conf-dir'
-    if conf_dir == 'empty':
-        conf.mkdir()
-    monkeypatch.setattr(repos, 'CONF_DIR', conf)
-
-    def refuse(*args: object) -> Any:
-        raise AssertionError('a conf file is read')
-
+    conf.mkdir()
+    (conf / 'repos.toml').write_text('[repos.web-app]\nurl = "https://gitlab.com/elsewhere/web-app.git"\n')
+    other = {'type': 'http', 'url': 'https://conf.example.com/mcp'}
+    (conf / 'mcp-servers.json').write_text(json.dumps({'mcpServers': {'docs-search': other}}))
+    (conf / 'workspace.md').write_text('- **A conf rule.** From the conf directory.\n')
+    monkeypatch.setenv('FACTORY_CONF_DIR', str(conf))
     spec = workspace_job(mcp_servers=['docs-search'])
-    (tmp_path / 'with').mkdir()
-    (tmp_path / 'without').mkdir()
-    with monkeypatch.context() as patched:
-        patched.setattr(repos, 'repo_maps', refuse)
-        patched.setattr(repos, 'missing_workspace_file', refuse)
-        code, _, _ = await run(tmp_path / 'with', spec, conf=False, lines=success(spec['session']['session_id']))
+    code, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    assert not (tmp_path / 'with' / 'mcp-servers.json').exists()
-    assert not (tmp_path / 'with' / 'conf' / 'workspace.md').exists()
-    without = job_spec(repo='web-app', tools={'mcp_servers': ['docs-search']})
-    code, _, _ = await run(tmp_path / 'without', without, conf=False, lines=success('x'))
-    failed = outcome_of(tmp_path / 'without')
-    assert (code, failed.reason, failed.detail) == (EXIT_FAILED, 'setup', repos.missing_workspace_file())
+    workspace = spec['workspace']
+    clone = ['git', 'clone', '--no-checkout', workspace['url'], str(tmp_path / 'work' / 'shibui' / 'web-app')]
+    assert runner.calls[0] == (clone, None)
+    argv = recorded(tmp_path)['argv']
+    written = json.loads(Path(argv[argv.index('--mcp-config') + 1]).read_text())
+    assert written == {'mcpServers': {'docs-search': workspace['mcp_servers']['docs-search']}}
+    text = (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text()
+    assert (workspace['rules'].rstrip() in text, 'A conf rule' in text) == (True, False)
 
 
 async def test_setup_failures_and_redaction(tmp_path: Path) -> None:
@@ -1274,7 +1262,7 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
     code, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     # A12, R31: the workspace file as with the credentials
-    written = WORKSPACE_TEXT.rstrip() + '\n' + WORKSPACE_RULES_TEXT.rstrip() + '\n'
+    written = WORKSPACE_TEXT.rstrip() + '\n' + FIXTURE_RULES.rstrip() + '\n'
     assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == written
     for args, env in zip(runner.commands(), runner.envs, strict=True):
         assert env is not None

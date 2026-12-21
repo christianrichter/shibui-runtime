@@ -39,7 +39,6 @@ from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.sidecar import main as sidecar_main
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.worker import job as worker_job
-from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
 
@@ -1471,25 +1470,6 @@ def test_the_test_values_hold_the_fixture_workspace() -> None:
     assert {'mcpServers': WORKSPACE_VALUES['mcpServers']} == json.loads((FIXTURE_CONF / 'mcp-servers.json').read_text())
     assert WORKSPACE_VALUES['rules'] == (FIXTURE_CONF / 'workspace.md').read_text()
     assert set(WORKSPACE_VALUES) == {'repos', 'mcpServers', 'rules'}
-
-
-def test_the_rendered_workspace_reads_back_as_the_values(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
-    """k8s A9: D35: factory-conf's repos.toml, read by `repos.load_repos`, and its mcp-servers.json, read as
-    `select_mcp_servers` reads it, equal the values; its workspace.md is `rules`."""
-    data = by_kind(rendered, 'ConfigMap')['factory-conf']['data']
-    assert set(data) == set(CONF_KEYS)
-    tables = WORKSPACE_VALUES['repos']
-    assert tomllib.loads(data['repos.toml']) == {'repos': tables}
-    assert repos.load_repos(data['repos.toml']) == (
-        {name: table['url'] for name, table in tables.items()},
-        {name: tuple(table.get('context', ())) for name, table in tables.items()},
-        {name: tuple(table.get('mcp_servers', ())) for name, table in tables.items()},
-    )
-    catalog = tmp_path / 'mcp-servers.json'
-    catalog.write_text(data['mcp-servers.json'])
-    servers = WORKSPACE_VALUES['mcpServers']
-    assert select_mcp_servers(tuple(servers), catalog) == {'mcpServers': servers}
-    assert data['workspace.md'] == WORKSPACE_VALUES['rules']
 
 
 def test_without_servers_or_rules_the_catalog_and_the_rules_are_empty(tmp_path: Path) -> None:
