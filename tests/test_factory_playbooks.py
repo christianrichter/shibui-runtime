@@ -1438,15 +1438,15 @@ def shape_and_plan_renders(books: dict[str, Playbook]) -> tuple[History, list[Re
 
 
 def test_shape_and_plan_tell_only_the_commands_their_tools_allow(books: dict[str, Playbook]) -> None:
-    """R17 (D24, D28): the commands shape's and plan's prompts, new and resumed, say Bash runs are exactly their
-    `Bash(<command> *)` rules, and the tools they name, Read, Grep and Glob, are allowed."""
+    """R17 (D24, D28, D66): the commands shape's and plan's prompts, new and resumed, say Bash runs are exactly their
+    `Bash(<command> *)` rules, and the tools they name, Read, Grep, Glob, WebSearch and WebFetch, are allowed."""
     _history, renders = shape_and_plan_renders(books)
     for job in renders:
         paragraph = next(p for p in (job.spec.prompt or '').split('\n\n') if '`git log`' in p)
         named = [n for n in re.findall(r'`([^`]+)`', paragraph) if n not in ('git -C', ';', '&&', 'cd')]
         rules = [r for r in job.spec.tools.allowed_tools if r.startswith('Bash(')]
         assert sorted(f'Bash({n} *)' for n in named) == sorted(rules), job.template
-        for tool in ('Read', 'Grep', 'Glob'):
+        for tool in ('Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'):
             assert (re.search(rf'\b{tool}\b', paragraph) is not None, tool in job.spec.tools.allowed_tools) == (
                 True,
                 True,

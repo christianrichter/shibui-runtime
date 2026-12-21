@@ -726,6 +726,21 @@ Christian's, Dec 20 2026, with M12's spec:
   a missing server shows at the render, before a pod starts, where the worker's setup failed it, and the templates and
   the playbooks don't change.
 
+Christian's, Dec 21 2026:
+
+- **D66** software-change's shape and plan search and fetch the web, with WebSearch and WebFetch, for any site, as
+  research does. Why: a spec or a plan that depends on an outside tool or API (an endpoint's fields, a command's flags,
+  what a registry keeps) couldn't check it, so it guessed, or waited for the router to start a research job and resume
+  it with the answer; on Dec 21 2026 a plan job said it couldn't run WebSearch or WebFetch.
+  - Their `allowed_tools` name `WebSearch` and `WebFetch`. Nothing else in their tools changes: still no GitLab or
+    GitHub token (`credentials: false`, D27), still no edits, the same Bash commands (D24, D28).
+  - Their prompts name the two tools beside Read, Grep and Glob (R17), and set no rule on when to use them.
+  - research stays as it is, and so do the router's rules that start it.
+  - Accepted: implement resumes plan's session (R16), so a page plan read stays in the context of a job with Bash and
+    the tokens. implement can already fetch any page with `curl` through Bash, and Christian approves the plan before
+    implement runs. Only shape resumes shape's session.
+  - Only software-change changes: small-change has neither template, and the other built-in playbooks keep their tools.
+
 ## Requirements
 
 ### The format
@@ -918,9 +933,9 @@ matter's (D46).
   - Credentials "no" is `credentials: false` ([worker](worker.md) R32: no GitLab or GitHub token, D27); "yes" is the
     default.
   - What the tools let a job do (D10, D24, D28, D30, D32):
-    - shape and plan edit nothing; they read with Read, Grep and Glob, and run in Bash only the read-only commands
-      their prompts name (D24, D28). An allowed `git grep` can still run any program, through `-O<cmd>`
-      (`--open-files-in-pager`), and no deny entry refuses it (D28).
+    - shape and plan edit nothing; they read with Read, Grep and Glob, search and fetch the web (D66), and run in Bash
+      only the read-only commands their prompts name (D24, D28). An allowed `git grep` can still run any program,
+      through `-O<cmd>` (`--open-files-in-pager`), and no deny entry refuses it (D28).
     - research edits nothing, runs a few read-only commands, and searches and fetches the web; ask has no tool at all.
     - implement and fix edit and run Bash, and their deny lists refuse a merge, an approval, a forced push and a push to
       master or main, on both forges (DESIGN.md "Guards": never a merge or an approval; a push to the default branch is
@@ -956,9 +971,9 @@ matter's (D46).
   - no prompt restates the workspace file's rules about a job's environment, or gives an example that holds for
     runtime alone (D47);
   - shape and plan: the commands their prompts say Bash runs are exactly those their tools allow, and the tools they
-    name to read files are allowed (D24, D28); new and resumed, before their steps, they name the MR's branch,
-    `factory/{{ task.short }}` (D14, D29). shape's new prompt holds the conversation, its resumed one the newest
-    message. shape's step 2 names the spec's section "Left to the plan", for the gaps in how the change is built;
+    name to read files and the web are allowed (D24, D28, D66); new and resumed, before their steps, they name the
+    MR's branch, `factory/{{ task.short }}` (D14, D29). shape's new prompt holds the conversation, its resumed one the
+    newest message. shape's step 2 names the spec's section "Left to the plan", for the gaps in how the change is built;
     plan's step 2 lets the plan decide its items, and its step 3 has `summary` name each choice (D58);
   - plan: new, the spec; resumed (D18), Christian's newest `reply` or `approval` text (a rejection's included) before
     its steps and, when the job whose session it resumes failed, that job's
@@ -1127,7 +1142,7 @@ Offline, in CI:
 - **A2** `tests/test_factory_playbooks.py`: R4, R7 and R8, offline.
 - **A3** `tests/test_factory_playbooks.py`: R9 and D18, offline.
 - **A4** `tests/test_factory_playbooks.py`: R15 to R18, D6, D18, D19, D21, D28, D30 to D32, D34, D36, D40, D46 to D52,
-  D54 to D56, D59, D62, D64 and [linear](linear.md) D29, offline.
+  D54 to D56, D59, D62, D64, D66 and [linear](linear.md) D29, offline.
 - **A5** `tests/test_factory_playbooks.py`: R6 and D60, offline.
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
