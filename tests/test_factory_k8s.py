@@ -1359,6 +1359,15 @@ BUILD_CASES = {
         '',
         False,
     ),
+    'other-branch-push': (  # D37's push condition holds the ref too: a push to another branch writes no cache
+        'push',
+        'refs/heads/feature',
+        OWN,
+        {'before': BEFORE, 'after': AFTER},
+        f'{PUBLISHED_IMAGE}:01234567',
+        '',
+        False,
+    ),
     'first-master-push': (
         'push',
         'refs/heads/master',

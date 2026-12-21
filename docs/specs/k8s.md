@@ -902,7 +902,8 @@ Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads wha
 the chart `charts/factory/` (D35) with `tests/fixtures/factory/chart-values.yaml`, which holds a deployment's settings
 (a node for `postgres`, the orchestrator's Linear keys, `linear.enabled: true` (D36), both Ingresses as R7 has them) and
 no workspace (D54), and what it renders with other values, and checks the rendered objects alone, copying no value that
-a requirement or decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
+a requirement or decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it, and without `jq`
+the test of D56's step "Build the image" does, naming it.
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, with D35's ServiceAccount off and on, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17, D18, D23, D24, D28, D29, D34, orchestrator
