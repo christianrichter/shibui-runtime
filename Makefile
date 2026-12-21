@@ -56,7 +56,7 @@ operator-check:
 operator-format:
 	cd operator && ./gradlew spotlessApply
 
-# the definitions of FactoryJob, JobResult, PlaybookRun, RunMessage and Playbook
+# the definitions of FactoryJob, JobResult, PlaybookRun, RunMessage, Playbook and Workspace
 # (charts/factory/crds/<plural>.shibui-runtime.crichter.io-v1.yml), generated from the operator's Java classes;
 # `make operator-check` fails when one is stale (operator R22)
 .PHONY: operator-crd

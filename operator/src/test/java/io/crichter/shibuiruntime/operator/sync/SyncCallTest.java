@@ -1,6 +1,7 @@
 package io.crichter.shibuiruntime.operator.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
@@ -12,8 +13,8 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Operator R22 and contracts R19, R22, R23: the sync call's, the run call's and the playbook call's classes, generated
- * from the contracts' JSON Schemas.
+ * Operator R22 and contracts R19, R22 to R24: the sync call's, the run call's, the playbook call's and the workspace
+ * call's classes, generated from the contracts' JSON Schemas.
  */
 class SyncCallTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
@@ -131,6 +132,83 @@ class SyncCallTest {
         assertEquals(
                 List.of(1, false, "abc", "job.md: broken"),
                 List.of(answer.getVersion(), answer.getReady(), answer.getPlaybookVersion(), answer.getMessage()));
+    }
+
+    /**
+     * Contracts R24: `WorkspaceObserved` as the workspace controller builds it, `repos` a map of name to
+     * `WorkspaceRepo`, the untyped fields given the resource's maps, lists and string, each catalog entry its own
+     * object, unchanged; a repo without `context` or `mcpServers` leaves them out.
+     */
+    @Test
+    void writesAWorkspaceAsTheContractNamesItsFields() {
+        String entry = """
+                {"type": "stdio", "command": "npx", "args": ["-y", "x"], "env": {"TOKEN": "${DOCS_TOKEN}"},
+                 "timeout": 2.5, "enabled": true, "note": null, "nested": {"deeper": [1, {"x": "y"}]}}
+                """;
+        WorkspaceRepo web = new WorkspaceRepo();
+        web.setUrl("https://github.com/example-org/web-app.git");
+        web.setContext(List.of("shared-lib"));
+        web.setMcpServers(List.of("docs-search"));
+        WorkspaceRepo shared = new WorkspaceRepo();
+        shared.setUrl("https://gitlab.com/example-org/shared-lib.git");
+        Repos repos = new Repos();
+        repos.setAdditionalProperty("web-app", web);
+        repos.setAdditionalProperty("shared-lib", shared);
+        Map<String, JsonNode> catalog = new LinkedHashMap<>();
+        catalog.put("docs-search", SERIALIZATION.unmarshal(entry, JsonNode.class));
+        WorkspaceSpec spec = new WorkspaceSpec();
+        spec.setRepos(repos);
+        spec.setContextRepos(Map.of("style-guide", Map.of("url", "https://github.com/example-org/style-guide.git")));
+        spec.setMcpServers(catalog);
+        spec.setRules("- **Run the checks.**\n");
+        WorkspaceObserved observed = new WorkspaceObserved();
+        observed.setSpec(spec);
+        observed.setDeleted(false);
+        String expected = """
+                {"version": 1, "deleted": false,
+                 "spec": {"repos": {"web-app": {"url": "https://github.com/example-org/web-app.git",
+                                                "context": ["shared-lib"], "mcpServers": ["docs-search"]},
+                                    "shared-lib": {"url": "https://gitlab.com/example-org/shared-lib.git"}},
+                          "contextRepos": {"style-guide": {"url": "https://github.com/example-org/style-guide.git"}},
+                          "mcpServers": {"docs-search": %s},
+                          "rules": "- **Run the checks.**\\n"}}
+                """.formatted(entry);
+        JsonNode written = SERIALIZATION.unmarshal(SERIALIZATION.asJson(observed), JsonNode.class);
+        assertEquals(SERIALIZATION.unmarshal(expected, JsonNode.class), written);
+        List<String> names = new ArrayList<>();
+        written.path("spec").path("repos").propertyNames().forEach(names::add);
+        assertEquals(List.of("web-app", "shared-lib"), names);
+    }
+
+    /** Contracts R24: the workspace's version is `workspace_version`, the contract's `version` 1, with the counts. */
+    @Test
+    void readsAWorkspaceAnswer() {
+        WorkspaceAnswer answer = SERIALIZATION.unmarshal("""
+                {"version": 1, "ready": false, "workspace_version": "abc", "message": "web-app: broken",
+                 "repos": 2, "context_repos": 1, "mcp_servers": 0}
+                """, WorkspaceAnswer.class);
+        assertEquals(
+                List.of(1, false, "abc", "web-app: broken", 2, 1, 0),
+                List.of(
+                        answer.getVersion(),
+                        answer.getReady(),
+                        answer.getWorkspaceVersion(),
+                        answer.getMessage(),
+                        answer.getRepos(),
+                        answer.getContextRepos(),
+                        answer.getMcpServers()));
+    }
+
+    /** Contracts R22: `RunAnswer`'s `workspace`, null when the answer has none. */
+    @Test
+    void readsARunAnswersWorkspace() {
+        assertEquals(
+                "example",
+                SERIALIZATION
+                        .unmarshal("{\"recorded\": true, \"workspace\": \"example\"}", RunAnswer.class)
+                        .getWorkspace());
+        assertNull(
+                SERIALIZATION.unmarshal("{\"recorded\": true}", RunAnswer.class).getWorkspace());
     }
 
     @Test

@@ -5,8 +5,9 @@ Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflow
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator
 D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
 M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
-ConfigMap (D49); A15's chart without RabbitMQ (D50); A9's built-in playbooks as the chart's `Playbook`s (D51). Nothing
-reaches a cluster."""
+ConfigMap (D49); A15's chart without RabbitMQ (D50); A9's built-in playbooks as the chart's `Playbook`s (D51); from
+M12 `Workspace`'s definition, with A16's rights of the operator's Role for it (D52, D53, R2). Nothing reaches a
+cluster."""
 
 from __future__ import annotations
 
@@ -1512,7 +1513,8 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
     the operator's rights for the runs and their messages (R2), `delete` on `playbookruns` and not on `playbooks`
     (operator D36), factory-api's Role, `playbookruns` and `runmessages` create and get alone, and its RoleBinding (R2,
     D43), and from M9's cleanup no Role of the orchestrator's (R2; orchestrator D49); A14: the operator's `playbooks` and
-    `playbooks/status`, which no other Role names (R2, D47)."""
+    `playbooks/status`, which no other Role names (R2, D47); A16: the operator's `workspaces` and `workspaces/status`,
+    which no other Role names either (R2, D52)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1546,9 +1548,9 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
                 'resources': ['playbookruns'],
                 'verbs': ['get', 'list', 'watch', 'update', 'patch', 'delete'],
             },
-            {  # A14: `playbooks` from M10
+            {  # A14: `playbooks` from M10; A16: `workspaces` from M12
                 'apiGroups': ['shibui-runtime.crichter.io'],
-                'resources': ['playbooks'],
+                'resources': ['playbooks', 'workspaces'],
                 'verbs': ['get', 'list', 'watch', 'update', 'patch'],
             },
             {
@@ -1558,7 +1560,7 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
             },
             {
                 'apiGroups': ['shibui-runtime.crichter.io'],
-                'resources': ['playbookruns/status', 'runmessages/status', 'playbooks/status'],
+                'resources': ['playbookruns/status', 'runmessages/status', 'playbooks/status', 'workspaces/status'],
                 'verbs': ['update', 'patch'],
             },
             {'apiGroups': [''], 'resources': ['pods'], 'verbs': ['get', 'list', 'watch']},
@@ -1583,6 +1585,12 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
         for name, role in by_kind(rendered, 'Role').items()
         for rule in role['rules']
         if {'playbooks', 'playbooks/status'} & set(rule['resources'])
+    } == {'factory-operator'}
+    assert {  # A16: D52
+        name
+        for name, role in by_kind(rendered, 'Role').items()
+        for rule in role['rules']
+        if {'workspaces', 'workspaces/status'} & set(rule['resources'])
     } == {'factory-operator'}
     for name in roles:
         binding = by_kind(rendered, 'RoleBinding')[name]
@@ -1789,6 +1797,7 @@ JOB_RESULT_CRD = 'jobresults.shibui-runtime.crichter.io'
 RUN_CRD = 'playbookruns.shibui-runtime.crichter.io'
 MESSAGE_CRD = 'runmessages.shibui-runtime.crichter.io'
 PLAYBOOK_CRD = 'playbooks.shibui-runtime.crichter.io'
+WORKSPACE_CRD = 'workspaces.shibui-runtime.crichter.io'
 
 
 def test_the_operators_build_is_pinned() -> None:
@@ -1842,14 +1851,15 @@ def test_the_operators_check_runs_its_gates() -> None:
 
 def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
     """k8s A10, D40; operator D4, R4's `job` (D5), R5's `outcome` (D21), R22: the committed definitions, `FactoryJob`'s,
-    from M8b `JobResult`'s (D24), from M9 `PlaybookRun`'s and `RunMessage`'s (k8s A13, D45) and from M10 `Playbook`'s
-    (k8s A14, D48), which `helm template` doesn't render."""
+    from M8b `JobResult`'s (D24), from M9 `PlaybookRun`'s and `RunMessage`'s (k8s A13, D45), from M10 `Playbook`'s
+    (k8s A14, D48) and from M12 `Workspace`'s (k8s A16, D53), which `helm template` doesn't render."""
     assert sorted(path.name for path in CRDS.iterdir()) == [
         f'{CRD}-v1.yml',
         f'{JOB_RESULT_CRD}-v1.yml',
         f'{RUN_CRD}-v1.yml',
         f'{PLAYBOOK_CRD}-v1.yml',
         f'{MESSAGE_CRD}-v1.yml',
+        f'{WORKSPACE_CRD}-v1.yml',
     ]
     [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
     assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
@@ -2060,6 +2070,74 @@ def test_the_playbook_definition() -> None:
     assert set(status) == {'version', 'observedGeneration', 'conditions'}
     assert status['version'] == {'type': 'string'}
     assert 'x-kubernetes-validations' not in json.dumps(schema)
+    assert enums(schema) == []
+
+
+def test_the_workspace_definition() -> None:
+    """k8s A16, D53; operator D37, R37: `Workspace`'s committed definition, its names, the `status` subresource, its
+    printer columns with integer counts, the spec's fields with their JSON types and required fields, the catalog's
+    entries each kept whole, the status's fields with integer counts, and no rule on the name, the keys, the URLs or the
+    size."""
+    [crd] = [document for document in yaml.safe_load_all((CRDS / f'{WORKSPACE_CRD}-v1.yml').read_text()) if document]
+    assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
+        'apiextensions.k8s.io/v1',
+        'CustomResourceDefinition',
+        WORKSPACE_CRD,
+    )
+    spec = crd['spec']
+    assert (spec['group'], spec['scope']) == ('shibui-runtime.crichter.io', 'Namespaced')
+    assert (spec['names']['kind'], spec['names']['plural'], spec['names']['shortNames']) == (
+        'Workspace',
+        'workspaces',
+        ['ws'],
+    )
+    [version] = spec['versions']
+    assert (version['name'], version['served'], version['storage']) == ('v1alpha1', True, True)
+    assert version['subresources'] == {'status': {}}
+    assert columns(version) == {
+        'Ready': ('.status.conditions[?(@.type=="Ready")].status', 'string'),
+        'Repos': ('.status.repos', 'integer'),
+        'Context': ('.status.contextRepos', 'integer'),
+        'MCP': ('.status.mcpServers', 'integer'),
+        'Version': ('.status.version', 'string'),
+        'Age': ('.metadata.creationTimestamp', 'date'),
+    }
+    schema = version['schema']['openAPIV3Schema']
+    assert schema['required'] == ['spec']
+    string = {'type': 'string'}
+    names = {'items': string, 'type': 'array'}
+    assert schema['properties']['spec'] == {
+        'properties': {
+            'repos': {
+                'additionalProperties': {
+                    'properties': {'url': string, 'context': names, 'mcpServers': names},
+                    'required': ['url'],
+                    'type': 'object',
+                },
+                'type': 'object',
+            },
+            'contextRepos': {
+                'additionalProperties': {'properties': {'url': string}, 'required': ['url'], 'type': 'object'},
+                'type': 'object',
+            },
+            'mcpServers': {
+                'additionalProperties': {'type': 'object', 'x-kubernetes-preserve-unknown-fields': True},
+                'type': 'object',
+            },
+            'rules': string,
+        },
+        'required': ['repos'],
+        'type': 'object',
+    }
+    status = schema['properties']['status']['properties']
+    assert set(status) == {'version', 'repos', 'contextRepos', 'mcpServers', 'observedGeneration', 'conditions'}
+    assert status['version'] == string
+    for count in ('repos', 'contextRepos', 'mcpServers'):
+        assert status[count]['type'] == 'integer', count
+    text = json.dumps(schema)
+    sizes = ('minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties')
+    for rule in ('x-kubernetes-validations', 'pattern', 'minimum', 'maximum', *sizes):
+        assert rule not in text, rule
     assert enums(schema) == []
 
 

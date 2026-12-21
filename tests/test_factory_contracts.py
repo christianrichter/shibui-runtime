@@ -9,6 +9,7 @@ from uuid import UUID
 from uuid import uuid4
 
 import pytest
+import yaml
 from pydantic import TypeAdapter
 from pydantic import ValidationError
 
@@ -17,6 +18,9 @@ from shibui_runtime.factory import schemas
 from shibui_runtime.factory.api_models import NewTask
 
 SCHEMA_DIR = Path(__file__).resolve().parents[1] / 'docs' / 'specs' / 'schemas'
+WORKSPACE_DEFINITION = (
+    Path(__file__).resolve().parents[1] / 'charts' / 'factory' / 'crds' / 'workspaces.shibui-runtime.crichter.io-v1.yml'
+)
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 RESULT_SCHEMA = {'type': 'object', 'properties': {'verdict': {'type': 'string'}}, 'required': ['verdict']}
 
@@ -614,6 +618,154 @@ def test_a_playbook_observed_takes_any_file() -> None:
     constraints = ('"enum"', '"pattern"', '"maxLength"', '"minLength"', '"maxProperties"', '"propertyNames"')
     for constraint in (*constraints, '"patternProperties"', '"format"'):
         assert constraint not in text, constraint
+
+
+def test_a_run_answers_workspace_is_optional() -> None:
+    """contracts A9: R22's `workspace`, optional and none by default, and none in a refused answer."""
+    assert 'workspace' not in schema_of('run-answer')['required']
+    assert c.RunAnswer.model_validate(run_answer()).workspace is None
+    assert c.RunAnswer.model_validate({'recorded': False, 'refused': 'no playbook named x'}).workspace is None
+    answer = c.RunAnswer.model_validate(run_answer(workspace='example'))
+    assert answer.workspace == 'example'
+    assert json.loads(answer.model_dump_json())['workspace'] == 'example'
+    assert json.loads(c.RunAnswer(recorded=True).model_dump_json())['workspace'] is None
+
+
+# --- the workspace call (M12): contracts A9, R24, D35 ---
+
+# a catalog entry with nested objects, a list, a float, a bool and a null, which the shapes keep whole
+CATALOG_ENTRY = {
+    'type': 'stdio',
+    'command': 'npx',
+    'args': ['-y', '@example/docs-search'],
+    'env': {'DOCS_TOKEN': '${DOCS_TOKEN}'},
+    'timeout': 2.5,
+    'enabled': True,
+    'note': None,
+    'nested': {'deeper': [1, {'x': 'y'}]},
+}
+WORKSPACE_SPEC = {
+    'repos': {
+        'web-app': {'url': 'https://github.com/example-org/web-app.git', 'context': ['shared-lib', 'style-guide']},
+        'shared-lib': {'url': 'https://gitlab.com/example-org/shared-lib.git', 'mcpServers': ['docs-search']},
+    },
+    'contextRepos': {'style-guide': {'url': 'https://github.com/example-org/style-guide.git'}},
+    'mcpServers': {'docs-search': CATALOG_ENTRY},
+    'rules': '- **Run the checks.**\n',
+}
+
+
+def test_the_workspace_calls_shapes_round_trip() -> None:
+    """contracts A9: R24, D35; `version` 1, written by default, and the definition's camelCase names."""
+    observed_workspace = c.WorkspaceObserved.model_validate({'spec': WORKSPACE_SPEC, 'deleted': False})
+    answer = c.WorkspaceAnswer.model_validate(
+        {'ready': True, 'workspace_version': VERSION, 'repos': 2, 'context_repos': 1, 'mcp_servers': 1}
+    )
+    assert c.WorkspaceObserved.model_validate_json(observed_workspace.model_dump_json()) == observed_workspace
+    assert c.WorkspaceAnswer.model_validate_json(answer.model_dump_json()) == answer
+    assert (observed_workspace.version, answer.version) == (1, 1)
+    written = json.loads(observed_workspace.model_dump_json(exclude_none=True))
+    assert written == {'version': 1, 'spec': WORKSPACE_SPEC, 'deleted': False}
+    assert json.loads(answer.model_dump_json()) == {
+        'version': 1,
+        'ready': True,
+        'workspace_version': VERSION,
+        'message': None,
+        'repos': 2,
+        'context_repos': 1,
+        'mcp_servers': 1,
+    }
+
+
+def test_the_workspace_calls_required_and_optional_fields() -> None:
+    """contracts A9: R24's required and optional fields: `spec` and `deleted`; `ready`; `repos` and each `url`; every
+    other field optional, none when absent."""
+    observed_schema = schema_of('workspace-observed')
+    definitions = observed_schema['$defs']
+    assert observed_schema['required'] == ['spec', 'deleted']
+    assert definitions['WorkspaceSpec']['required'] == ['repos']
+    assert definitions['WorkspaceRepo']['required'] == ['url']
+    assert definitions['ContextRepo']['required'] == ['url']
+    assert schema_of('workspace-answer')['required'] == ['ready']
+    bare = c.WorkspaceObserved.model_validate({'spec': {'repos': {}}, 'deleted': True})
+    assert (bare.spec.contextRepos, bare.spec.mcpServers, bare.spec.rules) == (None, None, None)
+    nulls = {
+        'spec': {
+            'repos': {'a': {'url': 'u', 'context': None, 'mcpServers': None}},
+            'contextRepos': None,
+            'mcpServers': None,
+            'rules': None,
+        },
+        'deleted': False,
+    }
+    assert c.WorkspaceObserved.model_validate(nulls).spec.repos['a'] == c.WorkspaceRepo(url='u')
+    for missing in (
+        {'deleted': False},
+        {'spec': {'repos': {}}},
+        {'spec': {}, 'deleted': False},
+        {'spec': {'repos': {'a': {}}}, 'deleted': False},
+        {'spec': {'repos': {}, 'contextRepos': {'b': {}}}, 'deleted': False},
+    ):
+        with pytest.raises(ValidationError):
+            c.WorkspaceObserved.model_validate(missing)
+    answer = c.WorkspaceAnswer.model_validate({'ready': False})
+    assert (
+        answer.workspace_version,
+        answer.message,
+        answer.repos,
+        answer.context_repos,
+        answer.mcp_servers,
+    ) == (None, None, None, None, None)
+    for body in ({}, {'ready': None}, {'workspace_version': VERSION}):
+        with pytest.raises(ValidationError):
+            c.WorkspaceAnswer.model_validate(body)
+    assert c.WorkspaceAnswer.model_validate({'ready': True, 'added_later': 'x'}).ready is True
+    assert (
+        c.WorkspaceObserved.model_validate({'spec': {'repos': {}}, 'deleted': False, 'added_later': 1}).deleted is False
+    )
+
+
+def test_a_workspace_answers_version_is_the_contracts() -> None:
+    """contracts A9: R24: the workspace's version is `workspace_version`, and `version` the contract's, 1, as every
+    call shape's."""
+    fields = {'version', 'ready', 'workspace_version', 'message', 'repos', 'context_repos', 'mcp_servers'}
+    assert set(c.WorkspaceAnswer.model_fields) == fields
+    assert set(schema_of('workspace-answer')['properties']) == fields
+    assert schema_of('workspace-answer')['properties']['version']['const'] == 1
+    assert schema_of('workspace-observed')['properties']['version']['const'] == 1
+    with pytest.raises(ValidationError):
+        c.WorkspaceAnswer.model_validate({'ready': True, 'version': VERSION})
+
+
+def test_a_workspace_specs_names_are_the_definitions() -> None:
+    """contracts A9: R24, `WorkspaceSpec`'s, `WorkspaceRepo`'s and `ContextRepo`'s fields are the committed definition's
+    (operator R37)."""
+    [crd] = [document for document in yaml.safe_load_all(WORKSPACE_DEFINITION.read_text()) if document]
+    spec = crd['spec']['versions'][0]['schema']['openAPIV3Schema']['properties']['spec']
+    assert set(c.WorkspaceSpec.model_fields) == set(spec['properties'])
+    assert set(c.WorkspaceRepo.model_fields) == set(spec['properties']['repos']['additionalProperties']['properties'])
+    assert set(c.ContextRepo.model_fields) == set(
+        spec['properties']['contextRepos']['additionalProperties']['properties']
+    )
+
+
+def test_a_workspace_observed_takes_any_value() -> None:
+    """contracts A9: R24, none of the orchestrator's rules: no pattern, minimum or size, and nothing on a catalog
+    entry's fields, which comes back whole."""
+    odd = {
+        'repos': {'Not A Name!': {'url': '', 'context': ['', 'x' * 300], 'mcpServers': ['nowhere']}},
+        'contextRepos': {'..': {'url': 'not a url'}},
+        'mcpServers': {'': {}, 'docs-search': CATALOG_ENTRY},
+        'rules': 'x' * (1024 * 1024),
+    }
+    observed_workspace = c.WorkspaceObserved.model_validate({'spec': odd, 'deleted': False})
+    assert json.loads(observed_workspace.model_dump_json())['spec']['mcpServers'] == odd['mcpServers']
+    assert observed_workspace.spec.repos['Not A Name!'].context == ('', 'x' * 300)
+    for name in ('workspace-observed', 'workspace-answer'):
+        text = json.dumps(schema_of(name))
+        constraints = ('"enum"', '"pattern"', '"maxLength"', '"minLength"', '"maxProperties"', '"propertyNames"')
+        for constraint in (*constraints, '"patternProperties"', '"minimum"', '"maximum"', '"format"'):
+            assert constraint not in text, (name, constraint)
 
 
 def test_source_takes_kubectl() -> None:

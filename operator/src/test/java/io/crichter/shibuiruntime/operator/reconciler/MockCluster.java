@@ -15,6 +15,8 @@ import io.crichter.shibuiruntime.operator.resource.PlaybookSpec;
 import io.crichter.shibuiruntime.operator.resource.RunMessage;
 import io.crichter.shibuiruntime.operator.resource.RunMessageSpec;
 import io.crichter.shibuiruntime.operator.resource.RunMessageType;
+import io.crichter.shibuiruntime.operator.resource.Workspace;
+import io.crichter.shibuiruntime.operator.resource.WorkspaceSpec;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ContainerState;
 import io.fabric8.kubernetes.api.model.ContainerStateBuilder;
@@ -45,16 +47,20 @@ import io.fabric8.mockwebserver.MockWebServer;
 import io.fabric8.mockwebserver.ServerRequest;
 import io.fabric8.mockwebserver.ServerResponse;
 import io.fabric8.mockwebserver.http.Headers;
+import io.fabric8.mockwebserver.http.MockResponse;
 import io.fabric8.mockwebserver.http.RecordedRequest;
 import io.fabric8.mockwebserver.utils.ResponseProvider;
 import io.javaoperatorsdk.operator.Operator;
 import io.javaoperatorsdk.operator.RegisteredController;
 import io.javaoperatorsdk.operator.api.config.ControllerConfiguration;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,14 +73,15 @@ import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's, A2's, A5's to A8's cluster: fabric8's mock server in CRUD mode, with the committed definitions of
- * FactoryJob, JobResult, PlaybookRun, RunMessage and Playbook applied, so the `status` subresources behave as on a
- * cluster (the definitions' CEL rules aren't run), the operator's access review (R2a) answered, the orchestrator's sync
- * call, run call and playbook call stubbed, and the operator on it, the three controllers registered as it runs
- * (FactoryJobReconciler.register, PlaybookRunReconciler.register, PlaybookReconciler.register, the last two with the
- * maximum intervals a test may set, the run controller with the ended run's lifetime a test may set too), with JOSDK's
- * default concurrency and no leader election. Nothing runs Jobs or pods,
- * and no garbage collector deletes what an owner reference names: the tests play the Job controller and the kubelet.
+ * Operator A1's, A2's, A5's to A9's cluster: fabric8's mock server in CRUD mode, with the committed definitions of
+ * FactoryJob, JobResult, PlaybookRun, RunMessage, Playbook and Workspace applied, so the `status` subresources behave as
+ * on a cluster (the definitions' CEL rules and types aren't checked), the operator's access review (R2a) answered, the
+ * orchestrator's sync call, run call, playbook call and workspace call stubbed, and the operator on it, the four
+ * controllers registered as it runs (FactoryJobReconciler.register, PlaybookRunReconciler.register,
+ * PlaybookReconciler.register, WorkspaceReconciler.register, the last three with the maximum intervals a test may set,
+ * the run controller with the ended run's lifetime a test may set too), with JOSDK's default concurrency and no leader
+ * election. Nothing runs Jobs or pods, and no garbage collector deletes what an owner reference names: the tests play
+ * the Job controller and the kubelet.
  */
 public final class MockCluster implements AutoCloseable {
     public static final String NAMESPACE = "test";
@@ -88,7 +95,8 @@ public final class MockCluster implements AutoCloseable {
             new File("../charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml"),
             new File("../charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml"),
             new File("../charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml"),
-            new File("../charts/factory/crds/playbooks.shibui-runtime.crichter.io-v1.yml"));
+            new File("../charts/factory/crds/playbooks.shibui-runtime.crichter.io-v1.yml"),
+            new File("../charts/factory/crds/workspaces.shibui-runtime.crichter.io-v1.yml"));
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     public static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
     public static final String ACCESS_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
@@ -107,12 +115,16 @@ public final class MockCluster implements AutoCloseable {
     private final Settings settings;
     private final AtomicInteger pods = new AtomicInteger();
     private final List<RecordedRequest> received = new ArrayList<>();
+    // each request's body as it came, which the CRUD mode's read of it empties
+    private final Map<RecordedRequest, String> sent = Collections.synchronizedMap(new IdentityHashMap<>());
     private final List<SelfSubjectAccessReview> accessReviews = new CopyOnWriteArrayList<>();
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
     private RegisteredController<PlaybookRun> runs;
     private RegisteredController<Playbook> playbooks;
+    private RegisteredController<Workspace> workspaces;
     private Duration playbookInterval = PlaybookReconciler.MAX_INTERVAL;
+    private Duration workspaceInterval = WorkspaceReconciler.MAX_INTERVAL;
     private Duration runInterval = PlaybookRunReconciler.MAX_INTERVAL;
     private Duration runLifetime = PlaybookRunReconciler.LIFETIME;
     private String token = StubOrchestrator.TOKEN;
@@ -122,7 +134,19 @@ public final class MockCluster implements AutoCloseable {
     private MockCluster(int maxRunning) {
         Map<ServerRequest, Queue<ServerResponse>> responses = new HashMap<>();
         server = new KubernetesMockServer(
-                new Context(), new MockWebServer(), responses, new KubernetesMixedDispatcher(responses), false);
+                new Context(),
+                new MockWebServer(),
+                responses,
+                new KubernetesMixedDispatcher(responses) {
+                    @Override
+                    public MockResponse dispatch(RecordedRequest request) {
+                        if (request.getBody() != null) {
+                            sent.put(request, new String(request.getBody().getBytes(), StandardCharsets.UTF_8));
+                        }
+                        return super.dispatch(request);
+                    }
+                },
+                false);
         server.init();
         // the operator's access review at its start (operator R2a), which a cluster with RBAC on answers `allowed`
         // false, unless a test answers otherwise
@@ -243,12 +267,18 @@ public final class MockCluster implements AutoCloseable {
         runs = PlaybookRunReconciler.register(
                 operator, new PlaybookRunReconciler(call, clock, runLifetime), runInterval);
         playbooks = PlaybookReconciler.register(operator, new PlaybookReconciler(call, clock), playbookInterval);
+        workspaces = WorkspaceReconciler.register(operator, new WorkspaceReconciler(call, clock), workspaceInterval);
         operator.start();
     }
 
     /** The playbook controller's maximum interval (D35) for the operator's next start, shorter in a test of it. */
     void playbookInterval(Duration interval) {
         playbookInterval = interval;
+    }
+
+    /** The workspace controller's maximum interval (D38) for the operator's next start, shorter in a test of it. */
+    void workspaceInterval(Duration interval) {
+        workspaceInterval = interval;
     }
 
     /**
@@ -295,6 +325,49 @@ public final class MockCluster implements AutoCloseable {
     /** The configuration the playbook controller was registered with, the last time the operator started. */
     ControllerConfiguration<Playbook> playbookConfiguration() {
         return playbooks.getConfiguration();
+    }
+
+    /** The configuration the workspace controller was registered with, the last time the operator started. */
+    ControllerConfiguration<Workspace> workspaceConfiguration() {
+        return workspaces.getConfiguration();
+    }
+
+    // workspaces (M12)
+
+    /** A Workspace as `kubectl apply` makes it (R37), named `name`, its spec the JSON `spec`. */
+    static Workspace workspace(String name, String spec) {
+        Workspace workspace = new Workspace();
+        workspace.setMetadata(
+                new ObjectMetaBuilder().withName(name).withNamespace(NAMESPACE).build());
+        workspace.setSpec(SERIALIZATION.unmarshal(spec, WorkspaceSpec.class));
+        return workspace;
+    }
+
+    Workspace createWorkspace(String name, String spec) {
+        return client.resource(workspace(name, spec)).create();
+    }
+
+    Workspace readWorkspace(String name) {
+        return client.resources(Workspace.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .get();
+    }
+
+    void deleteWorkspace(String name) {
+        client.resources(Workspace.class).inNamespace(NAMESPACE).withName(name).delete();
+    }
+
+    /** A change of the Workspace's spec, as `kubectl apply` makes it: its spec replaced whole by the JSON `spec`. */
+    Workspace changeWorkspace(String name, String spec) {
+        Workspace workspace = readWorkspace(name);
+        workspace.setSpec(SERIALIZATION.unmarshal(spec, WorkspaceSpec.class));
+        return client.resource(workspace).update();
+    }
+
+    /** The Workspace `name` once `done` holds for it (null once it is gone), `what` naming the wait. */
+    Workspace awaitWorkspace(String name, String what, Predicate<Workspace> done) {
+        return await(name + " " + what, WAIT, () -> readWorkspace(name), done);
     }
 
     // playbooks (M10)
@@ -818,7 +891,15 @@ public final class MockCluster implements AutoCloseable {
         return received.stream()
                 .filter(request -> method.equals(request.getMethod())
                         && path.equals(request.getPath().split("\\?", 2)[0]))
-                .map(RecordedRequest::getUtf8Body)
+                .map(request -> sent.getOrDefault(request, ""))
+                .toList();
+    }
+
+    /** The requests the API server has received, each as `<method> <path>` without its query, in order. */
+    public synchronized List<String> requests() {
+        receivedWithQuery("GET");
+        return received.stream()
+                .map(request -> request.getMethod() + " " + request.getPath().split("\\?", 2)[0])
                 .toList();
     }
 
@@ -840,12 +921,21 @@ public final class MockCluster implements AutoCloseable {
                 .toList();
     }
 
-    // error answers to a create or a get, before the CRUD mode takes the request
+    // error answers to a create, a patch or a get, before the CRUD mode takes the request
 
     /** The next create under `path` answered with `code`, as the API server answers one it refuses or can't take. */
     void answerNextCreate(String path, int code, String reason) {
         server.expect()
                 .post()
+                .withPath(path)
+                .andReturn(code, failure(code, reason))
+                .once();
+    }
+
+    /** The next patch of `path` answered with `code`, as the API server answers one it refuses. */
+    void answerNextPatch(String path, int code, String reason) {
+        server.expect()
+                .patch()
                 .withPath(path)
                 .andReturn(code, failure(code, reason))
                 .once();
@@ -874,6 +964,7 @@ public final class MockCluster implements AutoCloseable {
     static final String PLAYBOOKRUNS = GROUP_PATH + "/playbookruns";
     static final String RUNMESSAGES = GROUP_PATH + "/runmessages";
     static final String PLAYBOOKS = GROUP_PATH + "/playbooks";
+    static final String WORKSPACES = GROUP_PATH + "/workspaces";
     static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";
     static final String JOBRESULTS =
             "/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/" + NAMESPACE + "/jobresults";

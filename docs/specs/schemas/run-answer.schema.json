@@ -162,6 +162,19 @@
       "description": "Contract version; a breaking change raises it.",
       "title": "Version",
       "type": "integer"
+    },
+    "workspace": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The name of the task's workspace (operator R42); none for a task without one and in a refused answer.",
+      "title": "Workspace"
     }
   },
   "required": [

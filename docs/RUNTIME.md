@@ -520,16 +520,16 @@ spec:
     - **Run the repo's checks before you push.** Its CLAUDE.md names them.
 ```
 
-Check it, apply it server-side, and wait until the operator has written the orchestrator's answer for the spec you
-applied, its `observedGeneration` the `Workspace`'s `generation`: right after a change, `Ready` still holds the answer
-to the spec before it. Then look at `Ready`:
+Check it, apply it server-side, and wait for `Ready`. `Ready` carries as its `observedGeneration` the `generation` it
+was answered for ([specs/operator.md](specs/operator.md) R40), and kubectl from 1.22 on takes a condition whose
+`observedGeneration` is below the `Workspace`'s `generation` as not met: right after a change, the one wait waits for
+the answer to the spec you applied. A `Workspace` the check refuses (`Ready` `False`) makes the wait time out;
+`kubectl get ws` and the `Workspace`'s events show why:
 
 ```bash
 srt conf check conf/
 kubectl -n factory apply --server-side -f conf/workspaces/example.yaml
-gen=$(kubectl -n factory get ws example -o jsonpath='{.metadata.generation}')
-kubectl -n factory wait --for=jsonpath='{.status.observedGeneration}'="$gen" --timeout=3m ws/example
-kubectl -n factory wait --for=condition=Ready --timeout=10s ws/example
+kubectl -n factory wait --for=condition=Ready --timeout=3m ws/example
 kubectl -n factory get ws
 ```
 

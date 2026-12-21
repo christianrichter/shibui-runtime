@@ -6,6 +6,7 @@ import io.crichter.shibuiruntime.operator.sync.JobObserved;
 import io.crichter.shibuiruntime.operator.sync.JobObservedAnswer;
 import io.crichter.shibuiruntime.operator.sync.PlaybookObserved;
 import io.crichter.shibuiruntime.operator.sync.RunObserved;
+import io.crichter.shibuiruntime.operator.sync.WorkspaceObserved;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.io.IOException;
 import java.net.URI;
@@ -20,15 +21,16 @@ import java.util.Optional;
 /**
  * The small sync call (operator R17, R17a, D14; orchestrator R43): a FactoryJob's start or end, sent to the orchestrator
  * as the contracts' `JobObserved` with the sync call's token; from M9 the run call (R27, D28; orchestrator R47): a
- * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`; and from M10 the playbook call (R34, D33;
- * orchestrator R57): a Playbook's files sent as `PlaybookObserved`, its answer read as `PlaybookAnswer`; each with the
- * same token (R20). The token is only ever in the request's header, never in what a call returns, which the reconcilers
- * log and put into an event.
+ * PlaybookRun sent as `RunObserved`, its answer read as `RunAnswer`; from M10 the playbook call (R34, D33; orchestrator
+ * R57): a Playbook's files sent as `PlaybookObserved`, its answer read as `PlaybookAnswer`; and from M12 the workspace
+ * call (R39, D38; orchestrator R64): a Workspace's spec sent as `WorkspaceObserved`, its answer read as
+ * `WorkspaceAnswer`; each with the same token (R20). The token is only ever in the request's header, never in what a
+ * call returns, which the reconcilers log and put into an event.
  */
 public final class SyncCall {
     /**
-     * D14, D28, R34: each call may wait for the orchestrator's lock, which a decision holds for about two minutes at
-     * most.
+     * D14, D28, R34, R39: each call may wait for the orchestrator's lock, which a decision holds for about two minutes
+     * at most.
      */
     static final Duration TIMEOUT = Duration.ofMinutes(5);
 
@@ -126,6 +128,22 @@ public final class SyncCall {
     }
 
     /**
+     * R39, D38: sends the Workspace `name` as `WorkspaceObserved` to `POST /workspaces/<name>/sync` and reads the
+     * answer, a 200, as `WorkspaceAnswer`. Anything else, no answer within the timeout, another status (a 404 from an
+     * orchestrator that doesn't serve the route yet) or a 200 that isn't a `WorkspaceAnswer`, is raised with what came
+     * back instead.
+     */
+    WorkspaceReply workspace(String name, WorkspaceObserved observed) throws Failed {
+        HttpResponse<String> response = post("/workspaces/" + name + "/sync", observed);
+        String body = shown(response.body());
+        if (response.statusCode() != 200) {
+            throw new Failed(response.statusCode() + ": " + body);
+        }
+        return WorkspaceReply.read(response.body())
+                .orElseThrow(() -> new Failed("200 with an answer that isn't a WorkspaceAnswer: " + body));
+    }
+
+    /**
      * A call that got no answer, or not the one it asks for: what came back instead, never the token (R20): an
      * exception raised while the request is built or sent by its class alone, an answer by its status and the start of
      * its body.
@@ -138,7 +156,8 @@ public final class SyncCall {
         }
     }
 
-    // R17, R27, R34: a POST of `body` as JSON under the orchestrator's URL, with the token's header, over HTTP/1.1,
+    // R17, R27, R34, R39: a POST of `body` as JSON under the orchestrator's URL, with the token's header, over
+    // HTTP/1.1,
     // within the timeout
     private HttpResponse<String> post(String path, Object body) throws Failed {
         try {

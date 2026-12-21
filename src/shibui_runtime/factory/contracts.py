@@ -1,7 +1,7 @@
 """The factory's contracts: the events (a task's status events, which the orchestrator writes into the record, D27; from
 M11 no other, D33), the job spec, the shapes of the operator's small sync call with the orchestrator (contracts R19,
-D17), from M9 of its run call (R22, D25) and from M10 of its playbook call (R23, D30), a job's outcome, its worker's
-termination message (D19), and the names they use.
+D17), from M9 of its run call (R22, D25), from M10 of its playbook call (R23, D30) and from M12 of its workspace call
+(R24, D35), a job's outcome, its worker's termination message (D19), and the names they use.
 
 docs/specs/contracts.md holds the rules (ordering, versions, how a consumer takes a message); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -447,6 +447,11 @@ class RunAnswer(_Message):
     deciding: bool = Field(default=False, description='True while the task has a decision due.')
     messages: tuple[MessageVerdict, ...] = ()
     factory_jobs: tuple[FactoryJobToCreate, ...] = ()
+    workspace: str | None = Field(
+        default=None,
+        description="The name of the task's workspace (operator R42); none for a task without one and in a refused "
+        'answer.',
+    )
 
 
 # --- the playbook call (M10): a Playbook's files (operator -> orchestrator, POST /playbooks/<name>/sync; contracts R23,
@@ -474,3 +479,64 @@ class PlaybookAnswer(_Message):
         'unit, whatever the name (orchestrator D55); none when none.',
     )
     message: str | None = Field(default=None, description="The failed check's text; none when `ready` is true.")
+
+
+# --- the workspace call (M12): a Workspace's spec (operator -> orchestrator, POST /workspaces/<name>/sync; contracts R24,
+# D35). `WorkspaceSpec` has plain JSON types, the definition's field names and its required fields, and none of the
+# orchestrator's rules, so a body the operator builds from a resource the API server took always validates; the check is
+# the orchestrator's. The operator's Java classes are generated from these shapes' JSON Schemas (operator R22). ---
+
+
+class WorkspaceRepo(_Model):
+    """A target of a `Workspace` as the resource holds it (operator R37)."""
+
+    url: str
+    context: tuple[str, ...] | None = Field(default=None, description='The names of the repos read beside its clone.')
+    mcpServers: tuple[str, ...] | None = Field(  # noqa: N815 (the definition's name)
+        default=None, description="The names of the catalog's servers every job there gets."
+    )
+
+
+class ContextRepo(_Model):
+    """A repo only read in a `Workspace` (operator R37)."""
+
+    url: str
+
+
+class WorkspaceSpec(_Model):
+    """A `Workspace`'s spec as the resource holds it, with the definition's field names (operator R37)."""
+
+    repos: dict[str, WorkspaceRepo]
+    contextRepos: dict[str, ContextRepo] | None = None  # noqa: N815 (the definition's name)
+    mcpServers: dict[str, dict[str, Any]] | None = Field(  # noqa: N815 (the definition's name)
+        default=None, description="The catalog: each server's name to its entry, an object of any fields, kept whole."
+    )
+    rules: str | None = None
+
+
+class WorkspaceObserved(_Message):
+    """What the operator sends for a `Workspace` (operator R39)."""
+
+    spec: WorkspaceSpec
+    deleted: bool = Field(description='True once the `Workspace` is being deleted (operator R41).')
+
+
+class WorkspaceAnswer(_Message):
+    """The orchestrator's answer to a `WorkspaceObserved` (orchestrator R64), once the call's unit has committed."""
+
+    ready: bool = Field(
+        description='True when the spec passed the check; false otherwise and for a call that says `deleted`.'
+    )
+    workspace_version: str | None = Field(
+        default=None,
+        description='The version of the workspace the orchestrator decides with for its name after the unit; none when '
+        'none.',
+    )
+    message: str | None = Field(default=None, description="The check's text; none when `ready` is true.")
+    repos: int | None = Field(default=None, description="The number of that version's `repos`; none without a version.")
+    context_repos: int | None = Field(
+        default=None, description="The number of that version's `contextRepos`; none without a version."
+    )
+    mcp_servers: int | None = Field(
+        default=None, description="The number of that version's `mcpServers`; none without a version."
+    )

@@ -19,6 +19,8 @@ from shibui_runtime.factory.contracts import PlaybookAnswer
 from shibui_runtime.factory.contracts import PlaybookObserved
 from shibui_runtime.factory.contracts import RunAnswer
 from shibui_runtime.factory.contracts import RunObserved
+from shibui_runtime.factory.contracts import WorkspaceAnswer
+from shibui_runtime.factory.contracts import WorkspaceObserved
 
 ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'job': TypeAdapter(JobSpec),
@@ -30,6 +32,8 @@ ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'run-answer': TypeAdapter(RunAnswer),
     'playbook-observed': TypeAdapter(PlaybookObserved),  # contracts R23, D30
     'playbook-answer': TypeAdapter(PlaybookAnswer),
+    'workspace-observed': TypeAdapter(WorkspaceObserved),  # contracts R24, D35
+    'workspace-answer': TypeAdapter(WorkspaceAnswer),
 }
 
 

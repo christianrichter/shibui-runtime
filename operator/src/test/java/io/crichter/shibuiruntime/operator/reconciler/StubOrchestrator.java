@@ -20,12 +20,13 @@ import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
- * The orchestrator's side of the small sync call (orchestrator R43), from M9 of the run call (R47) and from M10 of the
- * playbook call (R57), stubbed in-process for operator A2, A7 and A8: it records every request; it answers a report
- * (`/jobs/…`) with the next answer a test queued, or else that it recorded the report, a run's call (`/runs/…`) with
- * what the test's function gives, by default 404, as the orchestrator before M9's second step answers, and a playbook's
- * call (`/playbooks/…`) with what the test's function for those gives, by default 404, as the orchestrator before M10's
- * second step answers.
+ * The orchestrator's side of the small sync call (orchestrator R43), from M9 of the run call (R47), from M10 of the
+ * playbook call (R57) and from M12 of the workspace call (R64), stubbed in-process for operator A2 and A7 to A9: it
+ * records every request; it answers a report (`/jobs/…`) with the next answer a test queued, or else that it recorded
+ * the report, a run's call (`/runs/…`) with what the test's function gives, by default 404, as the orchestrator before
+ * M9's second step answers, a playbook's call (`/playbooks/…`) with what the test's function for those gives, by
+ * default 404, as the orchestrator before M10's second step answers, and a workspace's call (`/workspaces/…`) likewise,
+ * by default 404, as the orchestrator before M12's second step answers.
  */
 final class StubOrchestrator implements AutoCloseable {
     static final String TOKEN = "test-sync-token-7f3a9c";
@@ -33,6 +34,7 @@ final class StubOrchestrator implements AutoCloseable {
     static final Answer NOT_FOUND = Answer.of(404, "{\"detail\": \"Not Found\"}");
     static final String RUNS = "/runs/";
     static final String PLAYBOOKS = "/playbooks/";
+    static final String WORKSPACES = "/workspaces/";
 
     /** A request as the stub received it. */
     record Request(String method, String path, String authorization, String contentType, String body, Instant at) {}
@@ -50,6 +52,7 @@ final class StubOrchestrator implements AutoCloseable {
     private final Queue<Answer> answers = new ConcurrentLinkedQueue<>();
     private volatile Function<Request, Answer> runs = request -> NOT_FOUND;
     private volatile Function<Request, Answer> playbooks = request -> NOT_FOUND;
+    private volatile Function<Request, Answer> workspaces = request -> NOT_FOUND;
 
     StubOrchestrator() {
         try {
@@ -83,6 +86,11 @@ final class StubOrchestrator implements AutoCloseable {
         playbooks = answer;
     }
 
+    /** The answers to the workspace calls from now on: `answer` applied to each request (R39). */
+    void workspaces(Function<Request, Answer> answer) {
+        workspaces = answer;
+    }
+
     /** Every request, every route, in order. */
     List<Request> all() {
         return List.copyOf(requests);
@@ -91,8 +99,9 @@ final class StubOrchestrator implements AutoCloseable {
     /** The reports' requests (`/jobs/…`), in order. */
     List<Request> requests() {
         return requests.stream()
-                .filter(request ->
-                        !request.path().startsWith(RUNS) && !request.path().startsWith(PLAYBOOKS))
+                .filter(request -> !request.path().startsWith(RUNS)
+                        && !request.path().startsWith(PLAYBOOKS)
+                        && !request.path().startsWith(WORKSPACES))
                 .toList();
     }
 
@@ -107,6 +116,13 @@ final class StubOrchestrator implements AutoCloseable {
     List<Request> playbookCalls() {
         return requests.stream()
                 .filter(request -> request.path().startsWith(PLAYBOOKS))
+                .toList();
+    }
+
+    /** The workspace calls' requests (`/workspaces/…`), in order. */
+    List<Request> workspaceCalls() {
+        return requests.stream()
+                .filter(request -> request.path().startsWith(WORKSPACES))
                 .toList();
     }
 
@@ -125,6 +141,8 @@ final class StubOrchestrator implements AutoCloseable {
             answer = runs.apply(request);
         } else if (request.path().startsWith(PLAYBOOKS)) {
             answer = playbooks.apply(request);
+        } else if (request.path().startsWith(WORKSPACES)) {
+            answer = workspaces.apply(request);
         } else {
             answer = Objects.requireNonNullElse(answers.poll(), RECORDED);
         }

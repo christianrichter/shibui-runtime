@@ -13,6 +13,9 @@ import io.crichter.shibuiruntime.operator.resource.Playbook;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRun;
 import io.crichter.shibuiruntime.operator.resource.PlaybookRunSpec;
 import io.crichter.shibuiruntime.operator.resource.PlaybookSpec;
+import io.crichter.shibuiruntime.operator.resource.Workspace;
+import io.crichter.shibuiruntime.operator.resource.WorkspaceRepo;
+import io.crichter.shibuiruntime.operator.resource.WorkspaceSpec;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.authorization.v1.ResourceAttributes;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
@@ -136,8 +139,9 @@ class MainTest {
     /**
      * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
      * 4xx; R2a: the access review asked before the leader election's; the reconcile threads Main.RECONCILE_THREADS sets
-     * for R17, R27 and R34; R20: its CRD check off; D26, D33, R19: the three controllers on the one operator, under its
-     * leader election, the playbook controller with its maximum interval of 10 minutes (D35).
+     * for R17, R27, R34 and R39; R20: its CRD check off; D26, D33, D38, R19: the four controllers on the one operator,
+     * under its leader election, the playbook controller and the workspace controller each with its maximum interval
+     * of 10 minutes (D35, D38).
      */
     @Test
     void itIsReadyOnceStarted() throws Exception {
@@ -175,16 +179,20 @@ class MainTest {
             assertFalse(service.checkCRDAndValidateLocalModel());
             assertTrue(service.getLeaderElectionConfiguration().isPresent());
             assertEquals(
-                    Set.of(FactoryJob.class, PlaybookRun.class, Playbook.class),
+                    Set.of(FactoryJob.class, PlaybookRun.class, Playbook.class, Workspace.class),
                     running.operator().getRegisteredControllers().stream()
                             .map(controller -> controller.getConfiguration().getResourceClass())
                             .collect(Collectors.toSet()));
-            assertEquals(
-                    List.of(Optional.of(Duration.ofMinutes(10))),
-                    running.operator().getRegisteredControllers().stream()
-                            .filter(controller -> controller.getConfiguration().getResourceClass() == Playbook.class)
-                            .map(controller -> controller.getConfiguration().maxReconciliationInterval())
-                            .toList());
+            for (Class<?> resource : List.of(Playbook.class, Workspace.class)) {
+                assertEquals(
+                        List.of(Optional.of(Duration.ofMinutes(10))),
+                        running.operator().getRegisteredControllers().stream()
+                                .filter(controller ->
+                                        controller.getConfiguration().getResourceClass() == resource)
+                                .map(controller -> controller.getConfiguration().maxReconciliationInterval())
+                                .toList(),
+                        resource.getSimpleName());
+            }
         }
     }
 
@@ -274,8 +282,8 @@ class MainTest {
 
     /**
      * Operator R19, R3 and D13: while another pod holds the Lease, the operator is a standby, ready, that reconciles
-     * nothing, neither a FactoryJob nor, from M9, a run (D26) nor, from M10, a Playbook (D33); once the holder stops
-     * renewing it, the operator takes the Lease in its namespace and reconciles all three.
+     * nothing, neither a FactoryJob nor, from M9, a run (D26) nor, from M10, a Playbook (D33) nor, from M12, a Workspace
+     * (D38); once the holder stops renewing it, the operator takes the Lease in its namespace and reconciles all four.
      */
     @Test
     void aStandbyReconcilesNothingUntilItHoldsTheLease() throws Exception {
@@ -303,12 +311,17 @@ class MainTest {
                 String name = cluster.create(1).getMetadata().getName();
                 PlaybookRun run = cluster.client.resource(runOf(1)).create();
                 cluster.client.resource(playbookOf("summarize")).create();
+                cluster.client.resource(workspaceOf("example")).create();
                 Thread.sleep(3_000);
                 assertNull(cluster.read(name).getStatus());
                 PlaybookRun standing = readRun(cluster, run);
                 assertNull(standing.getStatus());
                 assertTrue(standing.getMetadata().getFinalizers().isEmpty());
                 assertTrue(readPlaybook(cluster, "summarize")
+                        .getMetadata()
+                        .getFinalizers()
+                        .isEmpty());
+                assertTrue(readWorkspace(cluster, "example")
                         .getMetadata()
                         .getFinalizers()
                         .isEmpty());
@@ -334,6 +347,11 @@ class MainTest {
                         "the Playbook held",
                         MockCluster.WAIT,
                         () -> readPlaybook(cluster, "summarize"),
+                        held -> held.getMetadata().getFinalizers().contains("shibui-runtime.crichter.io/record"));
+                MockCluster.await(
+                        "the Workspace held",
+                        MockCluster.WAIT,
+                        () -> readWorkspace(cluster, "example"),
                         held -> held.getMetadata().getFinalizers().contains("shibui-runtime.crichter.io/record"));
                 Lease lease = cluster.client
                         .resources(Lease.class)
@@ -373,6 +391,29 @@ class MainTest {
                 .build());
         playbook.setSpec(spec);
         return playbook;
+    }
+
+    /** A Workspace as `kubectl apply` makes it (R37). */
+    private static Workspace workspaceOf(String name) {
+        WorkspaceRepo repo = new WorkspaceRepo();
+        repo.setUrl("https://github.com/example-org/web-app.git");
+        WorkspaceSpec spec = new WorkspaceSpec();
+        spec.setRepos(Map.of("web-app", repo));
+        Workspace workspace = new Workspace();
+        workspace.setMetadata(new ObjectMetaBuilder()
+                .withName(name)
+                .withNamespace(MockCluster.NAMESPACE)
+                .build());
+        workspace.setSpec(spec);
+        return workspace;
+    }
+
+    private static Workspace readWorkspace(MockCluster cluster, String name) {
+        return cluster.client
+                .resources(Workspace.class)
+                .inNamespace(MockCluster.NAMESPACE)
+                .withName(name)
+                .get();
     }
 
     private static Playbook readPlaybook(MockCluster cluster, String name) {
