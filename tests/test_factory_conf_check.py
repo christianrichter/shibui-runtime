@@ -235,6 +235,23 @@ async def test_a_yaml_error_shows_nothing_of_its_line(tmp_path: Path) -> None:
     assert await conf_check(tmp_path, str(conf)) == (11, line, '')
 
 
+async def test_a_yaml_error_without_a_mark_is_its_problem_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A11, R2: a YAML error whose problem has no mark: the problem alone, on one line, without PyYAML's context and
+    note."""
+    error = yaml.MarkedYAMLError(context='while parsing', problem='found an\n  odd thing', note='a note')
+    assert error.problem_mark is None
+
+    def raises(stream: str) -> None:
+        raise error
+
+    monkeypatch.setattr(yaml, 'safe_load_all', raises)
+    conf = workspaces_dir(tmp_path, {'example.yaml': 'spec: {}\n'})
+    line = 'workspaces/example.yaml: not valid YAML: found an odd thing\n'
+    assert await conf_check(tmp_path, str(conf)) == (11, line, '')
+
+
 @pytest.mark.parametrize('case', CASES, ids=[case.id for case in CASES])
 async def test_each_check_of_r65_through_a_manifest(tmp_path: Path, case: Case) -> None:
     """A11, orchestrator R65's items 1 to 8 through a `Workspace` file, each broken alone, its line under its file."""
