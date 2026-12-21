@@ -1,7 +1,8 @@
 """The orchestrator's tests' world (orchestrator A1 to A23): the in-memory store, or a `PgStore` on the suites' Postgres
 for the scenarios that run on both (store I2), the operator's run call (R47) that brings each task as a run and each
 reply, approval and cancel as a `RunMessage`, its reports (R43, R44) with a job's result in them (R46), from M10 its
-playbook call (R57), the stub `claude` behind the real router call (R32), the checkout's playbooks held in memory, as
+playbook call (R57), from M12 its workspace call (R64), the stub `claude` behind the real router call (R32), the
+checkout's playbooks held in memory, as
 an orchestrator holds the record's current versions (R62), and a clock the tests move. The status events are read from
 `status_events` (R54)."""
 
@@ -37,6 +38,7 @@ from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
 from tests.factory_router import RouterStub
 from tests.factory_samples import sample
+from tests.factory_workspaces import SPEC
 
 ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
@@ -340,6 +342,19 @@ class World:
         observed = c.PlaybookObserved(files=dict(read_folder(SAMPLE) if files is None else files), deleted=deleted)
         self.log.clear()
         return await self.orch.playbook_sync(name, observed)
+
+    # --- the operator's workspace call (R64) ---
+
+    async def workspace(
+        self, name: str = 'example', spec: Mapping[str, Any] | None = None, *, deleted: bool = False
+    ) -> c.WorkspaceAnswer:
+        """The operator's call of the `Workspace` `name` (contracts R24), its spec `factory_workspaces.SPEC` by default;
+        `log` holds the commit of its unit."""
+        observed = c.WorkspaceObserved(
+            spec=c.WorkspaceSpec.model_validate(SPEC if spec is None else spec), deleted=deleted
+        )
+        self.log.clear()
+        return await self.orch.workspace_sync(name, observed)
 
     # --- the operator's reports (R43, R44) ---
 

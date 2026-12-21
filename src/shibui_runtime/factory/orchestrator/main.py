@@ -1,5 +1,6 @@
-"""The orchestrator's start (R1, R62): the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call
-(R32), then the store's migrations, then the record's playbooks (R62), then the sync calls' server (R43, R47, R57).
+"""The orchestrator's start (R1, R62, R69): the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call
+(R32), then the store's migrations, then the record's playbooks (R62) and workspaces (R69), then the sync calls' server
+(R43, R47, R57, R64).
 Once it listens, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29), then takes the decisions
 due, and every `FACTORY_SWEEP_S` seconds again (R19, R38). It reaches only Postgres and the router's call: no
 Kubernetes API, no S3 (D44, D49) and no folder of playbooks (R1)."""
@@ -94,7 +95,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     async with contextlib.AsyncExitStack() as stack:  # closed in reverse: the sync calls' server, then the store
         stack.push_async_callback(store.close)
         orchestrator = Orchestrator(store, call=call, claude_version=version, linear_keys=config.linear_keys)
-        await orchestrator.load_record()  # R62: the record's playbooks
+        await orchestrator.load_record()  # R62, R69: the record's playbooks and workspaces
         await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
         log.info('a sweep every %.0f s', config.sweep_s)

@@ -1,10 +1,10 @@
-"""The orchestrator (docs/specs/orchestrator.md A1 to A23): every unit with the in-memory store, and the main scenarios
+"""The orchestrator (docs/specs/orchestrator.md A1 to A24): every unit with the in-memory store, and the main scenarios
 (`ON_BOTH_STORES`) also with a `PgStore` on the suites' Postgres (store I2), each task a run and each reply, approval
 or cancel a `RunMessage` brought by the operator's run call (R47 to R53), from M10 each workspace playbook a
-`Playbook` brought by its playbook call (R57), and the router's call through a stub `claude` (tests/factory_router.py)
-that records its command line, environment and stdin and answers what a test sets, or else by the `job` and
-`question` playbooks' prose; the sync calls through httpx's ASGI transport or served by uvicorn; the status events
-from the record (R54)."""
+`Playbook` brought by its playbook call (R57), from M12 each `Workspace` brought by its workspace call (R64), and the
+router's call through a stub `claude` (tests/factory_router.py) that records its command line, environment and stdin
+and answers what a test sets, or else by the `job` and `question` playbooks' prose; the sync calls through httpx's ASGI
+transport or served by uvicorn; the status events from the record (R54)."""
 
 from __future__ import annotations
 
@@ -31,11 +31,13 @@ import pytest
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import repos
+from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.orchestrator import core as core_module
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.core import PLAYBOOK_WAIT
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import PlaybookMissingError
+from shibui_runtime.factory.orchestrator.core import WorkspaceMissingError
 from shibui_runtime.factory.orchestrator.core import default_db_failure
 from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.orchestrator.core import parse_job_name
@@ -50,6 +52,7 @@ from shibui_runtime.factory.orchestrator.sync import serving
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderError
+from shibui_runtime.factory.playbooks import Workspace
 from shibui_runtime.factory.playbooks import files as files_module
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks.files import NAME_CHECK
@@ -67,6 +70,8 @@ from shibui_runtime.factory.store import PlaybookRow
 from shibui_runtime.factory.store import PlaybookVersionRow
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store import Trigger
+from shibui_runtime.factory.store import WorkspaceRow
+from shibui_runtime.factory.store import WorkspaceVersionRow
 from shibui_runtime.factory.store.memory import MemoryTx
 from shibui_runtime.factory.store.postgres import PgStore
 from shibui_runtime.factory.store.postgres import is_db_failure
@@ -82,6 +87,9 @@ from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
+from tests.factory_workspaces import SPEC
+from tests.factory_workspaces import spec as spec_with
+from tests.factory_workspaces import workspace_spec
 from tests.factory_world import BOOKS
 from tests.factory_world import PLAYBOOKS
 from tests.factory_world import ROUTER
@@ -2863,14 +2871,15 @@ async def test_any_other_error_is_answered_500_with_its_traceback(
 
 
 async def test_the_sync_call_has_no_other_route(world: World) -> None:
-    """R43, R47, R57: no other route but the per-job call's, the run call's and the playbook call's, FastAPI's docs
-    pages and a health check included."""
+    """R43, R47, R57, R64: no other route but the per-job call's, the run call's, the playbook call's and the workspace
+    call's, FastAPI's docs pages and a health check included."""
     async with sync_client(world) as client:
         for path in ('/docs', '/redoc', '/openapi.json', '/health', '/'):
             assert (await client.get(path, headers=BEARER)).status_code == 404, path
         assert (await client.post('/jobs/observed', json=observed(), headers=BEARER)).status_code == 404
         assert (await client.post('/runs/sync', json={}, headers=BEARER)).status_code == 404
         assert (await client.post('/playbooks/sync', json={}, headers=BEARER)).status_code == 404
+        assert (await client.post('/workspaces/sync', json={}, headers=BEARER)).status_code == 404
 
 
 async def test_the_decisions_due_follow_the_answer(world: World) -> None:
@@ -2997,12 +3006,21 @@ class Start:
                     run = (await client.post(f'/runs/{task_id}/sync', json=run_body(task_id, uid))).status_code
                     deleted = {'files': {}, 'deleted': True}  # of a name never recorded: it changes nothing
                     playbook = (await client.post('/playbooks/none-such/sync', json=deleted)).status_code
+                    gone = {'spec': {'repos': {}}, 'deleted': True}  # of a name never recorded too (R68)
+                    workspace = (await client.post('/workspaces/none-such/sync', json=gone)).status_code
                 except httpx.ConnectError:
-                    report = run = playbook = None
+                    report = run = playbook = workspace = None
             start.steps.append(
-                f'take_due: ready {start.ready.exists()}, a report answered {report}, a run {run}, a playbook {playbook}'
+                f'take_due: ready {start.ready.exists()}, a report answered {report}, a run {run}, a playbook '
+                f'{playbook}, a workspace {workspace}'
             )
             raise RuntimeError('the test ends the run here')
+
+        load_record = Orchestrator.load_record
+
+        async def loaded(self: Orchestrator) -> None:
+            await load_record(self)
+            start.steps.append(f'record: ready {start.ready.exists()}')
 
         for name in [name for name in os.environ if name.startswith('KUBERNETES_')]:
             monkeypatch.delenv(name)
@@ -3010,6 +3028,7 @@ class Start:
         monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', self.port)
         monkeypatch.setattr(PgStore, 'connect', connect)
         monkeypatch.setattr(Orchestrator, 'take_due', take_due)
+        monkeypatch.setattr(Orchestrator, 'load_record', loaded)
 
     async def run(self, env: dict[str, str]) -> None:
         with pytest.raises(RuntimeError, match='ends the run here'):
@@ -3023,11 +3042,16 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Start:
 
 @pytest.mark.parametrize('extra', [{}, BROKER_ENV], ids=['three', 'with-the-broker'])
 async def test_the_operators_start_in_order(start: Start, extra: dict[str, str]) -> None:
-    """R1, R42, D49 (A22, A23): with its three variables alone, no Kubernetes variables and no token file, the
-    migrations, the sync calls' server, the ready file, then the decisions due, a report, a run call and a playbook call
-    answered meanwhile; the broker's variables of an older chart change nothing; at the stop the server is closed."""
+    """R1, R42, D49, R64, R69 (A22, A23, A24): with its three variables alone, no Kubernetes variables and no token
+    file, the migrations, the record's playbooks and workspaces, the sync calls' server, the ready file, then the
+    decisions due, a report, a run call, a playbook call and a workspace call answered meanwhile; the broker's variables
+    of an older chart change nothing; at the stop the server is closed."""
     await start.run(OPERATOR_ENV | extra)
-    assert start.steps == ['migrations', 'take_due: ready True, a report answered 200, a run 200, a playbook 200']
+    assert start.steps == [
+        'migrations',
+        'record: ready False',
+        'take_due: ready True, a report answered 200, a run 200, a playbook 200, a workspace 200',
+    ]
     assert not any(name.startswith('KUBERNETES_') for name in os.environ)
     assert start.orchestrator is not None
     assert not listening(start.port)
@@ -3310,7 +3334,11 @@ MIB = 2**20
 REFUSED_RUNS = [
     pytest.param(lambda t: run_spec('nope'), f"no playbook 'nope': the orchestrator loaded {LOADED}", id='playbook'),
     pytest.param(lambda t: run_spec(''), f"no playbook '': the orchestrator loaded {LOADED}", id='empty playbook'),
-    pytest.param(lambda t: run_spec(repo='nope'), "repo 'nope' is not one the worker knows: ", id='repo'),
+    pytest.param(  # R70: the record holds no workspace, so the list is the mounted file's repos (D60)
+        lambda t: run_spec(repo='nope'),
+        "no workspace has the repo 'nope': recorded: alpha, beta, delta, gamma",
+        id='repo',
+    ),
     pytest.param(lambda t: run_spec(repo=None), 'repo: Field required', id='no repo'),
     pytest.param(lambda t: run_spec(prompt=None), 'prompt: Field required', id='no prompt'),
     pytest.param(lambda t: run_spec(ref='-x'), 'ref: String should match pattern', id='ref'),
@@ -4433,8 +4461,14 @@ async def preload(start: Start, *versions: tuple[str, str, dict[str, str]]) -> N
             await tx.set_playbook(PlaybookRow(name=name, version=version, changed_at=T0))
 
 
+def start_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """R62's and R69's log lines, in their order."""
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith('deciding with ')]
+
+
 def started_with(caplog: pytest.LogCaptureFixture) -> str:
-    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('deciding with ')]
+    """R62's log line, the first of the two."""
+    [line, _] = start_lines(caplog)
     return line
 
 
@@ -4790,3 +4824,542 @@ async def test_a_decision_writes_the_spec_only_when_it_differs(world: World) -> 
     world.router.decide(ask('Do you approve the spec?', shape.id))
     await world.orch.take_due()  # the sweep (R19)
     assert seen == [before]
+
+
+# --- M12: the workspace call (R64 to R68), the start's (R69), a repo's workspace (R70), the versions (R71; A24) ---
+
+WV = workspaces.version(workspace_spec())  # R65's version of `factory_workspaces.SPEC`
+WEB_APP = SPEC['repos']['web-app']['url']
+READY = c.WorkspaceAnswer(ready=True, workspace_version=WV, repos=2, context_repos=1, mcp_servers=1)
+ANOTHER_RULE = spec_with(lambda s: s.update(rules='- Another rule.\n'))
+WV2 = workspaces.version(c.WorkspaceSpec.model_validate(ANOTHER_RULE))
+HEADING = spec_with(lambda s: s.update(rules='# Rules\n'))  # R65's item 8 fails
+HEADING_TEXT = '`rules`: line 1 is a heading: the rules are a bullet list without one'
+FILE_REPOS = 'alpha, beta, delta, gamma'  # the fixture workspace's repos.toml
+UNHELD = "the orchestrator doesn't hold the recorded version of the workspace 'example' of the repo 'web-app' yet"
+NOT_HELD = "the workspace 'example' of the repo 'web-app': the orchestrator doesn't hold its recorded version"
+WIKI = {'type': 'stdio', 'command': 'wiki-mcp'}
+LACKING = "the MCP server 'wiki' is not in the catalog of the workspace 'example'"
+
+
+def none_has(repo: str, names: str) -> str:
+    """R70's first reason."""
+    return f"no workspace has the repo '{repo}': recorded: {names}"
+
+
+def failed_decision(reason: str) -> str:
+    """R30's question for a decision whose repo R70 refused."""
+    return f"The router's decision failed: LookupError: {reason}. Reply, or cancel the task."
+
+
+def web_app_template(servers: tuple[str, ...] = ('docs-search',)) -> dict[str, Any]:
+    """A job template on web-app that names `servers` (R48, playbooks R4)."""
+    return TEMPLATE | {'repo': 'web-app', 'tools': {'allowed_tools': ['Read'], 'mcp_servers': list(servers)}}
+
+
+def workspace_body(data: dict[str, Any] | None = None, deleted: bool = False) -> dict[str, Any]:
+    """A `WorkspaceObserved` as the operator's Java client sends it (contracts R24)."""
+    return {'spec': SPEC if data is None else data, 'deleted': deleted}
+
+
+async def current_workspaces(world: World) -> dict[str, tuple[str, dict[str, Any]]]:
+    """The record's current version of each workspace, with its spec (store R44)."""
+    async with world.store.transaction() as tx:
+        return {row.name: (row.version, row.spec) for row in await tx.current_workspace_versions()}
+
+
+async def record_workspace(store: Any, name: str, version: str, data: dict[str, Any]) -> None:
+    """The version recorded and made the name's current one, as an earlier image's call left it."""
+    async with store.transaction() as tx:
+        await tx.insert_workspace_version(WorkspaceVersionRow(name=name, version=version, spec=data, recorded_at=T0))
+        await tx.set_workspace(WorkspaceRow(name=name, version=version, changed_at=T0))
+
+
+def job_spec_of(job: JobRow) -> c.ClaudeJob:
+    return c.ClaudeJob.model_validate(job.spec)
+
+
+# the route (R64)
+
+
+async def test_a_workspace_call_is_answered_200_with_its_answer(world: World) -> None:
+    """A24: R64, R66, R67, contracts R24."""
+    async with sync_client(world) as client:
+        valid = await client.post('/workspaces/example/sync', json=workspace_body(), headers=BEARER)
+        invalid = await client.post('/workspaces/example/sync', json=workspace_body(HEADING), headers=BEARER)
+    counts = {'version': 1, 'repos': 2, 'context_repos': 1, 'mcp_servers': 1}
+    assert (valid.status_code, valid.json()) == (
+        200,
+        {'ready': True, 'workspace_version': WV, 'message': None, **counts},
+    )
+    assert (invalid.status_code, invalid.json()) == (
+        200,
+        {'ready': False, 'workspace_version': WV, 'message': HEADING_TEXT, **counts},
+    )
+
+
+@pytest.mark.parametrize(
+    'headers',
+    [{}, {'Authorization': 'Bearer wrong'}, {'Authorization': f'Bearer {OPERATOR_TOKEN}x'}],
+    ids=['none', 'wrong', 'longer'],
+)
+async def test_the_workspace_call_asks_for_its_token(world: World, headers: dict[str, str]) -> None:
+    """A24: R64."""
+    before = await tables(world)
+    async with sync_client(world) as client:
+        for content in (json.dumps(workspace_body()), 'not json'):
+            response = await client.post('/workspaces/example/sync', content=content, headers=headers)
+            assert response.status_code == 401
+    assert await tables(world) == before
+    assert world.orch.workspaces == {}
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        'not json',
+        '{}',
+        json.dumps({'spec': {'repos': {}}}),
+        json.dumps({'deleted': False}),
+        json.dumps({'spec': {'repos': []}, 'deleted': False}),
+        json.dumps({'spec': SPEC, 'deleted': 'maybe'}),
+    ],
+    ids=['not json', 'empty', 'no deleted', 'no spec', 'repos a list', 'deleted a text'],
+)
+async def test_a_body_that_isnt_workspace_observed_gets_422(world: World, body: str) -> None:
+    """A24: R64, contracts R24."""
+    before = await tables(world)
+    async with sync_client(world) as client:
+        response = await client.post('/workspaces/example/sync', content=body, headers=BEARER)
+    assert response.status_code == 422
+    assert await tables(world) == before
+
+
+async def test_a_workspace_calls_database_failure_is_answered_503(world: World) -> None:
+    """A24: R64, D9."""
+    await world.workspace()
+    held = world.orch.workspaces['example']
+    before = await tables(world)
+    world.store.unavailable = StoreUnavailableError('down')
+    async with sync_client(world) as client:
+        response = await client.post('/workspaces/example/sync', json=workspace_body(ANOTHER_RULE), headers=BEARER)
+    world.store.unavailable = None
+    assert (response.status_code, response.json()) == (503, {'detail': 'the database failed'})
+    assert world.orch.workspaces['example'] is held
+    assert await tables(world) == before
+
+
+@pytest.mark.parametrize(
+    ('first', 'second'),
+    [('changed', 'broken'), ('changed', 'changed'), ('deleted', 'broken'), ('deleted', 'deleted')],
+)
+async def test_after_a_commit_answered_503_the_next_workspace_call_follows_the_record(
+    world: World, monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> None:
+    """A24: R64: a commit answered 503, then the next call for the name."""
+    calls: dict[str, dict[str, Any]] = {
+        'changed': {'spec': ANOTHER_RULE},
+        'broken': {'spec': HEADING},
+        'deleted': {'deleted': True},
+    }
+    await world.workspace()
+    real = world.store.transaction
+
+    @contextlib.asynccontextmanager
+    async def committed_then_lost(*, read_only: bool = False) -> Any:
+        async with real(read_only=read_only) as tx:
+            yield tx
+        raise StoreUnavailableError('the connection went before the commit was answered')
+
+    monkeypatch.setattr(world.store, 'transaction', committed_then_lost)
+    with pytest.raises(StoreUnavailableError):
+        await world.workspace(**calls[first])
+    monkeypatch.undo()
+    assert world.orch.workspaces['example'].version == WV
+    current = WV2 if first == 'changed' else None
+    assert (await current_workspaces(world)).get('example', (None, {}))[0] == current
+    answer = await world.workspace(**calls[second])
+    held = world.orch.workspaces.get('example')
+    assert (held.version if held is not None else None, answer.workspace_version) == (current, current)
+
+
+async def test_a_workspace_call_error_that_is_no_database_failure_is_answered_500(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24: R64: a bug in the check, with the store's own classifier of database failures."""
+    world.orch = world.orchestrator(is_db_failure=None)
+
+    def broken(*args: Any, **kwargs: Any) -> list[str]:
+        raise RuntimeError('a bug')
+
+    monkeypatch.setattr(workspaces, 'check', broken)
+    with caplog.at_level(logging.ERROR):
+        async with sync_client(world) as client:
+            response = await client.post('/workspaces/example/sync', json=workspace_body(), headers=BEARER)
+    assert (response.status_code, response.json()) == (500, {'detail': 'the workspace call failed'})
+    [record] = [r for r in caplog.records if r.getMessage() == 'the workspace call of example failed']
+    assert record.exc_info is not None
+    assert world.store.tables.workspace_versions == {}
+    assert world.orch.workspaces == {}
+
+
+# the call's outcomes (R66 to R68)
+
+
+@ON_BOTH_STORES
+async def test_a_valid_workspace_is_recorded_once_made_current_and_cleared_by_a_delete(world: World) -> None:
+    """A24: R66, R68, store R42, R44: a valid spec recorded under its name and version as `spec_object` gives it, and
+    held; the same spec again; a delete, which leaves no current version and holds none; a delete again and one of a
+    name never recorded; the spec applied again, its version recorded already."""
+    recorded = {'example': (WV, workspaces.spec_object(workspace_spec()))}
+    assert await world.workspace() == READY
+    assert await current_workspaces(world) == recorded
+    assert world.orch.workspaces == {'example': Workspace('example', WV, workspace_spec())}
+    assert await world.workspace() == READY
+    assert await current_workspaces(world) == recorded
+    for name in ('example', 'example', 'never'):
+        assert await world.workspace(name, deleted=True) == c.WorkspaceAnswer(ready=False)
+        assert await current_workspaces(world) == {}
+        assert world.orch.workspaces == {}
+    assert await world.workspace() == READY
+    assert await current_workspaces(world) == recorded
+
+
+async def test_a_valid_workspace_writes_its_version_once(world: World) -> None:
+    """A24: R66, store R42, R43: the first call writes the version and the name's row; the same spec again writes
+    nothing; a delete again, and one of a name without a row, write nothing; the spec applied again writes the name's
+    row alone."""
+    await world.workspace()
+    assert world.log == ['commit']
+    assert list(world.store.tables.workspace_versions) == [('example', WV)]
+    assert world.store.tables.workspace_versions['example', WV].spec == workspaces.spec_object(workspace_spec())
+    before = await tables(world)
+    world.clock.advance(60)
+    assert await world.workspace() == READY
+    assert await tables(world) == before
+    await world.workspace(deleted=True)
+    assert world.store.tables.workspaces['example'].version is None
+    before = await tables(world)
+    await world.workspace(deleted=True)
+    await world.workspace('never', deleted=True)
+    assert await tables(world) == before
+    await world.workspace()
+    assert list(world.store.tables.workspace_versions) == [('example', WV)]
+    assert world.store.tables.workspaces['example'].version == WV
+
+
+async def test_an_invalid_workspace_writes_nothing_and_answers_the_version_in_use(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24: R67: with no version in use, then after a valid one, which stays in use."""
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        assert await world.workspace(spec=HEADING) == c.WorkspaceAnswer(ready=False, message=HEADING_TEXT)
+    assert f'the workspace example fails its check, nothing written: {HEADING_TEXT}' in caplog.text
+    assert (world.store.tables.workspace_versions, world.store.tables.workspaces) == ({}, {})
+    await world.workspace()
+    held = world.orch.workspaces['example']
+    before = await tables(world)
+    answer = await world.workspace(spec=HEADING)
+    assert answer == c.WorkspaceAnswer(
+        ready=False, message=HEADING_TEXT, workspace_version=WV, repos=2, context_repos=1, mcp_servers=1
+    )
+    assert await tables(world) == before
+    assert world.orch.workspaces['example'] is held
+    task_id, _job = await world.submit('question', repo='web-app')
+    assert (await world.task(task_id)).workspace_version == WV
+
+
+@ON_BOTH_STORES
+async def test_a_target_of_another_workspace_is_refused_until_that_one_is_deleted(world: World) -> None:
+    """A24: R65's item 9 against the record's other current versions, read in the call's transaction (R64)."""
+    other = {'repos': {'web-app': {'url': WEB_APP}}}
+    await world.workspace()
+    refused = c.WorkspaceAnswer(ready=False, message="repo 'web-app' is a target of the workspace 'example'")
+    assert await world.workspace('other', other) == refused
+    assert list(await current_workspaces(world)) == ['example']
+    await world.workspace(deleted=True)
+    version = workspaces.version(c.WorkspaceSpec.model_validate(other))
+    assert await world.workspace('other', other) == c.WorkspaceAnswer(
+        ready=True, workspace_version=version, repos=1, context_repos=0, mcp_servers=0
+    )
+    assert list(await current_workspaces(world)) == ['other']
+
+
+# the start (R69)
+
+
+async def test_the_records_current_workspaces_are_held_at_the_start(
+    start: Start, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24: R69, R1, R42, store R44: each held with its recorded version, not computed again; a name whose version a
+    delete cleared is held by none; the log line after the playbooks', before the ready file; nothing recorded."""
+    recorded = 'c' * 64  # a version an earlier image took
+    other = {'repos': {'api': {'url': 'https://github.com/example-org/api.git'}}}
+    await record_workspace(start.store, 'example', recorded, SPEC)
+    await record_workspace(start.store, 'other', WV, other)
+    await record_workspace(start.store, 'gone', WV, {'repos': {'old': {'url': 'https://github.com/example-org/o.git'}}})
+    async with start.store.transaction() as tx:
+        await tx.set_workspace(WorkspaceRow(name='gone', version=None, changed_at=T0))
+    preloaded = copy.deepcopy(start.store.tables)
+    caplog.set_level(logging.INFO, logger=CORE_LOG)
+    await start.run(OPERATOR_ENV)
+    assert start.orchestrator is not None
+    assert start.orchestrator.workspaces == {
+        'example': Workspace('example', recorded, workspace_spec()),
+        'other': Workspace('other', WV, c.WorkspaceSpec.model_validate(other)),
+    }
+    assert start_lines(caplog) == [deciding(), 'deciding with the workspaces example, other']
+    assert start.steps == [
+        'migrations',
+        'record: ready False',
+        'take_due: ready True, a report answered 200, a run 200, a playbook 200, a workspace 200',
+    ]
+    assert (start.store.tables.workspace_versions, start.store.tables.workspaces) == (
+        preloaded.workspace_versions,
+        preloaded.workspaces,
+    )
+
+
+async def test_a_recorded_workspace_that_fails_a_check_is_skipped_at_the_start(
+    start: Start, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24: R69, D57 (decision 13): one that fails R65's item 8, and one whose spec no longer validates; the start goes
+    on without them."""
+    bad = 'b' * 64
+    await record_workspace(start.store, 'broken', bad, HEADING)
+    await record_workspace(start.store, 'stale', bad, {'repos': []})
+    caplog.set_level(logging.INFO, logger=CORE_LOG)
+    await start.run(OPERATOR_ENV)
+    assert start.steps[-1].startswith('take_due: ready True')
+    assert [line for line in logged(caplog, logging.WARNING) if line.startswith('the workspace ')] == [
+        f"the workspace broken: the record's current version {bad} fails its check and is skipped: {HEADING_TEXT}",
+        f"the workspace stale: the record's current version {bad} fails its check and is skipped: repos: Input should "
+        'be a valid dictionary',
+    ]
+    assert start.orchestrator is not None
+    assert start.orchestrator.workspaces == {}
+    assert start_lines(caplog) == [deciding(), 'deciding with no workspace']
+
+
+# a run on a target, and the versions (R70, R71, R7, R34, R29, R53; D59)
+
+
+@ON_BOTH_STORES
+async def test_a_run_on_a_target_records_its_workspace_and_its_jobs_carry_its_part(world: World) -> None:
+    """A24: R70, R71, R48, R7, R34, R53, D56, D59, playbooks D65, contracts R25: a `job` run on web-app, its job
+    template naming docs-search; then a change of the workspace, and a reply's `start_job` takes the new version while
+    the task keeps its own."""
+    assert await world.workspace() == READY
+    task_id, uid, answer = await world.new_run('job', template=web_app_template())
+    assert answer.workspace == 'example'
+    task = await world.task(task_id)
+    assert (task.repo, task.workspace, task.workspace_version) == ('web-app', 'example', WV)
+    [job] = await world.jobs(task_id)
+    assert (job.workspace, job.workspace_version) == ('example', WV)
+    spec = job_spec_of(job)
+    assert spec.workspace == c.JobWorkspace(
+        name='example',
+        version=WV,
+        url=WEB_APP,
+        context=(
+            c.JobContextRepo(name='shared-lib', url=SPEC['repos']['shared-lib']['url']),
+            c.JobContextRepo(name='style-guide', url=SPEC['contextRepos']['style-guide']['url']),
+        ),
+        mcp_servers={'docs-search': SPEC['mcpServers']['docs-search']},
+        rules=SPEC['rules'],
+    )
+    assert (spec.tools.mcp_servers, spec.tools.allowed_tools) == (('docs-search',), ('Read',))
+    await world.run_job(job, {'answer': 'heron'})
+    assert (await world.workspace(spec=ANOTHER_RULE)).workspace_version == WV2
+    _, verdict = await world.reply(task_id, 'Once more.')
+    assert verdict.verdict == 'accepted'
+    second = (await world.jobs(task_id))[-1]
+    assert (second.id != job.id, second.workspace, second.workspace_version) == (True, 'example', WV2)
+    second_spec = job_spec_of(second).workspace
+    assert second_spec is not None
+    assert (second_spec.version, second_spec.rules) == (WV2, '- Another rule.\n')
+    task = await world.task(task_id)
+    assert (task.workspace, task.workspace_version) == ('example', WV)
+    assert (await world.run_call(task_id, uid=uid)).workspace == 'example'
+
+
+async def test_a_retry_keeps_attempt_1s_workspace(world: World) -> None:
+    """A24: R71, R29, D56: attempt 2 of `question`'s `answer` (`retry: fresh`) on web-app, after a change of the
+    workspace, keeps attempt 1's part of its spec and its columns."""
+    await world.workspace()
+    _task_id, job = await world.submit('question', repo='web-app')
+    await world.workspace(spec=ANOTHER_RULE)
+    await lose(world, job)
+    retried = await world.job(job.id)
+    assert (retried.attempt, retried.state) == (2, 'queued')
+    assert (retried.workspace, retried.workspace_version) == ('example', WV)
+    assert retried.spec['workspace'] == job.spec['workspace']
+    assert job.spec['workspace']['version'] == WV
+
+
+async def test_a_workspace_and_the_mounted_file_side_by_side(world: World, tmp_path: Path) -> None:
+    """A24: R70, D60, R71, playbooks D65 (decision 4): beta, which the fixture's repos.toml holds with the context repo
+    alpha and the server example, as a target with other ones serves it whole; alpha, which only the file holds,
+    renders as before, without the field and with no workspace recorded; deleted, beta is the file's again, whole."""
+    data = spec_with(
+        lambda s: s['repos'].update(
+            beta={
+                'url': 'https://gitlab.com/example-org/beta.git',
+                'context': ['style-guide'],
+                'mcpServers': ['docs-search'],
+            }
+        )
+    )
+    await world.workspace(spec=data)
+    version = workspaces.version(c.WorkspaceSpec.model_validate(data))
+    task_id, job = await world.submit('question', repo='beta')
+    spec = job_spec_of(job)
+    assert spec.workspace is not None
+    assert (spec.workspace.version, spec.workspace.url) == (version, 'https://gitlab.com/example-org/beta.git')
+    assert spec.workspace.context == (
+        c.JobContextRepo(name='style-guide', url=SPEC['contextRepos']['style-guide']['url']),
+    )
+    assert (spec.tools.mcp_servers, list(spec.workspace.mcp_servers)) == (('docs-search',), ['docs-search'])
+    assert spec.workspace.rules == SPEC['rules']
+    assert ((await world.task(task_id)).workspace, job.workspace) == ('example', 'example')
+    (tmp_path / 'plain').mkdir()
+    plain = World(tmp_path / 'plain')  # an orchestrator without a workspace, its jobs rendered as before M12
+    for repo in ('alpha', 'beta'):
+        _, before = await plain.submit('question', repo=repo)
+        if repo == 'beta':
+            await world.workspace(deleted=True)
+        task_id, job = await world.submit('question', repo=repo)
+        task = await world.task(task_id)
+        assert (task.workspace, task.workspace_version, job.workspace, job.workspace_version) == (None,) * 4
+        spec, expected = job_spec_of(job), job_spec_of(before)
+        assert (spec.workspace, spec.tools, spec.prompt) == (None, expected.tools, expected.prompt)
+    assert job_spec_of(job).tools.mcp_servers == ('example',)
+
+
+# a repo with none, one missing for now, a deleted workspace (R70, D58, D60)
+
+
+async def test_a_repo_with_no_workspace_is_refused_at_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A24: R70, R48, R50, R30, R6a, D58: within `PLAYBOOK_WAIT` of the start, a new run, a reply to a `job` task and a
+    decision of a repo no workspace and no file has; the list names the record's targets and the file's repos, each
+    once and sorted, or none."""
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds() - 60)
+    await world.workspace()
+    task_id, uid, _ = await done_run(world, 'job')  # on alpha
+    asker, job = await world.submit('question')  # on alpha too
+    await world.started(job)
+    calls = len(world.router.calls())
+    monkeypatch.delitem(repos.REPO_URLS, 'alpha')
+    reason = none_has('alpha', 'beta, delta, gamma, shared-lib, web-app')
+    refused = await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
+    assert (refused.recorded, refused.refused, refused.workspace) == (False, reason, None)
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply')])
+    assert verdicts(answer)[0][1:] == ('refused', reason)
+    assert (await world.messages(task_id))[-1].refused
+    await world.finished(job)
+    assert (await world.task(asker)).question == failed_decision(reason)
+    assert len(world.router.calls()) == calls
+    monkeypatch.setattr(repos, 'REPO_URLS', {})
+    await world.workspace(deleted=True)
+    refused = await world.run_call(uuid4(), run_spec('question', repo='web-app'), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, none_has('web-app', 'none'))
+
+
+async def test_after_a_start_without_a_recorded_workspace_its_target_waits_then_is_refused(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24: D58, R70, R47, R48, R50, R30, R38, sync's 503 (decision 15): the record's current version isn't held after
+    a start. Within `PLAYBOOK_WAIT` a new run on its target is answered 503 with nothing written and a WARNING; a reply
+    to a done `job` task on it is taken, and its decision stays due with a WARNING naming the task and the repo. After
+    it, a new run is refused with R70's second reason, the decision asks with it, and a reply is refused with it."""
+    await world.workspace()
+    task_id, uid, _ = await done_run(world, 'job', template=web_app_template())
+    restarted(world)
+    run_id = uuid4()
+    body = run_body(run_id, uuid4(), spec=run_spec('question', repo='web-app'))
+    before = await tables(world)
+    with caplog.at_level(logging.WARNING):
+        async with sync_client(world) as client:
+            response = await client.post(f'/runs/{run_id}/sync', json=body, headers=BEARER)
+    assert (response.status_code, response.json()) == (503, {'detail': UNHELD})
+    assert await tables(world) == before
+    assert logged(caplog, logging.WARNING) == [f'the run call of {run_id} is answered 503: {UNHELD}']
+    caplog.clear()
+    calls = len(world.router.calls())
+    with caplog.at_level(logging.WARNING):
+        _, verdict = await world.reply(task_id, 'Once more.')
+    assert verdict.verdict == 'accepted'
+    task = await world.task(task_id)
+    assert (task.state, task.decision_due_at is not None) == ('running', True)
+    assert logged(caplog, logging.WARNING) == [f'task {short(task_id)}: its decision stays due: {UNHELD}']
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert len(world.router.calls()) == calls
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds())
+    refused = await world.run_call(uuid4(), run_spec('question', repo='web-app'), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, NOT_HELD)
+    await world.orch.take_due()  # the sweep (R19)
+    task = await world.task(task_id)
+    assert (task.state, task.question) == ('waiting', failed_decision(NOT_HELD))
+    answer = await world.run_call(task_id, uid=uid, messages=[run_message('reply')])
+    assert verdicts(answer)[0][1:] == ('refused', NOT_HELD)
+
+
+async def test_a_recorded_spec_that_does_not_load_still_names_its_targets(world: World) -> None:
+    """A24: R70, D58, D60 (decision 13): the keys of a recorded spec's `repos` that doesn't validate, alpha among them,
+    which the mounted file holds too: missing for now, then refused, and never the file's."""
+    await record_workspace(world.store, 'example', 'b' * 64, {'repos': {'alpha': {'url': 'x', 'owner': 'y'}}})
+    restarted(world)
+    with pytest.raises(WorkspaceMissingError, match="the workspace 'example' of the repo 'alpha' yet"):
+        await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
+    world.clock.advance(PLAYBOOK_WAIT.total_seconds())
+    refused = await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
+    assert refused.refused == NOT_HELD.replace('web-app', 'alpha')
+
+
+async def test_a_deleted_workspaces_target_is_refused_waits_and_its_running_job_goes_on(world: World) -> None:
+    """A24: R68, R70, R30, R48, D56, D58: a deleted workspace isn't missing for now: a new run on its target is
+    refused at once; its task's running job keeps its spec and is taken when it ends, and its decision asks R30's
+    question."""
+    await world.workspace()
+    task_id, job = await world.submit('question', repo='web-app')
+    await world.started(job)
+    await world.workspace(deleted=True)
+    reason = none_has('web-app', FILE_REPOS)
+    refused = await world.run_call(uuid4(), run_spec('question', repo='web-app'), uid=uuid4())
+    assert (refused.recorded, refused.refused) == (False, reason)
+    running = await world.job(job.id)
+    assert (running.state, running.spec) == ('running', job.spec)
+    await world.finished(job)
+    assert (await world.job(job.id)).state == 'finished'
+    task = await world.task(task_id)
+    assert (task.state, task.question) == ('waiting', failed_decision(reason))
+    assert world.router.calls() == []
+
+
+# a server the catalog lacks (D59, playbooks D65)
+
+
+async def test_a_server_the_catalog_lacks_gives_the_first_jobs_question_and_a_render_verdict(world: World) -> None:
+    """A24: D59, R7, R33, playbooks D65: a template's own server and a task's job template's give R7's question
+    naming it; a decision's job whose server a change took out of the catalog gets the `render` verdict."""
+    sample_md = FILES['note.md'].replace('phase: note\n', 'phase: note\ntools: {mcp_servers: [wiki]}\n')
+    assert (await world.playbook(files=FILES | {'note.md': sample_md})).ready
+    await world.workspace()
+    question = f"couldn't be rendered: {LACKING}."
+    task_id, job = await world.submit('sample', repo='web-app')
+    assert job is None
+    assert (await world.task(task_id)).question == f'The first job of playbook sample {question}'
+    task_id, job = await world.submit('job', template=web_app_template(('wiki',)))
+    assert job is None
+    assert (await world.task(task_id)).question == f'The first job of playbook job {question}'
+    await world.workspace(spec=spec_with(lambda s: s['mcpServers'].update(wiki=WIKI)))
+    task_id, _uid, job = await done_run(world, 'job', template=web_app_template(('wiki',)))
+    rendered = job_spec_of(job).workspace
+    assert rendered is not None
+    assert rendered.mcp_servers == {'wiki': WIKI}
+    await world.workspace()
+    world.router.decide(begin('job'), {'action': 'fail', 'reason': 'no server'})
+    await world.reply(task_id, 'Once more.')
+    rows = await decisions(world, task_id)
+    assert rows[-2].verdict == f'render: {LACKING}'
+    assert (await world.task(task_id)).state == 'failed'
