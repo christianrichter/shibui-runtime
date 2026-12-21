@@ -104,6 +104,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - fabric8 8.0.0's generator writes a `@ValidationRule` on a resource's class (one extending `CustomResource`) into
   `x-kubernetes-validations` at the root of the definition's `openAPIV3Schema`, and one on its spec's class into
   `x-kubernetes-validations` on `spec`, each with its `message` (the files `make operator-crd` wrote, Dec 13 2026).
+- fabric8 8.0.0's generator writes a definition's printer columns sorted by their JSON paths, case-insensitively,
+  whatever the order of the annotations (`AbstractCustomResourceHandler.handlePrinterColumns`, a `TreeMap`, read in
+  its jar on Dec 21 2026): the requirements name each resource's columns, not the order `kubectl get` shows them in,
+  Age first (R4, R23, R24, R32, R37).
 - The API server (microk8s 1.36.2) takes both rules: it refuses a run whose name isn't a UUID, and `self == oldSelf`
   on `spec` refuses a change inside a run's `template` too, though the definition keeps `template` under
   `x-kubernetes-preserve-unknown-fields` (I16, Dec 14 2026).

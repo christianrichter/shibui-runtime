@@ -678,8 +678,8 @@ def test_the_workspace_calls_shapes_round_trip() -> None:
 
 
 def test_the_workspace_calls_required_and_optional_fields() -> None:
-    """contracts A9: R24's required and optional fields (decision 4 of M12's first step): `spec` and `deleted`;
-    `ready`; `repos` and each `url`; every other field optional, none when absent."""
+    """contracts A9: R24's required and optional fields: `spec` and `deleted`; `ready`; `repos` and each `url`; every
+    other field optional, none when absent."""
     observed_schema = schema_of('workspace-observed')
     definitions = observed_schema['$defs']
     assert observed_schema['required'] == ['spec', 'deleted']

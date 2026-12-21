@@ -189,14 +189,14 @@ class WorkspaceReconcilerTest {
     }
 
     /**
-     * R40, decision 5: an answer with `ready` true writes `Ready` `True` with `Checked` and an empty message, its
-     * `observedGeneration` the generation, `version` the answer's `workspace_version`, the three counts and
-     * `observedGeneration`, with a Normal event naming the version.
+     * R40: an answer with `ready` true writes `Ready` `True` with `Checked` and an empty message, also when the answer
+     * carries a message, its `observedGeneration` the generation, `version` the answer's `workspace_version`, the three
+     * counts and `observedGeneration`, with a Normal event naming the version.
      */
     @Test
     void aReadyAnswerWritesCheckedTheVersionTheCountsAndTheGeneration() {
         try (MockCluster cluster = MockCluster.started(4)) {
-            cluster.orchestrator.workspaces(request -> answer(true, V1, 2, 1, 3, null));
+            cluster.orchestrator.workspaces(request -> answer(true, V1, 2, 1, 3, "a message of a ready answer"));
             cluster.createWorkspace(NAME, SPEC);
             Workspace answered = awaitAnswered(cluster, NAME, 1, "True");
             assertEquals(V1, answered.getStatus().getVersion());
@@ -291,24 +291,31 @@ class WorkspaceReconcilerTest {
         }
     }
 
-    /** R40: an answer that changes only a count, under the same version, has its event. */
+    /** R40: an answer that changes only one of the three counts, under the same version, has its event, for each. */
     @Test
     void anAnswerThatChangesOnlyACountHasAnEvent() {
         try (MockCluster cluster = MockCluster.started(4)) {
-            List<Answer> answers = new CopyOnWriteArrayList<>(
-                    List.of(answer(true, V1, 2, 1, 1, null), answer(true, V1, 3, 1, 1, null)));
+            List<Answer> answers = new CopyOnWriteArrayList<>(List.of(
+                    answer(true, V1, 2, 1, 1, null),
+                    answer(true, V1, 3, 1, 1, null),
+                    answer(true, V1, 3, 2, 1, null),
+                    answer(true, V1, 3, 2, 2, null)));
             cluster.orchestrator.workspaces(request -> answers.size() > 1 ? answers.removeFirst() : answers.getFirst());
             cluster.createWorkspace(NAME, SPEC);
             awaitAnswered(cluster, NAME, 1, "True");
-            cluster.changeWorkspace(NAME, spec("a third target"));
-            Workspace counted = awaitAnswered(cluster, NAME, 2, "True");
-            assertEquals(List.of(3, 1, 1), counts(counted));
-            assertEquals(V1, counted.getStatus().getVersion());
-            MockCluster.await(
-                    "two Checked events",
-                    MockCluster.WAIT,
-                    () -> events(cluster, NAME, PlaybookReconciler.CHECKED),
-                    seen -> seen.size() >= 2);
+            List<List<Integer>> changed = List.of(List.of(3, 1, 1), List.of(3, 2, 1), List.of(3, 2, 2));
+            for (int i = 0; i < changed.size(); i++) {
+                int events = i + 2;
+                cluster.changeWorkspace(NAME, spec("change " + events));
+                Workspace counted = awaitAnswered(cluster, NAME, events, "True");
+                assertEquals(changed.get(i), counts(counted));
+                assertEquals(V1, counted.getStatus().getVersion());
+                MockCluster.await(
+                        events + " Checked events",
+                        MockCluster.WAIT,
+                        () -> events(cluster, NAME, PlaybookReconciler.CHECKED),
+                        seen -> seen.size() >= events);
+            }
         }
     }
 
@@ -388,7 +395,7 @@ class WorkspaceReconcilerTest {
     }
 
     /**
-     * R40, decision 5: `observedGeneration`, the status's and `Ready`'s, is the generation read before the call, also
+     * R40: `observedGeneration`, the status's and `Ready`'s, is the generation read before the call, also
      * when the spec changes while the call waits for its answer. Every call after the first is answered 404, a failed
      * call (R39), so no later 200 rewrites the status.
      */
