@@ -1447,12 +1447,14 @@ PACKAGES = '/users/christianrichter/packages/container'  # D55: the user's packa
 CLEANED = ('shibui-runtime', 'shibui-runtime-operator')  # D55: the two images, the only packages deleted from
 CHART_PACKAGE = 'charts%2Fshibui-runtime'  # D55: only read
 PULL_TOKEN = 'anonymous-pull-token'  # noqa: S105 (a fake)
-# GitHub's answer to a refused delete, made up in the words of its rule (D55)
+# GitHub's answer to a refused delete, made up in the words of its rule (D55): the body gh prints on stdout, and its
+# message on stderr
 REFUSAL = '{"message":"Publicly visible package versions with more than 5000 downloads cannot be deleted."}'
+REFUSAL_ERROR = 'gh: Publicly visible package versions with more than 5000 downloads cannot be deleted. (HTTP 400)'
 
 # gh for the cleanup's step, each call logged: a package's listing from $LISTINGS/<package>, its pages one per line,
 # failing after its first page with a `.fails` file beside it, and not found without the file; a DELETE of a version of
-# the two images, refused for the ids in $REFUSED with $REFUSAL; any other call an error
+# the two images, refused for the ids in $REFUSED with $REFUSAL and $REFUSAL_ERROR; any other call an error
 STUB_GH = """#!/bin/bash
 echo "$*" >> "$GH_LOG"
 api=/users/christianrichter/packages/container
@@ -1476,7 +1478,7 @@ if [ "$#" = 4 ] && [ "$1 $2 $3" = 'api --method DELETE' ]; then
   esac
   if [[ " $REFUSED " == *" $id "* ]]; then
     echo "$REFUSAL"
-    echo 'gh: Publicly visible package versions with more than 5000 downloads cannot be deleted. (HTTP 400)' >&2
+    echo "$REFUSAL_ERROR" >&2
     exit 1
   fi
   exit 0
@@ -1608,6 +1610,7 @@ def run_cleanup(
         REGISTRY=str(world / 'registry'),
         REFUSED=refused,
         REFUSAL=REFUSAL,
+        REFUSAL_ERROR=REFUSAL_ERROR,
         EVENT_NAME=event,
         DRY_RUN=dry_run,
     )
@@ -1700,20 +1703,23 @@ MAIN_DELETED = {
     ('shibui-runtime-operator', *OPERATOR_ONLY),
 }
 
-# The runs of the main scenario: the event and the input `dry_run`, which a scheduled run doesn't have (D55)
+# The runs of the main scenario: the event, the input `dry_run`, which a scheduled run doesn't have, and whether the run
+# deletes (D55); a run of any other event is a dry run, whatever its `dry_run`
 CLEANUP_RUNS = {
-    'scheduled': ('schedule', ''),
-    'by-hand': ('workflow_dispatch', 'false'),
-    'dry-run': ('workflow_dispatch', 'true'),
+    'scheduled': ('schedule', '', True),
+    'by-hand': ('workflow_dispatch', 'false', True),
+    'dry-run': ('workflow_dispatch', 'true', False),
+    'another-event': ('push', 'false', False),
 }
 
 
 @pytest.mark.parametrize('run', CLEANUP_RUNS)
 def test_the_cleanup_keeps_d55s_commits_and_deletes_every_other_version(tmp_path: Path, run: str) -> None:
     """k8s A4: D55: in the main scenario a scheduled run, and a run by hand with `dry_run` false, delete exactly
-    MAIN_DELETED's versions, naming each with its tags, and a dry run lists them and deletes nothing; each reads the
-    appVersion of the 5 highest chart versions alone, in semantic-version order."""
-    event, dry_run = CLEANUP_RUNS[run]
+    MAIN_DELETED's versions, naming each with its tags, and a dry run, by hand with `dry_run` true or of any other
+    event, lists them and deletes nothing; each reads the appVersion of the 5 highest chart versions alone, in
+    semantic-version order."""
+    event, dry_run, deleting = CLEANUP_RUNS[run]
     done, gh_calls, curl_calls = run_cleanup(tmp_path, main_scenario(), CHART_APPS, event=event, dry_run=dry_run)
     assert done.returncode == 0, done.stdout + done.stderr
     lines = done.stdout.splitlines()
@@ -1721,7 +1727,7 @@ def test_the_cleanup_keeps_d55s_commits_and_deletes_every_other_version(tmp_path
     assert read == ['0.10.0', '0.11.0', '0.12.0', '0.12.1', '0.13.0']
     for version in read:
         assert f'The chart {version} runs {CHART_APPS[version]}' in lines, version
-    if run == 'dry-run':
+    if not deleting:
         assert not deletes(gh_calls)
         assert 'A dry run: it lists what it would delete, and deletes nothing' in lines
         listed = {line for line in lines if ': would delete ' in line}
@@ -1787,7 +1793,8 @@ def test_a_failed_read_fails_the_cleanup_before_any_delete(tmp_path: Path, case:
 
 def test_a_refused_delete_fails_the_cleanup_after_the_others_were_tried(tmp_path: Path) -> None:
     """k8s A4: D55: GitHub refuses one delete in each image of the main scenario's scheduled run: every other version
-    is still deleted, and the run fails, naming each refused version, its tags and GitHub's answer."""
+    is still deleted, and the run fails, naming each refused version, its tags and GitHub's answer, the body gh prints
+    on stdout and its message on stderr."""
     refused = {
         ('shibui-runtime', version_id('shibui-runtime', 'c0ffee06a'), 'c0ffee06a'),
         ('shibui-runtime-operator', UNTAGGED['shibui-runtime-operator'][0], 'untagged'),
@@ -1802,6 +1809,7 @@ def test_a_refused_delete_fails_the_cleanup_after_the_others_were_tried(tmp_path
     for package, version, tags in refused:
         [error] = [line for line in errors if line.startswith(f'::error::{package} {version} ({tags}) refused: ')]
         assert REFUSAL in error
+        assert REFUSAL_ERROR in error
     assert 'shibui-runtime: 25 kept, 7 deleted, 1 refused' in lines
     assert 'shibui-runtime-operator: 25 kept, 5 deleted, 1 refused' in lines
 
