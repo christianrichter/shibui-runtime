@@ -1,8 +1,9 @@
-# runtime's CI (docs/specs/k8s.md D37, R5): a push to master and every pull request run `test` (make check, with
+# runtime's CI (docs/specs/k8s.md D37, D56, R5): a push to master and every pull request run `test` (make check, with
 # Postgres, store I2), `operator` (make operator-check, the operator's Gradle checks, operator R21, R22) and, after
-# both, `build` (the two images, the runtime's and the operator's), and nothing else does. Only a push to master in
-# christianrichter/shibui-runtime pushes the two images, publishes the chart and triggers the deploy, in that order; a
-# pull request's run, a fork's included, only checks and builds.
+# both, `build` (the two images, the runtime's and the operator's; the runtime's with the inline cache of the previous
+# master commit's image, D56), and nothing else does. Only a push to master in christianrichter/shibui-runtime pushes
+# the two images, the runtime's with its inline cache, publishes the chart and triggers the deploy, in that order; a
+# pull request's run, a fork's included, only checks and builds, and writes no cache.
 name: CI
 
 on:
@@ -90,7 +91,8 @@ jobs:
 
   # The two images on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit>, then of
   # ghcr.io/christianrichter/shibui-runtime-operator:<commit>, each push tried up to three times, and the chart's
-  # publishing, once per Chart.yaml's version, its push tried up to three times too (k8s D37)
+  # publishing, once per Chart.yaml's version, its push tried up to three times too (k8s D37); the runtime image built
+  # with the previous master commit's inline cache, which only the run that pushes writes (k8s D56)
   build:
     needs: [test, operator]
     runs-on: ubuntu-24.04
@@ -99,8 +101,25 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # k8s D56: the build reads the inline cache of the previous master commit's image, the commit master was at on a
+      # push, the base on a pull request, without a login; without that commit or its image, the build is a full one.
+      # Only the run that pushes the images (D37, the condition of "Push the images") writes the cache into its image
       - name: Build the image
-        run: make build
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then field=.before; else field=.pull_request.base.sha; fi
+          previous=$(jq -r "$field // empty" "$GITHUB_EVENT_PATH") || previous=
+          cache_from=
+          if [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then
+            cache_from="ghcr.io/christianrichter/shibui-runtime:${previous:0:8}"
+          else
+            echo "no previous master commit at $field in $GITHUB_EVENT_PATH: the build reads no cache" >&2
+          fi
+          inline_cache=
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/master ] &&
+            [ "$GITHUB_REPOSITORY" = christianrichter/shibui-runtime ]; then
+            inline_cache=1
+          fi
+          make build cache_from="$cache_from" inline_cache="$inline_cache"
       - name: Build the operator's image
         run: make operator-build
       - name: Push the images
