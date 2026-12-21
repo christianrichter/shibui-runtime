@@ -130,7 +130,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - A `rescheduleAfter` that a reconcile returns replaces the maximum interval for its resource
   (`EventProcessor.reScheduleExecutionIfInstructed`, JOSDK 5.7.0's sources, Dec 18 2026); R26 rests on it.
 - JOSDK 5.7 sends a resource that is being deleted to a plain reconciler only when that reconciler is called on every
-  event (`withTriggerReconcilerOnAllEvents(true)`, which all three reconcilers' `register` use); otherwise only a
+  event (`withTriggerReconcilerOnAllEvents(true)`, which all four reconcilers' `register` use); otherwise only a
   `Cleaner` gets it, and JOSDK adds the `Cleaner`'s finalizer to every resource (`FactoryJobReconciler.register`, and
   `FactoryJobFinalizerTest`: a `FactoryJob` made without the finalizer keeps none, Dec 19 2026). R15b, R17b, D23, R31
   and R36 rest on it.
@@ -773,10 +773,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   reconcile (R33); the `Playbook`'s status stays as it was.
 - **R35** (D33) From each 200 to a call that isn't R36's, the operator writes the `Playbook`'s status: `version` the
   answer's `playbook_version`, removed when the answer has none; `observedGeneration` the `generation` it read before
-  the call; `Ready` `True` with the reason `Checked` and an empty message when the answer says `ready`, else `False`
-  with the reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime` changes only when its status
-  does. Every answer that changes the status's `version`, or `Ready`'s status or message, has an event on the
-  `Playbook`: a Warning naming the answer's `message` while `Ready` is `False`, else a Normal one naming the version.
+  the call; `Ready`, its `observedGeneration` that same `generation`, `True` with the reason `Checked` and an empty
+  message when the answer says `ready`, else `False` with the reason `Invalid` and the answer's `message`; a
+  condition's `lastTransitionTime` changes only when its status does. Every answer that changes the status's
+  `version`, or `Ready`'s status or message, has an event on the `Playbook`: a Warning naming the answer's `message`
+  while `Ready` is `False`, else a Normal one naming the version.
 - **R36** (D34) A `Playbook` being deleted (its `deletionTimestamp` set): the operator calls as R34 says, with
   `deleted` true, until a call is answered 200; then it removes the finalizer `shibui-runtime.crichter.io/record`, as
   R33 adds it, and Kubernetes deletes the `Playbook`. It writes no status then. A `Playbook` deleted without the
@@ -821,11 +822,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R40** (M12, D38) From each 200 to a call that isn't R41's, the operator writes the `Workspace`'s status: `version`
   the answer's `workspace_version`, removed when the answer has none; `repos`, `contextRepos` and `mcpServers` the
   answer's `repos`, `context_repos` and `mcp_servers`, each removed when the answer has none; `observedGeneration` the
-  `generation` it read before the call; `Ready` `True` with the reason `Checked` and an empty message when the answer
-  says `ready`, else `False` with the reason `Invalid` and the answer's `message`; a condition's `lastTransitionTime`
-  changes only when its status does. Every answer that changes the status's `version`, one of its three counts, or
-  `Ready`'s status or message has an event on the `Workspace`: a Warning naming the answer's `message` while `Ready` is
-  `False`, else a Normal one naming the version.
+  `generation` it read before the call; `Ready`, its `observedGeneration` that same `generation`, `True` with the
+  reason `Checked` and an empty message when the answer says `ready`, else `False` with the reason `Invalid` and the
+  answer's `message`; a condition's `lastTransitionTime` changes only when its status does. Every answer that changes
+  the status's `version`, one of its three counts, or `Ready`'s status or message has an event on the `Workspace`: a
+  Warning naming the answer's `message` while `Ready` is `False`, else a Normal one naming the version.
 - **R41** (M12, D38) A `Workspace` being deleted (its `deletionTimestamp` set): the operator calls as R39 says, with
   `deleted` true, until a call is answered 200; then it removes the finalizer `shibui-runtime.crichter.io/record`, as
   R38 adds it, and Kubernetes deletes the `Workspace`. It writes no status then. A `Workspace` deleted without the
