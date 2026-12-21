@@ -11,7 +11,7 @@ tools:
   disallowed_tools: [Edit, Write, NotebookEdit]
   allowed_tools:
     ['Read', 'Grep', 'Glob', 'Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(git grep *)',
-     'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)', 'Bash(tail *)', 'Bash(wc *)']
+     'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)', 'Bash(tail *)', 'Bash(wc *)', WebSearch, WebFetch]
 limits:
   timeout_s: 3600
   max_turns: 100
@@ -53,11 +53,11 @@ other branch, and a plan's steps create none.
 
 Work through these steps; don't end your turn before the last one.
 
-Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff`,
-`git grep`, `ls`, `grep`, `head`, `tail` and `wc`, in this checkout (no `git -C`): one command per Bash call, or a pipe
-of these commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does any
-other command, since nobody answers a permission prompt. To search for many patterns, use the Grep tool once per
-pattern.
+Read files with Read, Grep and Glob, and search and fetch the web with WebSearch and WebFetch; these need no permission.
+Bash runs only `git log`, `git show`, `git diff`, `git grep`, `ls`, `grep`, `head`, `tail` and `wc`, in this checkout
+(no `git -C`): one command per Bash call, or a pipe of these commands. A `;`, a `&&`, a loop, a `cd` or a variable
+assignment makes the whole call refused, and so does any other command, since nobody answers a permission prompt. To
+search for many patterns, use the Grep tool once per pattern.
 
 1. Read what the task touches: the repo's CLAUDE.md, the docs and the code it concerns, the tests next to it.
 2. Write the spec in these sections, each settled as far as the conversation has settled it:
