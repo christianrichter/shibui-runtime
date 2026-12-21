@@ -90,6 +90,9 @@ helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runt
 kubectl -n factory apply --server-side -f examples/workspaces/example.yaml
 ```
 
+Only the 5 newest versions of the published chart keep their images: CI's weekly cleanup deletes the images of older
+ones, unless a tag added by hand keeps them ([docs/RUNTIME.md](docs/RUNTIME.md), "CI and releases").
+
 Or install the chart from a clone, with `image.repository` and `image.tag` set in your values, since a chart from a
 clone has no image of its own:
 

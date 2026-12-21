@@ -579,8 +579,9 @@ job `build` builds the two images, the runtime's (`make build`) and the operator
 
 Only a push to master in `christianrichter/shibui-runtime` publishes, after these jobs succeeded, in this order:
 
-- the image, `ghcr.io/christianrichter/shibui-runtime:<commit>` (`make upload`), its tag the Makefile's
-  `COMMIT_HASH`, so the registry holds only merged commits, with no `latest` and no release tags;
+- the image, `ghcr.io/christianrichter/shibui-runtime:<commit>` (`make upload`), its tag the Makefile's `COMMIT_HASH`,
+  so the registry holds only merged commits, those the cleanup below keeps ([specs/k8s.md](specs/k8s.md) D55), with
+  no `latest` and no release tags but for a tag added by hand to keep an image;
 - the operator's image, `ghcr.io/christianrichter/shibui-runtime-operator:<commit>` (`make operator-upload`), under
   the same tag;
 - the chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, once per `version` of `charts/factory/Chart.yaml`:
@@ -606,6 +607,37 @@ site. Made by hand, before its first run:
 - the repository's Pages settings: the source "GitHub Actions", the custom domain `shibui-runtime.crichter.io`, and
   "Enforce HTTPS" once GitHub has issued the certificate;
 - the repository's homepage field, the site's address.
+
+The registry's cleanup has a workflow of its own too, `.github/workflows/cleanup.yml` ([specs/k8s.md](specs/k8s.md)
+D55), so that a failed cleanup never holds up `ci.yml`. Every Monday at 04:00 UTC, and when run by hand, it deletes the
+versions of the two images that no one needs any more. It keeps, in both images, the 20 newest commits, the commits
+the 5 highest versions of the chart run by default, and any commit whose version in either image carries a tag that
+isn't a commit tag (8 or more lowercase hex digits); it deletes every other version, an untagged one included, and
+never a version of the chart. A run by hand is a dry run unless it says otherwise: it lists what it would delete, with
+the counts of the versions kept and deleted, and deletes nothing.
+
+```bash
+gh workflow run cleanup.yml                   # a dry run: what it would delete
+gh workflow run cleanup.yml -f dry_run=false  # deletes, as the weekly run does
+```
+
+To keep an image, for example the one a deployment is pinned to, add a tag that isn't a commit tag, such as
+`keep-<name>`, to both images of its commit. `crane tag` (go-containerregistry's `crane`) puts the tag on the existing
+version, the same manifest and digest, without pulling or pushing the image. It needs a token with the
+`write:packages` scope: gh's default login has no package scopes, so add it once with
+`gh auth refresh -s write:packages`, or give a personal access token (classic) with `write:packages` on stdin instead
+of `gh auth token`. The package's settings on GitHub then show the tag on the commit's version.
+
+```bash
+gh auth refresh -s write:packages
+gh auth token | crane auth login ghcr.io -u <user> --password-stdin
+crane tag ghcr.io/christianrichter/shibui-runtime:<commit> keep-<name>
+crane tag ghcr.io/christianrichter/shibui-runtime-operator:<commit> keep-<name>
+```
+
+A delete GitHub refuses, such as of a public version with more than 5,000 downloads, fails the run after the rest were
+tried, and the run lists each refused version with GitHub's answer. A deleted version can be restored within 30 days
+from the package's settings on GitHub.
 
 `make build` runs its RUN steps on Docker's default bridge. A host whose bridge can't reach Launchpad's PPA, where the
 image's Ruby comes from (worker D39), builds with the host's network, `make build network=host`: one host reached the

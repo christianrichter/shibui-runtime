@@ -1,7 +1,8 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes, A12's operator Role, the workers'
 ServiceAccount and Role, and their result sidecar): what `helm template`
 renders of the chart charts/factory/ with the test values (D35), and with other values, checked directly; the
-Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
+Dockerfile and the workflows .github/workflows/ci.yml (D37), .github/workflows/docs.yml (D38) and
+.github/workflows/cleanup.yml (D55), its step run with a stub `gh` and a stub `curl`; the operator's build
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, `JobResult`'s (operator
 D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
 M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
@@ -19,7 +20,11 @@ import re
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Callable
 from collections.abc import Mapping
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -1042,6 +1047,58 @@ def test_the_docs_site_is_at_its_address() -> None:
     assert project['site_url'] == 'https://shibui-runtime.crichter.io/'
 
 
+CLEANUP_WORKFLOW = ROOT / '.github' / 'workflows' / 'cleanup.yml'
+RUNTIME_ONLY = "github.repository == 'christianrichter/shibui-runtime'"  # D55: a fork's run skips the job
+CLEANUP_STEP = 'Delete the versions no one needs'
+# D55: the chart's repository in the registry, and its anonymous pull token's endpoint
+CHART_REGISTRY = 'https://ghcr.io/v2/christianrichter/charts/shibui-runtime'
+PULL_TOKEN_URL = 'https://ghcr.io/token?scope=repository:christianrichter/charts/shibui-runtime:pull&service=ghcr.io'  # noqa: S105 (a URL)
+
+
+def test_the_cleanup_runs_weekly_and_by_hand_only_in_runtimes_repository() -> None:
+    """k8s A4: D55."""
+    text = CLEANUP_WORKFLOW.read_text()
+    cleanup = yaml.safe_load(text)
+    assert set(cleanup) == {'name', True, 'permissions', 'defaults', 'jobs'}  # no env, no concurrency
+    # PyYAML reads the key `on` as True
+    assert set(cleanup[True]) == {'schedule', 'workflow_dispatch'}
+    assert cleanup[True]['schedule'] == [{'cron': '0 4 * * 1'}]
+    assert set(cleanup[True]['workflow_dispatch']) == {'inputs'}
+    [(name, dry_run)] = cleanup[True]['workflow_dispatch']['inputs'].items()
+    assert name == 'dry_run'
+    assert set(dry_run) <= {'description', 'type', 'default'}
+    assert (dry_run['type'], dry_run['default']) == ('boolean', True)
+    assert cleanup['defaults'] == {'run': {'shell': 'bash'}}  # GitHub's bash -eo pipefail
+
+    # the token read-only, but for the one job, which lists and deletes
+    assert cleanup['permissions'] == {'contents': 'read'}
+    [(job_name, job)] = cleanup['jobs'].items()
+    assert job_name == 'cleanup'
+    assert set(job) == {'if', 'runs-on', 'timeout-minutes', 'permissions', 'steps'}
+    assert job['if'] == RUNTIME_ONLY
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['timeout-minutes'] == 10
+    assert job['permissions'] == {'packages': 'write'}
+
+    # one step, which installs nothing, its expressions all in its env
+    [step] = job['steps']
+    assert set(step) == {'name', 'env', 'run'}
+    assert step['name'] == CLEANUP_STEP
+    assert step['env'] == {
+        'GH_TOKEN': '${{ github.token }}',
+        'EVENT_NAME': '${{ github.event_name }}',
+        'DRY_RUN': '${{ inputs.dry_run }}',
+    }
+    assert '${{' not in step['run']
+
+    # no action, no expression but those, so no secret; no URL but the chart's in the registry and its token's
+    assert 'uses:' not in text
+    assert set(re.findall(r'\$\{\{\s*(.*?)\s*\}\}', text)) == {'github.token', 'github.event_name', 'inputs.dry_run'}
+    assert 'secrets.' not in text
+    for url in re.findall(r'https://[^\s\'"]+', text):
+        assert url in (CHART_REGISTRY, PULL_TOKEN_URL), url
+
+
 PUBLISHED_IMAGE = 'ghcr.io/christianrichter/shibui-runtime'  # D37
 PUBLISHED_OPERATOR_IMAGE = 'ghcr.io/christianrichter/shibui-runtime-operator'  # operator R21
 
@@ -1122,13 +1179,21 @@ def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
     ]
 
 
-def run_build_step(
-    name: str, tmp_path: Path, cwd: Path, stubs: Mapping[str, str], *, timeout: float = 120, **env: str
+def run_step(
+    name: str,
+    tmp_path: Path,
+    cwd: Path,
+    stubs: Mapping[str, str],
+    *,
+    workflow: Path = WORKFLOW,
+    job: str = 'build',
+    timeout: float = 120,
+    **env: str,
 ) -> subprocess.CompletedProcess[str]:
-    """k8s A4: the `build` job's step `name`, run as GitHub runs it (`bash --noprofile --norc -eo pipefail`) in `cwd`,
-    with each of `stubs`, a command's name and its script, first on PATH, the step's own variables given fake values,
-    and `env`."""
-    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
+    """k8s A4: the step `name` of a workflow's job, by default ci.yml's `build`, run as GitHub runs it (`bash
+    --noprofile --norc -eo pipefail`) in `cwd`, with each of `stubs`, a command's name and its script, first on PATH,
+    the step's own variables given fake values, and `env`, which wins over them."""
+    steps = yaml.safe_load(workflow.read_text())['jobs'][job]['steps']
     [step] = [step for step in steps if step.get('name') == name]
     stub_dir = tmp_path / 'bin'
     stub_dir.mkdir()
@@ -1139,7 +1204,7 @@ def run_build_step(
     return subprocess.run(  # noqa: S603 (the workflow's step, with stubs)
         ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']],  # noqa: S607 (GitHub's bash)
         cwd=cwd,
-        env=child_env(tmp_path, PATH=f'{stub_dir}:{os.environ["PATH"]}', **fake, **env),
+        env=child_env(tmp_path, PATH=f'{stub_dir}:{os.environ["PATH"]}', **(fake | env)),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -1186,7 +1251,7 @@ def test_the_chart_is_published_once_per_version(make_repo: tuple[Path, str], tm
     log = tmp_path / 'helm.log'
     runner_temp = tmp_path / 'runner'
     runner_temp.mkdir()
-    done = run_build_step(
+    done = run_step(
         'Publish the chart',
         tmp_path,
         repo,
@@ -1288,7 +1353,7 @@ def test_each_image_push_is_tried_up_to_three_times(tmp_path: Path, case: str) -
     stubs = {
         name: f'#!/bin/bash\necho "{name} $*" >> "$PUSH_LOG"\n{body}\n' for name, body in STUB_PUSH_COMMANDS.items()
     }
-    done = run_build_step(
+    done = run_step(
         'Push the images',
         tmp_path,
         tmp_path,
@@ -1346,7 +1411,7 @@ def test_the_charts_push_is_tried_up_to_three_times(make_repo: tuple[Path, str],
     runner_temp = tmp_path / 'runner'
     runner_temp.mkdir()
     sleep = f'#!/bin/bash\necho "sleep $*" >> "$PUSH_LOG"\n{STUB_PUSH_COMMANDS["sleep"]}\n'
-    done = run_build_step(
+    done = run_step(
         'Publish the chart',
         tmp_path,
         repo,
@@ -1374,6 +1439,371 @@ def test_the_charts_push_is_tried_up_to_three_times(make_repo: tuple[Path, str],
     warning = f'::warning::helm push of the chart shibui-runtime {version} failed at try {{}} of 3'
     assert [line for line in done.stdout.splitlines() if line.startswith('::')] == [warning.format(n) for n in warned]
     assert (done.returncode == 0) == succeeds, done.stderr
+
+
+# --- A4: D55, the cleanup's step ---
+
+PACKAGES = '/users/christianrichter/packages/container'  # D55: the user's packages, through `gh api`
+CLEANED = ('shibui-runtime', 'shibui-runtime-operator')  # D55: the two images, the only packages deleted from
+CHART_PACKAGE = 'charts%2Fshibui-runtime'  # D55: only read
+PULL_TOKEN = 'anonymous-pull-token'  # noqa: S105 (a fake)
+# GitHub's answer to a refused delete, made up in the words of its rule (D55)
+REFUSAL = '{"message":"Publicly visible package versions with more than 5000 downloads cannot be deleted."}'
+
+# gh for the cleanup's step, each call logged: a package's listing from $LISTINGS/<package>, its pages one per line,
+# failing after its first page with a `.fails` file beside it, and not found without the file; a DELETE of a version of
+# the two images, refused for the ids in $REFUSED with $REFUSAL; any other call an error
+STUB_GH = """#!/bin/bash
+echo "$*" >> "$GH_LOG"
+api=/users/christianrichter/packages/container
+if [ "$#" = 3 ] && [ "$1 $2" = 'api --paginate' ]; then
+  package=${3#"$api/"}
+  package=${package%'/versions?per_page=100'}
+  if [ "$3" != "$api/$package/versions?per_page=100" ]; then echo "gh: unexpected $*" >&2; exit 2; fi
+  if [ ! -f "$LISTINGS/$package" ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
+  if [ -f "$LISTINGS/$package.fails" ]; then
+    head -n 1 "$LISTINGS/$package"
+    echo 'gh: Bad Gateway (HTTP 502)' >&2
+    exit 1
+  fi
+  exec cat "$LISTINGS/$package"
+fi
+if [ "$#" = 4 ] && [ "$1 $2 $3" = 'api --method DELETE' ]; then
+  id=${4##*/}
+  case "$4" in
+    "$api/shibui-runtime/versions/$id" | "$api/shibui-runtime-operator/versions/$id") ;;
+    *) echo "gh: unexpected $*" >&2; exit 2 ;;
+  esac
+  if [[ " $REFUSED " == *" $id "* ]]; then
+    echo "$REFUSAL"
+    echo 'gh: Publicly visible package versions with more than 5000 downloads cannot be deleted. (HTTP 400)' >&2
+    exit 1
+  fi
+  exit 0
+fi
+echo "gh: unexpected $*" >&2
+exit 2
+"""
+
+# curl for the cleanup's step, each URL logged: the chart's pull token, and its manifests and blobs from $REGISTRY, a
+# manifest only with the token and OCI's manifest type in Accept, a blob only with the token; anything else not found
+STUB_CURL = """#!/bin/bash
+url=${!#}
+echo "$url" >> "$CURL_LOG"
+chart=https://ghcr.io/v2/christianrichter/charts/shibui-runtime
+authorized= accepted=
+for arg in "$@"; do
+  case "$arg" in
+    'Authorization: Bearer anonymous-pull-token') authorized=yes ;;
+    'Accept: application/vnd.oci.image.manifest.v1+json') accepted=yes ;;
+  esac
+done
+case "$url" in
+  'https://ghcr.io/token?scope=repository:christianrichter/charts/shibui-runtime:pull&service=ghcr.io')
+    file=$REGISTRY/token ;;
+  "$chart/manifests/"*)
+    file=$REGISTRY/manifests/${url#"$chart/manifests/"}
+    [ "$authorized$accepted" = yesyes ] || file= ;;
+  "$chart/blobs/"*)
+    file=$REGISTRY/blobs/${url#"$chart/blobs/"}
+    [ -n "$authorized" ] || file= ;;
+  *) echo "curl: unexpected $*" >&2; exit 2 ;;
+esac
+if [ -z "$file" ] || [ ! -f "$file" ]; then
+  echo 'curl: (22) The requested URL returned error: 404' >&2
+  exit 22
+fi
+exec cat "$file"
+"""
+
+
+def at(hour: int) -> str:
+    """A version's `created_at`, `hour` hours after Dec 1 2026."""
+    return (datetime(2026, 12, 1, tzinfo=UTC) + timedelta(hours=hour)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def package_version(version_id: int, created_at: str, *tags: str) -> dict[str, Any]:
+    """A container package's version as GitHub's REST API lists it, with its tags (D55)."""
+    return {
+        'id': version_id,
+        'name': f'sha256:{hashlib.sha256(str(version_id).encode()).hexdigest()}',
+        'created_at': created_at,
+        'updated_at': created_at,
+        'metadata': {'package_type': 'container', 'container': {'tags': list(tags)}},
+    }
+
+
+def chart_listing(apps: Mapping[str, str | None]) -> list[dict[str, Any]]:
+    """The chart package's versions: one per version of `apps`, pushed in its order, and an untagged one (D55)."""
+    tagged = [package_version(3000 + n, at(n), version) for n, version in enumerate(apps)]
+    return [*tagged, package_version(3100, at(len(apps)))]
+
+
+def write_listing(path: Path, versions: list[dict[str, Any]]) -> None:
+    """A package's versions as the stub gh prints them, in two pages, neither in the order they were pushed."""
+    ordered = versions[1::2] + versions[::2][::-1]
+    half = len(ordered) // 2
+    path.write_text(''.join(f'{json.dumps(page)}\n' for page in (ordered[:half], ordered[half:])))
+
+
+def write_chart(world: Path, version: str, app: str | None) -> None:
+    """The chart version's manifest and config blob in the stub registry, its `appVersion` `app`, or none (D55)."""
+    config = {'name': 'shibui-runtime', 'version': version, 'apiVersion': 'v2', 'type': 'application'}
+    if app is not None:
+        config['appVersion'] = app
+    blob = json.dumps(config)
+    digest = f'sha256:{hashlib.sha256(blob.encode()).hexdigest()}'
+    manifest = {
+        'schemaVersion': 2,
+        'config': {'mediaType': 'application/vnd.cncf.helm.config.v1+json', 'digest': digest, 'size': len(blob)},
+        'layers': [],
+    }
+    (world / 'registry' / 'manifests' / version).write_text(json.dumps(manifest))
+    (world / 'registry' / 'blobs' / digest).write_text(blob)
+
+
+def config_of(world: Path, version: str) -> Path:
+    """The chart version's config blob in the stub registry."""
+    manifest = json.loads((world / 'registry' / 'manifests' / version).read_text())
+    return world / 'registry' / 'blobs' / manifest['config']['digest']
+
+
+def run_cleanup(
+    tmp_path: Path,
+    listings: Mapping[str, list[dict[str, Any]]],
+    apps: Mapping[str, str | None],
+    *,
+    event: str = 'schedule',
+    dry_run: str = '',
+    refused: str = '',
+    damage: Callable[[Path], object] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    """k8s A4: D55: the cleanup's step, run as GitHub runs it with the stub gh and curl and the real jq, on the
+    packages' `listings` and the chart versions' `apps` (each one's `appVersion`), after `damage` broke them, if
+    given; the run, the gh calls and the URLs curl was given."""
+    assert shutil.which('jq'), "jq is not on PATH: the cleanup's step reads the listings with it (k8s D55)"
+    world = tmp_path / 'world'
+    (world / 'listings').mkdir(parents=True)
+    for package, versions in listings.items():
+        write_listing(world / 'listings' / package, versions)
+    (world / 'registry' / 'manifests').mkdir(parents=True)
+    (world / 'registry' / 'blobs').mkdir()
+    (world / 'registry' / 'token').write_text(json.dumps({'token': PULL_TOKEN}))
+    for version, app in apps.items():
+        write_chart(world, version, app)
+    if damage is not None:
+        damage(world)
+    gh_log, curl_log = tmp_path / 'gh.log', tmp_path / 'curl.log'
+    done = run_step(
+        CLEANUP_STEP,
+        tmp_path,
+        tmp_path,
+        {'gh': STUB_GH, 'curl': STUB_CURL},
+        workflow=CLEANUP_WORKFLOW,
+        job='cleanup',
+        timeout=60,
+        GH_LOG=str(gh_log),
+        CURL_LOG=str(curl_log),
+        LISTINGS=str(world / 'listings'),
+        REGISTRY=str(world / 'registry'),
+        REFUSED=refused,
+        REFUSAL=REFUSAL,
+        EVENT_NAME=event,
+        DRY_RUN=dry_run,
+    )
+    logged = [log.read_text().splitlines() if log.exists() else [] for log in (gh_log, curl_log)]
+    return done, *logged
+
+
+def deletes(gh_calls: list[str]) -> list[str]:
+    return sorted(call for call in gh_calls if call.startswith('api --method DELETE '))
+
+
+def delete_calls(versions: set[tuple[str, int, str]]) -> list[str]:
+    return sorted(f'api --method DELETE {PACKAGES}/{package}/versions/{version}' for package, version, _ in versions)
+
+
+# The cleanup's main scenario (D55): the commits, oldest first, each with a runtime image; the 20 newest kept
+OLD_COMMITS = (
+    '0bf7d628',
+    'c0ffee00',
+    'c0ffee01',
+    'c0ffee02',
+    'c0ffee03',
+    'c0ffee04',
+    'c0ffee05',
+    'c0ffee06a',  # 9 hex digits: a commit tag too (R5)
+    'c0ffee07',
+    'c0ffee08',
+    'c0ffee09',
+)
+NEW_COMMITS = tuple(f'ab0000{n:02d}' for n in range(20))
+COMMITS = OLD_COMMITS + NEW_COMMITS
+WITHOUT_OPERATOR = ('0bf7d628', 'c0ffee07')  # the commits with no operator image
+HAND_TAGS = {('shibui-runtime', 'c0ffee04'): 'keep-prod', ('shibui-runtime-operator', 'c0ffee05'): 'keep-old'}
+OPERATOR_ONLY = (2100, 'deadbeef')  # an operator image with no runtime image, kept by nothing
+UNTAGGED = {'shibui-runtime': (1100, 1101), 'shibui-runtime-operator': (2101,)}  # the newest versions
+FIRST_ID = {'shibui-runtime': 1000, 'shibui-runtime-operator': 2000}
+# The chart's versions, pushed in this order, and the commit each runs: the 5 highest are 0.10.0 to 0.13.0
+CHART_APPS: dict[str, str | None] = {
+    '0.10.0': 'c0ffee01',
+    '0.1.0': '0bf7d628',
+    '0.13.0': 'ab000019',
+    '0.9.0': 'c0ffee00',
+    '0.12.1': 'ab000010',
+    '0.11.0': 'c0ffee02',
+    '0.12.0': 'c0ffee03',
+}
+
+
+def version_id(package: str, commit: str) -> int:
+    return FIRST_ID[package] + COMMITS.index(commit)
+
+
+def pushed(commit: str) -> str:
+    """When the commit's images were pushed: an hour after the one before, but the oldest new commit at the same time
+    as the newest old one, c0ffee09, which has the lower id, so loses the tie (D55)."""
+    index = COMMITS.index(commit)
+    return at(index - 1 if commit == NEW_COMMITS[0] else index)
+
+
+def main_scenario() -> dict[str, list[dict[str, Any]]]:
+    """The main scenario's listings of the two images and of the chart."""
+    listings: dict[str, list[dict[str, Any]]] = {}
+    for package in CLEANED:
+        versions = []
+        for tag in COMMITS:
+            if package == 'shibui-runtime' or tag not in WITHOUT_OPERATOR:
+                hand = [HAND_TAGS[(package, tag)]] if (package, tag) in HAND_TAGS else []
+                versions.append(package_version(version_id(package, tag), pushed(tag), tag, *hand))
+        for n, untagged in enumerate(UNTAGGED[package]):
+            versions.append(package_version(untagged, at(len(COMMITS) + n)))
+        listings[package] = versions
+    listings['shibui-runtime-operator'].append(package_version(OPERATOR_ONLY[0], at(9), OPERATOR_ONLY[1]))
+    listings[CHART_PACKAGE] = chart_listing(CHART_APPS)
+    return listings
+
+
+# The main scenario's deleted versions (D55), each its package, its id and its tags as the log names them: in both
+# images c0ffee00 (0.9.0's, below the 5 highest), c0ffee06a, c0ffee08, c0ffee09 (the tie lost) and the untagged ones;
+# in the runtime image 0bf7d628 (0.1.0's) and c0ffee07 too; in the operator's deadbeef. Kept: the 20 new commits,
+# c0ffee01 to c0ffee03 (the charts 0.10.0 to 0.12.0), and c0ffee04 and c0ffee05, in both images by one hand tag
+DELETED_COMMITS = ('0bf7d628', 'c0ffee00', 'c0ffee06a', 'c0ffee07', 'c0ffee08', 'c0ffee09')
+MAIN_DELETED = {
+    *(
+        (package, version_id(package, commit), commit)
+        for package in CLEANED
+        for commit in DELETED_COMMITS
+        if package == 'shibui-runtime' or commit not in WITHOUT_OPERATOR
+    ),
+    *((package, untagged, 'untagged') for package in CLEANED for untagged in UNTAGGED[package]),
+    ('shibui-runtime-operator', *OPERATOR_ONLY),
+}
+
+# The runs of the main scenario: the event and the input `dry_run`, which a scheduled run doesn't have (D55)
+CLEANUP_RUNS = {
+    'scheduled': ('schedule', ''),
+    'by-hand': ('workflow_dispatch', 'false'),
+    'dry-run': ('workflow_dispatch', 'true'),
+}
+
+
+@pytest.mark.parametrize('run', CLEANUP_RUNS)
+def test_the_cleanup_keeps_d55s_commits_and_deletes_every_other_version(tmp_path: Path, run: str) -> None:
+    """k8s A4: D55: in the main scenario a scheduled run, and a run by hand with `dry_run` false, delete exactly
+    MAIN_DELETED's versions, naming each with its tags, and a dry run lists them and deletes nothing; each reads the
+    appVersion of the 5 highest chart versions alone, in semantic-version order."""
+    event, dry_run = CLEANUP_RUNS[run]
+    done, gh_calls, curl_calls = run_cleanup(tmp_path, main_scenario(), CHART_APPS, event=event, dry_run=dry_run)
+    assert done.returncode == 0, done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    read = [url.removeprefix(f'{CHART_REGISTRY}/manifests/') for url in curl_calls if '/manifests/' in url]
+    assert read == ['0.10.0', '0.11.0', '0.12.0', '0.12.1', '0.13.0']
+    for version in read:
+        assert f'The chart {version} runs {CHART_APPS[version]}' in lines, version
+    if run == 'dry-run':
+        assert not deletes(gh_calls)
+        assert 'A dry run: it lists what it would delete, and deletes nothing' in lines
+        listed = {line for line in lines if ': would delete ' in line}
+        assert listed == {f'{package}: would delete {version} ({tags})' for package, version, tags in MAIN_DELETED}
+        assert 'shibui-runtime: 25 kept, 8 would be deleted' in lines
+        assert 'shibui-runtime-operator: 25 kept, 6 would be deleted' in lines
+    else:
+        assert deletes(gh_calls) == delete_calls(MAIN_DELETED)
+        deleted = {line for line in lines if ': deleted ' in line}
+        assert deleted == {f'{package}: deleted {version} ({tags})' for package, version, tags in MAIN_DELETED}
+        assert 'shibui-runtime: 25 kept, 8 deleted' in lines
+        assert 'shibui-runtime-operator: 25 kept, 6 deleted' in lines
+        assert not [line for line in lines if 'dry run' in line]
+
+
+def test_a_kept_commit_without_an_operator_image_is_no_failure(tmp_path: Path) -> None:
+    """k8s A4: D55: the chart 0.1.0's commit 0bf7d628, kept by the chart alone, has no operator image."""
+    commits = ('c0ffee00', '0bf7d628', *NEW_COMMITS)
+    listings = {
+        'shibui-runtime': [package_version(1000 + n, at(n), commit) for n, commit in enumerate(commits)],
+        'shibui-runtime-operator': [
+            package_version(2000 + n, at(n), commit) for n, commit in enumerate(commits) if commit != '0bf7d628'
+        ],
+        CHART_PACKAGE: chart_listing({'0.1.0': '0bf7d628'}),
+    }
+    done, gh_calls, _ = run_cleanup(tmp_path, listings, {'0.1.0': '0bf7d628'})
+    assert done.returncode == 0, done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    assert 'The chart 0.1.0 runs 0bf7d628' in lines
+    assert deletes(gh_calls) == delete_calls({('shibui-runtime', 1000, ''), ('shibui-runtime-operator', 2000, '')})
+    assert 'shibui-runtime: 21 kept, 1 deleted' in lines
+    assert 'shibui-runtime-operator: 20 kept, 1 deleted' in lines
+
+
+# The reads that fail (D55): each case's damage to the main scenario's packages and registry
+FAILED_READS: dict[str, Callable[[Path], object]] = {
+    'runtime-unlisted': lambda world: (world / 'listings' / 'shibui-runtime').unlink(),
+    'operator-unlisted': lambda world: (world / 'listings' / 'shibui-runtime-operator').unlink(),
+    'chart-unlisted': lambda world: (world / 'listings' / CHART_PACKAGE).unlink(),
+    'runtime-second-page': lambda world: (world / 'listings' / 'shibui-runtime.fails').touch(),
+    'runtime-empty': lambda world: (world / 'listings' / 'shibui-runtime').write_text('[]\n'),
+    'chart-empty': lambda world: (world / 'listings' / CHART_PACKAGE).write_text('[]\n'),
+    'chart-untagged': lambda world: write_listing(world / 'listings' / CHART_PACKAGE, chart_listing({})),
+    'no-pull-token': lambda world: (world / 'registry' / 'token').unlink(),
+    'manifest-unread': lambda world: (world / 'registry' / 'manifests' / '0.10.0').unlink(),
+    'config-unread': lambda world: config_of(world, '0.10.0').unlink(),
+    'no-app-version': lambda world: write_chart(world, '0.10.0', None),
+    'empty-app-version': lambda world: write_chart(world, '0.10.0', ''),
+    'app-version-not-a-commit': lambda world: write_chart(world, '0.10.0', '0.15.0'),
+}
+
+
+@pytest.mark.parametrize('case', FAILED_READS)
+def test_a_failed_read_fails_the_cleanup_before_any_delete(tmp_path: Path, case: str) -> None:
+    """k8s A4: D55: a listing of either image or of the chart that can't be read, or is empty (the runtime image's,
+    the chart's), and a chart version's appVersion that can't be read or isn't a commit, each fail a scheduled run of
+    the main scenario, naming why, with no DELETE made; 0.10.0 is the last of the 5 chart versions read."""
+    done, gh_calls, _ = run_cleanup(tmp_path, main_scenario(), CHART_APPS, damage=FAILED_READS[case])
+    assert done.returncode != 0, done.stdout
+    assert [line for line in done.stdout.splitlines() if line.startswith('::error::')], done.stdout
+    assert not deletes(gh_calls)
+
+
+def test_a_refused_delete_fails_the_cleanup_after_the_others_were_tried(tmp_path: Path) -> None:
+    """k8s A4: D55: GitHub refuses one delete in each image of the main scenario's scheduled run: every other version
+    is still deleted, and the run fails, naming each refused version, its tags and GitHub's answer."""
+    refused = {
+        ('shibui-runtime', version_id('shibui-runtime', 'c0ffee06a'), 'c0ffee06a'),
+        ('shibui-runtime-operator', UNTAGGED['shibui-runtime-operator'][0], 'untagged'),
+    }
+    ids = ' '.join(str(version) for _, version, _ in refused)
+    done, gh_calls, _ = run_cleanup(tmp_path, main_scenario(), CHART_APPS, refused=ids)
+    assert done.returncode != 0, done.stdout
+    assert deletes(gh_calls) == delete_calls(MAIN_DELETED)
+    lines = done.stdout.splitlines()
+    errors = [line for line in lines if line.startswith('::error::')]
+    assert len(errors) == len(refused)
+    for package, version, tags in refused:
+        [error] = [line for line in errors if line.startswith(f'::error::{package} {version} ({tags}) refused: ')]
+        assert REFUSAL in error
+    assert 'shibui-runtime: 25 kept, 7 deleted, 1 refused' in lines
+    assert 'shibui-runtime-operator: 25 kept, 5 deleted, 1 refused' in lines
 
 
 # --- A5: R7, R8 ---

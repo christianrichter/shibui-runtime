@@ -86,7 +86,8 @@ zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime
 Dockerfile, .dockerignore    The image
 Makefile                     The commands (below)
 .github/workflows/           ci.yml, CI: the checks, and on master the image, the chart and the deploy's trigger (k8s
-                             D37); docs.yml, on master the docs site's build and publishing (k8s D38)
+                             D37); docs.yml, on master the docs site's build and publishing (k8s D38); cleanup.yml,
+                             weekly and by hand the deletion of the images' versions no one needs (k8s D55)
 src/CLAUDE.md, tests/CLAUDE.md, charts/CLAUDE.md
                              The package's module map and import rule; the tests' helpers and the Postgres side; the
                              chart
