@@ -4,8 +4,7 @@ runtime is a software factory: headless Claude Code jobs, one per container on a
 spec through a plan and the code to an MR and its review loop. Its parts: the worker; the API, Postgres and the
 clients; the orchestrator with the router, the guards and the playbooks; the Linear adapter; and the operator, which
 starts the workers and reconciles each job as a `FactoryJob`, each task as a `PlaybookRun` ("Operator", "Runs and
-messages"), each playbook as a `Playbook` ("Playbooks") and, from M12, each workspace as a `Workspace`
-("Workspaces").
+messages"), each playbook as a `Playbook` ("Playbooks") and each workspace as a `Workspace` ("Workspaces").
 "Where it heads" says what follows. "Milestones" has each milestone's state and what is planned,
 [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
@@ -88,7 +87,7 @@ loader, records a valid version in Postgres and decides with it from the next de
 one leaves the version before it in use. Each task records its playbook's version, and each job the version it was
 rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51 to D53).
 
-(M12) It is called for each `Workspace` the same way: it checks the workspace, records a valid version in Postgres and
+It is called for each `Workspace` the same way: it checks the workspace, records a valid version in Postgres and
 takes it from the next unit on, and a broken one leaves the version before it in use; each task and job records the
 workspace it ran in, with its version ([specs/orchestrator.md](specs/orchestrator.md) D56 to D59; "Workspaces").
 
@@ -119,7 +118,7 @@ Starts one worker per job, as Kubernetes runs any workload ([specs/operator.md](
 - A third controller reconciles each `Playbook`: it sends its files to the orchestrator and writes the answer as its
   `Ready` condition and the version in use, so `kubectl get pb` shows a broken playbook; a finalizer brings each
   delete to the orchestrator ([specs/operator.md](specs/operator.md) D32 to D35).
-- (M12) A fourth controller reconciles each `Workspace` as the third does a `Playbook`, and writes the counts of its
+- A fourth controller reconciles each `Workspace` as the third does a `Playbook`, and writes the counts of its
   repos, context repos and MCP servers beside `Ready` and the version, so `kubectl get ws` shows what a workspace holds;
   it labels each run with its task's workspace, so k9s goes from a workspace to its runs
   ([specs/operator.md](specs/operator.md) D37 to D39).
@@ -176,7 +175,7 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 - `inputs`: the files attached to a task, each with its message ([specs/inputs.md](specs/inputs.md) R8).
 - `playbook_versions` and `playbooks`: every playbook version a task, job or decision names, with its files, and each
   playbook's current version ([specs/store.md](specs/store.md) R37, R38).
-- (M12) `workspace_versions` and `workspaces`: every version of a workspace, with its spec, and each workspace's
+- `workspace_versions` and `workspaces`: every version of a workspace, with its spec, and each workspace's
   current version ([specs/store.md](specs/store.md) R42, R43).
 
 A workflow's own data lives in its jobs' results. A review's findings are fields of the `review` result, their
@@ -438,7 +437,7 @@ never load the host's workspace file, the rules of its interactive sessions.
 
 ### Workspaces
 
-(M12) A workspace is what a deployment gives its jobs beside the playbooks: the target repos, each with its context
+A workspace is what a deployment gives its jobs beside the playbooks: the target repos, each with its context
 repos and its MCP servers; the repos only read there (`contextRepos`); the MCP catalog; and the workspace's rules. Each
 is a `Workspace` resource that a deployment writes as a file of its own and applies, and the operator sends to the
 orchestrator, which checks it, records every version and takes it from the next unit on, with no deploy of the chart
@@ -572,7 +571,7 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
   Deployment with leader election; the orchestrator and the `linear` service as StatefulSets, so that two of one never
   run at once; Postgres as a StatefulSet with its volume; the operator creates a Job for each pod of a `FactoryJob`,
   labelled with its task's and job's IDs; the definitions of `FactoryJob`, `JobResult`, `PlaybookRun`, `RunMessage`,
-  `Playbook` and, from M12, `Workspace` in the chart's `crds/`, applied before each upgrade
+  `Playbook` and `Workspace` in the chart's `crds/`, applied before each upgrade
   ([specs/k8s.md](specs/k8s.md) R11); the Tailscale Kubernetes operator for the Funnel Ingress of `/hooks/linear` and
   the API's name on the tailnet; Secrets made from the env files on the host. The factory's Python services and its
   workers run one image, the operator one of its own; S3 is AWS's. CI pushes the images only from master and deploys
@@ -616,7 +615,7 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, Nov 9 2026 |
 | M5 | The factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
-| M6 | A data project: the data as services, the lock, a pool on a node outside the cluster, its `.factory/` | One MR of the data project goes through the factory with every approval step on; its pool is a `FactoryJob` pool | planned, after M7 |
+| M6 | A data project: the data as services, the lock, a pool on a node outside the cluster, its `.factory/` | One MR of the data project goes through the factory with every approval step on; its pool is a `FactoryJob` pool | planned |
 | M7 | Step 1: an operator in Java replaces the starter, with a `FactoryJob` per job ([specs/operator.md](specs/operator.md)) | A software-change task runs end to end on a deployment with every job started by the operator, a worker that fails before `started` gets a new pod, and the starter is gone | built, Dec 8 2026 |
 | M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | built, Dec 9 2026 |
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |

@@ -8,7 +8,8 @@ deployment's cluster run the same image with their own entrypoints, and the work
 ([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md) R21, [specs/linear.md](specs/linear.md) R45,
 [specs/orchestrator.md](specs/orchestrator.md) R23, [specs/operator.md](specs/operator.md) R1; "Run", below). How to
 run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type". The steps for a deployment older than the chart
-0.10.0, its upgrades and the ways back, are in this file at commit `79c032b`.
+0.10.0, its upgrades and the ways back, are in this file at commit `79c032b`; those for one whose workspace is still in
+its values' `workspace`, which the chart reads up to 0.14.0, at commit `93ae709` ("A deployment's workspaces").
 
 ## Environment variables
 
@@ -224,10 +225,10 @@ The setup from scratch (R47):
    EOF
    ```
 
-6. Any `repo:<name>` labels in Linear, `<name>` one of the repos the worker knows (from M12's step 3, one that the API's
-   `GET /repos` lists, linear D33): an issue with exactly one starts its task in that repo; without one, the chat asks
-   which (R22). Each is a label of its own named `repo:<name>`, not a label `runtime` in a group `repo`: Linear gives
-   that label by its own name, `runtime`, which names no repo (`LinearIssue` in `linear/client.py`, linear R22).
+6. Any `repo:<name>` labels in Linear, `<name>` one of the repos the API's `GET /repos` lists (linear D33): an issue
+   with exactly one starts its task in that repo; without one, the chat asks which (R22). Each is a label of its own
+   named `repo:<name>`, not a label `runtime` in a group `repo`: Linear gives that label by its own name, `runtime`,
+   which names no repo (`LinearIssue` in `linear/client.py`, linear R22).
 7. Any `playbook:<name>` labels, such as `playbook:small-change`, `<name>` a playbook the deployment has: an issue
    with one starts each of its tasks in that playbook, and one without in `software-change`; with two, nothing starts.
    Each is a label of its own, outside any label group, as a repo label is (linear R22a).
@@ -377,7 +378,7 @@ A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `
 ## The chart's definitions
 
 The chart's `crds/` holds the definitions of the factory's resources, `FactoryJob`, `JobResult`, `PlaybookRun`,
-`RunMessage`, `Playbook` and, from M12, `Workspace`, generated from the operator's classes
+`RunMessage`, `Playbook` and `Workspace`, generated from the operator's classes
 ([specs/operator.md](specs/operator.md) R22, D15). Helm installs `crds/` only with a release's first install and never
 upgrades it, and an upgrade that brings a kind the cluster doesn't know fails. So apply the chart's definitions before
 each upgrade, those of what that upgrade installs ([specs/k8s.md](specs/k8s.md) R11). They are cluster-wide objects, so
@@ -487,7 +488,7 @@ D47). The chart grants it only to the operator.
 
 ## A deployment's workspaces
 
-(M12) A deployment's workspace is a `Workspace` in the release's namespace (DESIGN.md "Workspaces";
+A deployment's workspace is a `Workspace` in the release's namespace (DESIGN.md "Workspaces";
 [specs/operator.md](specs/operator.md) R37): its target repos, the repos only read there, its MCP catalog and its
 rules. Write each as a file of its own in the deployment's repo, one YAML document per file, at
 `conf/workspaces/<name>.yaml`, where `srt conf check conf/` finds it ([specs/clients.md](specs/clients.md) R2):
@@ -548,31 +549,6 @@ version before it, if any, stays in use. A running job ends with what it started
 - **Who may change one** chooses the repos the factory's tokens clone and push to, the rules every job follows and the
   MCP servers its jobs call; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md) D52). The
   chart grants it only to the operator.
-
-A deployment that comes from a chart before 0.14.0 holds its workspace in its values' `workspace`, which the chart
-0.15.0, M12's cleanup, no longer reads ([specs/k8s.md](specs/k8s.md) D54). It moves in this order
-([specs/contracts.md](specs/contracts.md) D36):
-
-1. On the chart 0.14.0, M12's step 3, where the values' `workspace` still serves every repo no `Workspace` has: write
-   it as a `Workspace` (`workspace.repos` as `spec.repos`, each repo's `mcp_servers` as `mcpServers`,
-   `workspace.mcpServers` and `workspace.rules` as they are), check it with `srt conf check conf/`, apply it as above
-   in the deployment's deploy, after the chart, and wait for it to be `Ready` as the `Playbook`s are waited for. From
-   then on a change goes into the `Workspace`, while 0.14.0 still needs the values' `workspace` to render; the way back
-   on 0.14.0 is to delete the `Workspace`, and the values serve its repos again.
-2. Run its check without `--values`, which the cleanup's `srt conf check` refuses ([specs/clients.md](specs/clients.md)
-   R2), and give `Story` their `Workspace` in its playbook tests ([specs/playbooks.md](specs/playbooks.md) R19).
-3. Upgrade to 0.15.0 (from a checkout: merge M12's cleanup) only when every repo of the values' `workspace.repos` is a
-   target of a `Workspace` that is `Ready`, and no job without its workspace's part is queued or running, since a
-   worker of 0.15.0 refuses one ([specs/worker.md](specs/worker.md) D54):
-
-   ```bash
-   kubectl -n factory get ws
-   kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -At -c "select count(*) from jobs where state in ('queued', 'running') and workspace is null"
-   ```
-
-   The count is 0.
-4. After the upgrade's deploy, remove `workspace` from the values, which the chart no longer reads
-   ([specs/k8s.md](specs/k8s.md) D54).
 
 ## Build
 
@@ -656,7 +632,7 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 
 ## Uninstall
 
-Each `Playbook`, the chart's and the workspace's, and from M12 each `Workspace`, carries the operator's finalizer, which
+Each `Playbook`, the chart's and the deployment's own, and each `Workspace` carries the operator's finalizer, which
 only a running operator removes, once the orchestrator has recorded the delete ([specs/operator.md](specs/operator.md)
 R36, R41). So delete the `Playbook`s and the `Workspace`s while the operator and the orchestrator still run, then the
 release; without an operator nothing removes their finalizer ([specs/k8s.md](specs/k8s.md) D51):

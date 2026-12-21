@@ -503,15 +503,15 @@ Christian's, Dec 20 2026, with M12's spec:
   workers' template at its start (D35). The chart's version becomes 0.14.0 with M12's step 3, the first release in
   which the orchestrator, the API and the Linear adapter all take a `Workspace` while the values' workspace still
   serves every repo no `Workspace` has, and 0.15.0 with the cleanup; a deployment that installs the published chart
-  applies its `Workspace`s on 0.14.0 and upgrades to 0.15.0 once each is `Ready` ([RUNTIME.md](../RUNTIME.md)), as it
-  went through 0.9.0 before 0.10.0 (D51). After the cleanup's deploy the deployment removes `workspace` from its values,
-  which the chart ignores meanwhile (Christian, Dec 20 2026). Why: from the switch every repo is a target of a
-  `Workspace`, which the orchestrator records and uses without a restart ([orchestrator](orchestrator.md) D56), and a
-  job carries its workspace's part in its spec ([worker](worker.md) D54), so the mounted files would be a second home
-  for it; a deploy whose values still set `workspace` keeps working until the deployment changes them; and a
-  deployment that skipped 0.14.0 would start 0.15.0's images with no `Workspace` recorded, so its new tasks would be
-  refused and its running ones would ask at their next decision ([orchestrator](orchestrator.md) R70) until it applied
-  them.
+  applies its `Workspace`s on 0.14.0 and upgrades to 0.15.0 once each is `Ready` ([RUNTIME.md](../RUNTIME.md) at commit
+  `93ae709`), as it went through 0.9.0 before 0.10.0 (D51). After the cleanup's deploy the deployment removes
+  `workspace` from its values, which the chart ignores meanwhile (Christian, Dec 20 2026). Why: from the switch every
+  repo is a target of a `Workspace`, which the orchestrator records and uses without a restart
+  ([orchestrator](orchestrator.md) D56), and a job carries its workspace's part in its spec ([worker](worker.md) D54),
+  so the mounted files would be a second home for it; a deploy whose values still set `workspace` keeps working until
+  the deployment changes them; and a deployment that skipped 0.14.0 would start 0.15.0's images with no `Workspace`
+  recorded, so its new tasks would be refused and its running ones would ask at their next decision
+  ([orchestrator](orchestrator.md) R70) until it applied them.
 
 ## Requirements
 

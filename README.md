@@ -20,10 +20,12 @@ I built it as a budget solution, to get my AI loops off my laptop and onto a box
   workspace's catalog.
 - **Playbooks as data.** A playbook is a folder of rules and prompts, not code. A router picks each step from its
   rules, and guards in code check every pick. The built-in `software-change` playbook stops twice for your approval,
-  of the spec and of the plan, then implements the change, opens a merge request and runs a review loop on it; a Linear
-  issue delegated to the factory runs that playbook. Other tasks run the playbook they name, and `srt submit` without
-  `--playbook` starts `question`, a read-only answer from the repo. The factory never merges or approves a merge
-  request, except where a workspace's own playbook leaves the merge to its repo's CI.
+  of the spec and of the plan, then implements the change, opens a merge request and runs a review loop on it. The
+  built-in `small-change`, for a change whose text already settles every decision, goes straight to the merge request
+  and its review, without an approval. A Linear issue delegated to the factory runs `software-change`, or the playbook
+  its `playbook:<name>` label names. Other tasks run the playbook they name, and `srt submit` without `--playbook`
+  starts `question`, a read-only answer from the repo. The factory never merges or approves a merge request, except
+  where a workspace's own playbook leaves the merge to its repo's CI.
 - **Linear-native, on GitLab and GitHub.** Delegate a Linear issue to the factory and work with it in the issue's agent
   session: its questions, your replies and approvals, a stop. The repos it changes are on GitHub or GitLab.
 

@@ -14,7 +14,8 @@ delegated to the factory into a task.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component; the README holds the rules and each
   spec's status.
 - [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, adding a target repo, the
-  MCP catalog, the Secrets, applying the definition of `FactoryJob`, CI and the published image and chart.
+  MCP catalog, the Secrets, applying the resources' definitions, a deployment's playbooks and workspaces, CI and the
+  published image and chart.
 
 ## Working conventions
 
@@ -66,7 +67,7 @@ playbooks/                   The built-in playbooks: question, job, software-cha
                              small-change from it (k8s D51)
 examples/                    values.yaml, an example values file for the chart (k8s D35), workspaces/example.yaml,
                              an example `Workspace` (clients D23), and its example playbook, playbooks/summarize/;
-                             nothing reads them, and the image doesn't copy them
+                             only the tests read them, and the image doesn't copy them
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 operator/                    The operator (Java 25, Gradle, JOSDK on fabric8; docs/specs/operator.md): the FactoryJob,
