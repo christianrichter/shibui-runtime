@@ -1,12 +1,7 @@
-"""`python -m shibui_runtime.factory.orchestrator`: without the workspace's repos.toml, it stops at start with one line
-and exit 1, before `main` is imported (worker D29)."""
+"""`python -m shibui_runtime.factory.orchestrator`: it reads no conf file: a task's repo comes from the workspaces it
+holds (orchestrator R70)."""
 
 import sys
-
-from shibui_runtime.factory.repos import missing_workspace_file
-
-if (missing := missing_workspace_file()) is not None:
-    raise SystemExit(missing)
 
 from shibui_runtime.factory.orchestrator.main import main
 

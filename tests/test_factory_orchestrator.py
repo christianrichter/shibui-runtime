@@ -30,7 +30,6 @@ import httpx
 import pytest
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos
 from shibui_runtime.factory import workspaces
 from shibui_runtime.factory.orchestrator import core as core_module
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
@@ -2181,7 +2180,8 @@ async def test_the_ready_file_once_the_sync_server_listens(
         await run(env)
     assert seen == {'take_due': (True, True), 'credential': credential}
     assert credential[1] not in caplog.text
-    assert SAMPLE.is_relative_to(repos.CONF_DIR)  # the fixture conf directory's `playbooks/sample`, in place
+    # the fixture conf directory's `playbooks/sample`, in place
+    assert SAMPLE.is_relative_to(os.environ['FACTORY_CONF_DIR'])
     messages = [r.getMessage() for r in caplog.records]
     assert 'Claude Code unknown' in messages
     assert 'deciding with no playbook' in messages
@@ -4430,7 +4430,7 @@ async def test_a_recorded_version_that_fails_to_load_at_a_call_is_missing_for_no
     """A23: R57, R60, D52, D55: a current version memory doesn't hold, which fails to load at a call, with the fixture
     conf directory's folder `sample` in place: the name leaves the playbooks it decides with, so a new run of it waits
     until `PLAYBOOK_WAIT` has passed, and is refused then."""
-    assert SAMPLE.is_relative_to(repos.CONF_DIR)
+    assert SAMPLE.is_relative_to(os.environ['FACTORY_CONF_DIR'])
     bad = 'b' * 64  # a version an earlier image took, whose files this one's checks refuse
     async with world.store.transaction() as tx:
         await tx.insert_playbook_version(
@@ -4490,7 +4490,7 @@ async def test_a_start_with_an_empty_record_decides_with_no_playbook_until_a_cal
     holds a broken playbook, and a default) and the fixture conf directory's `playbooks/sample` in place, records
     nothing and holds no playbook; a run of `question` is refused as unknown; a playbook call brings `question`, and
     the next run is recorded with its version."""
-    assert SAMPLE.is_relative_to(repos.CONF_DIR)
+    assert SAMPLE.is_relative_to(os.environ['FACTORY_CONF_DIR'])
     broken = tmp_path / 'playbooks' / 'question'
     broken.mkdir(parents=True)
     (broken / 'playbook.md').write_text('no front matter\n')

@@ -1,8 +1,8 @@
 """Stand-ins for S3, git, `claude` and the result sidecar in the factory worker's tests (worker A1 to A28): no network.
 Also the helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which
 installs the SIGTERM's handler), beside a stand-in sidecar that answers its handover (worker R39, R40), a real SIGTERM to
-it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's repos.toml read apart from the
-loader, and from M12 a job's part of its workspace (`job_workspace`, worker A28)."""
+it (`sigterm`, worker A26), real git in a temporary repo, and from M12 a job's part of its workspace
+(`job_workspace`, worker A28)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -613,9 +612,8 @@ def result_of(s3: FakeS3, spec: dict[str, Any]) -> Any:
     return json.loads(s3.objects[key])['structured_output']
 
 
-# --- real git, and the fixture's repos.toml ---
+# --- real git ---
 
-REPOS_TOML = FIXTURES / 'conf' / 'repos.toml'  # the fixture workspace's (tests/__init__.py, worker D29)
 TOKENS = {'GITHUB_TOKEN': 'gh-token-1', 'GITLAB_TOKEN': 'gl-token-2'}  # fakes
 
 GIT_ENV = {
@@ -628,11 +626,6 @@ GIT_ENV = {
     'HOME': '/nonexistent',
     'PATH': '/usr/bin:/bin:/usr/local/bin',
 }
-
-
-def repo_tables() -> dict[str, dict[str, Any]]:
-    """The fixture workspace's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
-    return tomllib.loads(REPOS_TOML.read_text())['repos']
 
 
 def git(cwd: Path, *args: str) -> str:

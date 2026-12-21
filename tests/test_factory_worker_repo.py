@@ -1,13 +1,14 @@
 """Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
-clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
-(git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
+clone without its remote, R9), A16 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
 (every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a `.claude/` folder nested below a
 `.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the setup runner's process group),
-A28 (the clone of a job whose spec has `workspace`, R43, R9)."""
+A28 (the clone of a job whose spec has `workspace`, R43, R9); the services' start without a conf file (contracts
+D37)."""
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 import subprocess
 import sys
@@ -18,14 +19,9 @@ from pathlib import Path
 import pytest
 
 from shibui_runtime.factory import proc as proc_module
-from shibui_runtime.factory import repos
-from shibui_runtime.factory.linear.main import REQUIRED
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
-from shibui_runtime.factory.repos import REPO_CONTEXT
-from shibui_runtime.factory.repos import REPO_MCP_SERVERS
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import EXIT_FAILED
@@ -52,7 +48,6 @@ from tests.factory_fakes import job_spec
 from tests.factory_fakes import job_workspace
 from tests.factory_fakes import kill_if_alive
 from tests.factory_fakes import outcome_of
-from tests.factory_fakes import repo_tables
 from tests.factory_fakes import run
 from tests.factory_fakes import success
 from tests.factory_fakes import until
@@ -128,117 +123,24 @@ async def test_the_first_matching_candidate_wins() -> None:
     assert runner.commands()[0][:4] == ['git', 'rev-parse', '--verify', '--end-of-options']
 
 
-def test_the_repo_map_is_repos_toml_in_order() -> None:
-    """R9, D29."""
-    assert list(REPO_URLS.items()) == [(name, table['url']) for name, table in repo_tables().items()]
-
-
-def test_the_context_lists_are_repos_toml_in_order() -> None:
-    """R33, D29, D30."""
-    assert list(REPO_CONTEXT.items()) == [
-        (name, tuple(table.get('context', []))) for name, table in repo_tables().items()
-    ]
-
-
-TWO_REPOS = """\
-[repos.a]
-url = "https://gitlab.com/x/a.git"
-context = ["{entry}"]
-
-[repos.b]
-url = "https://gitlab.com/x/b.git"
-"""
-
-
-def test_the_loader_reads_the_context_lists() -> None:
-    """R33, D30: a table with `context` and one without; R34: `()` for a table without `mcp_servers`."""
-    assert repos.load_repos(TWO_REPOS.format(entry='b')) == (
-        {'a': 'https://gitlab.com/x/a.git', 'b': 'https://gitlab.com/x/b.git'},
-        {'a': ('b',), 'b': ()},
-        {'a': (), 'b': ()},
-    )
-
-
-def test_the_loader_reads_the_mcp_server_lists() -> None:
-    """R34, D31: a table's `mcp_servers` in its order, unchecked against the catalog."""
-    text = TWO_REPOS.format(entry='b') + 'mcp_servers = ["one", "two"]\n'
-    assert repos.load_repos(text)[2] == {'a': (), 'b': ('one', 'two')}
-
-
-def test_the_mcp_server_lists_are_repos_toml_in_order() -> None:
-    """R34, D29, D31."""
-    assert list(REPO_MCP_SERVERS.items()) == [
-        (name, tuple(table.get('mcp_servers', []))) for name, table in repo_tables().items()
-    ]
-
-
-def test_srt_imports_without_the_conf_directory(tmp_path: Path) -> None:
-    """D29: `srt` reads no conf file at import, so it imports on the host, where FACTORY_CONF_DIR's directory is empty
-    here."""
+@pytest.mark.parametrize('service', ['api', 'orchestrator', 'linear'])
+def test_each_service_starts_without_the_conf_directorys_files(tmp_path: Path, service: str) -> None:
+    """contracts D37; api R34, orchestrator R70, linear D33: with FACTORY_CONF_DIR at an empty directory and none of
+    its required variables, each service stops at its configuration, not at a missing file."""
     empty = tmp_path / 'conf'
     empty.mkdir()
-    code = 'import shibui_runtime.factory.client.cli'
-    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
-        [sys.executable, '-c', code],
-        env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-
-
-@pytest.mark.parametrize('service', ['api', 'orchestrator'])
-def test_each_service_stops_at_start_without_repos_toml(tmp_path: Path, service: str) -> None:
-    """D29: with FACTORY_CONF_DIR at an empty directory."""
-    empty = tmp_path / 'conf'
-    empty.mkdir()
+    required = importlib.import_module(f'shibui_runtime.factory.{service}.main').REQUIRED
+    env = {name: value for name, value in os.environ.items() if name not in required}
     done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
         [sys.executable, '-m', f'shibui_runtime.factory.{service}'],
-        env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    line = repos.missing_workspace_file(empty / 'repos.toml')
-    assert line is not None
-    assert ('repos.toml' in line, 'FACTORY_CONF_DIR' in line) == (True, True)
-    assert (done.returncode, done.stdout, done.stderr) == (1, '', line + '\n')
-
-
-def test_the_linear_adapter_starts_without_repos_toml(tmp_path: Path) -> None:
-    """D29, linear D33: with FACTORY_CONF_DIR at an empty directory and none of linear R1's variables, it stops at its
-    configuration, not at the missing file."""
-    empty = tmp_path / 'conf'
-    empty.mkdir()
-    env = {name: value for name, value in os.environ.items() if name not in REQUIRED}
-    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
-        [sys.executable, '-m', 'shibui_runtime.factory.linear'],
         env={**env, 'FACTORY_CONF_DIR': str(empty)},
         capture_output=True,
         text=True,
         check=False,
         timeout=60,
     )
-    line = repos.missing_workspace_file(empty / 'repos.toml')
-    assert line is not None
-    assert (done.returncode, 'missing configuration:' in done.stderr, line in done.stderr) == (1, True, False)
-
-
-@pytest.mark.parametrize(
-    ('entry', 'error'),
-    [
-        ('c', "repo 'a' names the context repo 'c', which is no repo of the file"),
-        ('a', "repo 'a' names itself as a context repo"),
-    ],
-    ids=['unknown', 'itself'],
-)
-def test_a_context_entry_that_is_no_other_repo_fails(entry: str, error: str) -> None:
-    """R33, D30: an unknown name and the repo itself."""
-    with pytest.raises(ValueError, match=error):
-        repos.load_repos(TWO_REPOS.format(entry=entry))
+    assert (done.returncode, done.stdout) == (1, '')
+    assert done.stderr == f'missing configuration: {", ".join(required)}\n'
 
 
 def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:

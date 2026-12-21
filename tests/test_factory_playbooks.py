@@ -39,7 +39,6 @@ from shibui_runtime.factory.playbooks.load import files_version
 from shibui_runtime.factory.playbooks.load import load_files
 from shibui_runtime.factory.playbooks.load import read_folder
 from shibui_runtime.factory.playbooks.load import version_of
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import ForgeError
 from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.router.guards import issue_pattern
@@ -62,7 +61,6 @@ from shibui_runtime.factory.testing import steps_of
 from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
-from tests.factory_fakes import repo_tables
 from tests.factory_prompts import MR_CASES
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
@@ -75,6 +73,7 @@ from tests.factory_samples import sample
 from tests.factory_workspaces import CASES
 from tests.factory_workspaces import FIXTURE_NAME
 from tests.factory_workspaces import FIXTURE_REPOS
+from tests.factory_workspaces import FIXTURE_URLS
 from tests.factory_workspaces import SPEC
 from tests.factory_workspaces import Case
 from tests.factory_workspaces import fixture_held
@@ -627,17 +626,15 @@ def test_the_context_gives_the_tasks_linear_issue(tmp_path: Path) -> None:
 BITBUCKET = 'https://bitbucket.org/example-org/runtime.git'  # a host that is no forge the factory knows
 
 
-def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    """D32: `github` or `gitlab`, by the host of the repo's URL in REPO_URLS; an unknown repo or host raises, and
+def test_the_forge_follows_the_host_of_the_repos_url() -> None:
+    """D32, D65: `github` or `gitlab`, by the host of the repo's URL in its workspace; an unknown host raises, and
     nothing defaults to GitLab."""
     by_host = {'github.com': 'github', 'gitlab.com': 'gitlab'}
-    expected = {name: by_host[urlsplit(table['url']).hostname or ''] for name, table in repo_tables().items()}
-    assert {repo: forge(repo) for repo in REPO_URLS} == expected
-    with pytest.raises(ForgeError, match="unknown repo 'elsewhere'"):
-        forge('elsewhere')
-    monkeypatch.setitem(REPO_URLS, 'alpha', BITBUCKET)
+    expected = {name: by_host[urlsplit(url).hostname or ''] for name, url in FIXTURE_URLS.items()}
+    assert {repo: forge(repo, url) for repo, url in FIXTURE_URLS.items()} == expected
+    assert set(expected.values()) == {'github', 'gitlab'}
     with pytest.raises(ForgeError, match=re.escape("repo 'alpha' is on 'bitbucket.org'")):
-        forge('alpha')
+        forge('alpha', BITBUCKET)
 
 
 def test_a_render_for_an_unknown_forge_is_refused(

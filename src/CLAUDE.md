@@ -6,11 +6,8 @@ module's docstring cites the requirements it builds.
 ```
 contracts.py               The messages, S3 keys (contracts.md), the shapes and limits the parts share;
                            schemas.py: `make schemas`
-repos.py                   The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
-                           from the workspace's repos.toml, read through REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS
-                           (the worker for a job whose spec has no `workspace`, worker R43; the orchestrator and the
-                           render for a repo no `Workspace` has, orchestrator D60); a repo's forge and clone path,
-                           git's credential helper
+repos.py                   A repo's forge from its URL in its workspace (playbooks D32, D65), its clone path, git's
+                           credential helper
 proc.py, redact.py         A command in its own process group (the worker's setup, the router's call); the secrets'
                            redaction (worker R19)
 storage.py                 S3 (worker R2, R12, R20; inputs R6, R13; api R26), shared with the API
