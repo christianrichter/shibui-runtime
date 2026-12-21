@@ -1,9 +1,7 @@
 """The check of a workspace's name and spec, and the spec's version (orchestrator R65, D56, D57), which the
 orchestrator's workspace call and `srt conf check` both run (clients D23). It reads no database and no file: item 9
-compares the spec's targets with the other workspaces' targets its caller gives. Until M12's cleanup `srt conf check`'s
-checks of a workspace's files run its helpers where they check the same thing (`is_name`, `forge_problem`,
-`context_problems`, `unknown_servers`, `rules_problems`), with their own texts (clients R2). A catalog entry gets no
-check (worker D31)."""
+compares the spec's targets with the other workspaces' targets its caller gives. A catalog entry gets no check (worker
+D31)."""
 
 from __future__ import annotations
 
