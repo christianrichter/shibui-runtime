@@ -4,7 +4,7 @@
   [linear](linear.md) R40); M5 (the API's token); M8 (a job's lease times go at M8's cleanup,
   [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`);
   M11 (no TUI, D21; `srt follow`'s status lines, D22); M12 (`srt conf check` of a deployment's `Workspace` files, D23;
-  `--values` and the three files' checks until M12's cleanup).
+  from its cleanup no `--values` and no check of the three files).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `follow.py`
   (a task's stream), `show.py` (`srt show`'s timeline and the helpers `short`, `clock` and the age),
@@ -110,13 +110,10 @@ that runs on the host; from M11 there is no TUI (D21).
 - **D23** (M12) `srt conf check <dir>` checks a deployment's `Workspace` files, `<dir>/workspaces/*.yaml`, each a
   `Workspace` manifest ([operator](operator.md) R37), with the orchestrator's own check of a workspace
   ([orchestrator](orchestrator.md) R65), and the targets across the files as the orchestrator checks them across the
-  record; with `workspaces/` there and without `--values`, it asks for none of `repos.toml`, `mcp-servers.json` and
-  `workspace.md`. `--values` and the three files' checks stay until M12's cleanup, after which `<dir>` holds
-  `workspaces/` and `playbooks/` alone, and passing `--values` is argparse's usage error (Christian, Dec 20 2026). Why:
-  the orchestrator's check is the one that counts, and one module runs it for both, so a deployment's CI finds a
-  `Workspace` the orchestrator would answer `Ready` false before the deploy; and a deployment whose `Workspace` files
-  are checked without `--values` drops `--values` from its check before the cleanup removes it, so its check keeps
-  passing through the cleanup.
+  record; `<dir>` holds `workspaces/` and `playbooks/` alone: it reads none of `repos.toml`, `mcp-servers.json` and
+  `workspace.md`, and passing `--values` is argparse's usage error (Christian, Dec 20 2026). Why: the orchestrator's
+  check is the one that counts, and one module runs it for both, so a deployment's CI finds a `Workspace` the
+  orchestrator would answer `Ready` false before the deploy.
 
 ## Requirements
 
@@ -180,56 +177,37 @@ that runs on the host; from M11 there is no TUI (D21).
     opens it on the host is untested. `FACTORY_WORK_ROOT` is found as D14 finds the token. Its failures end with R4's
     codes (D11).
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
-  - `srt conf check <dir> [--values <file>]` (`conf_check.py`; `--values` until M12's cleanup): a deployment's
-    workspaces and playbooks checked as the factory reads them, by hand.
+  - `srt conf check <dir>` (`conf_check.py`): a deployment's workspaces and playbooks checked as the factory reads
+    them, by hand.
 
-    (M12, D23) When `<dir>/workspaces/` is there, each file in it whose name ends in `.yaml`, in the order of the
-    names, is one YAML document, a `Workspace` manifest: a mapping with `apiVersion`
-    `shibui-runtime.crichter.io/v1alpha1`, `kind` `Workspace`, a `metadata.name` that is a string and a `spec` that
-    validates as the contracts' `WorkspaceSpec` ([contracts](contracts.md) R24). Each such manifest gets the check of
-    [orchestrator](orchestrator.md) R65 on its name and its spec, every failure the check gives, its item 9 (a target
-    of another workspace) against the targets of the files before it in that order, so a target in two files fails in
-    the later one, naming the earlier file's workspace. A file that doesn't parse, or isn't such a manifest, is one
-    failure. Each failure is a line `workspaces/<file>: <check>`. Other files of `workspaces/` are ignored, and it may
-    be empty. Without `--values`, `repos.toml`, `mcp-servers.json` and `workspace.md` are then neither asked for nor
-    read. It doesn't compare a values file's workspace with the `Workspace` files.
+    (M12, D23) When `<dir>/workspaces/` is there, each file in it whose name ends in `.yaml`, in the order of the names,
+    is one YAML document, a `Workspace` manifest: a mapping with `apiVersion` `shibui-runtime.crichter.io/v1alpha1`,
+    `kind` `Workspace`, a `metadata.name` that is a string and a `spec` that validates as the contracts' `WorkspaceSpec`
+    ([contracts](contracts.md) R24). Each such manifest gets the check of [orchestrator](orchestrator.md) R65 on its
+    name and its spec, every failure the check gives, its item 9 (a target of another workspace) against the targets of
+    the files before it in that order, so a target in two files fails in the later one, naming the earlier file's
+    workspace. A file that doesn't parse, or isn't such a manifest, is one failure. Each failure is a line
+    `workspaces/<file>: <check>`. A file that isn't valid YAML is the failure
+    `not valid YAML: <problem>, line <n>, column <m>`, PyYAML's problem and the line and column of its mark, counted
+    from 1, without the snippet of the source line that PyYAML's message holds, since that line can hold a URL with a
+    password and the failure is printed into a deployment's CI log (Christian, Dec 21 2026); without a mark it is
+    `not valid YAML: <problem>`, and another error of PyYAML's, such as a character it can't read, its text on one line.
+    Other files of `workspaces/` are ignored, and it may be empty or absent: without it, `<dir>`'s playbooks are checked
+    alone, and no missing workspace is named (Christian, Dec 21 2026).
 
-    Until M12's cleanup, without `--values` and when `<dir>` has no `workspaces/`, its workspace's files are checked as
-    the factory reads them ([worker](worker.md) D29). `repos.toml` is there, parses, has a `repos` table with at least
-    one repo, gives each repo a `url`, and passes `load_repos`'s checks (every `context` entry a repo of the file, none
-    naming its own repo, in `load_repos`'s words); each repo's name matches the contracts' `NAME_PATTERN`, and its URL's
-    host is one of `repos.FORGES`. Every MCP server a repo names is in `mcp-servers.json`'s `mcpServers`; the file, when
-    it is there, is JSON with an object `mcpServers`, and may be absent only when no repo names a server. `workspace.md`
-    is there and is a bullet list without a heading ([worker](worker.md) R31, D35): not empty, its first non-blank line
-    starts with `- `, every other non-blank line with `- ` or white space, and no line with `#`.
-
-    Whatever the workspaces' form, when `<dir>/playbooks/` is there, each folder in it, but those
-    [playbooks](playbooks.md) R1 skips, passes [playbooks](playbooks.md) R5's checks through the playbooks loader, each
-    loaded alone and compared with no other playbook, so a folder may have a built-in playbook's name (Christian, Dec 18
-    2026: the option `--playbooks`, the built-in playbooks it compared them with, went with the image's playbooks, and
-    passing it is argparse's usage error). Other files of `<dir>` are ignored. Every check runs, and one whose input
-    failed to load is skipped (the forges when `repos.toml` doesn't parse). Each failure is one line on stdout,
-    `<file>: <check>`, the file's path under `<dir>`, a workspace playbook once per folder with the loader's first
-    failure; a pass prints `<dir>: every check passed`. A `<dir>` that isn't a directory is a usage error. It doesn't
-    call the API (R13).
-
-    Until M12's cleanup, with `--values <file>`, a values file for the chart ([k8s](k8s.md) D35), it checks the values'
-    `workspace` as the chart renders it, in Python, without helm, and `<dir>` holds only the playbooks and, from M12,
-    the `Workspace` files: the file is YAML with a mapping `workspace`; `workspace.repos` is a mapping of at least one
-    repo, checked as `repos.toml`'s `repos` table; `workspace.mcpServers`, when given, is a mapping, checked as the
-    catalog's `mcpServers` (absent, it is empty, as the chart renders it); `workspace.rules`, when given, is a text with
-    `workspace.md`'s checks, so `""` fails as an empty file does, and an absent or `null` one passes (the chart renders
-    an empty `workspace.md`, which the worker takes); `workspace.playbooks` isn't read, as the chart renders nothing of
-    it ([k8s](k8s.md) D49); and the folders of `<dir>/playbooks/` and the files of `<dir>/workspaces/` get the checks
-    above. Other keys of the values file are not read. A failure's file is the value's path (`workspace.repos`,
-    `workspace.mcpServers`, `workspace.rules`), a playbook's its path under `<dir>`, and a values file that doesn't
-    parse its own path. A `--values` that is missing or isn't a file is a usage error.
+    When `<dir>/playbooks/` is there, each folder in it, but those [playbooks](playbooks.md) R1 skips, passes
+    [playbooks](playbooks.md) R5's checks through the playbooks loader, each loaded alone and compared with no other
+    playbook, so a folder may have a built-in playbook's name (Christian, Dec 18 2026: the option `--playbooks`, the
+    built-in playbooks it compared them with, went with the image's playbooks, and passing it is argparse's usage
+    error). Other files of `<dir>` are ignored. Every check runs, and one whose input failed to load is skipped. Each
+    failure is one line on stdout, `<file>: <check>`, the file's path under `<dir>`, a workspace playbook once per
+    folder with the loader's first failure; a pass prints `<dir>: every check passed`. A `<dir>` that isn't a directory
+    is a usage error. It doesn't call the API (R13).
 
     From M12's cleanup `<dir>` holds `workspaces/` and `playbooks/` alone: the three files aren't read, whether or not
     `<dir>` holds them, and passing `--values` is argparse's usage error (R4: 2) (D23). runtime's tests run it on the
-    fixture workspace `tests/fixtures/factory/conf/`, until M12's cleanup with `--values` on `examples/values.yaml`
-    with `examples/`, and from M12 on `examples/`, whose `workspaces/example.yaml` is the example values' workspace as a
-    `Workspace`.
+    fixture workspace `tests/fixtures/factory/conf/` and on `examples/`, whose `workspaces/example.yaml` is the example
+    deployment's `Workspace`.
   - (M10) `srt playbook render <dir>...`: R14.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
@@ -342,8 +320,7 @@ that parses every write's body with the API's own request model (`api_models`), 
 - **A6** `tests/test_factory_srt.py`: R2, offline.
 - **A7** `tests/test_factory_srt.py`: R13, D14 and D19, offline.
 - **A8** `tests/test_factory_srt.py`: R2 and D15, offline.
-- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline; a values file's
-  `workspace.playbooks` not read (until M12's cleanup, with `--values`).
+- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline.
 - **A10** (M10) `tests/test_factory_playbook_render.py`: R14, D20 and R13's exception for it, a rendered folder's
   `spec.files` read back with a YAML parser giving the folder's version ([playbooks](playbooks.md) R6), also for texts
   with trailing white space, no final line break and lines that look like YAML, offline.

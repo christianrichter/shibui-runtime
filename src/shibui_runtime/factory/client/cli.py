@@ -8,7 +8,7 @@
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt session pull <session id> <repo>
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
-    srt conf check <dir> [--values <file>]
+    srt conf check <dir>
     srt playbook render <dir>...
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
@@ -54,7 +54,6 @@ from shibui_runtime.factory.client.checkout import NoTokenError
 from shibui_runtime.factory.client.checkout import api_token
 from shibui_runtime.factory.client.checkout import setting
 from shibui_runtime.factory.client.conf_check import check_conf
-from shibui_runtime.factory.client.conf_check import check_values
 from shibui_runtime.factory.client.follow import RECONNECT_S
 from shibui_runtime.factory.client.follow import STATES
 from shibui_runtime.factory.client.follow import Printer
@@ -312,19 +311,13 @@ class Cli:
         return EXIT_OK
 
     async def conf_check(self, args: argparse.Namespace) -> int:
-        """R2: a workspace's files, or with `--values` the workspace of a values file for the chart and the playbooks
-        in `<dir>`, and from M12 the `Workspace` files of `<dir>/workspaces/` (D23), checked as the factory reads them
-        (`conf_check.py`); it writes nothing and calls no API (R13). Each failure is one line, `<file>: <check>`; R4: 0
-        when every check passes, 11 when any fails."""
+        """R2: a workspace's `Workspace` files in `<dir>/workspaces/` (D23) and its playbooks in `<dir>/playbooks/`,
+        checked as the factory reads them (`conf_check.py`); it writes nothing and calls no API (R13). Each failure is
+        one line, `<file>: <check>`; R4: 0 when every check passes, 11 when any fails."""
         conf = Path(args.dir)
         if not conf.is_dir():
             raise UsageError(f'{conf} is not a directory')
-        if args.values is not None and not Path(args.values).is_file():
-            raise UsageError(f'--values {args.values} is not a file')
-        if args.values is None:
-            failures = check_conf(conf)
-        else:
-            failures = check_values(Path(args.values), conf)
+        failures = check_conf(conf)
         for failure in failures:
             self.say(f'{failure.file}: {failure.check}')
         if failures:
@@ -437,14 +430,7 @@ def parser() -> argparse.ArgumentParser:
     conf_sub = conf.add_subparsers(dest='conf_command', required=True)
     check = conf_sub.add_parser('check', help="check a workspace's files as the factory reads them")
     check.add_argument(
-        'dir',
-        help="the workspace's directory: workspaces/ (its Workspace files) or repos.toml, mcp-servers.json and "
-        'workspace.md, and playbooks/; with --values, the directory of its workspaces/ and playbooks/',
-    )
-    check.add_argument(
-        '--values',
-        metavar='file',
-        help='a values file for the chart, whose `workspace` is checked (examples/values.yaml)',
+        'dir', help="the workspace's directory: its Workspace files in workspaces/ and its playbooks in playbooks/"
     )
 
     playbook = sub.add_parser('playbook', help="a workspace playbook's folder as a Playbook resource")

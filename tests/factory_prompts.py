@@ -19,6 +19,7 @@ from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
+from tests.factory_workspaces import fixture_workspace
 
 PROMPT = 'Make `srt session pull` fail cleanly.'
 SPEC = '## The task\nMake srt session pull fail cleanly.'
@@ -49,7 +50,9 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any], att
 
     def story() -> Story:
         fields = {'spec': SPEC} | task_fields
-        return Story(book, repo, prompt=PROMPT, attached=attached, results=sample, **fields)
+        return Story(
+            book, repo, prompt=PROMPT, workspace=fixture_workspace(), attached=attached, results=sample, **fields
+        )
 
     s = story()
     cases['shape-new'] = s.render('shape')
@@ -140,7 +143,9 @@ def _small_change(book: Playbook, repo: str, task_fields: dict[str, Any], attach
 
     def story() -> Story:
         """A task as it starts: its text, and no spec of a `spec_field` (playbooks D5)."""
-        return Story(book, repo, prompt=TEXT, attached=attached, results=sample, **task_fields)
+        return Story(
+            book, repo, prompt=TEXT, workspace=fixture_workspace(), attached=attached, results=sample, **task_fields
+        )
 
     def asked() -> Story:
         """implement asked, and the user replied."""
@@ -195,31 +200,33 @@ def prompt_cases(
     small_change = _small_change(books['small-change'], repo, task_fields, attached)
     cases |= {f'small-change/{k}': v for k, v in small_change.items()}
 
-    s = Story(books['question'], repo, prompt=PROMPT, attached=attached, **task_fields)
+    s = Story(books['question'], repo, prompt=PROMPT, workspace=fixture_workspace(), attached=attached, **task_fields)
     cases['question/answer-new'] = s.render('answer')
     s.add('answer', result={'answer': 'It starts workers.'})
     s.say('reply', 'And the orchestrator?')
     cases['question/answer-resumed'] = s.render('answer')
 
-    s = Story(books['test-flow'], repo, prompt=PROMPT, attached=attached, **task_fields)
+    s = Story(books['test-flow'], repo, prompt=PROMPT, workspace=fixture_workspace(), attached=attached, **task_fields)
     cases['test-flow/count'] = s.render('count')
     count = s.add('count', result={'files': 3, 'names': ['README.md', 'api.md', 'clients.md']})
     s.say('question', 'Approve the count?', source='factory', approves_job_id=count.id)
     s.say('approval', 'Yes.', approved=True, approves_job_id=count.id)
     cases['test-flow/confirm'] = s.render('confirm')
 
-    s = Story(books['test-guards'], repo, prompt=PROMPT, attached=attached, **task_fields)
+    s = Story(
+        books['test-guards'], repo, prompt=PROMPT, workspace=fixture_workspace(), attached=attached, **task_fields
+    )
     cases['test-guards/step'] = s.render('step')
     s.add('step', result={'done': True})
     cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'})
     return cases
 
 
-def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:
+def router_prompt(books: dict[str, Playbook], repo: str = 'alpha') -> str:
     """The router's prompt as sent (orchestrator R25, R31) for a software-change task in its second stint (orchestrator
     R41): review's limit reached in the first, the router's question asked at it, and the user's reply, which started
     the stint and is the trigger."""
-    s = Story(books['software-change'], repo, prompt=PROMPT, results=sample, spec=SPEC)
+    s = Story(books['software-change'], repo, prompt=PROMPT, workspace=fixture_workspace(), results=sample, spec=SPEC)
     s.add('shape')
     s.add('plan')
     s.add('implement', cost_usd=3.5)

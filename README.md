@@ -73,15 +73,19 @@ files: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables" and "The Secr
 
 ### 3. The values and the install
 
-Write a values file like [examples/values.yaml](examples/values.yaml): the workspace (the repos jobs may target, the MCP
-servers they may use and your rules), and the image if you built your own, each key explained in the file's comments;
-they also say how your playbooks are applied as `Playbook` resources. That file's header gives the commands: the first
-checks the workspace as the factory reads it, the second installs the published chart at one of its versions. Put your
-values file, and the folder that holds your `playbooks/`, in place of the example's:
+Write a values file like [examples/values.yaml](examples/values.yaml), with the image if you built your own, each key
+explained in the file's comments; it holds no workspace. Write your workspace (the repos jobs may target, the MCP
+servers they may use and your rules) as a `Workspace` file like
+[examples/workspaces/example.yaml](examples/workspaces/example.yaml), in a folder's `workspaces/` beside its
+`playbooks/`; the values' comments say how your playbooks are applied as `Playbook` resources. Check the folder as the
+factory reads it, install the published chart at one of its versions, then apply the `Workspace` server-side and wait
+for it to be `Ready` ([docs/RUNTIME.md](docs/RUNTIME.md), "A deployment's workspaces"). Put your values file, and
+your folder and its `Workspace` file, in place of the example's:
 
 ```bash
-uv run srt conf check --values examples/values.yaml examples/
+uv run srt conf check examples/
 helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version <version> -n factory -f values.yaml
+kubectl -n factory apply --server-side -f examples/workspaces/example.yaml
 ```
 
 Or install the chart from a clone, with `image.repository` and `image.tag` set in your values, since a chart from a

@@ -178,8 +178,8 @@ class JobContextRepo(_Model):
 
 
 class JobWorkspace(_Model):
-    """The job's part of the workspace that has its repo as a target (R25, D35), which the worker takes in place of the
-    mounted files (worker R43, D54)."""
+    """The job's part of the workspace that has its repo as a target (R25, D35), from which the worker takes the repo's
+    URL, its context repos, its MCP servers and its rules (worker R43, D54)."""
 
     name: str = Field(pattern=NAME_PATTERN.pattern, description="The workspace's name.")
     version: str = Field(pattern=r'^[0-9a-f]{64}$', description="The workspace's version (orchestrator R65, R66).")
@@ -221,8 +221,8 @@ class ClaudeJob(_Message):
     )
     workspace: JobWorkspace | None = Field(
         default=None,
-        description="The job's part of its workspace (R25), which the worker reads in place of the mounted files "
-        "(worker R43); none for a job of a repo the mounted files serve, until M12's cleanup.",
+        description="The job's part of its workspace (R25), from which the worker takes the repo's URL, its context "
+        'repos, its MCP servers and its rules; a job without it fails its setup (worker R43, D54).',
     )
 
     @model_validator(mode='after')

@@ -7,12 +7,10 @@ from uuid import uuid4
 
 import pytest
 
-from shibui_runtime.factory import repos
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
 from shibui_runtime.factory.worker.command import flag_settings
 from shibui_runtime.factory.worker.command import pick_servers
-from shibui_runtime.factory.worker.command import select_mcp_servers
 from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import NO_HOOKS_SETTINGS
 from tests.factory_fakes import RESULT_SCHEMA
@@ -163,26 +161,6 @@ def test_no_context_repos_leave_the_settings_as_they_were() -> None:
     effort = make_job(effort='medium')
     assert flag_settings(effort) == '{"disableAllHooks": true, "env": {"CLAUDE_CODE_EFFORT_LEVEL": "medium"}}'
     assert build_command(effort, mcp_config=None, context_dirs=()) == build_command(effort, mcp_config=None)
-
-
-def test_mcp_selection_takes_only_the_named_servers(tmp_path: Path) -> None:
-    catalog = tmp_path / 'mcp-servers.json'
-    servers = {
-        'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'},
-        'context7': {'type': 'stdio', 'command': 'context7-mcp'},
-    }
-    catalog.write_text(json.dumps({'mcpServers': servers}))
-    assert select_mcp_servers(('example-mcp',), catalog) == {'mcpServers': {'example-mcp': servers['example-mcp']}}
-    with pytest.raises(SetupError, match='not in the catalog: postgres'):
-        select_mcp_servers(('example-mcp', 'postgres'), catalog)
-    missing = repos.missing_workspace_file(tmp_path / 'missing.json')
-    assert missing is not None
-    with pytest.raises(SetupError) as raised:  # worker D29: a missing catalog is the line that names it
-        select_mcp_servers(('x',), tmp_path / 'missing.json')
-    assert str(raised.value) == missing
-    (tmp_path / 'broken.json').write_text('not JSON')
-    with pytest.raises(SetupError, match='unreadable'):
-        select_mcp_servers(('x',), tmp_path / 'broken.json')
 
 
 def test_a_jobs_workspace_servers_are_its_entries_as_they_are() -> None:

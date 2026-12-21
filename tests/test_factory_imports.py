@@ -32,13 +32,13 @@ ALLOWED: dict[str, frozenset[str]] = {
     'playbooks': frozenset({'template', 'store', 'repos'}),
     'router': frozenset({'playbooks', 'store', 'proc', 'redact'}),
     # orchestrator D46: the checks the API and the orchestrator share
-    'checks': frozenset({'api_models', 'template', 'playbooks', 'repos', 'store'}),
+    'checks': frozenset({'api_models', 'template', 'playbooks', 'store'}),
     # orchestrator R65: a workspace's check, which the orchestrator's call and `srt conf check` run (clients D23)
     'workspaces': frozenset({'repos'}),
-    'orchestrator': frozenset({'router', 'playbooks', 'store', 'envfile', 'repos', 'checks', 'workspaces'}),
-    'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'repos', 'storage', 'checks'}),
+    'orchestrator': frozenset({'router', 'playbooks', 'store', 'envfile', 'checks', 'workspaces'}),
+    'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'storage', 'checks'}),
     'worker': frozenset({'repos', 'proc', 'redact', 'storage', 'envfile'}),
-    'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos', 'workspaces'}),
+    'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'workspaces'}),
     'linear': frozenset({'api_client', 'api_models', 'store'}),  # linear D33: the repos from the API's GET /repos
     'sidecar': frozenset(),  # worker D49: the result sidecar
     # the tools

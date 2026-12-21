@@ -6,8 +6,8 @@ in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `F
 D24), from M9 `PlaybookRun`'s and `RunMessage`'s, with A13's rights of the operator's Role for them (D45, R2), and from
 M10 `Playbook`'s, with A14's rights of the operator's Role for it (D47, D48, R2), and A14's chart without a playbook's
 ConfigMap (D49); A15's chart without RabbitMQ (D50); A9's built-in playbooks as the chart's `Playbook`s (D51); from
-M12 `Workspace`'s definition, with A16's rights of the operator's Role for it (D52, D53, R2). Nothing reaches a
-cluster."""
+M12 `Workspace`'s definition, with A16's rights of the operator's Role for it (D52, D53, R2), and from its cleanup
+A16's chart without a workspace (D54). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ import jsonschema
 import pytest
 import yaml
 
-from shibui_runtime.factory import repos
 from shibui_runtime.factory.api.k8s import playbook_run
 from shibui_runtime.factory.api.k8s import run_message
 from shibui_runtime.factory.client.playbook import render_playbooks
@@ -39,17 +38,13 @@ from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.sidecar import main as sidecar_main
 from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.worker import job as worker_job
-from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace, which the test values hold
 CHART = ROOT / 'charts' / 'factory'
 PLAYBOOKS = ROOT / 'playbooks'  # the built-in playbooks, which the chart's link `playbooks` points to (D51)
-CHART_VALUES = (
-    ROOT / 'tests' / 'fixtures' / 'factory' / 'chart-values.yaml'
-)  # the fixture workspace and a deployment's settings
+CHART_VALUES = ROOT / 'tests' / 'fixtures' / 'factory' / 'chart-values.yaml'  # a deployment's settings
 EXAMPLE_VALUES = ROOT / 'examples' / 'values.yaml'
 NAME = 'app.kubernetes.io/name'
 PART_OF = 'app.kubernetes.io/part-of'
@@ -93,9 +88,8 @@ WORKER_ENV = {
 GIT_IDENTITY = ('FACTORY_GIT_NAME', 'FACTORY_GIT_EMAIL')  # only the workers' (worker D40)
 # D50: the broker's variables, which no pod gets (R10)
 BROKER_VARIABLES = ('AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL', 'FACTORY_RABBITMQ_PASSWORD')
-# D34, D35: where the code reads the workspace's files with FACTORY_CONF_DIR unset, and factory-conf's keys
-CONF = repos.DEFAULT_CONF_DIR.as_posix()
-CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')
+# D34, D54: the directory the workspace's three files were mounted in; no pod mounts anything under it
+CONF = '/opt/factory/conf'
 
 # The objects the chart renders with the test values, as (kind, name): a deployment's running objects (D35's
 # takeover), and from D51 the built-in playbooks' `Playbook`s; and each one's name label, as R1 gives it
@@ -123,7 +117,6 @@ OBJECTS = {
     ('Role', 'factory-worker'): WORKER,
     ('RoleBinding', 'factory-worker'): WORKER,
     ('ConfigMap', 'factory-worker-job'): 'operator',
-    ('ConfigMap', 'factory-conf'): 'factory',
     ('Ingress', 'factory-hooks'): 'linear',
     ('Ingress', 'factory-api'): 'api',
     ('Playbook', 'job'): 'factory',
@@ -344,13 +337,13 @@ def test_the_apis_and_the_workers_service_accounts_carry_the_annotations_and_the
 def test_the_values_name_no_service_account_and_no_api_runs() -> None:
     """k8s A13: D43: no `serviceAccount.name`, and D35: no `serviceAccount.enabled`; D46: no `api.runs` from M9's
     cleanup; A14: D49: no `workspace.playbooks` or `workspace.playbooksChecksum`; A15: D50: no `rabbitmq`; and A16,
-    D54: the chart's version."""
+    D54: no `workspace`, and the chart's version."""
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['serviceAccount'] == {'annotations': {}}
     assert 'runs' not in values['api']
-    assert values['workspace'] == {}
+    assert 'workspace' not in values
     assert 'rabbitmq' not in values
-    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.14.0'
+    assert yaml.safe_load((CHART / 'Chart.yaml').read_text())['version'] == '0.15.0'
 
 
 @pytest.mark.parametrize('enabled', [True, False])
@@ -368,17 +361,30 @@ def test_values_that_still_set_the_playbooks_render_the_same(tmp_path: Path) -> 
     render as without them: the chart has no values schema, and reads neither; `api` and `orchestrator` have no
     playbook volume, mount or `checksum/playbooks`."""
     values = yaml.safe_load(CHART_VALUES.read_text())
-    leftover = values | {'workspace': values['workspace'] | {'playbooks': ['sample'], 'playbooksChecksum': 'leftover'}}
+    leftover = values | {'workspace': {'playbooks': ['sample'], 'playbooksChecksum': 'leftover'}}
     without = helm_template(write_values(tmp_path, values))
     with_playbooks = helm_template(write_values(tmp_path, leftover))
     assert with_playbooks == without
     for name in ('api', 'orchestrator'):
         template = workloads(with_playbooks)[name]['spec']['template']
-        volumes = template['spec']['volumes']
+        volumes = template['spec'].get('volumes', [])
         assert not [v for v in volumes if v.get('configMap', {}).get('name', '').startswith('factory-playbook-')], name
-        mounts = only_container(template)['volumeMounts']
+        mounts = only_container(template).get('volumeMounts', [])
         assert not [m for m in mounts if m['mountPath'].startswith(f'{CONF}/playbooks')], name
-        assert 'checksum/playbooks' not in template['metadata']['annotations'], name
+        assert 'checksum/playbooks' not in template['metadata'].get('annotations', {}), name
+
+
+def test_values_that_still_set_the_workspace_render_the_same(tmp_path: Path) -> None:
+    """k8s A16, D54: a deployment's values that still set `workspace` (its repos, its catalog and its rules) render
+    as without it: the chart has no values schema, and reads it nowhere."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    workspace = {
+        'repos': {'alpha': {'url': 'https://gitlab.com/example/alpha.git', 'mcp_servers': ['example']}},
+        'mcpServers': {'example': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}},
+        'rules': '- **A rule.** The old workspace.md.\n',
+    }
+    without = helm_template(write_values(tmp_path, values))
+    assert helm_template(write_values(tmp_path, values | {'workspace': workspace})) == without
 
 
 def test_values_that_still_set_rabbitmq_render_the_same(tmp_path: Path) -> None:
@@ -475,11 +481,10 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     else:
         assert probe['exec']['command']
 
-    # the claims, on the test values' node (D13), the orchestrator's .env.docker, the operator's template (R4); the
-    # mounts under the conf directory are D34's files, which test_the_workspaces_files_are_mounted_at_their_paths
-    # checks; every volume mounted
+    # the claims, on the test values' node (D13), the orchestrator's .env.docker, the operator's template (R4), and no
+    # other mount (D54); every volume mounted
     every = container.get('volumeMounts', [])
-    mounts = {mount['mountPath']: mount for mount in every if not under_conf(mount['mountPath'])}
+    mounts = {mount['mountPath']: mount for mount in every}
     volumes = {volume['name']: volume for volume in spec.get('volumes', [])}
     claims = {claim['metadata']['name']: claim for claim in workload['spec'].get('volumeClaimTemplates', [])}
     assert {mount['name'] for mount in every} == set(volumes) | set(claims)
@@ -660,11 +665,9 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]]) -> None:
     assert not re.search(r'name: factory-env$', text, re.MULTILINE)
     assert container['securityContext'] == {'capabilities': {'drop': ['NET_RAW']}}
     assert_resources(container)  # R6
-    # its only mounts are D34's, under the conf directory (test_the_workspaces_files_are_mounted_at_their_paths), and
-    # from M8b the directory it shares with its sidecar (test_the_workers_result_sidecar); every volume is mounted
-    assert [mount for mount in container['volumeMounts'] if not under_conf(mount['mountPath'])] == [
-        {'name': 'result', 'mountPath': RESULT_DIR}
-    ]
+    # its only mount, from M8b, is the directory it shares with its sidecar (test_the_workers_result_sidecar; D54);
+    # every volume is mounted
+    assert container['volumeMounts'] == [{'name': 'result', 'mountPath': RESULT_DIR}]
     mounted = {mount['name'] for each in spec['containers'] + spec['initContainers'] for mount in each['volumeMounts']}
     assert {volume['name'] for volume in spec['volumes']} == mounted
 
@@ -768,40 +771,22 @@ def test_the_liveness_probe_as_a_shell_command(
     assert marker == (None if healthy else '{"reason":"Hung"}')
 
 
-# --- A2, A3: R3, R4, D34; A9: D35 ---
+# --- A16: D54, D34 ---
 
 
-def test_the_workspaces_files_are_mounted_at_their_paths(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2, A3: R3, R4, D34; A9: D35; A14: D49: factory-conf's repos.toml in api, orchestrator and linear, and no
-    playbook's folder, factory-conf's three files in the workers; each read-only, from a ConfigMap volume that isn't
-    optional, and none at the directory or at playbooks/."""
-    assert 'factory-conf' in by_kind(rendered, 'ConfigMap')
-
-    def files(keys: tuple[str, ...]) -> dict[str, tuple[str, str | None]]:
-        return {f'{CONF}/{key}': ('factory-conf', key) for key in keys}
-
-    expected = {
-        'api': files(('repos.toml',)),
-        'orchestrator': files(('repos.toml',)),
-        'linear': files(('repos.toml',)),
-        WORKER: files(CONF_KEYS),
-    }
-    for name, pod in pods(rendered).items():
-        container = only_container(pod)
-        volumes = {volume['name']: volume for volume in pod['spec'].get('volumes', [])}
-        found = {}
-        for mount in container.get('volumeMounts', []):
-            path = mount['mountPath']
-            assert path.rstrip('/') not in (CONF, f'{CONF}/playbooks'), (name, path)
-            if not under_conf(path):
-                continue
-            assert mount['readOnly'] is True, (name, path)
-            assert set(mount) <= {'name', 'mountPath', 'subPath', 'readOnly'}, (name, path)
-            volume = volumes[mount['name']]
-            assert set(volume) == {'name', 'configMap'}, (name, path)
-            assert set(volume['configMap']) == {'name'}, (name, path)  # D34: not optional, all its keys
-            found[path] = (volume['configMap']['name'], mount.get('subPath'))
-        assert found == expected.get(name, {}), name
+def test_no_pod_mounts_a_workspaces_file(rendered: list[dict[str, Any]]) -> None:
+    """k8s A16: D54, D34; A14: D49: no ConfigMap `factory-conf`, and no volume of it or mount under the conf directory
+    in api, orchestrator, linear or the workers' Job template."""
+    assert 'factory-conf' not in by_kind(rendered, 'ConfigMap')
+    found = pods(rendered)
+    assert {'api', 'orchestrator', 'linear', WORKER} <= set(found)
+    for name, pod in found.items():
+        volumes = pod['spec'].get('volumes', [])
+        assert not [v for v in volumes if v.get('configMap', {}).get('name') == 'factory-conf'], name
+        spec = pod['spec']
+        for container in spec['containers'] + spec.get('initContainers', []):
+            mounts = [m['mountPath'] for m in container.get('volumeMounts', []) if under_conf(m['mountPath'])]
+            assert not mounts, (name, container['name'])
 
 
 # --- A4: R5 ---
@@ -1452,8 +1437,7 @@ def test_without_node_selectors_no_pod_names_a_node(tmp_path: Path) -> None:
 
 # --- A9: D35, the chart ---
 
-WORKSPACE_VALUES = yaml.safe_load(CHART_VALUES.read_text())['workspace']
-MINIMAL = {'image': {'repository': RUNTIME_IMAGE, 'tag': 'unset'}, 'workspace': {'repos': {'alpha': {'url': 'u'}}}}
+MINIMAL = {'image': {'repository': RUNTIME_IMAGE, 'tag': 'unset'}}  # D54: no `workspace`
 LINEAR_ON = {'linear': {'enabled': True}}  # D36
 # The Linear adapter's objects, which the chart renders only with `linear.enabled` (D36)
 ADAPTER = {('StatefulSet', 'linear'), ('Service', 'linear'), ('Service', 'linear-pods'), ('Ingress', 'factory-hooks')}
@@ -1463,41 +1447,6 @@ def write_values(tmp_path: Path, values: Mapping[str, Any]) -> Path:
     path = tmp_path / 'values.yaml'
     path.write_text(yaml.safe_dump(dict(values)))
     return path
-
-
-def test_the_test_values_hold_the_fixture_workspace() -> None:
-    """k8s A9: D35: the test values' workspace is the fixture workspace's files, as the factory reads them."""
-    assert WORKSPACE_VALUES['repos'] == tomllib.loads((FIXTURE_CONF / 'repos.toml').read_text())['repos']
-    assert {'mcpServers': WORKSPACE_VALUES['mcpServers']} == json.loads((FIXTURE_CONF / 'mcp-servers.json').read_text())
-    assert WORKSPACE_VALUES['rules'] == (FIXTURE_CONF / 'workspace.md').read_text()
-    assert set(WORKSPACE_VALUES) == {'repos', 'mcpServers', 'rules'}
-
-
-def test_the_rendered_workspace_reads_back_as_the_values(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
-    """k8s A9: D35: factory-conf's repos.toml, read by `repos.load_repos`, and its mcp-servers.json, read as
-    `select_mcp_servers` reads it, equal the values; its workspace.md is `rules`."""
-    data = by_kind(rendered, 'ConfigMap')['factory-conf']['data']
-    assert set(data) == set(CONF_KEYS)
-    tables = WORKSPACE_VALUES['repos']
-    assert tomllib.loads(data['repos.toml']) == {'repos': tables}
-    assert repos.load_repos(data['repos.toml']) == (
-        {name: table['url'] for name, table in tables.items()},
-        {name: tuple(table.get('context', ())) for name, table in tables.items()},
-        {name: tuple(table.get('mcp_servers', ())) for name, table in tables.items()},
-    )
-    catalog = tmp_path / 'mcp-servers.json'
-    catalog.write_text(data['mcp-servers.json'])
-    servers = WORKSPACE_VALUES['mcpServers']
-    assert select_mcp_servers(tuple(servers), catalog) == {'mcpServers': servers}
-    assert data['workspace.md'] == WORKSPACE_VALUES['rules']
-
-
-def test_without_servers_or_rules_the_catalog_and_the_rules_are_empty(tmp_path: Path) -> None:
-    """k8s A9: D35: without `mcpServers` the catalog is `{"mcpServers": {}}`, without `rules` workspace.md is empty."""
-    rendered = helm_template(write_values(tmp_path, MINIMAL))
-    data = by_kind(rendered, 'ConfigMap')['factory-conf']['data']
-    assert json.loads(data['mcp-servers.json']) == {'mcpServers': {}}
-    assert data['workspace.md'] == ''
 
 
 def claims(name: str) -> list[dict[str, Any]]:
@@ -1599,20 +1548,13 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
 
 
 def test_the_checksum_annotations(rendered: list[dict[str, Any]]) -> None:
-    """k8s A9: D35: api, orchestrator and linear carry the checksum of the rendered repos.toml, the operator the
-    checksum of the rendered workers' template; no other pod an annotation; A14: D49: no `checksum/playbooks`."""
-    configmaps = by_kind(rendered, 'ConfigMap')
+    """k8s A9: D35: the operator carries the checksum of the rendered workers' template; no other pod an annotation;
+    A14: D49: no `checksum/playbooks`; A16: D54: no `checksum/repos.toml`."""
 
     def sha256(text: str) -> str:
         return hashlib.sha256(text.encode()).hexdigest()
 
-    workspace = {'checksum/repos.toml': sha256(configmaps['factory-conf']['data']['repos.toml'])}
-    expected = {
-        'api': workspace,
-        'orchestrator': workspace,
-        'linear': workspace,
-        'operator': {'checksum/worker-job.yaml': sha256(template_text(rendered))},
-    }
+    expected = {'operator': {'checksum/worker-job.yaml': sha256(template_text(rendered))}}
     for name, workload in workloads(rendered).items():
         assert workload['spec']['template']['metadata'].get('annotations', {}) == expected.get(name, {}), name
 
@@ -1636,8 +1578,6 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ('values', 'named'),
     [
-        (without('workspace.repos'), 'workspace.repos is required'),
-        (MINIMAL | {'workspace': {'repos': {}}}, 'workspace.repos is required'),
         (MINIMAL | {'image': {'repository': '', 'tag': 'unset'}}, 'image.repository is required'),
         (without('image.tag'), 'image.tag is required'),
         (ingress('hooks', host='factory-hooks') | LINEAR_ON, 'ingress.hooks.className is required'),
@@ -1646,8 +1586,6 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
         (ingress('api', className='tailscale'), 'ingress.api.host is required'),
     ],
     ids=[
-        'no-repos',
-        'empty-repos',
         'empty-repository',
         'no-tag',
         'hooks-class',
@@ -1657,8 +1595,8 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
     ],
 )
 def test_a_missing_value_fails_the_render_naming_it(tmp_path: Path, values: dict[str, Any], named: str) -> None:
-    """k8s A9: D35's required values: the workspace's repos, the image's repository set empty and its tag in a chart
-    without an appVersion (the clone's), an enabled Ingress's class and host."""
+    """k8s A9: D35's required values: the image's repository set empty and its tag in a chart without an appVersion
+    (the clone's), an enabled Ingress's class and host; A16: D54: not the workspace's repos."""
     done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
     assert done.returncode != 0
     assert named in done.stderr, done.stderr

@@ -47,8 +47,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **Workspaces** (M12) are `Workspace`s on the cluster, one or more, each with its target repos, the repos only read
   there, its MCP catalog and its rules: the operator sends each to the orchestrator, which checks it and uses a valid
   version from the next job, with no restart; `kubectl get ws` shows each one's `Ready`, its counts and the version in
-  use, and a repo is a target of one workspace at most (DESIGN.md "Workspaces"). Until M12's cleanup the chart's
-  `workspace` values serve every repo no `Workspace` has.
+  use, and a repo is a target of one workspace at most (DESIGN.md "Workspaces").
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a task (`software-change`, or the playbook a

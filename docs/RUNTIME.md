@@ -244,9 +244,8 @@ for the app, and only a person turns it on again (linear R37).
 ## Adding a target repo
 
 The repos a job can target are the targets of the deployment's `Workspace`s, its `spec.repos`, each repo a target of
-one workspace at most ("A deployment's workspaces", below; [specs/worker.md](specs/worker.md) D29 to D31, D54). Until
-M12's cleanup, a repo no `Workspace` has comes from the deployment's values, its `workspace.repos`, rendered into
-`repos.toml` and mounted at `/opt/factory/conf/repos.toml` (k8s D34, D35). To add one:
+one workspace at most ("A deployment's workspaces", below; [specs/worker.md](specs/worker.md) D30, D31, D54). To add
+one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
@@ -258,9 +257,7 @@ M12's cleanup, a repo no `Workspace` has comes from the deployment's values, its
    repo's list may name it too. Its `mcpServers` list, the servers of the workspace's catalog every job there gets
    (below; worker D31, R34), or no key for none. `srt conf check` checks the file
    ([specs/clients.md](specs/clients.md) R2), and the orchestrator checks it again once it is applied: `kubectl get
-   ws` shows it `Ready`, and the next task can use the repo, with no deploy. Until M12's cleanup, on a deployment
-   without a `Workspace`, the repo's table goes into its values' `workspace.repos` instead (`mcp_servers` for the
-   servers), checked with `srt conf check --values`, and reaches the cluster with the deploy.
+   ws` shows it `Ready`, and the next task can use the repo, with no deploy.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in the team the app serves, outside any label group ("The Linear adapter's setup",
    step 6).
@@ -271,9 +268,8 @@ A job gets the MCP servers its template's tool policy names and those of its rep
 workspace, which the render adds to that policy, each with its allow rule `mcp__<name>`
 ([specs/worker.md](specs/worker.md) D31, R34; [specs/playbooks.md](specs/playbooks.md) D43). Every name comes from the
 workspace's catalog, its `spec.mcpServers`, whose entries the job's spec carries
-([specs/contracts.md](specs/contracts.md) R25); a repo's own `.mcp.json` is ignored (worker D15). Until M12's cleanup, a
-repo no `Workspace` has takes them from the values' `workspace.mcpServers`, mounted at
-`/opt/factory/conf/mcp-servers.json` in a worker's pod. The catalog's rules (worker D31):
+([specs/contracts.md](specs/contracts.md) R25); a repo's own `.mcp.json` is ignored (worker D15). The catalog's rules
+(worker D31):
 
 - Remote HTTP servers only: no local commands (`npx`, `uvx`), which would run fetched code with the job's tokens.
 - No server that needs an interactive login (such as Linear's) or acts outward (such as email).
@@ -451,7 +447,7 @@ hold 256 KiB in all, as far as I know Kubernetes' validation (not checked on a c
 folder is 76 KB (Dec 15 2026).
 
 ```bash
-srt conf check --values values.yaml conf/
+srt conf check conf/
 srt playbook render conf/playbooks/summarize | kubectl -n factory apply --server-side -f -
 kubectl -n factory get pb
 ```
@@ -545,39 +541,38 @@ version before it, if any, stays in use. A running job ends with what it started
 - **A repo moved to another workspace:** take it out of the first and apply that, then add it to the second and apply
   that. In the other order the second is `Ready` false, naming the first, until its next call, at most 10 minutes
   later ([specs/operator.md](specs/operator.md) D38); a decision of a task on that repo in between asks you
-  ([specs/orchestrator.md](specs/orchestrator.md) D58), unless, until M12's cleanup, the deployment's values hold the
-  repo, which then serve it in the gap ([specs/orchestrator.md](specs/orchestrator.md) D60).
+  ([specs/orchestrator.md](specs/orchestrator.md) D58).
 - **A deleted workspace** (`kubectl -n factory delete ws example`, while the operator and the orchestrator run, since
   its finalizer waits for them): its repos take no new task, and a task on one of them waits at its next decision
-  with a question naming the repo; a running job goes on. Until M12's cleanup the deployment's values serve, instead,
-  those of its repos they hold ([specs/orchestrator.md](specs/orchestrator.md) D60).
+  with a question naming the repo; a running job goes on.
 - **Who may change one** chooses the repos the factory's tokens clone and push to, the rules every job follows and the
   MCP servers its jobs call; give that right as you would the chart's values ([specs/k8s.md](specs/k8s.md) D52). The
   chart grants it only to the operator.
 
-Until M12's cleanup, the chart's `workspace` values still serve every repo no `Workspace` has, whole, and a
-`Workspace` that has a repo serves it whole ([specs/orchestrator.md](specs/orchestrator.md) D60). The switch, on a
-deployment ([specs/contracts.md](specs/contracts.md) D36, step 4): write its values' `workspace` as a `Workspace`
-(`workspace.repos` as `spec.repos`, each repo's `mcp_servers` as `mcpServers`, `workspace.mcpServers` and
-`workspace.rules` as they are), check it with `srt conf check conf/`, apply it as above in the deployment's deploy,
-after the chart, and wait for it as the `Playbook`s are waited for; then its check drops `--values`. Until the cleanup
-a change goes into the `Workspace`, while the chart still needs the values' `workspace` to render. The way back before
-the cleanup: delete the `Workspace`, and the values serve its repos again. A deployment that installs the published
-chart makes the switch on 0.14.0, M12's step 3, and upgrades to 0.15.0, the cleanup's, only once each of its
-`Workspace`s is `Ready` ([specs/k8s.md](specs/k8s.md) D54).
-
-Merge M12's cleanup only when every repo of the deployment's `workspace.repos` is a target of a `Workspace` that is
-`Ready`, the deployment's check no longer passes `--values`, its playbook tests give `Story` their `Workspace`
-([specs/playbooks.md](specs/playbooks.md) R19), and no job without its workspace's part is queued or running
+A deployment that comes from a chart before 0.14.0 holds its workspace in its values' `workspace`, which the chart
+0.15.0, M12's cleanup, no longer reads ([specs/k8s.md](specs/k8s.md) D54). It moves in this order
 ([specs/contracts.md](specs/contracts.md) D36):
 
-```bash
-kubectl -n factory get ws
-kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -At -c "select count(*) from jobs where state in ('queued', 'running') and workspace is null"
-```
+1. On the chart 0.14.0, M12's step 3, where the values' `workspace` still serves every repo no `Workspace` has: write
+   it as a `Workspace` (`workspace.repos` as `spec.repos`, each repo's `mcp_servers` as `mcpServers`,
+   `workspace.mcpServers` and `workspace.rules` as they are), check it with `srt conf check conf/`, apply it as above
+   in the deployment's deploy, after the chart, and wait for it to be `Ready` as the `Playbook`s are waited for. From
+   then on a change goes into the `Workspace`, while 0.14.0 still needs the values' `workspace` to render; the way back
+   on 0.14.0 is to delete the `Workspace`, and the values serve its repos again.
+2. Run its check without `--values`, which the cleanup's `srt conf check` refuses ([specs/clients.md](specs/clients.md)
+   R2), and give `Story` their `Workspace` in its playbook tests ([specs/playbooks.md](specs/playbooks.md) R19).
+3. Upgrade to 0.15.0 (from a checkout: merge M12's cleanup) only when every repo of the values' `workspace.repos` is a
+   target of a `Workspace` that is `Ready`, and no job without its workspace's part is queued or running, since a
+   worker of 0.15.0 refuses one ([specs/worker.md](specs/worker.md) D54):
 
-The count is 0. After its deploy, remove `workspace` from the deployment's values, which the chart no longer reads
-([specs/k8s.md](specs/k8s.md) D54).
+   ```bash
+   kubectl -n factory get ws
+   kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -At -c "select count(*) from jobs where state in ('queued', 'running') and workspace is null"
+   ```
+
+   The count is 0.
+4. After the upgrade's deploy, remove `workspace` from the values, which the chart no longer reads
+   ([specs/k8s.md](specs/k8s.md) D54).
 
 ## Build
 
@@ -588,14 +583,12 @@ make build                  # docker build -t shibui-runtime ...
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the factory's workspace file `docker/workspace.md` to `/opt/factory/`, and no playbooks and no
-workspace's files: a deployment applies its workspaces as `Workspace`s ("A deployment's workspaces", above), until
-M12's cleanup beside its values' workspace, whose files the chart `charts/factory/` mounts
-([specs/k8s.md](specs/k8s.md) D35; worker R23, D29), and gets its playbooks as `Playbook`s, the chart's and its own
-("A workspace's playbooks", above). The
-`shibui-runtime` package is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s
-versions, the ones CI tested: the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with
-`--no-deps`, without a uv cache. The build reads no secret and clones no repo, and a job's `make init` downloads its
-dependencies (worker D28).
+workspace's files: a deployment applies its workspaces as `Workspace`s ("A deployment's workspaces", above;
+[specs/worker.md](specs/worker.md) R23), and gets its playbooks as `Playbook`s, the chart's and its own ("A workspace's
+playbooks", above). The `shibui-runtime` package is installed system-wide with `uv pip install --system`, its
+dependencies at `uv.lock`'s versions, the ones CI tested: the lock exported with `uv export --frozen --no-dev` and its
+hashes, then the package with `--no-deps`, without a uv cache. The build reads no secret and clones no repo, and a
+job's `make init` downloads its dependencies (worker D28).
 
 ## CI and releases
 
@@ -686,7 +679,6 @@ kubectl -n factory delete fj --all
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
 - Under `/opt/factory/` the factory's workspace file `workspace.md`; no playbooks and no workspace's files
-  (`/opt/factory/conf/` holds only what a deployment mounts, until M12's cleanup)
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

@@ -584,7 +584,7 @@ code can't express: how messages move, when they are acknowledged, how they may 
 
 - **R25** (M12, D35) `ClaudeJob`'s `workspace`, optional, a `JobWorkspace`: the job's part of the workspace that has
   its repo as a target ([orchestrator](orchestrator.md) R70, D59), which the render writes into the spec
-  ([playbooks](playbooks.md) D65) and the worker reads in place of the mounted files ([worker](worker.md) R43):
+  ([playbooks](playbooks.md) D65) and the worker reads ([worker](worker.md) R43):
   - `name`, the workspace's name, and `version`, its version ([orchestrator](orchestrator.md) R66);
   - `url`, the clone URL of the job's repo;
   - `context`, the repo's context repos in its list's order, each a `JobContextRepo` with its `name` and its `url`;
@@ -593,9 +593,8 @@ code can't express: how messages move, when they are acknowledged, how they may 
   - `rules`, the workspace's rules, a text, `""` when it has none.
 
   `name` and each context repo's `name` match `NAME_PATTERN`, as the job's `repo` does, since a context repo's name is
-  a directory's ([worker](worker.md) R33); `version` is 64 lower-case hex digits. A spec without it is valid: a job of
-  a repo that the mounted files serve, until M12's cleanup ([orchestrator](orchestrator.md) D60), and every job
-  recorded before M12's second step; after the cleanup the worker refuses one ([worker](worker.md) D54), and the field
+  a directory's ([worker](worker.md) R33); `version` is 64 lower-case hex digits. A spec without it is valid, as is
+  every job's spec recorded before M12's second step, but the worker refuses one ([worker](worker.md) D54); the field
   stays optional, so that a stored spec without it still validates (R9; D37). Its JSON counts towards the spec's
   256 KiB ([api](api.md) D22).
 

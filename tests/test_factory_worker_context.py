@@ -13,14 +13,11 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory import repos
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from tests.factory_fakes import COMMIT
 from tests.factory_fakes import NO_HOOKS_SETTINGS
 from tests.factory_fakes import SPARSE_CHECKOUT
-from tests.factory_fakes import WORKSPACE_RULES_TEXT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
@@ -31,9 +28,11 @@ from tests.factory_fakes import outcome_of
 from tests.factory_fakes import recorded
 from tests.factory_fakes import run
 from tests.factory_fakes import success
+from tests.factory_workspaces import FIXTURE_RULES
+from tests.factory_workspaces import FIXTURE_URLS
 
 # R31, D35: the file without the context repos' and the servers' lines, the image's text and then the workspace's rules
-WRITTEN = WORKSPACE_TEXT.rstrip() + '\n' + WORKSPACE_RULES_TEXT.rstrip() + '\n'
+WRITTEN = WORKSPACE_TEXT.rstrip() + '\n' + FIXTURE_RULES.rstrip() + '\n'
 
 # --- A11: the workspace file (R31, R10) ---
 
@@ -48,7 +47,7 @@ async def test_the_workspace_file_is_written_above_the_repo(tmp_path: Path) -> N
     work = tmp_path / 'work' / 'shibui'
     assert (work / 'CLAUDE.md').read_text() == WRITTEN
     assert [args for args in runner.commands() if args[:2] == ['git', 'clone']] == [
-        ['git', 'clone', '--no-checkout', REPO_URLS['alpha'], str(work / 'alpha')]
+        ['git', 'clone', '--no-checkout', FIXTURE_URLS['alpha'], str(work / 'alpha')]
     ]
     context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
     assert 'workspace' not in context
@@ -94,31 +93,9 @@ async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
     assert not (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').exists()
 
 
-async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) -> None:
-    """A11, R31, D35: without conf's workspace.md the job fails with `setup` before `make init`, the detail naming the
-    file, and nothing is written."""
-    code, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
-    failed = outcome_of(tmp_path)
-    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
-    assert failed.detail == repos.missing_workspace_file(tmp_path / 'conf' / 'workspace.md')
-    assert ['make', 'init'] not in runner.commands()
-    assert not (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').exists()
-
-
-async def test_a_missing_repos_toml_fails_the_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """D29: without repos.toml in the conf directory."""
-    monkeypatch.setattr(repos, 'CONF_DIR', tmp_path / 'empty')
-    code, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
-    failed = outcome_of(tmp_path)
-    line = repos.missing_workspace_file(tmp_path / 'empty' / 'repos.toml')
-    assert line is not None
-    assert (code, failed.reason, failed.detail) == (EXIT_FAILED, 'setup', line)
-    assert [args for args in runner.commands() if args[:2] == ['git', 'clone']] == []
-
-
 # --- A14: the context repos (R33, D30) ---
 
-# delta's context repos (the fixture's repos.toml), each at a master commit of its own
+# delta's context repos (the fixture's Workspace), each at a master commit of its own
 CONTEXT = ('alpha', 'beta', 'gamma')
 COMMITS = {name: str(i) * 40 for i, name in enumerate(CONTEXT, 1)}
 REV_PARSE_MASTER = ['git', 'rev-parse', '--verify', '--end-of-options', 'origin/master^{commit}']
@@ -151,7 +128,7 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     assert code == EXIT_FINISHED
     own = work(tmp_path) / 'delta'
     expected: list[tuple[list[str], Path | None]] = [
-        (['git', 'clone', '--no-checkout', REPO_URLS['delta'], str(own)], None),
+        (['git', 'clone', '--no-checkout', FIXTURE_URLS['delta'], str(own)], None),
         (SPARSE_CHECKOUT, own),
         (REV_PARSE_MASTER, own),
         (['git', 'checkout', '--detach', COMMIT], own),
@@ -159,7 +136,7 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     for name in CONTEXT:
         path = work(tmp_path) / name
         expected += [
-            (['git', 'clone', '--no-checkout', REPO_URLS[name], str(path)], None),
+            (['git', 'clone', '--no-checkout', FIXTURE_URLS[name], str(path)], None),
             (REV_PARSE_MASTER, path),
             (['git', 'checkout', '--detach', COMMITS[name]], path),
             (SET_PUSH_URL, path),
@@ -216,7 +193,7 @@ async def test_a_failing_context_setup_fails_the_job(tmp_path: Path, failure: st
     if failure == 'clone by path':
         runner.failing_clones = {str(work(tmp_path) / repo)}
     elif failure == 'clone by URL':
-        runner.failing_clones = {REPO_URLS[repo]}
+        runner.failing_clones = {FIXTURE_URLS[repo]}
     elif failure == 'no master':
         runner.repo_refs[repo] = {}
     else:
@@ -270,20 +247,18 @@ async def test_the_workspace_file_names_the_context_repos(tmp_path: Path) -> Non
 
 # --- A15: the MCP servers' line (R31, R34, D31) ---
 
-CATALOG = {'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}}
-
 
 def mcp_line(task_id: str) -> str:
     return (
-        '- **MCP servers.** This job has `example-mcp`. Start every `user_prompt` you pass to a tool of theirs with '
+        '- **MCP servers.** This job has `example`. Start every `user_prompt` you pass to a tool of theirs with '
         f"`factory {task_id[:8]}: `, so the server's logs tell the factory's queries apart."
     )
 
 
 async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
-    """A15, R31, R34: an alpha job (no context repos) with `example-mcp`."""
-    spec = job_spec(tools={'mcp_servers': ['example-mcp'], 'allowed_tools': ['mcp__example-mcp']})
-    code, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
+    """A15, R31, R34: an alpha job (no context repos) with the fixture workspace's `example`."""
+    spec = job_spec(tools={'mcp_servers': ['example'], 'allowed_tools': ['mcp__example']})
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     text = (work(tmp_path) / 'CLAUDE.md').read_text()
     assert text == WRITTEN + mcp_line(spec['task_id']) + '\n'
@@ -292,8 +267,8 @@ async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
 async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
     """A15, R31, R33, R34, D35: a beta job, whose context repo is alpha: the file in R31's order, the image's text, the
     workspace's rules, the context repos' line, then the MCP servers' line."""
-    spec = job_spec(repo='beta', tools={'mcp_servers': ['example-mcp']})
-    code, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
+    spec = job_spec(repo='beta', tools={'mcp_servers': ['example']})
+    code, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     w = work(tmp_path)
     context = (
@@ -301,7 +276,7 @@ async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
         f"`alpha` (`{w}/alpha`). Read their code, docs and history; don't change them: edits there are denied and they "
         'have no push URL.'
     )
-    own, rules = WORKSPACE_TEXT.rstrip(), WORKSPACE_RULES_TEXT.rstrip()
+    own, rules = WORKSPACE_TEXT.rstrip(), FIXTURE_RULES.rstrip()
     expected = own + '\n' + rules + '\n' + context + '\n' + mcp_line(spec['task_id']) + '\n'
     assert (w / 'CLAUDE.md').read_text() == expected
 
@@ -313,7 +288,7 @@ async def test_a_job_without_context_runs_as_before(tmp_path: Path) -> None:
     assert code == EXIT_FINISHED
     own = work(tmp_path) / 'alpha'
     assert runner.calls[:4] == [
-        (['git', 'clone', '--no-checkout', REPO_URLS['alpha'], str(own)], None),
+        (['git', 'clone', '--no-checkout', FIXTURE_URLS['alpha'], str(own)], None),
         (SPARSE_CHECKOUT, own),
         (REV_PARSE_MASTER, own),
         (['git', 'checkout', '--detach', COMMIT], own),
@@ -339,8 +314,9 @@ def workspace_runner() -> FakeRunner:
 
 
 async def test_a_jobs_workspace_gives_its_context_repos_from_their_urls(tmp_path: Path) -> None:
-    """A28, R43, R33, R13, R14: the field's context repos, which repos.toml doesn't have, in its order, each cloned from
-    its URL at its path, at master, without a push URL; context.json's commits and the settings from their names."""
+    """A28, R43, R33, R13, R14: the field's context repos, which the fixture's Workspace doesn't have, in its order,
+    each cloned from its URL at its path, at master, without a push URL; context.json's commits and the settings from
+    their names."""
     spec = job_spec(repo='web-app', workspace=job_workspace())
     runner = workspace_runner()
     code, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))

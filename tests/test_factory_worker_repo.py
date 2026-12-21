@@ -1,13 +1,14 @@
 """Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
-clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
-(git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
-(every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a `.claude/` folder nested below a
-`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the setup runner's process group),
-A28 (the clone of a job whose spec has `workspace`, R43, R9)."""
+clone without its remote, R9), A16 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code
+configuration, R35, D37), A20 (every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a
+`.claude/` folder nested below a `.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R41 (the
+setup runner's process group), A28 (the clone of a job whose spec has `workspace`, R43, R9); the services' start
+without a conf file (contracts D37)."""
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 import subprocess
 import sys
@@ -18,14 +19,9 @@ from pathlib import Path
 import pytest
 
 from shibui_runtime.factory import proc as proc_module
-from shibui_runtime.factory import repos
-from shibui_runtime.factory.linear.main import REQUIRED
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
-from shibui_runtime.factory.repos import REPO_CONTEXT
-from shibui_runtime.factory.repos import REPO_MCP_SERVERS
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import EXIT_FAILED
@@ -52,10 +48,10 @@ from tests.factory_fakes import job_spec
 from tests.factory_fakes import job_workspace
 from tests.factory_fakes import kill_if_alive
 from tests.factory_fakes import outcome_of
-from tests.factory_fakes import repo_tables
 from tests.factory_fakes import run
 from tests.factory_fakes import success
 from tests.factory_fakes import until
+from tests.factory_workspaces import FIXTURE_URLS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -127,117 +123,24 @@ async def test_the_first_matching_candidate_wins() -> None:
     assert runner.commands()[0][:4] == ['git', 'rev-parse', '--verify', '--end-of-options']
 
 
-def test_the_repo_map_is_repos_toml_in_order() -> None:
-    """R9, D29."""
-    assert list(REPO_URLS.items()) == [(name, table['url']) for name, table in repo_tables().items()]
-
-
-def test_the_context_lists_are_repos_toml_in_order() -> None:
-    """R33, D29, D30."""
-    assert list(REPO_CONTEXT.items()) == [
-        (name, tuple(table.get('context', []))) for name, table in repo_tables().items()
-    ]
-
-
-TWO_REPOS = """\
-[repos.a]
-url = "https://gitlab.com/x/a.git"
-context = ["{entry}"]
-
-[repos.b]
-url = "https://gitlab.com/x/b.git"
-"""
-
-
-def test_the_loader_reads_the_context_lists() -> None:
-    """R33, D30: a table with `context` and one without; R34: `()` for a table without `mcp_servers`."""
-    assert repos.load_repos(TWO_REPOS.format(entry='b')) == (
-        {'a': 'https://gitlab.com/x/a.git', 'b': 'https://gitlab.com/x/b.git'},
-        {'a': ('b',), 'b': ()},
-        {'a': (), 'b': ()},
-    )
-
-
-def test_the_loader_reads_the_mcp_server_lists() -> None:
-    """R34, D31: a table's `mcp_servers` in its order, unchecked against the catalog."""
-    text = TWO_REPOS.format(entry='b') + 'mcp_servers = ["one", "two"]\n'
-    assert repos.load_repos(text)[2] == {'a': (), 'b': ('one', 'two')}
-
-
-def test_the_mcp_server_lists_are_repos_toml_in_order() -> None:
-    """R34, D29, D31."""
-    assert list(REPO_MCP_SERVERS.items()) == [
-        (name, tuple(table.get('mcp_servers', []))) for name, table in repo_tables().items()
-    ]
-
-
-def test_srt_imports_without_the_conf_directory(tmp_path: Path) -> None:
-    """D29: `srt` reads no conf file at import, so it imports on the host, where FACTORY_CONF_DIR's directory is empty
-    here."""
+@pytest.mark.parametrize('service', ['api', 'orchestrator', 'linear'])
+def test_each_service_starts_without_the_conf_directorys_files(tmp_path: Path, service: str) -> None:
+    """contracts D37; api R34, orchestrator R70, linear D33: with FACTORY_CONF_DIR at an empty directory and none of
+    its required variables, each service stops at its configuration, not at a missing file."""
     empty = tmp_path / 'conf'
     empty.mkdir()
-    code = 'import shibui_runtime.factory.client.cli'
-    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
-        [sys.executable, '-c', code],
-        env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-
-
-@pytest.mark.parametrize('service', ['api', 'orchestrator'])
-def test_each_service_stops_at_start_without_repos_toml(tmp_path: Path, service: str) -> None:
-    """D29: with FACTORY_CONF_DIR at an empty directory."""
-    empty = tmp_path / 'conf'
-    empty.mkdir()
+    required = importlib.import_module(f'shibui_runtime.factory.{service}.main').REQUIRED
+    env = {name: value for name, value in os.environ.items() if name not in required}
     done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
         [sys.executable, '-m', f'shibui_runtime.factory.{service}'],
-        env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    line = repos.missing_workspace_file(empty / 'repos.toml')
-    assert line is not None
-    assert ('repos.toml' in line, 'FACTORY_CONF_DIR' in line) == (True, True)
-    assert (done.returncode, done.stdout, done.stderr) == (1, '', line + '\n')
-
-
-def test_the_linear_adapter_starts_without_repos_toml(tmp_path: Path) -> None:
-    """D29, linear D33: with FACTORY_CONF_DIR at an empty directory and none of linear R1's variables, it stops at its
-    configuration, not at the missing file."""
-    empty = tmp_path / 'conf'
-    empty.mkdir()
-    env = {name: value for name, value in os.environ.items() if name not in REQUIRED}
-    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
-        [sys.executable, '-m', 'shibui_runtime.factory.linear'],
         env={**env, 'FACTORY_CONF_DIR': str(empty)},
         capture_output=True,
         text=True,
         check=False,
         timeout=60,
     )
-    line = repos.missing_workspace_file(empty / 'repos.toml')
-    assert line is not None
-    assert (done.returncode, 'missing configuration:' in done.stderr, line in done.stderr) == (1, True, False)
-
-
-@pytest.mark.parametrize(
-    ('entry', 'error'),
-    [
-        ('c', "repo 'a' names the context repo 'c', which is no repo of the file"),
-        ('a', "repo 'a' names itself as a context repo"),
-    ],
-    ids=['unknown', 'itself'],
-)
-def test_a_context_entry_that_is_no_other_repo_fails(entry: str, error: str) -> None:
-    """R33, D30: an unknown name and the repo itself."""
-    with pytest.raises(ValueError, match=error):
-        repos.load_repos(TWO_REPOS.format(entry=entry))
+    assert (done.returncode, done.stdout) == (1, '')
+    assert done.stderr == f'missing configuration: {", ".join(required)}\n'
 
 
 def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
@@ -248,18 +151,19 @@ def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
     assert '--secret' not in (ROOT / 'Makefile').read_text()
 
 
-async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
-    """A9, R9."""
-    code, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
+async def test_a_job_without_workspace_fails_before_any_command(tmp_path: Path) -> None:
+    """A9, R9, R43, D54: a job whose spec has no `workspace` fails its setup, the detail saying so, and runs no command,
+    no `git clone` among them."""
+    code, _, runner = await run(tmp_path, job_spec(workspace=None), lines=success('x'))
     failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
-    assert "unknown repo 'other'" in failed.detail
+    assert failed.detail.startswith("the job's spec names no workspace")
     assert runner.calls == []
 
 
 async def test_a_job_with_workspace_clones_its_repo_from_the_fields_url(tmp_path: Path) -> None:
-    """A28, R43, R9, R35: a repo that the conf directory's repos.toml doesn't have, cloned from the spec's
-    `workspace.url` as it is, unchecked, then R35's sparse checkout, the ref's resolution and the checkout."""
+    """A28, R43, R9, R35: a repo cloned from the spec's `workspace.url` as it is, unchecked, then R35's sparse
+    checkout, the ref's resolution and the checkout."""
     url = 'http://git.example.org/web-app.git'  # no URL the orchestrator's check takes: the worker checks none
     spec = job_spec(repo='web-app', workspace=job_workspace(url=url, context=[]))
     code, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
@@ -278,7 +182,9 @@ async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
     """R9: a directory already at the repo path is replaced by a fresh clone."""
     old = tmp_path / 'alpha'
     (old / 'stale').mkdir(parents=True)
-    await clone_repo(FakeRunner(), 'alpha', 'master', work_root=tmp_path, redactor=NO_SECRETS)
+    await clone_repo(
+        FakeRunner(), 'alpha', 'master', work_root=tmp_path, redactor=NO_SECRETS, url=FIXTURE_URLS['alpha']
+    )
     assert not (old / 'stale').exists()
     assert (old / '.git').is_dir()
 
@@ -568,7 +474,7 @@ async def test_the_runner_kills_its_process_group_when_cancelled(tmp_path: Path)
         kill_if_alive(pid_file)
 
 
-async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path) -> None:
     """A12, R9, D9: R9's clone, its remote gone afterwards, diffs against an older commit."""
     origin = tmp_path / 'origin'
     origin.mkdir()
@@ -579,8 +485,10 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
     bare = tmp_path / 'origin.git'
     git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
 
-    monkeypatch.setitem(REPO_URLS, 'alpha', f'file://{bare}')
-    clone, _ = await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
+    url = f'file://{bare}'
+    clone, _ = await clone_repo(
+        GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS, url=url
+    )
     bare.rename(tmp_path / 'gone.git')
     git(clone, 'reset', '-q', '--soft', base)
     diff = subprocess.run(
@@ -610,9 +518,7 @@ LEFT_OUT = (
 KEPT = ('CLAUDE.md', '.claude/rules/style.md', 'other.txt')
 
 
-async def clone_origin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: Sequence[str], links: Sequence[tuple[str, str]] = ()
-) -> Path:
+async def clone_origin(tmp_path: Path, files: Sequence[str], links: Sequence[tuple[str, str]] = ()) -> Path:
     """R9's clone of the job's repo, through `clone_repo` and real git, from a bare origin without a .gitignore that
     commits `files`, each file's text its path, and `links`, each a symlink and its target; GIT_ENV reads no global
     config, so there is no global gitignore either."""
@@ -628,15 +534,16 @@ async def clone_origin(
     git(origin, 'commit', '-q', '-m', 'all')
     bare = tmp_path / 'origin.git'
     git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
-    monkeypatch.setitem(REPO_URLS, 'alpha', f'file://{bare}')
-    clone, _ = await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
-    return clone
+    url = f'file://{bare}'
+    return (
+        await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS, url=url)
+    )[0]
 
 
 @pytest.fixture
-async def sparse_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+async def sparse_clone(tmp_path: Path) -> Path:
     """A19's origin."""
-    return await clone_origin(tmp_path, monkeypatch, (*LEFT_OUT, *KEPT))
+    return await clone_origin(tmp_path, (*LEFT_OUT, *KEPT))
 
 
 def files_of(clone: Path) -> list[str]:
@@ -723,9 +630,9 @@ A20_KEPT = (
 
 
 @pytest.fixture
-async def allowlist_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+async def allowlist_clone(tmp_path: Path) -> Path:
     """A20's origin."""
-    return await clone_origin(tmp_path, monkeypatch, A20_FILES, A20_LINKS)
+    return await clone_origin(tmp_path, A20_FILES, A20_LINKS)
 
 
 async def test_every_claude_folder_keeps_only_rules_and_claude_md(allowlist_clone: Path) -> None:
@@ -769,11 +676,9 @@ A21_NESTED = (
 A21_KEPT = ('.claude/rules/r.md', '.claude/CLAUDE.md', 'sub/.claude/rules/r.md', 'sub/.claude/CLAUDE.md')
 
 
-async def test_a_claude_folder_nested_below_a_claude_folder_stays_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_claude_folder_nested_below_a_claude_folder_stays_out(tmp_path: Path) -> None:
     """A21, R35, D38."""
-    clone = await clone_origin(tmp_path, monkeypatch, (*A21_NESTED, *A21_KEPT))
+    clone = await clone_origin(tmp_path, (*A21_NESTED, *A21_KEPT))
     assert files_of(clone) == sorted(A21_KEPT)
     assert git(clone, 'status', '--porcelain') == ''
 

@@ -2,8 +2,8 @@
 rendered on it as the orchestrator renders it (`Story`, with the rows and the clock it builds on); the checks on a
 prompt's steps, a template's allow and deny rules and the prose's sections; and what no prompt restates of the
 factory's workspace file (playbooks D47). `Story` knows no playbook: a finished job's default result comes from its
-caller (`results`). With `workspace`, a workspace's name and spec, it checks them and renders with them as the
-orchestrator renders with a workspace it holds (playbooks R19, D65); without it, from the conf directory's repos.toml.
+caller (`results`). It takes `workspace`, a workspace's name and spec, checks them and renders with them as the
+orchestrator renders with a workspace it holds (playbooks R19, D65).
 
 It imports only `contracts`, `playbooks`, `store` and `workspaces` of the package, and nothing outside the package's
 runtime dependencies (no pytest), so a repo that only installs the package can import it. Nothing in the package
@@ -114,10 +114,10 @@ class Story:
     """A task, its messages and its jobs, oldest first, every ID from a counter and every time from a clock, so that a
     prompt renders the same each time; `render` renders a template for the task's next job. With `attached`, every
     message comes with a file (inputs R10), whose IDs and times take nothing from the counter or the clock. A finished
-    job added without a result takes `results(<template>)`; without `results`, that is a ValueError. With `workspace`,
-    a workspace's name and spec, the spec is checked as orchestrator R65 checks a call's but for its item 9, then the
-    repo against its targets, and the first failure is a ValueError; its jobs render with it, its version R65's
-    (playbooks R19)."""
+    job added without a result takes `results(<template>)`; without `results`, that is a ValueError. `workspace`, a
+    workspace's name and spec, is required: the spec is checked as orchestrator R65 checks a call's but for its item 9,
+    then the repo against its targets, and the first failure is a ValueError; its jobs render with it, its version
+    R65's (playbooks R19)."""
 
     def __init__(
         self,
@@ -125,20 +125,18 @@ class Story:
         repo: str,
         *,
         prompt: str,
+        workspace: tuple[str, c.WorkspaceSpec],
         attached: bool = False,
         results: Callable[[str], dict[str, Any]] | None = None,
-        workspace: tuple[str, c.WorkspaceSpec] | None = None,
         **task_fields: Any,
     ) -> None:
-        self.workspace: Workspace | None = None
-        if workspace is not None:
-            name, spec = workspace
-            failure = workspaces.message(workspaces.check(name, spec))
-            if failure is not None:
-                raise ValueError(failure)
-            if repo not in spec.repos:
-                raise ValueError(f'the repo {repo!r} is not a target of the workspace {name!r}')
-            self.workspace = Workspace(name, workspaces.version(spec), spec)
+        name, spec = workspace
+        failure = workspaces.message(workspaces.check(name, spec))
+        if failure is not None:
+            raise ValueError(failure)
+        if repo not in spec.repos:
+            raise ValueError(f'the repo {repo!r} is not a target of the workspace {name!r}')
+        self.workspace = Workspace(name, workspaces.version(spec), spec)
         self.book = book
         self.clock = Clock()
         self.count = 0

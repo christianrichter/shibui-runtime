@@ -1,16 +1,74 @@
 """The workspaces' test helpers (orchestrator A24, clients A11): a valid `Workspace` spec, a `Workspace` manifest of a
-name and a spec, and orchestrator R65's cases, each a change of the spec that breaks one item, with its one failure."""
+name and a spec, and orchestrator R65's cases, each a change of the spec that breaks one item, with its one failure.
+Also the fixture workspace, `tests/fixtures/factory/conf/workspaces/fixture.yaml`, read from its file: the `Workspace`
+that has the tests' made-up repos alpha, beta, gamma and delta as its targets, as `Story` takes it (playbooks R19), as
+an orchestrator holds it (orchestrator R70), as the record holds it (api R34) and as a job's spec carries its part
+(worker R43)."""
 
 from __future__ import annotations
 
 import copy
 from collections.abc import Callable
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 from typing import NamedTuple
 
+import yaml
+
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import workspaces
+from shibui_runtime.factory.playbooks import Workspace
 
 Change = Callable[[dict[str, Any]], object]
+
+# --- the fixture workspace ---
+
+FIXTURE_CONF = Path(__file__).parent / 'fixtures' / 'factory' / 'conf'  # its Workspace file and `playbooks/sample`
+FIXTURE_FILE = FIXTURE_CONF / 'workspaces' / 'fixture.yaml'
+_FIXTURE = yaml.safe_load(FIXTURE_FILE.read_text())
+FIXTURE_NAME: str = _FIXTURE['metadata']['name']
+FIXTURE_SPEC: dict[str, Any] = _FIXTURE['spec']  # as the file gives it
+_FIXTURE_SPEC = c.WorkspaceSpec.model_validate(FIXTURE_SPEC)
+FIXTURE_VERSION = workspaces.version(_FIXTURE_SPEC)  # orchestrator R65's
+FIXTURE_REPOS: tuple[str, ...] = tuple(FIXTURE_SPEC['repos'])  # alpha, beta, gamma, delta, in the file's order
+FIXTURE_URLS: dict[str, str] = {name: repo['url'] for name, repo in FIXTURE_SPEC['repos'].items()}
+FIXTURE_RULES: str = FIXTURE_SPEC['rules']  # with a trailing blank line, the worker's to strip (worker R31)
+
+
+def fixture_spec(change: Change | None = None) -> c.WorkspaceSpec:
+    """The fixture's spec, with `change` applied to a copy of it."""
+    data = copy.deepcopy(FIXTURE_SPEC)
+    if change is not None:
+        change(data)
+    return c.WorkspaceSpec.model_validate(data)
+
+
+def fixture_workspace() -> tuple[str, c.WorkspaceSpec]:
+    """The fixture's name and spec, as `Story` takes them (playbooks R19)."""
+    return FIXTURE_NAME, fixture_spec()
+
+
+def fixture_held() -> dict[str, Workspace]:
+    """The fixture as an orchestrator holds it (orchestrator R64, R70), under its name."""
+    return {FIXTURE_NAME: Workspace(FIXTURE_NAME, FIXTURE_VERSION, _FIXTURE_SPEC)}
+
+
+def fixture_job_workspace(repo: str, servers: Sequence[str] = ()) -> dict[str, Any]:
+    """A job's part of the fixture for its target `repo` (contracts R25), as the render writes it (playbooks D65): the
+    repo's URL, its context repos in order with their URLs, the catalog's entry of each of `servers` the catalog has
+    (one it lacks fails the worker's setup, worker R14) and the rules."""
+    catalog = FIXTURE_SPEC['mcpServers']
+    target = FIXTURE_SPEC['repos'][repo]
+    return {
+        'name': FIXTURE_NAME,
+        'version': FIXTURE_VERSION,
+        'url': target['url'],
+        'context': [{'name': name, 'url': FIXTURE_URLS[name]} for name in target.get('context', [])],
+        'mcp_servers': {server: catalog[server] for server in servers if server in catalog},
+        'rules': FIXTURE_RULES,
+    }
+
 
 # made-up repos: two targets, one with two context repos (a target and a context repo), one with a server; a catalog
 # entry with a nested header and a list; rules of a bullet and its continuation

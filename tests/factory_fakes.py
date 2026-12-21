@@ -1,8 +1,8 @@
 """Stand-ins for S3, git, `claude` and the result sidecar in the factory worker's tests (worker A1 to A28): no network.
 Also the helpers the worker's test modules share: one worker run (`run`, from M9 also through `run_worker`, which
 installs the SIGTERM's handler), beside a stand-in sidecar that answers its handover (worker R39, R40), a real SIGTERM to
-it (`sigterm`, worker A26), real git in a temporary repo, the fixture workspace's repos.toml read apart from the
-loader, and from M12 a job's part of its workspace (`job_workspace`, worker A28)."""
+it (`sigterm`, worker A26), real git in a temporary repo, and from M12 a job's part of its workspace
+(`job_workspace`, worker A28)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -43,6 +42,8 @@ from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import Paths
 from shibui_runtime.factory.worker.job import Worker
 from shibui_runtime.factory.worker.main import run_worker
+from tests.factory_workspaces import FIXTURE_REPOS
+from tests.factory_workspaces import fixture_job_workspace
 
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 COMMIT = '3e1f2a9c0d4b5e6f708192a3b4c5d6e7f8091a2b'
@@ -55,9 +56,6 @@ RESULT_SCHEMA = {
 FIXTURES = Path(__file__).parent / 'fixtures' / 'factory'
 # the image's file, in the tests; its trailing blank line is the worker's to strip (R31)
 WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n\n"
-# the workspace's rules, the fixture workspace's file, which follows the image's (worker R31, D35); its trailing blank
-# line is the worker's to strip too
-WORKSPACE_RULES_TEXT = (FIXTURES / 'conf' / 'workspace.md').read_text()
 # long enough that a cut through it leaves a recognisable part (R19's redaction before the cut)
 LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
 NO_SECRETS = Redactor(())  # for the calls whose test isn't about the redaction
@@ -80,6 +78,8 @@ SPARSE_CHECKOUT = [
 
 
 def job_spec(**overrides: Any) -> dict[str, Any]:
+    """A job's spec (contracts R6), on alpha by default; a target of the fixture workspace carries the fixture's part
+    for its `tools.mcp_servers` (worker R43) unless `workspace` is given, None for a spec without it."""
     spec: dict[str, Any] = {
         'job_id': str(uuid4()),
         'task_id': str(uuid4()),
@@ -93,6 +93,10 @@ def job_spec(**overrides: Any) -> dict[str, Any]:
         'created_at': NOW.isoformat(),
     }
     spec.update(overrides)
+    if 'workspace' not in overrides and spec['repo'] in FIXTURE_REPOS:
+        spec['workspace'] = fixture_job_workspace(spec['repo'], spec.get('tools', {}).get('mcp_servers', ()))
+    elif spec.get('workspace') is None:
+        spec.pop('workspace', None)
     return spec
 
 
@@ -101,9 +105,9 @@ def make_job(**overrides: Any) -> c.ClaudeJob:
 
 
 def job_workspace(**overrides: Any) -> dict[str, Any]:
-    """A job's part of a made-up workspace (contracts R25, worker R43) for the repo `web-app`, which the fixture's
-    repos.toml doesn't have: two context repos the file doesn't have either, a catalog entry with a nested header and
-    a `${NAME}`, and rules with a trailing blank line, the worker's to strip."""
+    """A job's part of a made-up workspace (contracts R25, worker R43) for the repo `web-app`, which the fixture
+    workspace doesn't have as a target: two context repos it doesn't have either, a catalog entry with a nested header
+    and a `${NAME}`, and rules with a trailing blank line, the worker's to strip."""
     workspace: dict[str, Any] = {
         'name': 'example',
         'version': 'a' * 64,
@@ -430,33 +434,18 @@ def result_event(session_id: object, subtype: str = 'success', **fields: Any) ->
 TERMINATION_LOG = 'termination-log'  # the worker's termination file in a test's `tmp_path` (`paths`)
 
 
-def paths(
-    tmp_path: Path,
-    catalog: Mapping[str, Any] | None = None,
-    workspace: bool = True,
-    workspace_rules: bool = True,
-    conf: bool = True,
-) -> Paths:
-    """The worker's paths under `tmp_path`; with `conf` False neither conf's catalog nor its workspace.md is there."""
-    catalog_path = tmp_path / 'mcp-servers.json'
-    if conf:
-        catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
+def paths(tmp_path: Path, workspace: bool = True) -> Paths:
+    """The worker's paths under `tmp_path`."""
     scratch = tmp_path / 'scratch'
     scratch.mkdir(exist_ok=True)
     workspace_file = tmp_path / 'workspace.md'
     if workspace:  # False: the image's file is missing (worker R31)
         workspace_file.write_text(WORKSPACE_TEXT)
-    rules = tmp_path / 'conf' / 'workspace.md'
-    if workspace_rules and conf:  # False: conf's file is missing (worker R31)
-        rules.parent.mkdir(exist_ok=True)
-        rules.write_text(WORKSPACE_RULES_TEXT)
     return Paths(
         work_root=tmp_path / 'work' / 'shibui',
         claude_home=tmp_path / 'home' / '.claude',
-        mcp_catalog=catalog_path,
         scratch=scratch,
         workspace_file=workspace_file,
-        workspace_rules=rules,
         # worker R36 to R38: never the real /dev/termination-log, /tmp/factory-alive or /tmp/factory-ready
         termination_log=tmp_path / TERMINATION_LOG,
         alive_file=tmp_path / 'factory-alive',
@@ -506,10 +495,7 @@ async def run(
     lines: list[Any] | None = None,
     s3: FakeS3 | None = None,
     runner: FakeRunner | None = None,
-    catalog: dict[str, Any] | None = None,
     workspace: bool = True,
-    workspace_rules: bool = True,
-    conf: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
     start: bool = False,
@@ -531,7 +517,7 @@ async def run(
     cfg = dataclasses.replace(cfg or config(), job_file=str(path), result_dir=result_dir)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
-    p = paths(tmp_path, catalog, workspace, workspace_rules, conf)
+    p = paths(tmp_path, workspace)
     if write_transcript and isinstance(spec, dict):
         session = spec['session']
         own = session.get('session_id') or session.get('source_session_id')
@@ -626,9 +612,8 @@ def result_of(s3: FakeS3, spec: dict[str, Any]) -> Any:
     return json.loads(s3.objects[key])['structured_output']
 
 
-# --- real git, and the fixture's repos.toml ---
+# --- real git ---
 
-REPOS_TOML = FIXTURES / 'conf' / 'repos.toml'  # the fixture workspace's (tests/__init__.py, worker D29)
 TOKENS = {'GITHUB_TOKEN': 'gh-token-1', 'GITLAB_TOKEN': 'gl-token-2'}  # fakes
 
 GIT_ENV = {
@@ -641,11 +626,6 @@ GIT_ENV = {
     'HOME': '/nonexistent',
     'PATH': '/usr/bin:/bin:/usr/local/bin',
 }
-
-
-def repo_tables() -> dict[str, dict[str, Any]]:
-    """The fixture workspace's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
-    return tomllib.loads(REPOS_TOML.read_text())['repos']
 
 
 def git(cwd: Path, *args: str) -> str:

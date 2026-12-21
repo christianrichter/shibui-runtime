@@ -1,5 +1,5 @@
 # The factory chart's values and their defaults (docs/specs/k8s.md D35). examples/values.yaml is an example of a
-# deployment's values file, with a workspace. What isn't a value is fixed by k8s R2 to R6: the claim's size and access
+# deployment's values file. What isn't a value is fixed by k8s R2 to R6: the claim's size and access
 # mode, Postgres's image, the Secrets' keys, the ports and the probes. The chart holds neither the namespace nor its
 # `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and the deployment makes
 # that namespace and sets its `default` ServiceAccount (k8s R9).
@@ -13,11 +13,8 @@ image:
   repository: ghcr.io/christianrichter/shibui-runtime
   tag: ''
 
-# The workspace (worker D29), its keys as examples/values.yaml shows them: `repos` (required), rendered into
-# repos.toml; `mcpServers`, rendered into mcp-servers.json (empty when absent); `rules`, rendered into workspace.md
-# (empty when absent). `srt conf check --values` checks it (clients R2). A workspace's own playbooks aren't values: the
-# deployment applies each as a `Playbook` resource (k8s D49).
-workspace: {}
+# A deployment's workspaces are `Workspace` resources it applies, which no value names, and a workspace's own playbooks
+# `Playbook` resources (k8s D35, D49, D52).
 
 # AWS_REGION of api and of the workers (inputs R2, worker R24).
 awsRegion: eu-central-1

@@ -244,12 +244,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   checked in the image's gh 2.103.3 on Nov 6 2026, and the draft and ready rows in glab 1.128.0 and gh 2.104.0 on Nov 23
   2026 (D54).
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL (`github.com`, `gitlab.com`; `FORGES`
-    in `repos.py`): from M12 the URL in the task's repo's `Workspace` (D65), and until M12's cleanup, for a repo no
-    `Workspace` has, the URL in the factory's `REPO_URLS` (`forge()`). An unknown repo or host raises, and never
-    defaults to GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting,
-    no `.factory/`, no task field and nothing in the contracts: a new repo needs only its entry in a `Workspace`'s
-    `repos` ([operator](operator.md) D37), or until M12's cleanup its table in the workspace's `repos.toml`
-    ([worker](worker.md) D29).
+    in `repos.py`, `forge()`), from M12 the URL in the task's repo's `Workspace` (D65). An unknown host raises, and
+    never defaults to GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no
+    setting, no `.factory/`, no task field and nothing in the contracts: a new repo needs only its entry in a
+    `Workspace`'s `repos` ([operator](operator.md) D37).
   - implement, fix and report choose each forge's commands by `task.forge`, in the same steps.
   - The words stay: `mr_url`, `mr_title`, `mr_description`, `mr_fields`, `playbook.md`'s prose, the router's frame and
     "the MR" in the prompts. On GitHub, one sentence of implement's and fix's intro says that "the MR" is the pull
@@ -479,13 +477,12 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
   and the tests that pinned its sentences.
 
-- **D47** `docker/workspace.md` and the workspace's `workspace.md` (from M12 its `Workspace`'s `rules`, until M12's
-  cleanup beside the mounted file, [worker](worker.md) D35, D54) are the only home of the rules about a job's
-  environment, which [worker](worker.md) R31 lists (Christian, Nov 15 2026; split into the factory's file and
-  the workspace's rules by [worker](worker.md) D35, Christian, Nov 24 2026). A prompt names its own files
-  where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these
-  rules, and gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test.
-  Replaces D25: the prompts restated the file and contradicted it.
+- **D47** `docker/workspace.md` and the workspace's rules (from M12 its `Workspace`'s `rules`, [worker](worker.md) D35,
+  D54) are the only home of the rules about a job's environment, which [worker](worker.md) R31 lists (Christian, Nov 15
+  2026; split into the factory's file and the workspace's rules by [worker](worker.md) D35, Christian, Nov 24 2026). A
+  prompt names its own files where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`),
+  restates none of these rules, and gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name
+  each skipped test. Replaces D25: the prompts restated the file and contradicted it.
 
 - **D48** Replaced by D54: for software-change on Nov 23 2026, and for a workspace's playbook, by D54's GitHub commands,
   on Nov 24 2026, so no playbook uses its `Draft: ` title. Its rule that stands: no prompt of a built-in
@@ -725,10 +722,9 @@ Christian's, Dec 20 2026, with M12's spec:
   2026). A server the catalog lacks, the template's own or the task's job template's, fails the render with a
   `RenderError` naming it, a rendering error as R7 has it: for a first job a question ([orchestrator](orchestrator.md)
   R7), for a decision its verdict, back to the router ([orchestrator](orchestrator.md) R33). The field counts in the
-  spec's 256 KiB (R8). Until M12's cleanup a repo no `Workspace` has renders as before, from `REPO_URLS` and
-  `REPO_MCP_SERVERS`, and its job has no `workspace` field ([orchestrator](orchestrator.md) D60). Why: the worker
-  needs no mounted file (a job carries its part, [worker](worker.md) D54), a missing server shows at the render, before
-  a pod starts, where the worker's setup failed it, and the templates and the playbooks don't change.
+  spec's 256 KiB (R8). Why: the worker needs no file of the workspace (a job carries its part, [worker](worker.md) D54),
+  a missing server shows at the render, before a pod starts, where the worker's setup failed it, and the templates and
+  the playbooks don't change.
 
 ## Requirements
 
@@ -742,10 +738,10 @@ Christian's, Dec 20 2026, with M12's spec:
     `job`, `software-change` and `small-change` as `Playbook`s ([k8s](k8s.md) D51), and whoever runs the integration
     checks applies `test-flow` and `test-guards` with `srt playbook render` ([orchestrator](orchestrator.md)'s
     integration runs);
-  - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29), which `srt replay` reads
-    as `$FACTORY_CONF_DIR/playbooks` when that variable is set, else none ([clients](clients.md) R12), and
-    `srt conf check` as `<dir>/playbooks/` ([clients](clients.md) R2). The directory is optional: without it, the
-    workspace has no playbooks of its own. In `srt replay` a workspace doesn't override a built-in playbook (R5).
+  - a workspace's own playbooks, its directory's `playbooks/`, which `srt replay` reads as `$FACTORY_CONF_DIR/playbooks`
+    when that variable is set, else none ([clients](clients.md) R12), and `srt conf check` as `<dir>/playbooks/`
+    ([clients](clients.md) R2). The directory is optional: without it, the workspace has no playbooks of its own. In
+    `srt replay` a workspace doesn't override a built-in playbook (R5).
 
   (M10, D61) A deployment's playbooks, the chart's and its workspace's, are `Playbook` resources
   ([operator](operator.md) R32), each made from its folder: the orchestrator checks each one's files and records its
@@ -832,8 +828,7 @@ Christian's, Dec 20 2026, with M12's spec:
 - **R7** A template's prompt and `ref` are rendered with Jinja2's `SandboxedEnvironment`, `StrictUndefined`, no
   autoescaping, and this context:
   - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`, `forge` (`github` or `gitlab`,
-    from the host of the repo's URL in its `Workspace`, D65, or until M12's cleanup, for a repo no `Workspace` has, in
-    the factory's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
+    from the host of the repo's URL in its `Workspace`, D32, D65), `linear_issue` (the task's Linear issue, none
     without one, D34, [linear](linear.md) R41);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
     `approves_job_id` (the job an approval, a rejection or a question names, its ID as text, or none, D51),
@@ -1043,15 +1038,13 @@ matter's (D46).
   `workspaces` too, and nothing outside the package's runtime dependencies (no pytest), so a repo that only installs
   the package can import it, and no module of the package imports it (`tests/test_factory_imports.py`). runtime's own
   suites use it too. (M12) `Story` takes `workspace`, a workspace's name and its `WorkspaceSpec`
-  ([contracts](contracts.md) R24), and renders with it as the orchestrator renders with a workspace it holds (D65,
-  [orchestrator](orchestrator.md) R70), its version taken as [orchestrator](orchestrator.md) R65 takes it. `Story`
-  checks, when it is built, the spec as [orchestrator](orchestrator.md) R65 checks a call's but for its item 9, then
-  the task's repo against the spec's targets, and raises a `ValueError` naming the first failure: R65's text, or the
-  repo when it isn't one of the spec's targets. Until M12's cleanup
-  it is optional, and a `Story` without it renders from the conf directory's `repos.toml` as before (`REPO_URLS`,
-  `REPO_MCP_SERVERS`); from the cleanup it is required. So a deployment's playbook tests, which until then render with
-  the maps of the chart's rendered `factory-conf`, pass their `Workspace` file's name and spec before the cleanup is
-  merged ([contracts](contracts.md) D36).
+  ([contracts](contracts.md) R24), a keyword-only argument it requires, with no default, and renders with it as the
+  orchestrator renders with a workspace it holds (D65, [orchestrator](orchestrator.md) R70), its version taken as
+  [orchestrator](orchestrator.md) R65 takes it. `Story` checks, when it is built, the spec as
+  [orchestrator](orchestrator.md) R65 checks a call's but for its item 9, then the task's repo against the spec's
+  targets, and raises a `ValueError` naming the first failure: R65's text, or the repo when it isn't one of the spec's
+  targets. A `Story` without it fails with Python's `TypeError`. So a deployment's playbook tests pass their `Workspace`
+  file's name and spec ([contracts](contracts.md) D36).
 
 ### small-change
 
@@ -1134,13 +1127,13 @@ Offline, in CI:
 - **A2** `tests/test_factory_playbooks.py`: R4, R7 and R8, offline.
 - **A3** `tests/test_factory_playbooks.py`: R9 and D18, offline.
 - **A4** `tests/test_factory_playbooks.py`: R15 to R18, D6, D18, D19, D21, D28, D30 to D32, D34, D36, D40, D46 to D52,
-  D54 to D56, D59, D62, D64, [worker](worker.md) D29 and [linear](linear.md) D29, offline.
+  D54 to D56, D59, D62, D64 and [linear](linear.md) D29, offline.
 - **A5** `tests/test_factory_playbooks.py`: R6 and D60, offline.
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
-- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19 (from M12 its `workspace`, with and
-  without it until M12's cleanup), offline.
+- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19 (from M12 its `workspace`: a `Story`
+  without it refused, one with it rendering as the orchestrator renders), offline.
 - **A10** (M10) `tests/test_factory_playbooks.py`: D61 (a folder's names and texts, through the loader and through
   [orchestrator](orchestrator.md) R58's check, give the folder's playbook and version; the fixture workspace's
   `sample`, with its line ends and with Windows ones, keeps the version and the prompt master's folder loader gave it on
@@ -1151,8 +1144,7 @@ Offline, in CI:
   implement, a reply after the end, and a fix without a commit before the first review), offline.
 - **A12** (M12) `tests/test_factory_playbooks.py`: D65, with R7's, R8's, D32's and D43's M12 parts (the forge from the
   workspace's URL, the repo's servers from the workspace, the `workspace` field with the entries of the template's and
-  the repo's servers and the rules, a server the catalog lacks failing the render; a repo from the mounted file
-  rendering as before, without the field), offline.
+  the repo's servers and the rules, a server the catalog lacks failing the render), offline.
 
 Integration runs, on the image on a deployment, recorded at the time with their evidence. I1 and I2 ran on Compose;
 their records are in their MR's description:

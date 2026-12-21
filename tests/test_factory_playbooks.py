@@ -39,7 +39,6 @@ from shibui_runtime.factory.playbooks.load import files_version
 from shibui_runtime.factory.playbooks.load import load_files
 from shibui_runtime.factory.playbooks.load import read_folder
 from shibui_runtime.factory.playbooks.load import version_of
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import ForgeError
 from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.router.guards import issue_pattern
@@ -62,7 +61,6 @@ from shibui_runtime.factory.testing import steps_of
 from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
-from tests.factory_fakes import repo_tables
 from tests.factory_prompts import MR_CASES
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
@@ -73,8 +71,14 @@ from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
 from tests.factory_workspaces import CASES
+from tests.factory_workspaces import FIXTURE_NAME
+from tests.factory_workspaces import FIXTURE_REPOS
+from tests.factory_workspaces import FIXTURE_URLS
 from tests.factory_workspaces import SPEC
 from tests.factory_workspaces import Case
+from tests.factory_workspaces import fixture_held
+from tests.factory_workspaces import fixture_spec
+from tests.factory_workspaces import fixture_workspace
 from tests.factory_workspaces import workspace_spec
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
@@ -141,6 +145,10 @@ class History:
         return job
 
     def render(self, template: str, **kw: Any) -> RenderedJob:
+        """The next job of `template`, rendered as the orchestrator renders it; a target of the fixture workspace with
+        the fixture (orchestrator R70, D65) unless `kw` gives a `workspace`."""
+        if 'workspace' not in kw and self.task.repo in FIXTURE_REPOS:
+            kw['workspace'] = fixture_held()[FIXTURE_NAME]
         return render_job(
             self.playbook,
             template,
@@ -618,32 +626,28 @@ def test_the_context_gives_the_tasks_linear_issue(tmp_path: Path) -> None:
 BITBUCKET = 'https://bitbucket.org/example-org/runtime.git'  # a host that is no forge the factory knows
 
 
-def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    """D32: `github` or `gitlab`, by the host of the repo's URL in REPO_URLS; an unknown repo or host raises, and
+def test_the_forge_follows_the_host_of_the_repos_url() -> None:
+    """D32, D65: `github` or `gitlab`, by the host of the repo's URL in its workspace; an unknown host raises, and
     nothing defaults to GitLab."""
     by_host = {'github.com': 'github', 'gitlab.com': 'gitlab'}
-    expected = {name: by_host[urlsplit(table['url']).hostname or ''] for name, table in repo_tables().items()}
-    assert {repo: forge(repo) for repo in REPO_URLS} == expected
-    with pytest.raises(ForgeError, match="unknown repo 'elsewhere'"):
-        forge('elsewhere')
-    monkeypatch.setitem(REPO_URLS, 'alpha', BITBUCKET)
+    expected = {name: by_host[urlsplit(url).hostname or ''] for name, url in FIXTURE_URLS.items()}
+    assert {repo: forge(repo, url) for repo, url in FIXTURE_URLS.items()} == expected
+    assert set(expected.values()) == {'github', 'gitlab'}
     with pytest.raises(ForgeError, match=re.escape("repo 'alpha' is on 'bitbucket.org'")):
-        forge('alpha')
+        forge('alpha', BITBUCKET)
 
 
 def test_a_render_for_an_unknown_forge_is_refused(
     books: dict[str, Playbook], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D32, R7: `task.forge` in the context; a repo or a host without a forge is a RenderError naming the repo, the
-    decision's verdict, not an unhandled exception."""
+    """D32, R7, D65: `task.forge` in the context, by the host of the repo's URL in its workspace; a host without a forge
+    is a RenderError naming the repo, the decision's verdict, not an unhandled exception."""
     book = context_playbook(tmp_path, '{{ task.forge }}')
     assert History(book, repo='beta').render('one').spec.prompt == 'github'
     assert History(book, repo='gamma').render('one').spec.prompt == 'gitlab'
-    with pytest.raises(RenderError, match="the forge of repo 'elsewhere': unknown repo"):
-        sc(books, repo='elsewhere').render('shape')
-    monkeypatch.setitem(REPO_URLS, 'alpha', BITBUCKET)
+    on_bitbucket = held(fixture_spec(lambda s: s['repos']['alpha'].update(url=BITBUCKET)), FIXTURE_NAME)
     with pytest.raises(RenderError, match=r"the forge of repo 'alpha': .*'bitbucket\.org'"):
-        sc(books).render('implement')
+        sc(books).render('implement', workspace=on_bitbucket)
 
 
 def test_a_message_is_inserted_as_it_stands(tmp_path: Path) -> None:
@@ -722,7 +726,8 @@ def test_a_data_repos_job_gets_its_mcp_servers_after_the_templates(books: dict[s
     )
     tools = {'allowed_tools': ['Read'], 'disallowed_tools': ['Edit'], 'mcp_servers': ['other']}
     job = History(books['job'], repo='gamma', template={**TEMPLATE, 'repo': 'gamma', 'tools': tools})
-    assert job.render('job').spec.tools == c.ToolPolicy(
+    with_other = held(fixture_spec(lambda s: s['mcpServers'].update(other={'type': 'http'})), FIXTURE_NAME)
+    assert job.render('job', workspace=with_other).spec.tools == c.ToolPolicy(
         allowed_tools=('Read', 'mcp__example'),
         disallowed_tools=('Edit',),
         mcp_servers=('other', 'example'),
@@ -736,9 +741,9 @@ def test_a_job_of_a_repo_without_servers_keeps_its_templates_tools(books: dict[s
     history.add('shape')
     history.add('plan')
     assert history.render('implement').spec.tools == books['software-change'].templates['implement'].tools
-    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['example-mcp']}
+    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['example']}
     job = History(books['job'], repo=repo, template={**TEMPLATE, 'repo': repo, 'tools': tools})
-    assert job.render('job').spec.tools == c.ToolPolicy(allowed_tools=('Read',), mcp_servers=('example-mcp',))
+    assert job.render('job').spec.tools == c.ToolPolicy(allowed_tools=('Read',), mcp_servers=('example',))
 
 
 def test_a_template_that_names_the_server_gets_it_once(books: dict[str, Playbook], tmp_path: Path) -> None:
@@ -767,8 +772,8 @@ def held(spec: c.WorkspaceSpec | None = None, name: str = 'example') -> Workspac
 
 
 def beta_as_a_target(data: dict[str, Any]) -> None:
-    """The fixture's `beta` (github, context alpha, server example in repos.toml) as a target on GitLab, without
-    context repos or servers."""
+    """The fixture workspace's `beta` (on GitHub, context alpha, server example) as a target on GitLab, without context
+    repos or servers."""
     data['repos']['beta'] = {'url': 'https://gitlab.com/example-org/beta.git'}
 
 
@@ -783,7 +788,7 @@ def job_template_task(books: dict[str, Playbook], repo: str, servers: list[str])
 
 
 def test_a_workspaces_target_takes_its_forge_from_the_workspaces_url(tmp_path: Path) -> None:
-    """A12, D65, D32, R7: web-app and shared-lib, which repos.toml lacks, and beta, on github in repos.toml, a target
+    """A12, D65, D32, R7: web-app and shared-lib, which the fixture lacks, and beta, on github in the fixture, a target
     on gitlab."""
     book = context_playbook(tmp_path, '{{ task.forge }}')
     assert History(book, repo='web-app').render('one', workspace=held()).spec.prompt == 'github'
@@ -795,7 +800,7 @@ def test_a_workspaces_target_takes_its_forge_from_the_workspaces_url(tmp_path: P
 
 def test_a_workspaces_target_gets_its_servers_from_the_workspace(books: dict[str, Playbook]) -> None:
     """A12, D65, D43, R8: shared-lib's `docs-search`, of a playbook template and of a task template; beta as a target
-    without servers gets none of repos.toml's `example`."""
+    without servers gets none of the fixture's `example`."""
     history = sc(books, repo='shared-lib')
     history.add('shape')
     history.add('plan')
@@ -866,18 +871,7 @@ def test_the_workspaces_part_counts_in_the_specs_256_kib(tmp_path: Path) -> None
     workspace = held(workspace_spec(lambda s: (beta_as_a_target(s), s.update(rules=rules))))
     with pytest.raises(RenderError, match=r'above 262144 \(256 KiB\)'):
         History(book, repo='beta').render('one', workspace=workspace)
-    assert History(book, repo='beta').render('one').spec.workspace is None
-
-
-@pytest.mark.parametrize('repo', ['alpha', 'beta', 'gamma', 'delta'])
-def test_a_repo_from_the_mounted_file_renders_without_the_field(
-    books: dict[str, Playbook], tmp_path: Path, repo: str
-) -> None:
-    """A12, D65, orchestrator D60: without a workspace, a repo of repos.toml renders as before (A8's cases), and its
-    job has no `workspace`."""
-    book = context_playbook(tmp_path, '{{ task.forge }}')
-    assert History(book, repo=repo).render('one').spec.workspace is None
-    assert job_template_task(books, repo, []).render('job').spec.workspace is None
+    assert History(book, repo='beta').render('one').spec.workspace is not None  # the fixture's rules fit
 
 
 def test_a_ref_that_renders_invalid_is_refused(tmp_path: Path) -> None:
@@ -2180,7 +2174,14 @@ def proposed(*pairs: tuple[str, str]) -> dict[str, Any]:
 def report_after(books: dict[str, Playbook], *implements: dict[str, Any] | None, repo: str = 'alpha') -> str:
     """report's prompt after implement jobs, oldest first, each finished with its result or, for `None`, failed, and a
     clean review, every ID and time fixed (R19), so that two such histories render alike but for their results."""
-    story = Story(books['software-change'], repo, prompt='Make it so.', results=sample, spec='## The task\nMake it so.')
+    story = Story(
+        books['software-change'],
+        repo,
+        prompt='Make it so.',
+        workspace=fixture_workspace(),
+        results=sample,
+        spec='## The task\nMake it so.',
+    )
     for result in implements:
         if result is None:
             story.add('implement', 'failed', failure_reason='max_turns')
@@ -2224,7 +2225,12 @@ def test_the_report_lists_no_other_jobs_suggestions(books: dict[str, Playbook]) 
     and review whose results hold them, beside a finished implement without any."""
     held = proposed(('Name the exit codes', 'srt has eight'))
     story = Story(
-        books['software-change'], 'alpha', prompt='Make it so.', results=sample, spec='## The task\nMake it so.'
+        books['software-change'],
+        'alpha',
+        prompt='Make it so.',
+        workspace=fixture_workspace(),
+        results=sample,
+        spec='## The task\nMake it so.',
     )
     story.add('implement', result=proposed())
     for state in ('failed', 'lost'):
@@ -2307,7 +2313,7 @@ def report_with_texts(books: dict[str, Playbook], playbook: str, repo: str, text
     """report's prompt after an implement, a review with a suppressed entry, a fix that sorted its findings by every
     disposition and whose final checks failed twice, a failed review and a review whose finding no fix names, every
     text a job wrote `text(<its name>)`, every ID and time fixed (R19)."""
-    story = Story(books[playbook], repo, prompt='Make it so.', results=sample)
+    story = Story(books[playbook], repo, prompt='Make it so.', workspace=fixture_workspace(), results=sample)
     story.add('implement')
     suppressed = [{'file': text('suppressed-file'), 'summary': text('suppressed-summary'), 'matches': text('matches')}]
     r1 = story.add('review', result=review_result('1' * 40, suppressed=suppressed))
@@ -2492,22 +2498,30 @@ def test_samples_version_and_prompt_are_pinned(tmp_path: Path) -> None:
         for book in (load_playbook(folder), load_files('sample', files), check_playbook_files('sample', files)):
             assert isinstance(book, Playbook), book
             assert book.version == version, folder
-            assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, folder
-    assert Story(load_playbook(SAMPLE), 'alpha', prompt='Note it.').job('note').spec.workspace is None  # R19, A9
+            assert (
+                Story(book, 'alpha', prompt='Note it.', workspace=fixture_workspace()).render('note') == NOTE_PROMPT
+            ), folder
+
+
+def test_a_story_without_a_workspace_is_refused() -> None:
+    """A9, R19: `workspace` is required."""
+    with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'workspace'"):
+        Story(load_playbook(SAMPLE), 'alpha', prompt='Note it.')
 
 
 def test_a_story_with_a_workspace_renders_as_the_orchestrator_does(tmp_path: Path) -> None:
     """A9, R19, D65: its job's spec as `render_job` gives it with the workspace held under its name, its version
-    R65's."""
+    R65's: a made-up workspace's target, and the fixture workspace's."""
     book = load_playbook(SAMPLE)
     spec = workspace_spec()
-    story = Story(book, 'web-app', prompt='Note it.', workspace=('example', spec))
-    rendered = story.job('note').spec
-    expected = History(book, repo='web-app').render('note', workspace=held(spec)).spec
-    assert rendered.workspace == expected.workspace
-    assert rendered.workspace is not None
-    assert rendered.workspace.version == workspaces.version(spec)
-    assert (rendered.tools, rendered.prompt) == (expected.tools, expected.prompt)
+    for repo, workspace in (('web-app', ('example', spec)), ('beta', fixture_workspace())):
+        name, given = workspace
+        rendered = Story(book, repo, prompt='Note it.', workspace=workspace).job('note').spec
+        expected = History(book, repo=repo).render('note', workspace=held(given, name)).spec
+        assert rendered.workspace == expected.workspace
+        assert rendered.workspace is not None
+        assert (rendered.workspace.name, rendered.workspace.version) == (name, workspaces.version(given))
+        assert (rendered.tools, rendered.prompt) == (expected.tools, expected.prompt)
 
 
 @pytest.mark.parametrize('case', CASES, ids=[case.id for case in CASES])
@@ -2518,7 +2532,7 @@ def test_a_story_refuses_a_spec_that_fails_r65(case: Case) -> None:
 
 
 def test_a_story_refuses_a_repo_that_isnt_a_target() -> None:
-    """A9, R19: alpha, a repo of repos.toml, and shared-lib's context repo style-guide."""
+    """A9, R19: alpha, the fixture workspace's target, and shared-lib's context repo style-guide."""
     for repo in ('alpha', 'style-guide'):
         with pytest.raises(ValueError, match=f"^the repo '{repo}' is not a target of the workspace 'example'$"):
             Story(load_playbook(SAMPLE), repo, prompt='Note it.', workspace=('example', workspace_spec()))
@@ -2600,7 +2614,9 @@ def test_a_lone_cr_is_a_line_break_to_the_loader_and_not_to_the_version(tmp_path
         for book in (load_playbook(folder), load_files('sample', files)):
             assert (book.front, book.prose, parts(book)) == (plain.front, plain.prose, parts(plain)), label
             assert book.version == files_version(files) != plain.version, label
-            assert Story(book, 'alpha', prompt='Note it.').render('note') == NOTE_PROMPT, label
+            assert (
+                Story(book, 'alpha', prompt='Note it.', workspace=fixture_workspace()).render('note') == NOTE_PROMPT
+            ), label
 
 
 # --- A11: small-change (R20 to R23, D63) ---

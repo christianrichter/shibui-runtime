@@ -51,7 +51,7 @@ From M12 a deployment's workspaces are `Workspace` resources: the operator posts
 call, and the orchestrator checks it, records each valid version and takes it from the next unit on, with no restart;
 the workspace that has a task's repo as a target gives the task's jobs their repo's URL, context repos, MCP servers
 and rules, which each job's spec carries, and each task and job records its workspace and version (D56 to D59, R64 to
-R71). Until M12's cleanup a repo no `Workspace` has still comes from the mounted `repos.toml` (D60).
+R71).
 
 ## Decisions
 
@@ -347,55 +347,46 @@ M12's decisions:
 
 - **D56** (M12) The workspace call: the [operator](operator.md) calls `POST /workspaces/<name>/sync` for each
   `Workspace` ([operator](operator.md) D38, [operator](operator.md) R39) with its spec, and a deployment's workspaces
-  reach the orchestrator only so, until M12's cleanup beside the mounted `repos.toml` (D60). The orchestrator checks the
-  spec (R65), records each valid version with its spec ([store](store.md) R42, R43), makes it current and takes it
-  from the next unit on; the workspace that has a repo as a target is the one a task of that repo and its jobs take
-  (R70). Nothing is pinned: a task's next job takes the version current then, and a job queued or running keeps the
-  part of its workspace its spec carries (D59) (Christian, Dec 20 2026). It replaces the workspace mounted from the
-  chart's ConfigMap `factory-conf` ([k8s](k8s.md) D34, D54), which only a deploy of the chart and a restart changed.
-  Why: a change of a workspace needs no deploy and no restart, every version a task or a job ran with is in the
-  record, and the operator reaches the orchestrator through one kind of call for every resource it reconciles, so the
-  orchestrator stays without Kubernetes (D49).
+  reach the orchestrator only so. The orchestrator checks the spec (R65), records each valid version with its spec
+  ([store](store.md) R42, R43), makes it current and takes it from the next unit on; the workspace that has a repo as a
+  target is the one a task of that repo and its jobs take (R70). Nothing is pinned: a task's next job takes the version
+  current then, and a job queued or running keeps the part of its workspace its spec carries (D59) (Christian, Dec 20
+  2026). It replaces the workspace the chart mounted from its ConfigMap `factory-conf` ([k8s](k8s.md) D34, D54), which
+  only a deploy of the chart and a restart changed. Why: a change of a workspace needs no deploy and no restart, every
+  version a task or a job ran with is in the record, and the operator reaches the orchestrator through one kind of call
+  for every resource it reconciles, so the orchestrator stays without Kubernetes (D49).
 - **D57** (M12) A spec that fails the check changes nothing: the version before it stays in use, and the answer says
   why, which the operator shows as the `Workspace`'s `Ready` false ([operator](operator.md) R40). At the start, a
   recorded current version that now fails a check (one a new image makes stricter) is skipped and logged, and the start
   goes on, the workspace missing for now (D58) (Christian, Dec 20 2026). Why: a broken change harms no task, one
   workspace's skipped version stops no other's, and the operator's resync ([operator](operator.md) D38) shows a
   skipped one's `Ready` false within 10 minutes.
-- **D58** (M12) A repo that no workspace the orchestrator holds has as a target and that, until M12's cleanup, the
-  mounted file doesn't serve (R70, D60) gets no new task and no new job: a
+- **D58** (M12) A repo that no workspace the orchestrator holds has as a target (R70) gets no new task and no new job: a
   new run of it is refused, a reply to a task of it with a job template is refused, and a task of it waits at its next
   decision with R30's question naming the repo; a job queued or running goes on with the part its spec carries (D59),
   and the retry of its lost attempt 1 copies that spec (R29). For 15 minutes after the start, D55's constant, a repo
   of a workspace of the record that the orchestrator doesn't hold (D57) is missing for now instead: a new run of it is
   answered 503 with nothing written, a reply to its task is taken, and its task's decision due stays due, as for a
-  playbook missing for now (D55). A repo that no current version of the record names, nor until M12's cleanup the
-  mounted file, is refused at once, as an unknown playbook is. A repo of a workspace the orchestrator doesn't hold is
-  never served from the mounted file (D60) (Christian, Dec 20 2026; the replies, as R70 has them, taken in the spec's
-  review the same day, as a reply goes through for a playbook missing for now; the unknown repo refused at once,
-  Christian, the same day, after the review's second round). Why: a deleted workspace, or a repo taken out of one, stops
-  its tasks without ending them, as a deleted playbook does (R61); and after a start that skipped a workspace, a run or
-  a decision of one of its repos that would be refused for good waits instead, for at most those 15 minutes. The
-  skipped workspace's targets are the keys of its recorded spec's `repos`, which can be read whatever a stricter check
-  says of the rest, so the orchestrator tells its repos from a repo no record names, as D55 tells a playbook missing
-  for now from an unknown name.
+  playbook missing for now (D55). A repo that no current version of the record names is refused at once, as an unknown
+  playbook is (Christian, Dec 20 2026; the replies, as R70 has them, taken in the spec's review the same day, as a reply
+  goes through for a playbook missing for now; the unknown repo refused at once, Christian, the same day, after the
+  review's second round). Why: a deleted workspace, or a repo taken out of one, stops its tasks without ending them, as
+  a deleted playbook does (R61); and after a start that skipped a workspace, a run or a decision of one of its repos
+  that would be refused for good waits instead, for at most those 15 minutes. The skipped workspace's targets are the
+  keys of its recorded spec's `repos`, which can be read whatever a stricter check says of the rest, so the orchestrator
+  tells its repos from a repo no record names, as D55 tells a playbook missing for now from an unknown name.
 - **D59** (M12) Each job's spec carries its part of its workspace, the field `workspace` ([contracts](contracts.md)
   R25), built at the render from the workspace R70 gives the task's repo ([playbooks](playbooks.md) D65): the
   workspace's name and version, the repo's URL, its context repos with their URLs, the catalog entry of every MCP
   server the job's tools name, and the rules (Christian, Dec 20 2026). A server the workspace's catalog lacks fails the
   render: a decision's verdict that goes back to the router (R33), or a first job's question (R7), where a worker
-  failed its setup before. Why: a worker reads no mounted file for such a job ([worker](worker.md) D54), a retry runs
-  with what attempt 1 had (R29), a running job ends with what it started with, and the record shows which version a
+  failed its setup before. Why: a worker takes a job's workspace from its spec alone ([worker](worker.md) D54), a retry
+  runs with what attempt 1 had (R29), a running job ends with what it started with, and the record shows which version a
   job ran; a deployment's whole workspace was 3.6 KB (Dec 20 2026), against the 256 KiB a spec may hold
   ([api](api.md) D22).
-- **D60** (M12) Until M12's cleanup the mounted `repos.toml` ([worker](worker.md) D29) still serves every repo that no
-  `Workspace` has, whole: its URL, its context repos and its MCP servers come from the file, and its job's spec has no
-  `workspace` field, so the worker reads the mounted files ([worker](worker.md) D54). A `Workspace` whose current
-  version in the record has the repo as a target wins, whole, and nothing of the file is read for that repo, also while
-  the orchestrator doesn't hold that version (R69, D58); the two never mix. A deleted `Workspace`, or a repo taken out
-  of one, gives the file its place back (Christian, Dec 20 2026). Why: the steps before the cleanup
-  deploy while jobs run, the switch needs no quiet moment, and deleting the `Workspace` is the way back until the
-  cleanup ([contracts](contracts.md) D36).
+- **D60** Removed (M12's cleanup, [contracts](contracts.md) D37): the mounted `repos.toml` serves no repo
+  ([k8s](k8s.md) D54); a repo comes from the `Workspace` that has it as a target ([operator](operator.md) D37) alone
+  (D56, R70), and its job's spec carries its part of that workspace ([worker](worker.md) D54).
 
 ## Requirements
 
@@ -408,11 +399,9 @@ M12's decisions:
   `FACTORY_PLAYBOOKS_DIR`, the directory of the image's playbooks an older orchestrator loaded first, and
   `FACTORY_DEFAULT_PLAYBOOK` (D55). A credential missing or doubled (R40), or a required variable missing or empty
   exits non-zero; from M10 a playbook of the record that fails a check is skipped (R62), whatever its name (D55), and
-  from M12 so is a workspace of the record (R69). Until M12's cleanup, the mounted `repos.toml` missing ends the start
-  before anything else, with [worker](worker.md) D29's line, as before. At start: the credential, the store's
-  migrations ([store](store.md) R4), from M10 the record's playbooks (R62), from M12 the record's workspaces (R69), then
-  the sync calls' server (R43, R47, from M10 R57, from M12 R64), then its ready file (R42), then the decisions due (R38,
-  D29).
+  from M12 so is a workspace of the record (R69). At start: the credential, the store's migrations ([store](store.md)
+  R4), from M10 the record's playbooks (R62), from M12 the record's workspaces (R69), then the sync calls' server (R43,
+  R47, from M10 R57, from M12 R64), then its ready file (R42), then the decisions due (R38, D29).
 - **R2** One change at a time (D1). A sync call (R43, from M9 R47, from M10 R57, from M12 R64) or a decision is one
   unit: its transaction, with its status events (R54), then the call's answer. The next unit starts after it.
 
@@ -825,8 +814,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   the checks [api](api.md) R5 makes of `POST /tasks`, run by the same code: the playbook loaded (the ones it decides
   with, from M10 the record's current versions among them, R59, R61; from D55, in its place, a playbook missing for now
   answers the call 503, with nothing written, R47, while one deleted or unknown is refused at once); the repo known
-  (from M12, one that R70 gives a workspace or, until M12's cleanup, the mounted file, as R70 says, else refused with
-  R70's words; from D58, in its place, a repo missing for now answers the call 503, with nothing written, R47);
+  (from M12, one that R70 gives a workspace, else refused with R70's words; from D58, in its place, a repo missing for
+  now answers the call 503, with nothing written, R47);
   for a playbook with `task_template` the template's checks, an unknown field of its `tools` or `limits` refused with
   its path among them ([api](api.md) D35), for another a prompt of at most 64 KiB of UTF-8 and no
   template (refused with [api](api.md) R4's 422 for a template's field, or as "a template for a playbook without
@@ -1005,14 +994,13 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   9. no target is a target of another name's current version in the record ([store](store.md) R43), read in the call's
      transaction, the text naming that workspace; one the orchestrator skipped at its start (R69) counts too.
 
-  It is these checks' one home: until M12's cleanup, `srt conf check`'s checks of `repos.toml`, the catalog and
-  `workspace.md` ([clients](clients.md) R2) run its code where they check the same thing. A catalog entry gets no check:
-  what an entry may be is [worker](worker.md) D31's rule, for the people who change a `Workspace` ([k8s](k8s.md) D52).
-  The version of a spec that passes: the SHA-256, in hex, of the spec as the check read it, each absent optional field
-  given its empty value (a repo's `context` and `mcpServers` `[]`, `contextRepos` and `mcpServers` `{}`, `rules` `""`),
-  as JSON with its keys sorted, no white space, in UTF-8 (`json.dumps(…, sort_keys=True, separators=(',', ':'),
-  ensure_ascii=False)`), so an absent field and an empty one give one version. The record keeps that version beside that
-  same object (R66), and nothing computes a version again from the record.
+  It is these checks' one home. A catalog entry gets no check: what an entry may be is [worker](worker.md) D31's rule,
+  for the people who change a `Workspace` ([k8s](k8s.md) D52). The version of a spec that passes: the SHA-256, in hex,
+  of the spec as the check read it, each absent optional field given its empty value (a repo's `context` and
+  `mcpServers` `[]`, `contextRepos` and `mcpServers` `{}`, `rules` `""`), as JSON with its keys sorted, no white space,
+  in UTF-8 (`json.dumps(…, sort_keys=True, separators=(',', ':'), ensure_ascii=False)`), so an absent field and an empty
+  one give one version. The record keeps that version beside that same object (R66), and nothing computes a version
+  again from the record.
 - **R66** (M12, D56) A spec that passes R65: in the call's transaction it is recorded under its name and version in
   `workspace_versions` when that pair isn't there yet ([store](store.md) R42), as the object its version was taken of,
   and when it isn't the name's current version, the name's row of `workspaces` gets it as current, `changed_at` now
@@ -1028,11 +1016,10 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 - **R68** (M12, D58) A call that says `deleted` ([operator](operator.md) R41): in its transaction the name's row of
   `workspaces` loses its current version, the row and the name's versions staying ([store](store.md) R12, R43); once
   that has committed, the name leaves the workspaces the orchestrator holds (R64), and its targets are no workspace's
-  (R70; until M12's cleanup, the mounted file's when it has them, D60). A name without a row or without a current
-  version writes nothing. From then on a run on one of its targets is refused (R48), and a task of one waits at its next
-  decision with R30's question (D58), but for a target that, until M12's cleanup, the mounted file serves (D60); a job
-  already queued or running goes on with its spec's `workspace` (D59), and the retry of its lost attempt 1 copies that
-  spec (R29). The answer: `ready` false, no `message`, and `workspace_version` and the three counts none.
+  (R70). A name without a row or without a current version writes nothing. From then on a run on one of its targets is
+  refused (R48), and a task of one waits at its next decision with R30's question (D58); a job already queued or running
+  goes on with its spec's `workspace` (D59), and the retry of its lost attempt 1 copies that spec (R29). The answer:
+  `ready` false, no `message`, and `workspace_version` and the three counts none.
 - **R69** (M12, D57) The record's workspaces at the start (R1), after R62's playbooks and before the sync calls'
   server: in one read-only transaction, each row of `workspaces` with a current version ([store](store.md) R43), its
   spec read from `workspace_versions` ([store](store.md) R42), each checked as R65 checks a call's but for its item 9,
@@ -1041,46 +1028,42 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   recorded. One that fails a check is skipped, logged as a WARNING naming the workspace, its version and the check, and
   the start goes on without it: it is missing for now (D58). A log line names the workspaces it then holds,
   `deciding with the workspaces <name>, …`, or says `deciding with no workspace` when it holds none, as on a fresh
-  install until the operator has delivered a deployment's `Workspace`s. Until M12's cleanup the mounted `repos.toml` is
-  read as before ([worker](worker.md) D29; a missing one ended the start already, R1). It doesn't wait for the
-  operator: the record holds every `Workspace`'s current version, since the operator asks again until a call is
-  answered and holds a deleted `Workspace` until its delete is ([operator](operator.md) R39, [operator](operator.md)
-  R41).
-- **R70** (M12, D58, D60) A repo's workspace, for every use of the repo: a new run's check (R48), its first job (R7), a
+  install until the operator has delivered a deployment's `Workspace`s. It doesn't wait for the operator: the record
+  holds every `Workspace`'s current version, since the operator asks again until a call is answered and holds a deleted
+  `Workspace` until its delete is ([operator](operator.md) R39, [operator](operator.md) R41).
+- **R70** (M12, D58) A repo's workspace, for every use of the repo: a new run's check (R48), its first job (R7), a
   reply's check of its task's job template (R50), a decision (R30) and its `start_job` (R34): the workspace the
   orchestrator holds whose `repos` has the repo as a target, at most one (R65's item 9). Without one, the unit's
   transaction reads the targets of every current version in the record, the keys of each recorded spec's `repos`
   ([store](store.md) R42, R43), which can be read whatever a check now says of that spec: a repo one of them names is
   a repo of a workspace the orchestrator doesn't hold (one its start skipped, R69, or one whose recorded version a call
-  answered 503 hasn't brought into memory yet, R64), and it never comes from the mounted file; until M12's cleanup, a
-  repo that no current version names comes from the mounted `repos.toml` when it has the repo, whole (D60); else the
-  repo has none. The render takes the workspace ([playbooks](playbooks.md) D65): the forge from its URL, the repo's MCP
-  servers from its repo's `mcpServers`, and the job's `workspace` field (D59), which holds the catalog entry of every
-  server the merged `tools.mcp_servers` names ([playbooks](playbooks.md) D43); a server the catalog lacks is a rendering
-  error naming it ([playbooks](playbooks.md) R7), the first job's question (R7) or the decision's verdict (R33). A repo
-  with none: a new run is refused with the reason, in the API's words ([api](api.md) R34), `no workspace has the repo
-  '<name>': recorded: <names>`, the list api R34 gives: the targets of every current version in the record, which the
-  unit's transaction reads already, and, until M12's cleanup, the mounted file's repos, each once and sorted, or `none`;
-  a repo with none is in neither. A repo of a workspace not held, once the 15 minutes below have passed: a new run is
-  refused with the reason `the workspace '<workspace>' of the repo '<name>': the orchestrator doesn't hold its recorded
-  version`, naming the workspace to look at; why it isn't held is in R69's WARNING and the `Workspace`'s `Ready`, or,
-  after a workspace call answered 503, in its `WorkspaceCallFailed` event ([operator](operator.md) R39), until the
-  operator's next call (R64). In both, a reply whose task has a job template is refused with the same reason and
-  recorded as refused (R50, R6a), and a decision asks R30's question with that text; the API, which reads the record,
-  refuses only a repo with none ([api](api.md) R34). (D58) For 15 minutes after the start, D55's constant, a repo of a
-  workspace the orchestrator doesn't hold is missing for now: a new run of it is answered 503 with nothing written (R47,
-  R48); a reply's check takes it as known, so the reply is taken and the decision it triggers waits, as a reply goes
-  through for a playbook missing for now (D55); and a decision due of a task of it stays due, logged as a WARNING naming
-  the task and the repo (R30). Once those minutes have passed it is refused and asks as above. A repo with none is
-  refused at once, within those minutes too, as an unknown playbook is (D55). Both checks come after the playbook's
-  (R30, R48). A lost job's retry needs no workspace: it copies attempt 1's spec (R29).
+  answered 503 hasn't brought into memory yet, R64); else the repo has none. The render takes the workspace
+  ([playbooks](playbooks.md) D65): the forge from its URL, the repo's MCP servers from its repo's `mcpServers`, and the
+  job's `workspace` field (D59), which holds the catalog entry of every server the merged `tools.mcp_servers` names
+  ([playbooks](playbooks.md) D43); a server the catalog lacks is a rendering error naming it ([playbooks](playbooks.md)
+  R7), the first job's question (R7) or the decision's verdict (R33). A repo with none: a new run is refused with the
+  reason, in the API's words ([api](api.md) R34), `no workspace has the repo '<name>': recorded: <names>`, the list api
+  R34 gives: the targets of every current version in the record, which the unit's transaction reads already, each once
+  and sorted, or `none`; a repo with none is not among them. A repo of a workspace not held, once the 15 minutes below
+  have passed: a new run is refused with the reason `the workspace '<workspace>' of the repo '<name>': the orchestrator
+  doesn't hold its recorded version`, naming the workspace to look at; why it isn't held is in R69's WARNING and the
+  `Workspace`'s `Ready`, or, after a workspace call answered 503, in its `WorkspaceCallFailed` event
+  ([operator](operator.md) R39), until the operator's next call (R64). In both, a reply whose task has a job template is
+  refused with the same reason and recorded as refused (R50, R6a), and a decision asks R30's question with that text;
+  the API, which reads the record, refuses only a repo with none ([api](api.md) R34). (D58) For 15 minutes after the
+  start, D55's constant, a repo of a workspace the orchestrator doesn't hold is missing for now: a new run of it is
+  answered 503 with nothing written (R47, R48); a reply's check takes it as known, so the reply is taken and the
+  decision it triggers waits, as a reply goes through for a playbook missing for now (D55); and a decision due of a task
+  of it stays due, logged as a WARNING naming the task and the repo (R30). Once those minutes have passed it is refused
+  and asks as above. A repo with none is refused at once, within those minutes too, as an unknown playbook is (D55).
+  Both checks come after the playbook's (R30, R48). A lost job's retry needs no workspace: it copies attempt 1's spec
+  (R29).
 - **R71** (M12, D59) The workspaces and their versions: R48's unit records on the task the name and version of the
-  workspace R70 gives its repo then (`tasks.workspace`, `tasks.workspace_version`, [store](store.md) R44), none for a
-  repo from the mounted file (D60); R7's first job and R34's `start_job` record on the job, in the unit that stores its
-  spec, the name and version of its spec's `workspace` (`jobs.workspace`, `jobs.workspace_version`), none for a job
-  without one; R29's retry keeps attempt 1's, since it copies attempt 1's spec. A task or a job recorded before M12 has
-  none, and a task keeps its own when its repo later moves to another workspace. R53's answer carries the task's
-  `workspace`.
+  workspace R70 gives its repo then (`tasks.workspace`, `tasks.workspace_version`, [store](store.md) R44); R7's first
+  job and R34's `start_job` record on the job, in the unit that stores its spec, the name and version of its spec's
+  `workspace` (`jobs.workspace`, `jobs.workspace_version`), none for a job without one; R29's retry keeps attempt 1's,
+  since it copies attempt 1's spec. A task or a job recorded before M12 has none, and a task keeps its own when its repo
+  later moves to another workspace. R53's answer carries the task's `workspace`.
 
 ## Not in scope
 
@@ -1159,7 +1142,7 @@ M7's:
   it brought, offline and on Postgres in CI. From Dec 18 2026 (D55): a start with an empty record decides with no
   playbook until a call brings one, a recorded `software-change` the loader refuses is missing for now after a start,
   and a deleted `question` is out of use, offline.
-- **A24** (M12) `tests/test_factory_orchestrator.py`: R64 and R66 to R71, D56 to D60, with R1's, R2's, R7's, R29's,
+- **A24** (M12) `tests/test_factory_orchestrator.py`: R64 and R66 to R71, D56 to D59, with R1's, R2's, R7's, R29's,
   R30's, R34's, R42's, R43's, R47's, R48's, R50's, R53's and R62's changes, offline; a workspace call, and a run on one
   of its repos whose first job's spec carries the workspace's part and whose task and job record its name and version,
   offline and on Postgres in CI; R65's items one by one, and the version of a spec with its optional fields absent and
@@ -1263,9 +1246,8 @@ M12's, after its fourth step, the switch ([contracts](contracts.md) D36); the `W
   the `Workspace`'s name and `status.version`, and so are its jobs', whose specs carry the `workspace` field. A change
   of the workspace's rules applied while the task waits: its next job, after a reply, records the new version, and its
   workspace file holds the new rule ([worker](worker.md) I18), with no pod of the factory restarted.
-- **I28** A second, small `Workspace`, with one target that no other workspace has and, until M12's cleanup, no values
-  of the deployment hold (D60), a rule and a context repo of its own: a `job`
-  task on that target runs, its job's `workspace` the second's, with that rule and that context repo
+- **I28** A second, small `Workspace`, with one target that no other workspace has, a rule and a context repo of its
+  own: a `job` task on that target runs, its job's `workspace` the second's, with that rule and that context repo
   ([worker](worker.md) I18); then the `Workspace` is deleted, and a new task on its target is refused with
   `no workspace has the repo`, by the API's check ([api](api.md) R34) and, for a run applied with `kubectl`, as a run
   `Refused`.
@@ -1288,6 +1270,5 @@ M12's, after its fourth step, the switch ([contracts](contracts.md) D36); the `W
   run call (D45).
 - (M10) A task pinned to its playbook's version, or two versions of one playbook in use at once (D51).
 - (M12) A task pinned to its workspace's version, or two versions of one workspace in use at once (D56); a repo's URL,
-  context repos, MCP servers or rules taken from anything but the workspace R70 gives it, a job's spec or, until M12's
-  cleanup, the mounted file (D59, D60): for example a render that can't reach the workspace the orchestrator holds
-  for the task's repo.
+  context repos, MCP servers or rules taken from anything but the workspace R70 gives it or a job's spec (D59): for
+  example a render that can't reach the workspace the orchestrator holds for the task's repo.

@@ -90,7 +90,7 @@ rendered from ([specs/orchestrator.md](specs/orchestrator.md) D51 to D53).
 
 (M12) It is called for each `Workspace` the same way: it checks the workspace, records a valid version in Postgres and
 takes it from the next unit on, and a broken one leaves the version before it in use; each task and job records the
-workspace it ran in, with its version ([specs/orchestrator.md](specs/orchestrator.md) D56 to D60; "Workspaces").
+workspace it ran in, with its version ([specs/orchestrator.md](specs/orchestrator.md) D56 to D59; "Workspaces").
 
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a lost job is
   retried once, if its template allows it ("A job's start, liveness and end"); a cancel ends the task. When something
@@ -461,8 +461,8 @@ stay resources of their own, shared by every workspace.
 - **A secret stays out of it:** an MCP server's entry names a secret as a variable of the workers' environment, since
   the workspace stands in Postgres and in every `FactoryJob` ([specs/worker.md](specs/worker.md) D31).
 
-Until M12's cleanup the chart's `workspace` values still serve, as files mounted into the pods, every repo no
-`Workspace` has ([specs/orchestrator.md](specs/orchestrator.md) D60; [specs/contracts.md](specs/contracts.md) D36).
+A repo comes from its `Workspace` alone: the chart's values hold no workspace, and no pod mounts a workspace's file
+([specs/k8s.md](specs/k8s.md) D54; [specs/contracts.md](specs/contracts.md) D37).
 
 ## Job kinds
 

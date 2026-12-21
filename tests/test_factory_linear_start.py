@@ -65,7 +65,7 @@ LISTED = ['alpha', 'gamma', 'omega', 'Web-App']  # R49: `GET /repos`'s names, wh
         (('bug', 'Other'), None),
         (('repo:alpha', 'repo:omega'), None),  # two
         (('repo:unknown',), None),  # an unknown name
-        (('repo:beta',), None),  # only the fixture's repos.toml holds it
+        (('repo:beta',), None),  # only the fixture workspace holds it
         (('repo:delta', 'repo:omega'), 'omega'),  # the unlisted name names no repo
         (('repo: alpha',), None),
         (('alpha',), None),

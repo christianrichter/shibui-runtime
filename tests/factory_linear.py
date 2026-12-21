@@ -17,7 +17,7 @@ it doesn't serve; `upload_requests` lists the upload URLs requested.
 
 `FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, lists them as `GET /tasks` does, gives a
 task's decisions, lists its `repos` as `GET /repos` does (linear R49, api R35; by default the names the API lists before
-M12's switch, the fixture's `repos.toml`'s, each with no workspace), answers the calls the adapter makes with the
+M12's switch, the fixture workspace's targets, each with no workspace), answers the calls the adapter makes with the
 API's rules for a 409 and its refusal of a repo it doesn't list (api R34), records each request with its
 body and its timeouts (`timeouts`, inputs R21), and can be scripted to raise httpx's real errors or to answer a 5xx
 or a 4xx. As the API does (api R24), it answers 401 to a request without `Authorization: Bearer <token>` (its `token`,

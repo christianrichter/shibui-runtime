@@ -1,0 +1,35 @@
+# The tests' fixture workspace (tests/factory_workspaces.py reads it): made-up repos, which the tests hold, record or
+# give a job as a `Workspace` (docs/specs/operator.md R37, orchestrator R70, worker R43). Each repo's comment states its
+# role in the tests.
+apiVersion: shibui-runtime.crichter.io/v1alpha1
+kind: Workspace
+metadata:
+  name: fixture
+spec:
+  repos:
+    # A GitLab repo without context repos and without servers: job_spec's default repo, and the GitLab side of the
+    # paired GitLab/GitHub tests.
+    alpha:
+      url: https://gitlab.com/example/alpha.git
+    # A GitHub repo with one context repo and one server: the GitHub side of the paired tests.
+    beta:
+      url: https://github.com/example/beta.git
+      context: [alpha]
+      mcpServers: [example]
+    # A GitLab repo with a server and without context repos: the render's MCP tests.
+    gamma:
+      url: https://gitlab.com/example/gamma.git
+      mcpServers: [example]
+    # A GitHub repo with three context repos and without servers: the context repos' tests.
+    delta:
+      url: https://github.com/example/delta.git
+      context: [alpha, beta, gamma]
+  mcpServers:
+    example:
+      type: http
+      url: https://mcp.example.com/mcp
+  # Their trailing blank line is the worker's to strip (worker R31).
+  rules: |+
+    - **A fixture rule.** The tests' fixture workspace has rules of its own, which follow the factory's text.
+    - **Another fixture rule.** The worker writes them as they stand, their trailing white space cut.
+
