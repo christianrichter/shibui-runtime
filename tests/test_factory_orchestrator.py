@@ -5249,7 +5249,7 @@ async def test_a_repo_with_no_workspace_is_refused_at_once(world: World, monkeyp
     asker, job = await world.submit('question')  # on alpha too
     await world.started(job)
     calls = len(world.router.calls())
-    monkeypatch.delitem(repos.REPO_URLS, 'alpha')
+    monkeypatch.setattr(repos, 'REPO_URLS', {k: v for k, v in repos.REPO_URLS.items() if k != 'alpha'})  # a copy
     reason = none_has('alpha', 'beta, delta, gamma, shared-lib, web-app')
     refused = await world.run_call(uuid4(), run_spec('question'), uid=uuid4())
     assert (refused.recorded, refused.refused, refused.workspace) == (False, reason, None)
