@@ -34,7 +34,7 @@ class RunCallTest {
 
     static final String ANSWER = """
             {"version": 1, "recorded": true, "state": "waiting", "phase": "review", "question": "Merge it?",
-             "cost_usd": 1.25, "deciding": true,
+             "cost_usd": 1.25, "deciding": true, "workspace": "example",
              "messages": [{"name": "m1", "verdict": "accepted"},
                           {"name": "m2", "verdict": "refused", "reason": "already cancelled"}],
              "factory_jobs": [{"name": "00000000-0000-4000-8000-000000000005-a2", "job": %s}],
@@ -77,8 +77,8 @@ class RunCallTest {
     }
 
     /**
-     * R28, R29, contracts R22: a 200 read as `RunAnswer`, each `job` to create the JSON tree it came as, unchanged; a
-     * field the answer doesn't know is ignored (contracts R9).
+     * R28, R29, R42, contracts R22: a 200 read as `RunAnswer`, each `job` to create the JSON tree it came as,
+     * unchanged; a field the answer doesn't know is ignored (contracts R9).
      */
     @Test
     void readsTheAnswerWithEachJobWhole() throws SyncCall.Failed {
@@ -94,6 +94,7 @@ class RunCallTest {
                             reply.question(),
                             reply.costUsd(),
                             reply.deciding()));
+            assertEquals("example", reply.workspace());
             assertNull(reply.refused());
             assertEquals(
                     List.of(
@@ -107,7 +108,7 @@ class RunCallTest {
         }
     }
 
-    /** R29: a refused answer carries nothing but `recorded` false and `refused`. */
+    /** R29, R42: a refused answer carries nothing but `recorded` false and `refused`. */
     @Test
     void readsARefusedAnswer() {
         RunReply reply = RunReply.read("{\"recorded\": false, \"refused\": \"no playbook named x\"}")
@@ -117,6 +118,7 @@ class RunCallTest {
         assertEquals(List.of(), reply.creates());
         assertFalse(reply.deciding());
         assertNull(reply.state());
+        assertNull(reply.workspace());
     }
 
     /**
@@ -133,6 +135,8 @@ class RunCallTest {
                 "{\"recorded\": true, \"state\": 1}",
                 "{\"recorded\": true, \"cost_usd\": \"1.25\"}",
                 "{\"recorded\": true, \"question\": {}}",
+                "{\"recorded\": true, \"workspace\": 5}",
+                "{\"recorded\": true, \"workspace\": {}}",
                 "{\"recorded\": true, \"messages\": [{\"name\": \"m\", \"verdict\": \"maybe\"}]}",
                 "{\"recorded\": true, \"messages\": [{\"verdict\": \"accepted\"}]}",
                 "{\"recorded\": true, \"factory_jobs\": [{\"name\": \"f\"}]}",

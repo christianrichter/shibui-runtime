@@ -18,16 +18,17 @@ import tools.jackson.databind.node.ObjectNode;
  * The orchestrator's answer to the run call (operator R27 to R29; contracts R22), read as the class generated from
  * `RunAnswer`'s schema. jsonschema2pojo types each field that may be null as an untyped object, so the JSON types of
  * those fields are checked here: an answer whose `state` isn't one of the five task states, or whose `refused`,
- * `phase`, `question`, `cost_usd` or a verdict's `reason` has another type, isn't a `RunAnswer`. The typed fields are
- * read as Jackson reads the generated class, its scalar coercions included (a `recorded` of `0` reads as false, a
- * `name` of `5` as "5"). Each `job` to create is taken as the JSON tree it came as (R28), never rebuilt from a Java
- * class.
+ * `phase`, `question`, `cost_usd`, `workspace` or a verdict's `reason` has another type, isn't a `RunAnswer`. The typed
+ * fields are read as Jackson reads the generated class, its scalar coercions included (a `recorded` of `0` reads as
+ * false, a `name` of `5` as "5"). Each `job` to create is taken as the JSON tree it came as (R28), never rebuilt from a
+ * Java class.
  *
  * @param recorded R29: the record holds the run's task, or a call saying `deleted` was recorded
  * @param refused a refused run's reason, null otherwise
  * @param state the task's state, null when the answer has none
  * @param verdicts the verdicts on the messages the call brought
  * @param creates the FactoryJobs to create, each with its name and its `job`
+ * @param workspace R42: the name of the task's workspace, the run's label, null when the answer has none
  */
 record RunReply(
         boolean recorded,
@@ -38,7 +39,8 @@ record RunReply(
         Double costUsd,
         boolean deciding,
         List<Verdict> verdicts,
-        List<ToCreate> creates) {
+        List<ToCreate> creates,
+        String workspace) {
 
     /** R29: a message's verdict, `accepted` or `refused`, and a refusal's reason. */
     record Verdict(String name, boolean accepted, String reason) {}
@@ -77,7 +79,8 @@ record RunReply(
         if (!nullOr(answer.getCostUsd(), Number.class)
                 || !nullOr(answer.getRefused(), String.class)
                 || !nullOr(answer.getPhase(), String.class)
-                || !nullOr(answer.getQuestion(), String.class)) {
+                || !nullOr(answer.getQuestion(), String.class)
+                || !nullOr(answer.getWorkspace(), String.class)) {
             return Optional.empty();
         }
         List<Verdict> verdicts = new ArrayList<>();
@@ -111,7 +114,8 @@ record RunReply(
                 answer.getCostUsd() == null ? null : ((Number) answer.getCostUsd()).doubleValue(),
                 Boolean.TRUE.equals(answer.getDeciding()),
                 List.copyOf(verdicts),
-                List.copyOf(creates)));
+                List.copyOf(creates),
+                (String) answer.getWorkspace()));
     }
 
     private static boolean nullOr(Object value, Class<?> type) {

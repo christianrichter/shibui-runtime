@@ -155,12 +155,16 @@ class PlaybookCallTest {
         assertFalse(failure.contains(StubOrchestrator.TOKEN), failure);
     }
 
-    /** R20, A8: the three routes, the report's, the run call's and the playbook call's, carry the one token. */
+    /**
+     * R20, A8, A9: the four routes, the report's, the run call's, the playbook call's and the workspace call's, carry
+     * the one token.
+     */
     @Test
-    void theThreeRoutesCarryTheOneToken() throws SyncCall.Failed {
+    void theFourRoutesCarryTheOneToken() throws SyncCall.Failed {
         try (StubOrchestrator orchestrator = new StubOrchestrator()) {
             orchestrator.runs(request -> Answer.of(200, "{\"recorded\": true}"));
             orchestrator.playbooks(request -> Answer.of(200, "{\"ready\": true}"));
+            orchestrator.workspaces(request -> Answer.of(200, "{\"ready\": true}"));
             SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
             FactoryJobStatus status = new FactoryJobStatus();
             status.setPhase(FactoryJobPhase.Failed);
@@ -176,9 +180,10 @@ class PlaybookCallTest {
             run.setDeleted(false);
             call.run("5b0c2a1e-0000-4000-8000-000000000001", run);
             call.playbook(NAME, observed());
+            call.workspace("example", WorkspaceCallTest.observed());
             List<StubOrchestrator.Request> all = orchestrator.all();
             assertEquals(
-                    List.of("/jobs/", "/runs/", "/playbooks/"),
+                    List.of("/jobs/", "/runs/", "/playbooks/", "/workspaces/"),
                     all.stream()
                             .map(request ->
                                     request.path().substring(0, request.path().indexOf('/', 1) + 1))

@@ -1,0 +1,150 @@
+{
+  "$defs": {
+    "ContextRepo": {
+      "description": "A repo only read in a `Workspace` (operator R37).",
+      "properties": {
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "ContextRepo",
+      "type": "object"
+    },
+    "WorkspaceRepo": {
+      "description": "A target of a `Workspace` as the resource holds it (operator R37).",
+      "properties": {
+        "context": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The names of the repos read beside its clone.",
+          "title": "Context"
+        },
+        "mcpServers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The names of the catalog's servers every job there gets.",
+          "title": "Mcpservers"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "WorkspaceRepo",
+      "type": "object"
+    },
+    "WorkspaceSpec": {
+      "description": "A `Workspace`'s spec as the resource holds it, with the definition's field names (operator R37).",
+      "properties": {
+        "contextRepos": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/ContextRepo"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contextrepos"
+        },
+        "mcpServers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The catalog: each server's name to its entry, an object of any fields, kept whole.",
+          "title": "Mcpservers"
+        },
+        "repos": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WorkspaceRepo"
+          },
+          "title": "Repos",
+          "type": "object"
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rules"
+        }
+      },
+      "required": [
+        "repos"
+      ],
+      "title": "WorkspaceSpec",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the operator sends for a `Workspace` (operator R39).",
+  "properties": {
+    "deleted": {
+      "description": "True once the `Workspace` is being deleted (operator R41).",
+      "title": "Deleted",
+      "type": "boolean"
+    },
+    "spec": {
+      "$ref": "#/$defs/WorkspaceSpec"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "spec",
+    "deleted"
+  ],
+  "title": "WorkspaceObserved",
+  "type": "object"
+}

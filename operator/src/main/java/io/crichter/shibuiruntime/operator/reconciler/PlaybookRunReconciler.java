@@ -61,21 +61,24 @@ import tools.jackson.databind.node.ObjectNode;
  * recorded, gives its messages made without them their label and owner reference, deletes a cancelled or deleted run's
  * FactoryJobs at once, sends the run with its messages not yet answered and its FactoryJobs to the orchestrator through
  * the run call, creates the FactoryJobs the answer names, owned by the run and labelled with its name, and writes the
- * run's status, then its messages'; it deletes a run 7 days after its end (D36). Each step runs to its end before the
- * next (R26), and nothing of an answer is made real before a 200. The operator passes the run's and the messages'
- * values on without checking them (contracts R22), and never writes their spec. Statuses are written from a fresh read
- * with its resourceVersion, so a write on a stale read fails (409) and the reconcile is retried. Without an event, a run
- * is reconciled again after 10 minutes, an ended or Refused run with nothing to call for when its 7 days are over (R26,
- * R27).
+ * run's status, then from M12 its workspace label (D39, R42), then its messages'; it deletes a run 7 days after its end
+ * (D36). Each step runs to its end before the next (R26), and nothing of an answer is made real before a 200. The
+ * operator passes the run's and the messages' values on without checking them (contracts R22), and never writes their
+ * spec. Statuses are written from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the
+ * reconcile is retried. Without an event, a run is reconciled again after 10 minutes, an ended or Refused run with
+ * nothing to call for when its 7 days are over (R26, R27).
  */
 public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     /**
      * D30, R31: the finalizer that holds a run until the orchestrator has recorded its deletion; from M10 a Playbook's
-     * too, until the orchestrator has answered the call that says it is deleted (D34, R36).
+     * too, until the orchestrator has answered the call that says it is deleted (D34, R36), and from M12 a Workspace's
+     * (D38, R41).
      */
     static final String RECORD = "shibui-runtime.crichter.io/record";
     /** R24, R25, R28: a message's and a FactoryJob's label, its run's name. */
     static final String RUN_LABEL = "shibui-runtime.crichter.io/run";
+    /** R42, D39: a run's label, its task's workspace's name, from the run call's answer. */
+    static final String WORKSPACE_LABEL = "shibui-runtime.crichter.io/workspace";
 
     static final String API_VERSION = HasMetadata.getApiVersion(PlaybookRun.class);
     static final String KIND = HasMetadata.getKind(PlaybookRun.class);
@@ -252,8 +255,11 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
         if (!deleted && !cancelled) {
             create(client, run, id, reply.creates(), factoryJobs);
         }
-        // R29: the run's status, then its messages'
-        written(client, run, reply);
+        // R29: the run's status, then (M12, R42) its workspace label, then its messages'
+        PlaybookRun current = written(client, run, reply);
+        if (!deleted && current != null && reply.workspace() != null) {
+            workspace(client, current, reply.workspace());
+        }
         if (reply.refused() != null) {
             refuse(client, open, reply.refused());
         } else {
@@ -371,9 +377,10 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
     }
 
     /**
-     * R25, D30: fields of a run's or a message's metadata, from M10 a Playbook's finalizers (R33, R36), written by a
-     * JSON Patch on the resourceVersion read, each replaced whole, so the spec is never sent (D27's rule, operator
-     * Stops) and a write on a stale read fails (409).
+     * R25, D30: fields of a run's or a message's metadata, from M10 a Playbook's finalizers (R33, R36), from M12 a
+     * Workspace's (R38, R41) and a run's workspace label (R42), written by a JSON Patch on the resourceVersion read,
+     * each replaced whole, so the spec is never sent (D27's rule, operator Stops) and a write on a stale read fails
+     * (409).
      */
     static <R extends HasMetadata> R metadata(
             KubernetesClient client, Class<R> type, HasMetadata read, Map<String, Object> fields) {
@@ -626,12 +633,13 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
      * R29: the run's status from the answer, on a fresh read: its phase from `state` (`running` gives `Running`), or
      * `Refused` with the answer's `refused`; `playbookPhase`, `question` and `costUsd`; `Recorded` once an answer says
      * `recorded`; `Deciding` as `deciding` says; `Ended` from the phase (D36). An unchanged status isn't written again;
-     * a changed phase has its event.
+     * a changed phase has its event. Returns the run the status write returned, or the fresh read when nothing was
+     * written, whose resourceVersion R42's label patch names; null when the run is gone.
      */
-    private void written(KubernetesClient client, PlaybookRun read, RunReply reply) {
+    private PlaybookRun written(KubernetesClient client, PlaybookRun read, RunReply reply) {
         PlaybookRun run = client.resource(read).get();
         if (run == null) {
-            return;
+            return null;
         }
         PlaybookRunStatus before = Objects.requireNonNullElseGet(run.getStatus(), PlaybookRunStatus::new);
         PlaybookRunStatus status = SERIALIZATION.clone(before);
@@ -671,7 +679,7 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
         status.setConditions(conditions);
         status.setObservedGeneration(generation);
         if (SERIALIZATION.asJson(before).equals(SERIALIZATION.asJson(status))) {
-            return;
+            return run;
         }
         run.setStatus(status);
         PlaybookRun written = client.resource(run).updateStatus();
@@ -689,12 +697,31 @@ public class PlaybookRunReconciler implements Reconciler<PlaybookRun> {
                         "the task is " + reply.state());
             }
         }
+        return written;
+    }
+
+    /**
+     * R42, D39: the run's label `shibui-runtime.crichter.io/workspace` set to the answer's `workspace`, any string as it
+     * comes, when the run has no such label or one with another value, by a patch of its metadata (metadata) on the
+     * resourceVersion of `current`, the run R29's status write returned or its fresh read found, its other labels kept.
+     * The label is never removed; a patch that fails fails the reconcile, which is retried.
+     */
+    private static void workspace(KubernetesClient client, PlaybookRun current, String workspace) {
+        Map<String, String> labels =
+                Objects.requireNonNullElse(current.getMetadata().getLabels(), Map.of());
+        if (workspace.equals(labels.get(WORKSPACE_LABEL))) {
+            return;
+        }
+        Map<String, String> labelled = new LinkedHashMap<>(labels);
+        labelled.put(WORKSPACE_LABEL, workspace);
+        metadata(client, PlaybookRun.class, current, Map.of("labels", labelled));
+        log.info("{}: the label {} set to {}", current.getMetadata().getName(), WORKSPACE_LABEL, workspace);
     }
 
     /**
      * The condition `type` set to `value` in `conditions`, in its place; its `lastTransitionTime` is `now` for a new
-     * condition and changes, to `now`, only when its status does (R29; from M10 a Playbook's `Ready`, R35; a
-     * FactoryJob's `Reported` and `StartReported`, R17, R17a).
+     * condition and changes, to `now`, only when its status does (R29; from M10 a Playbook's `Ready`, R35, and from M12
+     * a Workspace's, R40; a FactoryJob's `Reported` and `StartReported`, R17, R17a).
      */
     static void condition(
             List<Condition> conditions,

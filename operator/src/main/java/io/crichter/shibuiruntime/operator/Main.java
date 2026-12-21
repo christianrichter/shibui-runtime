@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer;
 import io.crichter.shibuiruntime.operator.reconciler.FactoryJobReconciler;
 import io.crichter.shibuiruntime.operator.reconciler.PlaybookReconciler;
 import io.crichter.shibuiruntime.operator.reconciler.PlaybookRunReconciler;
+import io.crichter.shibuiruntime.operator.reconciler.WorkspaceReconciler;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -23,9 +24,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The operator's process (operator R1 to R3, R19): its configuration read (R1, R2), the cluster's authorization checked
- * (R2a), JOSDK's operator started with leader election (R19) and its three controllers, the FactoryJobs', from M9 the
- * runs' (D26) and from M10 the Playbooks' (D33), and only then its readiness served on port 8080 (R3). A start that
- * fails exits non-zero.
+ * (R2a), JOSDK's operator started with leader election (R19) and its four controllers, the FactoryJobs', from M9 the
+ * runs' (D26), from M10 the Playbooks' (D33) and from M12 the Workspaces' (D38), and only then its readiness served on
+ * port 8080 (R3). A start that fails exits non-zero.
  */
 public final class Main {
     static final String LEASE = "factory-operator";
@@ -33,10 +34,11 @@ public final class Main {
     /** R2a: how long the start waits for the answer to its access review. */
     static final Duration REVIEW_LIMIT = Duration.ofSeconds(30);
     /**
-     * JOSDK's default, set here because a report (R17), from M9 a run's call (R27) and from M10 a Playbook's (R34) may
-     * wait 300 seconds for the orchestrator, and the three controllers share these threads: the reconciles of the few
-     * FactoryJobs whose ends wait for it, and of the runs and Playbooks whose calls do, which wait only while the
-     * orchestrator is slow or a decision holds its lock, leave the others' threads to admission and watching.
+     * JOSDK's default, set here because a report (R17), from M9 a run's call (R27), from M10 a Playbook's (R34) and from
+     * M12 a Workspace's (R39) may wait 300 seconds for the orchestrator, and the four controllers share these threads:
+     * the reconciles of the few FactoryJobs whose ends wait for it, and of the runs, Playbooks and Workspaces whose calls
+     * do, which wait only while the orchestrator is slow or a decision holds its lock, leave the others' threads to
+     * admission and watching.
      */
     static final int RECONCILE_THREADS = 50;
 
@@ -107,6 +109,8 @@ public final class Main {
         PlaybookRunReconciler.register(operator, new PlaybookRunReconciler(configuration.syncCall()));
         // D33, R19, R20: the playbook controller likewise, with the same token
         PlaybookReconciler.register(operator, new PlaybookReconciler(configuration.syncCall()));
+        // D38, R19, R20: the workspace controller likewise, with the same token
+        WorkspaceReconciler.register(operator, new WorkspaceReconciler(configuration.syncCall()));
         operator.start();
         try {
             return new Running(operator, ready(port));
