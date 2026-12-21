@@ -238,8 +238,7 @@ async def test_a_yaml_error_shows_nothing_of_its_line(tmp_path: Path) -> None:
 async def test_a_yaml_error_without_a_mark_is_its_problem_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A11, R2: a YAML error whose problem has no mark: the problem alone, on one line, without PyYAML's context and
-    note."""
+    """A11, R2: a YAML error without a mark."""
     error = yaml.MarkedYAMLError(context='while parsing', problem='found an\n  odd thing', note='a note')
     assert error.problem_mark is None
 
