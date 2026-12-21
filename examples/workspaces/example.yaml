@@ -1,6 +1,6 @@
-# An example `Workspace` (docs/specs/operator.md R37; docs/RUNTIME.md, "A deployment's workspaces"):
-# examples/values.yaml's `workspace` as a resource, with the same made-up repos, server and rules. A deployment writes
-# each of its workspaces as a file of its own, `workspaces/<name>.yaml` in its conf directory, and checks them with the
+# An example `Workspace` (docs/specs/operator.md R37; docs/RUNTIME.md, "A deployment's workspaces"): the workspace of
+# the example values examples/values.yaml, with made-up repos, server and rules. A deployment writes each of its
+# workspaces as a file of its own, `workspaces/<name>.yaml` in its conf directory, and checks them with the
 # orchestrator's own check (docs/specs/clients.md R2, D23):
 #
 #   uv run srt conf check examples/
@@ -19,8 +19,8 @@ spec:
   # The targets, required: the repos a job can target, one entry per repo, with its `url` (an https URL of a GitHub or
   # GitLab repo, without a user name or a password), an optional `context` (repos that a job there gets beside its
   # clone, read-only, at master: other targets of this workspace or its `contextRepos`) and an optional `mcpServers`
-  # (servers of `mcpServers` below that every job there gets); worker D29 to D31. A name is lower-case letters, digits
-  # and dashes, and a repo is a target of one workspace at most.
+  # (servers of `mcpServers` below that every job there gets); worker D30, D31, D54. A name is lower-case letters,
+  # digits and dashes, and a repo is a target of one workspace at most.
   repos:
     # A GitHub repo with a context repo
     web-app:

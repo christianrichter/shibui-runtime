@@ -18,16 +18,3 @@ the chart's appVersion, the same commit, and is required as that one is (k8s R5,
 {{- $tag := required "image.tag is required: the tag of the factory's image" (.Values.operator.image.tag | default .Values.image.tag | default .Chart.AppVersion) -}}
 {{- printf "%s:%v" .Values.operator.image.repository $tag -}}
 {{- end }}
-
-{{/* repos.toml: workspace.repos, required and not empty, as its `repos` table (k8s D35) */}}
-{{- define "factory.reposToml" -}}
-{{- if not .Values.workspace.repos -}}
-{{- fail "workspace.repos is required: the repos a job can target, at least one, each with its url" -}}
-{{- end -}}
-{{- dict "repos" .Values.workspace.repos | toToml -}}
-{{- end }}
-
-{{/* mcp-servers.json: workspace.mcpServers as its `mcpServers` object, `{}` when absent (k8s D35) */}}
-{{- define "factory.catalog" -}}
-{{- dict "mcpServers" (.Values.workspace.mcpServers | default dict) | toPrettyJson -}}
-{{- end }}

@@ -1,6 +1,5 @@
-# The values tests/test_factory_k8s.py renders the chart charts/factory/ with (docs/specs/k8s.md D35, A9): the fixture
-# workspace tests/fixtures/factory/conf/ as values (a test checks they are its files: its repos, catalog and rules),
-# and a deployment's settings: a node for postgres (D13), the orchestrator's Linear keys, the Linear adapter on
+# The values tests/test_factory_k8s.py renders the chart charts/factory/ with (docs/specs/k8s.md D35, A9): a
+# deployment's settings: a node for postgres (D13), the orchestrator's Linear keys, the Linear adapter on
 # (`linear.enabled`, D36), both Ingresses as R7 has them, and the workers' commit identity (worker D40).
 # The image's tag, `unset`, is these values' own. Not a deployment's values.
 image:
@@ -10,29 +9,6 @@ image:
 git:
   name: Factory Bot
   email: bot@example.com
-
-workspace:
-  repos:
-    alpha:
-      url: https://gitlab.com/example/alpha.git
-    beta:
-      url: https://github.com/example/beta.git
-      context: [alpha]
-      mcp_servers: [example]
-    gamma:
-      url: https://gitlab.com/example/gamma.git
-      mcp_servers: [example]
-    delta:
-      url: https://github.com/example/delta.git
-      context: [alpha, beta, gamma]
-  mcpServers:
-    example:
-      type: http
-      url: https://mcp.example.com/mcp
-  # kept as the fixture's workspace.md, with its blank last line
-  rules: |+
-    - **A fixture rule.** The tests' fixture workspace has rules of its own, which follow the factory's text.
-    - **Another fixture rule.** The worker writes them as they stand, their trailing white space cut.
 
 orchestrator:
   linearKeys: ENG

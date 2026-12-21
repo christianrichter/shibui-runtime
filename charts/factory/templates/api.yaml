@@ -5,8 +5,6 @@
 # from `secrets.envDocker` by key the bucket, and the workers' AWS keys and their role when the Secret holds them, and
 # nothing else of it (inputs R2, D3; worker D41). It runs as its own ServiceAccount, factory-api (api-rbac.yaml), and
 # mounts its token, for the Kubernetes API (R2, D43; api R32).
-# The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum
-# restarts it when it changes.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,8 +26,6 @@ spec:
     metadata:
       labels:
         {{- include "factory.labels" "api" | nindent 8 }}
-      annotations:
-        checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
     spec:
       serviceAccountName: factory-api
       automountServiceAccountToken: true
@@ -89,15 +85,6 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
-          volumeMounts:
-            - name: conf
-              mountPath: /opt/factory/conf/repos.toml
-              subPath: repos.toml
-              readOnly: true
-      volumes:
-        - name: conf
-          configMap:
-            name: factory-conf
 ---
 apiVersion: v1
 kind: Service

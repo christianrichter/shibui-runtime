@@ -11,8 +11,7 @@ with a read-only root and no capability, takes its JobResult's name from the pod
 operator sets, and shares the `emptyDir` `result` with the worker's container, where the worker hands it the result
 (worker R39, R40, D49); its resources are R6's, fixed here. The Secret `secrets.envDocker`, and nothing else of the
 factory's Secrets; no raw sockets on the bridge it shares with other pods (worker D25); spread over the nodes (R4).
-FACTORY_GIT_NAME and FACTORY_GIT_EMAIL only when `git.name` and `git.email` are set (worker D40). The workspace's three
-files come from the ConfigMap factory-conf, mounted by subPath at the paths the code reads (D34). From M8 two probes
+FACTORY_GIT_NAME and FACTORY_GIT_EMAIL only when `git.name` and `git.email` are set (worker D40). From M8 two probes
 (R4, D41; worker R37, R38): the liveness probe fails once the alive file the worker touches is 300 seconds old, a
 missing one counting as fresh, and then writes the marker the operator reads to the termination file (operator D21);
 the readiness probe waits for the ready file, the job's start (operator D22). From M9 a grace period of 60 seconds,
@@ -124,24 +123,9 @@ spec:
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:
-            - name: conf
-              mountPath: /opt/factory/conf/repos.toml
-              subPath: repos.toml
-              readOnly: true
-            - name: conf
-              mountPath: /opt/factory/conf/mcp-servers.json
-              subPath: mcp-servers.json
-              readOnly: true
-            - name: conf
-              mountPath: /opt/factory/conf/workspace.md
-              subPath: workspace.md
-              readOnly: true
             - name: result
               mountPath: /opt/factory/result
       volumes:
-        - name: conf
-          configMap:
-            name: factory-conf
         - name: result
           emptyDir: {}
         - name: token

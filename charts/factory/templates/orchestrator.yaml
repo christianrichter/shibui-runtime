@@ -5,9 +5,7 @@
 # AWS_REGION: it uses no S3 (R10; orchestrator D44). It reaches no Kubernetes API (orchestrator D49): its pod runs as
 # factory-orchestrator without its token (R2, D8); the sync calls listen on 8020, behind the Service orchestrator (R3;
 # orchestrator R43, R47). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
-# which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's
-# repos.toml comes from factory-conf, mounted by subPath at the path the code reads (D35); the checksum restarts it when
-# it changes.
+# which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -26,8 +24,6 @@ spec:
     metadata:
       labels:
         {{- include "factory.labels" "orchestrator" | nindent 8 }}
-      annotations:
-        checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
     spec:
       serviceAccountName: factory-orchestrator
       automountServiceAccountToken: false
@@ -72,17 +68,10 @@ spec:
               mountPath: /opt/factory/env/.env.docker
               subPath: .env.docker
               readOnly: true
-            - name: conf
-              mountPath: /opt/factory/conf/repos.toml
-              subPath: repos.toml
-              readOnly: true
       volumes:
         - name: env-docker
           secret:
             secretName: {{ .Values.secrets.envDockerFile }}
-        - name: conf
-          configMap:
-            name: factory-conf
 ---
 apiVersion: v1
 kind: Service
