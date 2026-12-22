@@ -12,6 +12,7 @@ copyright = '<a href="https://github.com/christianrichter/shibui-runtime/blob/ma
 extra_css = ["assets/stylesheets/runtime.css"]
 nav = [
   { "Home" = "index.md" },
+  { "How it works" = "how-it-works.md" },
   { "Concepts" = [
     "concepts/index.md",
     "concepts/playbooks.md",
