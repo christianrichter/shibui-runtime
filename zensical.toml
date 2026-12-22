@@ -25,6 +25,7 @@ nav = [
     "guides/workspace.md",
     "guides/playbook.md",
     "guides/task.md",
+    "guides/linear.md",
   ] },
   { "Architecture" = "architecture.md" },
 ]

@@ -11,7 +11,7 @@ operator and the record ([Concepts](../concepts/index.md), [Architecture](../arc
 | A deployment | Its workspaces: repos, read-only repos, MCP servers, rules | `kubectl apply` of a `Workspace` | [Setting up a workspace](workspace.md) |
 | A deployment | Its own playbooks: front matter, prose, prompts, result schemas | `kubectl apply` of a `Playbook` | [Writing a playbook](playbook.md) |
 | A person | A task: its text and files | `srt submit`, a Linear issue, a `PlaybookRun` | [Writing a task](task.md) |
-| A person | Replies, approvals and rejections, cancels | `srt`, the agent chat in Linear, a `RunMessage` | [Tasks and messages](../concepts/runs.md#messages) |
+| A person | Replies, approvals and rejections, cancels | `srt`, the agent chat in Linear, a `RunMessage` | [Working from Linear](linear.md) |
 
 The guides walk through the repository's examples, `examples/workspaces/example.yaml` and
 `examples/playbooks/summarize/`, which the factory's tests check as it reads them. The exact rules of every field are in
