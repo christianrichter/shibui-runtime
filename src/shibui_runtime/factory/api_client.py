@@ -132,9 +132,16 @@ class ApiClient:
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         return (await self._send(method, path, **kwargs)).json()
 
-    async def tasks(self, states: list[str] | None = None, id_prefix: str | None = None, limit: int = 50) -> Any:
+    async def tasks(
+        self,
+        states: list[str] | None = None,
+        repos: list[str] | None = None,
+        id_prefix: str | None = None,
+        limit: int = 50,
+    ) -> Any:
         params: list[tuple[str, str | int]] = [('limit', limit)]
         params += [('state', s) for s in states or []]
+        params += [('repo', r) for r in repos or []]
         if id_prefix:
             params.append(('id_prefix', id_prefix))
         return await self._request('GET', '/tasks', params=params)

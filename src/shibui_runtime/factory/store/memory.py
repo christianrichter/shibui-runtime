@@ -82,13 +82,15 @@ class MemoryTx:
             self.t.tasks[task_id] = updated('tasks', self.t.tasks, task_id, fields)
 
     async def list_tasks(
-        self, *, states: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
+        self, *, states: Sequence[str] = (), repos: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
     ) -> list[TaskRow]:
         prefix = check_prefix(id_prefix) if id_prefix else None
         rows = [
             r
             for r in self.t.tasks.values()
-            if (not states or r.state in states) and (prefix is None or str(r.id).startswith(prefix))
+            if (not states or r.state in states)
+            and (not repos or r.repo in repos)
+            and (prefix is None or str(r.id).startswith(prefix))
         ]
         rows.sort(key=_order, reverse=True)
         return [r.model_copy(deep=True) for r in rows[:limit]]

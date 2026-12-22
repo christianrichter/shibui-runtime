@@ -73,17 +73,19 @@ class PgTx:
         await self._update('tasks', TASK_UPDATABLE, 'id', task_id, fields)
 
     async def list_tasks(
-        self, *, states: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
+        self, *, states: Sequence[str] = (), repos: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
     ) -> list[TaskRow]:
         records = await self.conn.fetch(
             """
             SELECT * FROM tasks
             WHERE (cardinality($1::text[]) = 0 OR state = ANY($1::text[]))
-              AND ($2::text IS NULL OR id::text LIKE $2::text || '%')
+              AND (cardinality($2::text[]) = 0 OR repo = ANY($2::text[]))
+              AND ($3::text IS NULL OR id::text LIKE $3::text || '%')
             ORDER BY created_at DESC, id DESC
-            LIMIT $3
+            LIMIT $4
             """,
             list(states),
+            list(repos),
             check_prefix(id_prefix) if id_prefix else None,
             limit,
         )

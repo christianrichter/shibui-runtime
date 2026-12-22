@@ -1,6 +1,6 @@
 """`srt`, the factory's command line (docs/specs/clients.md R1 to R4): an HTTP and SSE client of the API.
 
-    srt tasks [--state <state>]... [--limit <n>]
+    srt tasks [--state <state>]... [--repo <name>]... [--limit <n>]
     srt show <id>
     srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--attach <file>]... [--follow]
     srt follow <id> [--forever]
@@ -129,7 +129,7 @@ class Cli:
         self.out.flush()
 
     async def tasks(self, args: argparse.Namespace) -> int:
-        for task in await self.api.tasks(states=args.state, limit=args.limit):
+        for task in await self.api.tasks(states=args.state, repos=args.repo, limit=args.limit):
             line = f'{short(task["id"])}  {task["state"]:<9}  {task["repo"]:<10}  {age_str(task["created_at"]):>8}  '
             line += f'${task["cost_usd"]:.4f}'
             if task['state'] == 'waiting' and task.get('question'):
@@ -378,6 +378,9 @@ def parser() -> argparse.ArgumentParser:
 
     tasks = sub.add_parser('tasks', help='a line per task, newest first')
     tasks.add_argument('--state', action='append', choices=STATES)
+    tasks.add_argument(
+        '--repo', action='append', metavar='name', help='only the tasks of this repo, by its exact name; repeatable'
+    )
     tasks.add_argument('--limit', type=task_limit, default=50, help='from 1 to 500 (default 50)')
 
     show = sub.add_parser('show', help="a task's timeline")

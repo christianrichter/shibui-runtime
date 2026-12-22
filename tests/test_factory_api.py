@@ -568,6 +568,24 @@ async def test_the_task_list_and_the_timeline(api: Api) -> None:
     assert detail['messages'] == []
 
 
+async def test_the_task_list_by_repo(api: Api) -> None:
+    """R7."""
+    first = await api.task(repo='alpha')
+    beta = await api.task(repo='beta', state='done')
+    await api.task(repo='gamma')
+    last = await api.task(repo='alpha', state='done')
+
+    async def listed(query: str) -> list[str]:
+        response = await api.client.get(f'/tasks?{query}')
+        assert response.status_code == 200
+        return [t['id'] for t in response.json()]
+
+    assert await listed('repo=alpha&repo=beta') == [str(last), str(beta), str(first)]
+    assert await listed('repo=alpha&repo=beta&state=done') == [str(last), str(beta)]
+    assert await listed('repo=delta') == []
+    assert await listed('repo=') == []
+
+
 async def test_the_timeline_is_read_in_a_read_only_transaction(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """R8, R15, store R27, D13: GET /tasks/{id} and the stream's `state` each read the task and its timeline in one
     read-only transaction."""

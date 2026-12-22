@@ -243,6 +243,15 @@ async def test_tasks(fake: FakeApi) -> None:
     assert fake.requests[0][1] == '/tasks?limit=50&state=waiting&state=done'
 
 
+async def test_tasks_of_the_repos_named(fake: FakeApi) -> None:
+    """R2."""
+    fake.tasks = [task(), task(id=str(uuid4()), repo='gamble'), task(id=str(uuid4()), repo='other')]
+    code, out, _ = await srt(fake, 'tasks', '--repo', 'runtime', '--repo', 'gamble')
+    assert code == 0
+    assert [line.split()[2] for line in out.splitlines()] == ['runtime', 'gamble']
+    assert fake.requests[0][1] == '/tasks?limit=50&repo=runtime&repo=gamble'
+
+
 async def test_tasks_shows_the_age_floored(fake: FakeApi) -> None:
     """R2: `srt tasks` shows the task's age (show.age_str): `just now` under a minute, then whole minutes, floored, in
     the same 8 columns."""
