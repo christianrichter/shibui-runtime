@@ -1,33 +1,25 @@
-# The docs site: docs/ as it is, plus the landing page (docs/index.md, website/overrides/home.html).
+# The docs site: the public pages in website/docs/ (website/CLAUDE.md has their rules) and the landing page
+# (website/docs/index.md, website/overrides/home.html). docs/ is the repo's own reference and is not on the site.
 # `make docs` builds it into site/, `make docs-serve` previews it on localhost:8000.
 [project]
 site_name = "shibui-runtime"
-site_description = "Headless Claude Code jobs, one container per job, ending in reviewed merge requests."
+site_description = "Headless Claude Code jobs on Kubernetes, one container per job, ending in reviewed merge requests."
 site_url = "https://shibui-runtime.crichter.io/"
 repo_url = "https://github.com/christianrichter/shibui-runtime"
-docs_dir = "docs"
+docs_dir = "website/docs"
 site_dir = "site"
 copyright = '<a href="https://github.com/christianrichter/shibui-runtime/blob/master/LICENSE">Apache License 2.0</a>'
 extra_css = ["assets/stylesheets/runtime.css"]
 nav = [
   { "Home" = "index.md" },
-  { "Overview" = "OVERVIEW.md" },
-  { "Design" = "DESIGN.md" },
-  { "Specs" = [
-    "specs/README.md",
-    "specs/worker.md",
-    "specs/api.md",
-    "specs/store.md",
-    "specs/orchestrator.md",
-    "specs/playbooks.md",
-    "specs/operator.md",
-    "specs/clients.md",
-    "specs/contracts.md",
-    "specs/inputs.md",
-    "specs/linear.md",
-    "specs/k8s.md",
+  { "Concepts" = [
+    "concepts/index.md",
+    "concepts/playbooks.md",
+    "concepts/runs.md",
+    "concepts/jobs.md",
+    "concepts/workspaces.md",
   ] },
-  { "Running it" = "RUNTIME.md" },
+  { "Architecture" = "architecture.md" },
 ]
 
 [project.theme]

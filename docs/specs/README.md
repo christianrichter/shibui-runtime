@@ -8,6 +8,7 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 | Fact | Its one home |
 |---|---|
 | Why, and how the parts fit | [DESIGN.md](../DESIGN.md) |
+| The public explanation of the concepts and the architecture | The docs site's pages, `website/docs/`: they explain and link here, and restate no rule, figure or field (`website/CLAUDE.md`) |
 | What a component must do | Its spec here: numbered requirements and acceptance tests |
 | The fields of a message, and of the operator's sync call | The code, `src/shibui_runtime/factory/contracts.py`, with the JSON Schemas generated from it in [schemas/](schemas/) |
 | The fields of a custom resource | The operator's Java classes in `operator/`, with the definition generated from them in `charts/factory/crds/` ([operator.md](operator.md) R22) |

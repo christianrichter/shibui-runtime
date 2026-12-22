@@ -9,11 +9,12 @@ messages"), each playbook as a `Playbook` ("Playbooks") and each workspace as a 
 [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
 
-![The factory's components](factory-architecture.svg)
+![The factory's components](../website/docs/images/factory-architecture.svg)
 
-The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
-(menu, Open), edit it, save it back here and export the SVG next to it. It shows the factory as built, and in grey,
-dashed, what is still planned: the web UI and `ClaudeAgent`.
+The drawing is the docs site's too, on its Architecture page, so it lives with the site's pages. Its source is
+[factory-architecture.excalidraw](../website/docs/images/factory-architecture.excalidraw): open it on excalidraw.com
+(menu, Open), edit it, save it back there and export the SVG next to it. It shows the factory as built, and nothing
+that is only planned.
 
 This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
 component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
