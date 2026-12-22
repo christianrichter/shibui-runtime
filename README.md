@@ -40,7 +40,7 @@ started as a way to move AI coding loops from a laptop onto a home server, and r
   approvals in the issue's agent session. The repos it changes are on GitHub or GitLab.
 
 Projects such as kagent make agents Kubernetes resources. shibui-runtime makes workflows of agent steps Kubernetes
-resources; it neither uses nor needs kagent.
+resources, and works on its own, without kagent.
 
 ## Quick start
 
@@ -57,7 +57,7 @@ resources; it neither uses nor needs kagent.
 ### 1. The image
 
 Every merge to master publishes the image `ghcr.io/christianrichter/shibui-runtime:<commit>`, and the published chart
-(step 3) runs it by default, so nothing needs to be built.
+(step 3) runs it by default, so there is nothing to build.
 
 A deployment can also build its own images and push them to a registry its cluster pulls from:
 
@@ -72,8 +72,8 @@ docker push <registry>/<name>-operator:<tag>
 
 The image's repository and tag then go into the values' `image.repository` and `image.tag`, and the operator's
 repository, `<registry>/<name>-operator`, into `operator.image.repository`; the operator's tag follows `image.tag`
-([charts/factory/values.yaml](charts/factory/values.yaml)). Without that value the chart runs the published operator
-image at the deployment's tag, which isn't found there.
+([charts/factory/values.yaml](charts/factory/values.yaml)). The operator's repository needs setting too: without it,
+the chart looks for the operator's image at the published repository, which has no image with the deployment's tag.
 
 ### 2. The env files, the namespace and the Secrets
 
@@ -97,8 +97,8 @@ helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runt
 kubectl -n factory apply --server-side -f examples/workspaces/example.yaml
 ```
 
-Only the 5 newest versions of the published chart keep their images: CI's weekly cleanup deletes the images of older
-ones, unless a tag added by hand keeps them ([docs/RUNTIME.md](docs/RUNTIME.md), "CI and releases").
+The 5 newest versions of the published chart keep their images. CI's weekly cleanup removes the images of older ones,
+and a tag added by hand keeps an image that is still needed ([docs/RUNTIME.md](docs/RUNTIME.md), "CI and releases").
 
 The chart can also be installed from a clone, with `image.repository` and `image.tag` in the values, since a chart from
 a clone has no image of its own:
@@ -132,16 +132,17 @@ Delegating Linear issues to the factory takes `linear.enabled: true` in the valu
 made from `.env.linear`, and another install. The Linear app, its webhook, the hooks Ingress and the team's keys:
 [docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup" and "The Secrets".
 
-## Limits
+## Good to know
 
-- Claude only: the jobs run Claude Code, and the router is a Claude model.
-- A task's steps run one after another, one job at a time: a playbook has no parallel branches.
-- Every task works on one git repo, with the repos its workspace adds read-only.
-- No network egress limits per job unless the cluster enforces a NetworkPolicy, which the chart doesn't ship: without
-  one, a job's pod reaches the internet and every pod and Service of the cluster
+- **Built on Claude:** the jobs run Claude Code, and the router is a Claude model.
+- **One step at a time:** a task's jobs run one after another, so a playbook has no parallel branches.
+- **One repo per task:** every task works on one git repo, with the repos its workspace adds beside it, read-only.
+- **Network access:** the chart ships no NetworkPolicy, so unless the cluster adds one, a job's pod can reach the
+  internet and every pod and Service of the cluster. The docs site's
+  [security section](https://shibui-runtime.crichter.io/#security) says what that means and how to run it accordingly
   ([docs/specs/k8s.md](docs/specs/k8s.md), D1 and R17).
-- Run by one deployment so far.
-- No web UI: a CLI, `srt`, and Linear.
+- **Young:** so far it runs in one deployment. Reports from other clusters are very welcome.
+- **Interfaces:** the CLI `srt`, Linear and `kubectl`; there is no web UI.
 
 ## Support, security and license
 
