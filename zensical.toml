@@ -20,6 +20,11 @@ nav = [
     "concepts/jobs.md",
     "concepts/workspaces.md",
   ] },
+  { "Guides" = [
+    "guides/index.md",
+    "guides/workspace.md",
+    "guides/playbook.md",
+  ] },
   { "Architecture" = "architecture.md" },
 ]
 

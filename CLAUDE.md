@@ -44,8 +44,9 @@ delegated to the factory into a task.
   says the specs change only as it lists. The contracts are code (`factory/contracts.py`); `make schemas` regenerates
   `docs/specs/schemas/`, and a test fails when they are stale.
 - **The docs site.** Its pages, in `website/docs/`, explain the factory to the public and follow `website/CLAUDE.md`;
-  `docs/` stays the one home of every rule. A change that adds, removes or renames a concept, a component or a custom
-  resource updates the page that names it in the same MR.
+  `docs/` stays the one home of every rule. A change that adds, removes or renames a concept, a component, a custom
+  resource, or a key of a playbook's or a template's front matter or of a workspace's spec, updates the page that names
+  it in the same MR.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   in a built image: CI's build of a merged commit, which a deployment installs with the chart; no workspace is in it: a
   deployment's workspaces are `Workspace` resources it applies (k8s D52, D54), and its playbooks are `Playbook`
@@ -86,9 +87,9 @@ docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Projec
                              not on the docs site
 zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config; in
                              website/docs/ its pages (index.md, the landing page; how-it-works.md, concepts/,
-                             architecture.md) and their images, the drawing among them; in website/overrides/ the
-                             landing page's template, the theme overrides and the stylesheet; website/CLAUDE.md, the
-                             pages' rules
+                             guides/, architecture.md) and their images, the drawing among them; in
+                             website/overrides/ the landing page's template, the theme overrides and the stylesheet;
+                             website/CLAUDE.md, the pages' rules
 Dockerfile, .dockerignore    The image
 Makefile                     The commands (below)
 .github/workflows/           ci.yml, CI: the checks, and on master the image, the chart and the deploy's trigger (k8s
