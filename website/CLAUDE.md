@@ -14,10 +14,12 @@ and is not on the site; the pages link it on GitHub.
 - **Nothing that changes often.** No figure from the specs (caps, costs, time limits, the number of jobs at once), no
   model name in the prose, no requirement or decision number, and options only in a command example. Then a page
   changes only when a concept, a component or a resource is added, removed or renamed.
-- **Lists of fields only in the Guides.** A guide walks through a file a deployment writes, built on the repository's
-  examples that the tests check (`examples/workspaces/`, `examples/playbooks/`), and may list that file's keys, each
-  with one line on what it does. The rules of each key stay in the specs, which the guide links. A change that adds,
-  removes or renames a key of a playbook's or a template's front matter, or of a workspace's spec, updates its guide.
+- **Lists of fields only in the Guides.** The Guides have two parts, as their index says. Setting up a factory: each
+  guide walks through a file a deployment writes, built on the repository's examples that the tests check
+  (`examples/workspaces/`, `examples/playbooks/`). Working with it: a task's text, Linear, and following and
+  operating tasks. A guide may list a file's keys, a task's sections or a client's commands, each with one line on
+  what it does; the rules of each stay in the specs, which the guide links. A change that adds, removes or renames
+  a key of a playbook's or a template's front matter, or of a workspace's spec, updates its guide.
 - **Only what is built.** Nothing planned, on a page or in the drawing.
 
 ## How a page is written

@@ -5,7 +5,7 @@ its own, a model picking the next step within guards written in code, and people
 workflows take a change from an issue to a reviewed merge request.
 
 Documentation: [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/), with a walkthrough of one real task,
-the concepts and the architecture.
+the concepts, guides for setting a factory up and working with it, and the architecture.
 
 ## What it is
 

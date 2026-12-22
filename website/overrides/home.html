@@ -106,6 +106,7 @@
 </ul>
 </div>
 </div>
+<a class="rt-link" href="{{ 'guides/' | url }}">Guides →</a>
 </div>
 </section>
 
@@ -171,7 +172,7 @@
 <span class="rt-ps">$ </span>uv tool install --editable .   <span class="rt-cmt"># srt</span></pre></div>
 <p class="rt-note">The env files, the namespace and the Secrets come next: <a href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/RUNTIME.md#environment-variables">the operations guide, “Environment variables”</a> and <a href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/RUNTIME.md#the-secrets">“The Secrets”</a>. <code>srt</code> takes the API’s token from <code>FACTORY_API_TOKEN</code> when that is set, and otherwise from the clone’s <code>docker/.env</code>, so the install is editable.</p></div></li>
 <li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">The deployment</h3>
-<p class="rt-note">A deployment has a values file like <code>examples/values.yaml</code>, which holds no workspace, and a <code>Workspace</code> file like <code>examples/workspaces/example.yaml</code>, beside the folder of its own <code>playbooks/</code>. <code>srt conf check</code> checks them, then the published chart is installed and the <code>Workspace</code> applied. The commands use the example’s files.</p>
+<p class="rt-note">A deployment has a values file like <code>examples/values.yaml</code>, which holds no workspace, and a <code>Workspace</code> file like <code>examples/workspaces/example.yaml</code>, beside the folder of its own <code>playbooks/</code>. <code>srt conf check</code> checks them, then the published chart is installed and the <code>Workspace</code> applied. The commands use the example’s files. What a workspace holds, and how a deployment writes its own playbooks: <a href="{{ 'guides/workspace/' | url }}">Setting up a workspace</a> and <a href="{{ 'guides/playbook/' | url }}">Writing a playbook</a>.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>uv run srt conf check examples/
 <span class="rt-ps">$ </span>helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version &lt;version&gt; -n factory -f values.yaml
 <span class="rt-ps">$ </span>kubectl -n factory apply --server-side -f examples/workspaces/example.yaml</pre></div>
@@ -182,7 +183,7 @@
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp "Add a --json flag" \
     --playbook software-change
 <span class="rt-ps">$ </span>srt follow &lt;task id&gt;</pre></div>
-<p class="rt-note">Without <code>--playbook</code>, a task runs <code>question</code>: one read-only answer from the repo.</p></div></li>
+<p class="rt-note">Without <code>--playbook</code>, a task runs <code>question</code>: one read-only answer from the repo. How a task’s text is written, and how a task is followed: <a href="{{ 'guides/task/' | url }}">Writing a task</a> and <a href="{{ 'guides/operating/' | url }}">Operating the factory</a>.</p></div></li>
 </ol>
 </div>
 </section>
