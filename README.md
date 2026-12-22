@@ -1,39 +1,46 @@
 # shibui-runtime
 
-Run Claude Code agents on your own Kubernetes: playbooks, review loops and approvals, from issue to merge request.
+A Kubernetes operator for agentic workflows on git repositories: each step a headless Claude Code session in a pod of
+its own, a model picking the next step within guards written in code, and people approving at the gates. Its built-in
+workflows take a change from an issue to a reviewed merge request.
+
+Documentation: [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/), with a walkthrough of one real task,
+the concepts and the architecture.
 
 ## What it is
 
-shibui-runtime runs headless Claude Code jobs, each in a container of its own. Between jobs a router (Claude Haiku)
-picks each task's next step from a playbook's rules, and guards in code check every pick. Tasks start from Linear's
-agent sessions or from the CLI `srt`, and a change ends in a merge request for a person to review.
+A workflow is a `Playbook`: a folder of prompts and rules, applied as a resource. Each task is a `PlaybookRun`, and
+each of its steps a job, run as a `FactoryJob` with a pod of its own, in a fresh clone of the task's repo. After each
+job, a router (a small Claude model) picks the next step from the playbook's rules, and guards in code check every
+pick: the router can't skip an approval, change a job's model or tools, or go past a limit. A person's reply, approval
+or cancel is a `RunMessage`. A `Workspace` names the repos the factory works on, the MCP servers its jobs may use and
+the rules they follow.
+
+The operator, written in Java on the Java Operator SDK, reconciles these resources and starts the jobs. A decision
+service, the orchestrator, keeps the record in Postgres and decides each task's next step; an API serves the record,
+the files and the clients. Tasks start from the command line (`srt`), from a Linear issue delegated to the factory, or
+with `kubectl apply`.
 
 ## Why
 
-I built it as a budget solution, to get my AI loops off my laptop and onto a box at home.
+The project set out to build a Kubernetes operator for agentic workflows: workflows whose steps are agent sessions and
+whose path a model chooses, run and watched like any other workload on a cluster, with `kubectl`, k9s and GitOps. It
+started as a way to move AI coding loops from a laptop onto a home server, and runs that way today.
 
-- **Open and fully self-hosted, with a fresh container per step.** The factory's parts (the API, the orchestrator,
-  the operator, Postgres, the Linear adapter and the workers) run in your own cluster, installed from one Helm chart,
-  and keep their transcripts and artifacts in your own S3 bucket. Each step is a job in a new container with a
-  fresh clone of its repo, where the repo's Claude Code configuration is stripped down to its `CLAUDE.md` files and
-  rules, hooks are off, and only allow-listed MCP servers run: those the job's template and its repo name, from the
-  workspace's catalog.
-- **Playbooks as data.** A playbook is a folder of rules and prompts, not code. A router picks each step from its
-  rules, and guards in code check every pick. The built-in `software-change` playbook stops twice for your approval,
-  of the spec and of the plan, then implements the change, opens a merge request and runs a review loop on it. The
-  built-in `small-change`, for a change whose text already settles every decision, goes straight to the merge request
-  and its review, without an approval. A Linear issue delegated to the factory runs `software-change`, or the playbook
-  its `playbook:<name>` label names. Other tasks run the playbook they name, and `srt submit` without `--playbook`
-  starts `question`, a read-only answer from the repo. The factory never merges or approves a merge request, except
-  where a workspace's own playbook leaves the merge to its repo's CI.
-- **Linear-native, on GitLab and GitHub.** Delegate a Linear issue to the factory and work with it in the issue's agent
-  session: its questions, your replies and approvals, a stop. The repos it changes are on GitHub or GitLab.
+- **Self-hosted, a fresh pod per step.** All its parts run in one namespace of the cluster, installed from one Helm
+  chart, and keep transcripts and artifacts in an S3 bucket of the deployment's own. A job starts from a fresh clone of
+  its repo, without memory or hooks, and with only the MCP servers its template and its repo name.
+- **Workflows as data.** A new kind of work is a new playbook, not new code. The built-in `software-change` playbook
+  stops twice for a person's approval, of the spec and of the plan, then writes the code, opens a merge request and
+  runs review and fix rounds on it. `small-change` goes straight to the merge request when the task's text already
+  settles every decision, and `question` answers from a repo without changing it.
+- **People decide.** The factory never merges or approves a merge request, except where a workspace's own playbook
+  leaves the merge to its repo's CI.
+- **Linear, GitHub and GitLab.** An issue delegated to the factory runs as a task, with its questions, replies and
+  approvals in the issue's agent session. The repos it changes are on GitHub or GitLab.
 
-Frameworks such as kagent are the infrastructure layer for agents on Kubernetes. shibui-runtime is an open, self-hosted
-workflow layer for coding work, from issue to merge request; it neither uses nor needs kagent.
-
-How the parts work together, and a software-change task step by step: [docs/OVERVIEW.md](docs/OVERVIEW.md), "The parts"
-and "A software-change task".
+Projects such as kagent make agents Kubernetes resources. shibui-runtime makes workflows of agent steps Kubernetes
+resources; it neither uses nor needs kagent.
 
 ## Quick start
 
@@ -50,23 +57,23 @@ and "A software-change task".
 ### 1. The image
 
 Every merge to master publishes the image `ghcr.io/christianrichter/shibui-runtime:<commit>`, and the published chart
-(step 3) runs it by default: nothing to build.
+(step 3) runs it by default, so nothing needs to be built.
 
-Or build your own and push it to a registry your cluster pulls from:
+A deployment can also build its own images and push them to a registry its cluster pulls from:
 
 ```bash
 make build                                               # the image, tagged shibui-runtime
-docker tag shibui-runtime <your registry>/<name>:<tag>
-docker push <your registry>/<name>:<tag>
+docker tag shibui-runtime <registry>/<name>:<tag>
+docker push <registry>/<name>:<tag>
 make operator-build                                      # the operator's image, tagged shibui-runtime-operator
-docker tag shibui-runtime-operator <your registry>/<name>-operator:<tag>
-docker push <your registry>/<name>-operator:<tag>
+docker tag shibui-runtime-operator <registry>/<name>-operator:<tag>
+docker push <registry>/<name>-operator:<tag>
 ```
 
-Its repository and its tag then go into your values' `image.repository` and `image.tag`, and the operator's
-repository, `<your registry>/<name>-operator`, into `operator.image.repository`; the operator's tag follows `image.tag`
+The image's repository and tag then go into the values' `image.repository` and `image.tag`, and the operator's
+repository, `<registry>/<name>-operator`, into `operator.image.repository`; the operator's tag follows `image.tag`
 ([charts/factory/values.yaml](charts/factory/values.yaml)). Without that value the chart runs the published operator
-image at your tag, which isn't found there.
+image at the deployment's tag, which isn't found there.
 
 ### 2. The env files, the namespace and the Secrets
 
@@ -75,14 +82,14 @@ files: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables" and "The Secr
 
 ### 3. The values and the install
 
-Write a values file like [examples/values.yaml](examples/values.yaml), with the image if you built your own, each key
-explained in the file's comments; it holds no workspace. Write your workspace (the repos jobs may target, the MCP
-servers they may use and your rules) as a `Workspace` file like
+A deployment has a values file like [examples/values.yaml](examples/values.yaml), with the image if it built its own,
+each key explained in the file's comments; it holds no workspace. The workspace (the repos jobs may target, the MCP
+servers they may use and the rules) is a `Workspace` file like
 [examples/workspaces/example.yaml](examples/workspaces/example.yaml), in a folder's `workspaces/` beside its
-`playbooks/`; the values' comments say how your playbooks are applied as `Playbook` resources. Check the folder as the
-factory reads it, install the published chart at one of its versions, then apply the `Workspace` server-side and wait
-for it to be `Ready` ([docs/RUNTIME.md](docs/RUNTIME.md), "A deployment's workspaces"). Put your values file, and
-your folder and its `Workspace` file, in place of the example's:
+`playbooks/`; the values' comments say how the playbooks are applied as `Playbook` resources. `srt conf check` checks
+the folder as the factory reads it; then the published chart is installed at one of its versions, and the `Workspace`
+applied server-side, until it is `Ready` ([docs/RUNTIME.md](docs/RUNTIME.md), "A deployment's workspaces"). The
+commands use the example's files:
 
 ```bash
 uv run srt conf check examples/
@@ -93,8 +100,8 @@ kubectl -n factory apply --server-side -f examples/workspaces/example.yaml
 Only the 5 newest versions of the published chart keep their images: CI's weekly cleanup deletes the images of older
 ones, unless a tag added by hand keeps them ([docs/RUNTIME.md](docs/RUNTIME.md), "CI and releases").
 
-Or install the chart from a clone, with `image.repository` and `image.tag` set in your values, since a chart from a
-clone has no image of its own:
+The chart can also be installed from a clone, with `image.repository` and `image.tag` in the values, since a chart from
+a clone has no image of its own:
 
 ```bash
 helm upgrade --install factory charts/factory -n factory -f values.yaml
@@ -107,11 +114,11 @@ uv tool install --editable .
 ```
 
 `srt` talks to the API at `FACTORY_API_URL`, by default `http://127.0.0.1:8000`. The API is the chart's Service `api`,
-on port 8000: reach it, for example, with `kubectl -n factory port-forward svc/api 8000:8000`, or through the chart's
+on port 8000, reachable for example with `kubectl -n factory port-forward svc/api 8000:8000`, or through the chart's
 `ingress.api`. `srt` takes the API's token from `FACTORY_API_TOKEN` when that is set, and otherwise from the checkout's
 `docker/.env`, where the token was made; the install is editable so that `srt` finds that file.
 
-A first task, a question about one of your workspace's repos:
+A first task, a question about one of the workspace's repos:
 
 ```bash
 srt submit <repo> '<question>' --follow
@@ -121,24 +128,26 @@ Every `srt` command: [docs/OVERVIEW.md](docs/OVERVIEW.md), "What you type".
 
 ### 5. Optional: Linear
 
-To delegate Linear issues to the factory, set `linear.enabled: true` in your values, make the Secret
-`factory-env-linear` from `.env.linear`, and install again. The Linear app, its webhook, the hooks Ingress and your
-team's keys: [docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup" and "The Secrets".
+Delegating Linear issues to the factory takes `linear.enabled: true` in the values, the Secret `factory-env-linear`
+made from `.env.linear`, and another install. The Linear app, its webhook, the hooks Ingress and the team's keys:
+[docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup" and "The Secrets".
 
 ## Limits
 
 - Claude only: the jobs run Claude Code, and the router is a Claude model.
-- No network egress limits per job unless your cluster enforces a NetworkPolicy, which the chart doesn't ship: without
+- A task's steps run one after another, one job at a time: a playbook has no parallel branches.
+- Every task works on one git repo, with the repos its workspace adds read-only.
+- No network egress limits per job unless the cluster enforces a NetworkPolicy, which the chart doesn't ship: without
   one, a job's pod reaches the internet and every pod and Service of the cluster
   ([docs/specs/k8s.md](docs/specs/k8s.md), D1 and R17).
 - Run by one deployment so far.
-- No web UI: a CLI, `srt`.
+- No web UI: a CLI, `srt`, and Linear.
 
 ## Support, security and license
 
-- **Support:** I maintain shibui-runtime as I need it. Issues are welcome; there are no promises, no response times and
-  no roadmap.
-- **Security:** please report a vulnerability as [SECURITY.md](SECURITY.md) says, not in a public issue.
+- **Support:** shibui-runtime is maintained as its author needs it. Issues are welcome; there are no promises, no
+  response times and no roadmap.
+- **Security:** a vulnerability is reported as [SECURITY.md](SECURITY.md) says, not in a public issue.
 - **License:** Apache 2.0, in [LICENSE](LICENSE).
 
 ## Development
@@ -150,7 +159,8 @@ make operator-check  # what CI's job operator runs: the operator's Gradle checks
 make build           # the image, shibui-runtime
 ```
 
-- [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/): the public docs site: how it works, the concepts and the architecture.
+The repository's own reference, written for working on the factory:
+
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component.
