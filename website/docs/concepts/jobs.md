@@ -67,4 +67,5 @@ A running job's output is its pod's log, a line per step of the session:
 kubectl -n factory logs -f -c factory-worker -l shibui-runtime.crichter.io/factoryjob=<factoryjob name>
 ```
 
-Once the pod is gone, the event stream in S3 and the transcript are the complete record.
+Once the pod is gone, the event stream in S3 and the transcript are the complete record. Following tasks and jobs, their
+records, costs and failures: [Operating the factory](../guides/operating.md).

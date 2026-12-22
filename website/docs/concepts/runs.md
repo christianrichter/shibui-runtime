@@ -4,6 +4,9 @@ A task is one run of a playbook on one repo: a `PlaybookRun` resource, whose nam
 holds the playbook, the repo, the ref to start from, the task's text and any attached files. It can't be changed once
 created: what a person says to a running task arrives as a message.
 
+How a task's text is written: [Writing a task](../guides/task.md); starting, answering and approving a task from a
+Linear issue: [Working from Linear](../guides/linear.md).
+
 ## Starting a task
 
 A task starts in one of three ways, and all three take the same path from the `PlaybookRun` on.

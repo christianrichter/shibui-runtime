@@ -97,3 +97,6 @@ kubectl -n factory get pb
 The orchestrator checks each playbook when it is applied and records a valid version, which decides from each task's
 next decision on, without a restart. A broken version shows `Ready` false, and the version before it stays in use.
 Each task and each job records the version it ran with. A built-in playbook is changed by copying it under a new name.
+
+The front matter's keys, what a prompt can use, and how a playbook is tried on past tasks:
+[Writing a playbook](../guides/playbook.md).

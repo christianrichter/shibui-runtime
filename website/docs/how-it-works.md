@@ -159,3 +159,6 @@ srt submit runtime "<the task's text>" --playbook software-change
 srt follow <task id>
 srt approve <task id>
 ```
+
+How such a text is written, and the Linear side in full: [Writing a task](guides/task.md) and
+[Working from Linear](guides/linear.md).

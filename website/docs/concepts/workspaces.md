@@ -46,3 +46,5 @@ orchestrator checks the workspace again and records a valid version, which every
 restart. `kubectl get ws` shows whether each workspace is `Ready`, the version in use and how many repos and servers it
 holds. A broken version shows `Ready` false, and the version before it stays in use. Each task and each job records the
 workspace version it ran with.
+
+The example's parts one by one, and what a job gets from them: [Setting up a workspace](../guides/workspace.md).
