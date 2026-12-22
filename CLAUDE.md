@@ -85,9 +85,10 @@ charts/factory/              The factory's Helm chart, what a deployment install
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"): the repo's own reference,
                              not on the docs site
 zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config; in
-                             website/docs/ its pages (index.md, the landing page; architecture.md) and the drawing; in
-                             website/overrides/ the landing page's template, the theme overrides and the stylesheet;
-                             website/CLAUDE.md, the pages' rules
+                             website/docs/ its pages (index.md, the landing page; how-it-works.md, concepts/,
+                             architecture.md) and their images, the drawing among them; in website/overrides/ the
+                             landing page's template, the theme overrides and the stylesheet; website/CLAUDE.md, the
+                             pages' rules
 Dockerfile, .dockerignore    The image
 Makefile                     The commands (below)
 .github/workflows/           ci.yml, CI: the checks, and on master the image, the chart and the deploy's trigger (k8s

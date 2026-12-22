@@ -150,7 +150,7 @@ make operator-check  # what CI's job operator runs: the operator's Gradle checks
 make build           # the image, shibui-runtime
 ```
 
-- [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/): the public docs site, with the architecture.
+- [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/): the public docs site: how it works, the concepts and the architecture.
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component.
