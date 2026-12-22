@@ -43,6 +43,9 @@ delegated to the factory into a task.
   line and names it in the MR's description: it isn't a change the task's spec doesn't describe, even where that spec
   says the specs change only as it lists. The contracts are code (`factory/contracts.py`); `make schemas` regenerates
   `docs/specs/schemas/`, and a test fails when they are stale.
+- **The docs site.** Its pages, in `website/docs/`, explain the factory to the public and follow `website/CLAUDE.md`;
+  `docs/` stays the one home of every rule. A change that adds, removes or renames a concept, a component or a custom
+  resource updates the page that names it in the same MR.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   in a built image: CI's build of a merged commit, which a deployment installs with the chart; no workspace is in it: a
   deployment's workspaces are `Workspace` resources it applies (k8s D52, D54), and its playbooks are `Playbook`
@@ -79,10 +82,12 @@ charts/factory/              The factory's Helm chart, what a deployment install
                              definitions of FactoryJob, JobResult, PlaybookRun, RunMessage, Playbook and Workspace,
                              generated from the operator's classes (`make operator-crd`); playbooks, a link to the
                              repo's playbooks/, and .helmignore, which leaves out test-flow and test-guards (k8s D51)
-docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
-                             site's landing page
-zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config, and in
-                             website/overrides/ the landing page's template, the theme overrides and the stylesheet
+docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"): the repo's own reference,
+                             not on the docs site
+zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config; in
+                             website/docs/ its pages (index.md, the landing page; architecture.md) and the drawing; in
+                             website/overrides/ the landing page's template, the theme overrides and the stylesheet;
+                             website/CLAUDE.md, the pages' rules
 Dockerfile, .dockerignore    The image
 Makefile                     The commands (below)
 .github/workflows/           ci.yml, CI: the checks, and on master the image, the chart and the deploy's trigger (k8s
@@ -122,13 +127,10 @@ make operator-build         # the operator's image (operator/Dockerfile), tagged
                             # no Docker in a job: both run in CI or on a host; its PR first builds a changed Dockerfile
 make operator-upload        # pushes it to ghcr.io/christianrichter/shibui-runtime-operator:<commit> (CI's login)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init; docs.yml)
-                            # run before pushing docs/, website/ or zensical.toml; its output must say No issues found
+                            # run before pushing website/ or zensical.toml; its output must say No issues found
                             # no PR builds the site (docs.yml: a push to master only), and a dead link fails no build
 make docs-serve             # the docs site's preview on localhost:8000
 ```
-
-On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
-swallows the rest of the page. Write placeholders in backticks.
 
 The test suite needs `helm` and `jq` on PATH (`test_factory_k8s.py` renders the chart with `helm template`, and runs
 CI's step "Build the image", which reads the event's payload with `jq`). The chart's notes, with where a deployment's

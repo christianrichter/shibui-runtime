@@ -8,4 +8,4 @@ hide:
 
 # shibui-runtime
 
-Describe a change. Get a reviewed merge request.
+From a described change to a reviewed merge request.

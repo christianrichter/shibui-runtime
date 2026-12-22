@@ -12,12 +12,12 @@
 <section class="rt-band rt-hero">
 <div class="rt-wrap rt-hero__grid">
 <div class="rt-hero__text">
-<h1 class="rt-h1">Describe a change. Get a reviewed merge request.</h1>
+<h1 class="rt-h1">From a described change to a reviewed merge request.</h1>
 <p class="rt-lede">shibui-runtime runs each step of a change as a headless Claude Code job in its own container: a spec, a plan, the code, then review and fix rounds. Between jobs, a small model picks the next step from the workflow’s written rules, and code checks every pick.</p>
-<p class="rt-stop"><span class="rt-mark" aria-hidden="true"></span><span>It stops for you twice, at the spec and at the plan. It never merges.</span></p>
+<p class="rt-stop"><span class="rt-mark" aria-hidden="true"></span><span>It stops twice for a person’s approval, at the spec and at the plan. It never merges.</span></p>
 <div class="rt-actions">
-<a class="rt-btn" href="#start">Get started</a>
-<a class="rt-link" href="{{ 'OVERVIEW/' | url }}">Read the overview →</a>
+<a class="rt-btn" href="#start">Installation</a>
+<a class="rt-link" href="{{ 'architecture/' | url }}">Architecture →</a>
 </div>
 <p class="rt-stack">Python · Postgres · S3 · Kubernetes</p>
 </div>
@@ -27,16 +27,16 @@
 <ol class="rt-log__rows">
 <li><span class="rt-dim">09:14</span><span>task</span><span class="rt-log__ev"><span>“Add a --json flag to export”</span><span class="rt-dim">→ start_job shape</span></span></li>
 <li><span class="rt-dim">09:21</span><span>shape</span><span class="rt-log__ev"><span>finished · spec ready</span><span class="rt-dim rt-log__gate"><span>→ ask_user · approve the shape job</span><span class="rt-pill">GATE 1</span></span><span class="rt-dim">reason: plan needs the spec approved</span></span></li>
-<li><span class="rt-dim">09:40</span><span class="rt-you">you</span><span class="rt-log__ev"><span>/approve</span><span class="rt-dim">→ start_job plan</span></span></li>
+<li><span class="rt-dim">09:40</span><span class="rt-you">user</span><span class="rt-log__ev"><span>/approve</span><span class="rt-dim">→ start_job plan</span></span></li>
 <li><span class="rt-dim">09:52</span><span>plan</span><span class="rt-log__ev"><span>finished · plan ready</span><span class="rt-dim rt-log__gate"><span>→ ask_user · approve the plan job</span><span class="rt-pill">GATE 2</span></span></span></li>
-<li><span class="rt-dim">10:05</span><span class="rt-you">you</span><span class="rt-log__ev"><span>/approve</span><span class="rt-dim">→ start_job implement</span></span></li>
+<li><span class="rt-dim">10:05</span><span class="rt-you">user</span><span class="rt-log__ev"><span>/approve</span><span class="rt-dim">→ start_job implement</span></span></li>
 <li><span class="rt-dim">10:31</span><span>implement</span><span class="rt-log__ev"><span>finished · draft MR opened</span><span class="rt-dim">→ start_job review</span></span></li>
 <li><span class="rt-dim">10:44</span><span>review</span><span class="rt-log__ev"><span>finished · 3 findings</span><span class="rt-dim">→ start_job fix</span></span></li>
 <li><span class="rt-dim">11:02</span><span>fix</span><span class="rt-log__ev"><span>finished · 2 fixed, 1 left as follow-up</span><span class="rt-dim">→ start_job review</span><span class="rt-dim">reason: something was fixed, so another round</span></span></li>
 <li><span class="rt-dim">11:13</span><span>review</span><span class="rt-log__ev"><span>finished · nothing to fix</span><span class="rt-dim">→ start_job report</span></span></li>
 <li><span class="rt-dim">11:16</span><span>report</span><span class="rt-log__ev"><span>finished · MR marked ready</span><span class="rt-dim">→ complete</span></span></li>
 </ol>
-<div class="rt-log__next"><span class="rt-dot" aria-hidden="true"></span><span>next: you review and merge</span></div>
+<div class="rt-log__next"><span class="rt-dot" aria-hidden="true"></span><span>next: a person reviews and merges</span></div>
 </figure>
 </div>
 </section>
@@ -45,26 +45,26 @@
 <div class="rt-wrap rt-how">
 <div class="rt-how__intro">
 <h2 class="rt-h2">How a change gets made</h2>
-<p class="rt-sub">The software-change workflow, from your task to a merge request that is ready for you. Each step is one job: one container, one <code>claude -p</code>.</p>
+<p class="rt-sub">The software-change playbook, from a task to a merge request that is ready for review. Each step is one job: one container, one <code>claude -p</code>.</p>
 <ul class="rt-legend">
 <li><span class="rt-legend__mark rt-mk-job" aria-hidden="true"></span><span>A job: Claude Code does the work.</span></li>
-<li><span class="rt-legend__mark rt-mk-gate" aria-hidden="true"></span><span>A gate, a stop for you: nothing goes on until you approve or reject.</span></li>
+<li><span class="rt-legend__mark rt-mk-gate" aria-hidden="true"></span><span>A gate: nothing goes on until a person approves or rejects.</span></li>
 <li><span class="rt-legend__mark rt-mk-hop" aria-hidden="true"></span><span>The router, a small model, picks the next step. Code checks the pick.</span></li>
 </ul>
-<p class="rt-note">It also stops and asks when a job has a question, a final check fails or a cap on jobs or cost is reached. When it stops at a cap, your reply gives it fresh limits.</p>
-<a class="rt-link" href="{{ 'OVERVIEW/' | url }}#the-words">Terms →</a>
+<p class="rt-note">It also stops and asks when a job has a question, a final check fails or a cap on jobs or cost is reached. At a cap, a reply gives it fresh limits.</p>
+<a class="rt-link" href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/OVERVIEW.md#the-words">Terms →</a>
 </div>
 
 <ol class="rt-track">
-<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">shape</span><p>Writes the spec from your task. Asks you when something is unclear.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
-<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">You approve the spec <span class="rt-pill">GATE 1</span></span><p>Nothing is planned before you do. Reject it with a reason and shape runs again.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">shape</span><p>Writes the spec from the task. Asks when something is unclear.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">The spec is approved <span class="rt-pill">GATE 1</span></span><p>Nothing is planned until then. A rejection with a reason runs shape again.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
 <li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">plan</span><p>Plans the change against the approved spec, and asks if it has to.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
-<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">You approve the plan <span class="rt-pill">GATE 2</span></span><p>From here on it runs on its own.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">The plan is approved <span class="rt-pill">GATE 2</span></span><p>From here on it runs on its own.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
 <li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">implement</span><p>Writes the code on its own branch and opens the merge request as a draft.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
 <li class="rt-stn rt-stn--loop"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">review</span><p>A fresh session reviews the round’s changes.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
 <li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">fix</span><p>Sorts every finding: fix, reject, leave or ask. If it fixed something, the next round starts at review.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
 <li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">report</span><p>Notes the rounds, costs and pipeline on the merge request and marks it ready.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
-<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">You review and merge</span><p>The factory never merges or approves a merge request.</p></div></li>
+<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">A person reviews and merges</span><p>The factory never merges or approves a merge request.</p></div></li>
 </ol>
 </div>
 </section>
@@ -74,7 +74,7 @@
 <h2 class="rt-h2">What keeps it on track</h2>
 <div class="rt-pair">
 <div class="rt-feature"><h3 class="rt-h3">Judgment in prose, rules in code</h3><p>A workflow’s prose tells the router what comes next. Guards in code check every pick: the router can’t skip a gate or change a job’s model, tools or session.</p><code class="rt-chip">playbooks/&lt;name&gt;/playbook.md</code></div>
-<div class="rt-feature"><h3 class="rt-h3">Every decision has a reason</h3><p>Each pick is recorded with what triggered it and why. Change a workflow, then replay a past task to see how the router would decide now.</p><code class="rt-chip">srt replay &lt;id&gt; --playbooks &lt;dir&gt;</code></div>
+<div class="rt-feature"><h3 class="rt-h3">Every decision has a reason</h3><p>Each pick is recorded with what triggered it and why. After a playbook changes, a past task can be replayed to show how the router would decide now.</p><code class="rt-chip">srt replay &lt;id&gt; --playbooks &lt;dir&gt;</code></div>
 <div class="rt-feature"><h3 class="rt-h3">New work is a folder, not new code</h3><p>Each workflow, a playbook, lists its job templates, limits and approvals. A template sets one kind of job: its prompt, model, effort, tools and result schema. The orchestrator names no playbook.</p><code class="rt-chip">question · job · software-change</code></div>
 <div class="rt-feature"><h3 class="rt-h3">Every job starts clean</h3><p>A fresh clone of the repo, no memory, nothing from the host. Each job’s transcript and artifacts go to S3, and Postgres keeps the record.</p><code class="rt-chip">artifacts/&lt;task&gt;/&lt;job&gt;/stream.jsonl</code></div>
 </div>
@@ -87,7 +87,7 @@
 <div class="rt-ifaces">
 <div class="rt-iface">
 <h3 class="rt-h3 rt-h3--sm">The <code>srt</code> CLI</h3>
-<p>Start a task, follow it, reply, approve or reject, attach files, and pull a job’s transcript to resume in Claude Code.</p>
+<p>Starts a task, follows it, replies, approves or rejects, attaches files, and pulls a job’s transcript to resume in Claude Code.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp \
     "Add a --json flag" \
     --playbook software-change \
@@ -98,11 +98,11 @@
 </div>
 <div class="rt-iface">
 <h3 class="rt-h3 rt-h3--sm">Linear</h3>
-<p>Delegate an issue to the factory. The issue’s title and description become the task.</p>
+<p>An issue delegated to the factory becomes a task, with the issue’s title and description as its text.</p>
 <ul class="rt-box">
 <li><span class="rt-sq" aria-hidden="true"></span><span>A <code>repo:&lt;name&gt;</code> label picks the repo.</span></li>
-<li><span class="rt-sq rt-sq--sig" aria-hidden="true"></span><span>Answer its questions in the agent chat. Approve or reject with the buttons under a question.</span></li>
-<li><span class="rt-sq" aria-hidden="true"></span><span>Each job’s result comes back as a comment. Your merge closes the issue.</span></li>
+<li><span class="rt-sq rt-sq--sig" aria-hidden="true"></span><span>Its questions are answered in the issue’s agent chat, with Approve and Reject buttons under a question.</span></li>
+<li><span class="rt-sq" aria-hidden="true"></span><span>Each job’s result comes back as a comment. The merge closes the issue.</span></li>
 </ul>
 </div>
 </div>
@@ -129,7 +129,7 @@
 <div class="rt-feature">
 <h3 class="rt-h3">What a job can still do</h3>
 <ul class="rt-checks">
-<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Reach every pod and Service in the cluster, your LAN, the host and the internet.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Reach every pod and Service in the cluster, the local network, the host and the internet.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Use the GitLab or GitHub token it gets (implement and fix do) on every repo that token reaches.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Read the worker’s own credentials from <code>/proc</code>, and with them write to the S3 bucket.</span></li>
 <li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Run the target repo’s code: <code>make init</code> in every job, and in review any command on the diff under review.</span></li>
@@ -138,13 +138,13 @@
 </div>
 </div>
 <div class="rt-accordingly">
-<h3 class="rt-h3 rt-h3--sm">Run it accordingly</h3>
+<h3 class="rt-h3 rt-h3--sm">A deployment to match</h3>
 <div class="rt-cards">
-<div class="rt-card"><h4 class="rt-h4">A cluster of its own</h4><p>A job reaches every pod beside it, so a flaw in another workload is a flaw it can use. Run nothing sensitive on the same cluster or network.</p></div>
-<div class="rt-card"><h4 class="rt-h4">Narrow git tokens</h4><p>Give it tokens for the repos it works on and nothing more: no admin rights, no other groups.</p></div>
-<div class="rt-card"><h4 class="rt-h4">A bucket of its own</h4><p>Jobs can read the worker’s AWS keys. Let those keys reach the factory’s bucket and nothing else.</p></div>
+<div class="rt-card"><h4 class="rt-h4">A cluster of its own</h4><p>A job reaches every pod beside it, so a flaw in another workload is a flaw it can use. Nothing sensitive belongs on the same cluster or network.</p></div>
+<div class="rt-card"><h4 class="rt-h4">Narrow git tokens</h4><p>Its tokens reach the repos it works on and nothing more: no admin rights, no other groups.</p></div>
+<div class="rt-card"><h4 class="rt-h4">A bucket of its own</h4><p>Jobs can read the worker’s AWS keys, so those keys reach the factory’s bucket and nothing else.</p></div>
 </div>
-<p class="rt-note">The details are in <a href="{{ 'DESIGN/' | url }}#security">DESIGN.md, “Security”</a>, and in the worker and k8s specs.</p>
+<p class="rt-note">The details are in <a href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/DESIGN.md#security">the design, “Security”</a>, and in the worker and k8s specs.</p>
 </div>
 </div>
 </section>
@@ -152,33 +152,33 @@
 <section id="start" class="rt-band">
 <div class="rt-wrap rt-start">
 <div class="rt-start__intro">
-<h2 class="rt-h2">Get started</h2>
-<p class="rt-sub">shibui-runtime runs on your own Kubernetes cluster. Postgres, the API, the orchestrator and the operator run in one namespace, and the operator starts each job in a pod of its own, a few at a time.</p>
-<h3 class="rt-h3 rt-h3--sm rt-needs__title">You need</h3>
+<h2 class="rt-h2">Installation</h2>
+<p class="rt-sub">shibui-runtime is self-hosted on a Kubernetes cluster. Postgres, the API, the orchestrator and the operator run in one namespace, and the operator starts each job in a pod of its own, a few at a time.</p>
+<h3 class="rt-h3 rt-h3--sm rt-needs__title">Requirements</h3>
 <ul class="rt-needs">
 <li>A Kubernetes cluster (developed on microk8s)</li>
 <li>An S3 bucket for transcripts, artifacts and attached files</li>
 <li>An Anthropic API key or a Claude Code OAuth token, for Claude Code</li>
 <li>A GitLab or GitHub token for the repos it works on</li>
-<li>Helm 3, kubectl and uv on your machine</li>
+<li>Helm 3, kubectl and uv on the machine that installs it</li>
 <li class="rt-dim-ink">Optional: Linear, to delegate issues</li>
 </ul>
 </div>
 <ol class="rt-howto">
-<li><span class="rt-num" aria-hidden="true">1</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Install <code>srt</code> and make the Secrets</h3>
+<li><span class="rt-num" aria-hidden="true">1</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs"><code>srt</code> and the Secrets</h3>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>git clone https://github.com/christianrichter/shibui-runtime.git
 <span class="rt-ps">$ </span>cd shibui-runtime
 <span class="rt-ps">$ </span>uv tool install --editable .   <span class="rt-cmt"># srt</span></pre></div>
-<p class="rt-note">Then make the env files, the namespace and the Secrets: <a href="{{ 'RUNTIME/' | url }}#environment-variables">Running it, “Environment variables”</a> and <a href="{{ 'RUNTIME/' | url }}#the-secrets">“The Secrets”</a>. <code>srt</code> takes the API’s token from <code>FACTORY_API_TOKEN</code> when that is set, and otherwise from the clone’s <code>docker/.env</code>, so the install is editable.</p></div></li>
-<li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Deploy it to your cluster</h3>
-<p class="rt-note">Write a values file like <code>examples/values.yaml</code>, which holds no workspace, and your workspace as a <code>Workspace</code> file like <code>examples/workspaces/example.yaml</code>, beside the folder that holds your <code>playbooks/</code>. Check them, install the published chart, then apply the <code>Workspace</code>. Put your values file, your folder and its <code>Workspace</code> file in place of the example’s.</p>
+<p class="rt-note">The env files, the namespace and the Secrets come next: <a href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/RUNTIME.md#environment-variables">the operations guide, “Environment variables”</a> and <a href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/RUNTIME.md#the-secrets">“The Secrets”</a>. <code>srt</code> takes the API’s token from <code>FACTORY_API_TOKEN</code> when that is set, and otherwise from the clone’s <code>docker/.env</code>, so the install is editable.</p></div></li>
+<li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">The deployment</h3>
+<p class="rt-note">A deployment has a values file like <code>examples/values.yaml</code>, which holds no workspace, and a <code>Workspace</code> file like <code>examples/workspaces/example.yaml</code>, beside the folder of its own <code>playbooks/</code>. <code>srt conf check</code> checks them, then the published chart is installed and the <code>Workspace</code> applied. The commands use the example’s files.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>uv run srt conf check examples/
 <span class="rt-ps">$ </span>helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version &lt;version&gt; -n factory -f values.yaml
 <span class="rt-ps">$ </span>kubectl -n factory apply --server-side -f examples/workspaces/example.yaml</pre></div>
-<p class="rt-note">The chart’s published versions, for <code>--version</code>, are listed on <a href="https://github.com/christianrichter/shibui-runtime/pkgs/container/charts%2Fshibui-runtime">its package page</a>. The published chart runs the published image, so nothing is built and your values file needs no <code>image</code>; building your own image is in the <a href="https://github.com/christianrichter/shibui-runtime#quick-start">README’s Quick start</a>. <a href="{{ 'RUNTIME/' | url }}">Running it</a> has the Linear adapter’s setup and how to operate it.</p></div></li>
-<li><span class="rt-num" aria-hidden="true">3</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Start a task</h3>
+<p class="rt-note">The chart’s published versions, for <code>--version</code>, are listed on <a href="https://github.com/christianrichter/shibui-runtime/pkgs/container/charts%2Fshibui-runtime">its package page</a>. The published chart runs the published image, so nothing is built and the values file needs no <code>image</code>; building an image is in the <a href="https://github.com/christianrichter/shibui-runtime#quick-start">README’s Quick start</a>. <a href="https://github.com/christianrichter/shibui-runtime/blob/master/docs/RUNTIME.md">The operations guide</a> has the Linear adapter’s setup and how to operate the factory.</p></div></li>
+<li><span class="rt-num" aria-hidden="true">3</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">A first task</h3>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>kubectl -n factory port-forward svc/api 8000:8000</pre></div>
-<p class="rt-note">It makes the API reachable at <code>srt</code>’s default URL, <code>http://127.0.0.1:8000</code>, and keeps running: start the task in another terminal.</p>
+<p class="rt-note">It makes the API reachable at <code>srt</code>’s default URL, <code>http://127.0.0.1:8000</code>, and keeps running, so the task starts from another terminal.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp "Add a --json flag" \
     --playbook software-change
 <span class="rt-ps">$ </span>srt follow &lt;task id&gt;</pre></div>
