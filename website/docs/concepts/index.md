@@ -32,5 +32,11 @@ Some concepts are not resources:
 - **Gate:** an approval a playbook requires before a job may start. Code enforces it.
 - **Session:** a Claude Code conversation that a later job can continue, or that starts fresh.
 
-A playbook describes a workflow; a task is one run of it. In `srt` and Linear a `PlaybookRun` is called a task, and its
-name is the task's ID.
+A playbook describes a workflow; a task is one run of it. These pages, `srt` and Linear speak of tasks and jobs, and
+`PlaybookRun` and `FactoryJob` are their resources on the cluster. The two pairs differ in two ways:
+
+- **A task outlives its `PlaybookRun`.** The `PlaybookRun`'s name is the task's ID. A while after the task ends, the
+  operator deletes it with its messages and `FactoryJob` resources, and the task stays in the record, where `srt show`
+  still finds it.
+- **A job can have more than one `FactoryJob`.** Each `FactoryJob` is one attempt at its job, named
+  `<job id>-a<attempt>`: a lost job that is retried keeps its ID and gets a second one.

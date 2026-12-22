@@ -1,8 +1,8 @@
 # Jobs
 
-A job is one step of a task: one run of one template, as one `FactoryJob` resource, one Kubernetes Job and its pod,
-and one headless Claude Code session (`claude -p`). It gets everything it needs in its spec, does its work, hands back
-a result and exits.
+A job is one step of a task: one run of one template, as a `FactoryJob` resource with a Kubernetes Job and its pod, and
+one headless Claude Code session (`claude -p`). It gets everything it needs in its spec, does its work, hands back a
+result and exits.
 
 ## The job queue
 
@@ -56,7 +56,8 @@ A job ends with:
 
 The operator reports the end to the orchestrator, which checks the result against a hash in the outcome and asks the
 router for the next step. A job that ends without an outcome (a crash, a killed pod, a time limit) is lost; it is
-retried if its template allows it, and otherwise the router decides what follows.
+retried if its template allows it, as the same job with a second `FactoryJob` (`<job id>-a2`), and otherwise the router
+decides what follows.
 
 ## Watching a job
 
