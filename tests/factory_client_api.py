@@ -9,7 +9,7 @@ the `fake_api` fixture (tests/conftest.py) checks at teardown: a request shape t
 where a client turns the refusal into a notice. Only then does a scripted refusal (`refuse`) apply. Its answers are
 built through the API's response models, so they keep the API's shape.
 
-- `tasks`: GET /tasks, with `id_prefix`, `state` and `limit` honoured.
+- `tasks`: GET /tasks, with `id_prefix`, `state`, `repo` and `limit` honoured.
 - `details`: GET /tasks/{id} by task ID: an answer, or a list of successive answers whose last one repeats; 404 for
   another task.
 - `decisions`: GET /tasks/{id}/decisions by task ID (none for a task without them).
@@ -168,10 +168,13 @@ class FakeApi:
     def _listed(self, params: httpx.QueryParams) -> list[Any]:
         prefix = params.get('id_prefix')
         states = params.get_list('state')
+        repos = params.get_list('repo')
         found = [
             task
             for task in self.tasks
-            if (not prefix or str(task['id']).startswith(prefix)) and (not states or task['state'] in states)
+            if (not prefix or str(task['id']).startswith(prefix))
+            and (not states or task['state'] in states)
+            and (not repos or task['repo'] in repos)
         ]
         return [_dumped(TaskSummary, task) for task in found[: int(params.get('limit', 50))]]
 

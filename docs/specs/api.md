@@ -247,10 +247,11 @@ lists their repos (D37).
   R48).
 - **R6** Removed (M9's cleanup, [contracts](contracts.md) D29): `POST /tasks` creates a `PlaybookRun` (R27) and writes
   no row.
-- **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
-  at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
-  event takes), creation and last change. M3: and its playbook. M4: and its `linear_issue`, `null` without one
-  ([linear](linear.md) R40). It reads the tasks alone, none of their jobs (R8).
+- **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable), `repo` (repeatable, the task's repo name
+  exactly) and `id_prefix`, at most `limit` (default 50, at most 500). Each task with its ID, repo, ref, state, phase,
+  question, cost, `status_seq` (the `seq` its next status event takes), creation and last change. M3: and its playbook.
+  M4: and its `linear_issue`, `null` without one ([linear](linear.md) R40). It reads the tasks alone, none of their jobs
+  (R8).
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
   in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration and warnings;

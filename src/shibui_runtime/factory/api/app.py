@@ -535,12 +535,13 @@ def create_app(deps: Deps, *, token: str) -> FastAPI:
     @app.get('/tasks')
     async def list_tasks(
         state: Annotated[list[c.TaskState] | None, Query()] = None,
+        repo: Annotated[list[str] | None, Query()] = None,
         id_prefix: Annotated[str | None, Query(pattern=r'^[0-9a-fA-F-]{1,36}$')] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> list[TaskSummary]:
         """R7; (M9, R29) only the tasks Postgres holds."""
         async with deps.store.transaction() as tx:
-            tasks = await tx.list_tasks(states=state or (), id_prefix=id_prefix, limit=limit)
+            tasks = await tx.list_tasks(states=state or (), repos=repo or (), id_prefix=id_prefix, limit=limit)
         return [task_summary(t) for t in tasks]
 
     @app.get('/tasks/{task_id}')

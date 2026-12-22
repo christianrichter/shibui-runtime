@@ -1020,6 +1020,18 @@ async def test_id_prefix_on_a_uuid(store: Store) -> None:
             await tx.list_tasks(id_prefix='a%')
 
 
+async def test_list_tasks_keeps_the_repos_named(store: Store) -> None:
+    """api R7."""
+    first = await add_task(store, repo='alpha')
+    beta = await add_task(store, later(1), repo='beta', state='done')
+    await add_task(store, later(2), repo='gamma')
+    last = await add_task(store, later(3), repo='alpha', state='done')
+    async with store.transaction() as tx:
+        assert [t.id for t in await tx.list_tasks(repos=['alpha', 'beta'])] == [last, beta, first]
+        assert [t.id for t in await tx.list_tasks(repos=['alpha', 'beta'], states=['done'])] == [last, beta]
+        assert await tx.list_tasks(repos=['delta']) == []
+
+
 async def test_nul_is_replaced_before_it_is_written(store: Store) -> None:
     task = await add_task(store, question='why\x00', template={'prompt\x00': 'a\x00b'})
     job = job_row(task, failure_detail='stderr \x00 end', result={'k\x00': ['v\x00']}, warnings=['w\x00'])

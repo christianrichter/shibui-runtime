@@ -125,9 +125,9 @@ that runs on the host; from M11 there is no TUI (D21).
   package's own path, which is the checkout's only in an editable install. It talks to the global `--api-url`, or else
   `FACTORY_API_URL` (default `http://127.0.0.1:8000`), and sends `source` `api`.
 - **R2** The commands:
-  - `srt tasks [--state <state>]... [--limit <n>]`: a line per task, newest first, at most `--limit` (1 to 500, default
-    50, [api](api.md) R7; another value is a usage error): its 8 hex digits, state, repo, age, cost, and its question
-    when it waits.
+  - `srt tasks [--state <state>]... [--repo <name>]... [--limit <n>]`: a line per task, newest first, at most `--limit`
+    (1 to 500, default 50, [api](api.md) R7; another value is a usage error): its 8 hex digits, state, repo, age, cost,
+    and its question when it waits. `--repo` keeps the tasks of the repos named, each name matched exactly.
   - `srt show <id>`: the task's timeline ([api](api.md) R8): each job with its state, its two sessions labelled (the one
     its spec writes to, and the one it reported, which `session pull` can fetch), cost, result (indented JSON) and
     failure; the messages. M3: also the playbook, the phase and the spec, each job's template, the job a question,
