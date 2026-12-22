@@ -49,8 +49,8 @@ A template is one kind of job, such as `shape`, `plan` or `review`. Its front ma
 - the time and turn limits;
 - which fields of the result the router sees.
 
-The rest of the file is the prompt, rendered with what the task needs from earlier jobs. Beside it, `<template>.schema.json`
-is the shape of the job's result, which Claude Code returns as structured output.
+The rest of the file is the prompt, rendered with what the task needs from earlier jobs. Beside it,
+`<template>.schema.json` is the shape of the job's result, which Claude Code returns as structured output.
 
 ## The router and the guards
 

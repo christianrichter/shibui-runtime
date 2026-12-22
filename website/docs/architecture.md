@@ -47,19 +47,19 @@ The factory's resources are in the API group `shibui-runtime.crichter.io/v1alpha
 | `Playbook` | A kind of work: its job templates, limits, approvals and the rules the router follows | The Helm chart for the built-in ones, `kubectl` for a workspace's own |
 | `Workspace` | The repos a task can target, the repos its jobs only read, an MCP server catalog and rules | `kubectl` |
 | `PlaybookRun` | One task: a playbook run on one repo | The API, or `kubectl` |
-| `RunMessage` | A reply, an approval or a cancel, owned by its run | The API, or `kubectl` |
-| `FactoryJob` | One attempt at one job, owned by its run. Those waiting for a free slot are the job queue | The operator, from the orchestrator's answer |
+| `RunMessage` | A reply, an approval or a cancel, owned by its task's `PlaybookRun` | The API, or `kubectl` |
+| `FactoryJob` | One attempt at one job, owned by its task's `PlaybookRun`. Those waiting for a free slot are the job queue | The operator, from the orchestrator's answer |
 | `JobResult` | A finished job's structured result | The operator; the worker's sidecar fills it |
 
-Whoever creates a resource writes its spec; the operator alone writes its status. A cancel deletes the run's
-jobs, which stops their pods.
+Whoever creates a resource writes its spec; the operator alone writes its status. A cancel deletes the task's
+`FactoryJob` resources, which stops their pods.
 
 ## A task, end to end
 
 1. A client submits a task, and the API creates its `PlaybookRun`. With access to the cluster, `kubectl apply` does the
    same.
-2. The operator calls the orchestrator with the run. The orchestrator records the task, renders the playbook's first
-   job and answers with the `FactoryJob` that should exist, which the operator creates.
+2. The operator calls the orchestrator with the `PlaybookRun`. The orchestrator records the task, renders the playbook's
+   first job and answers with the `FactoryJob` that should exist, which the operator creates.
 3. When a slot is free, the operator starts the job's Kubernetes Job and hands the worker its job as a file.
 4. The worker clones the repo and runs Claude Code. At the end it uploads the transcript and artifacts to S3, its
    sidecar writes the result into the `JobResult`, and the worker exits with its outcome as its termination message.

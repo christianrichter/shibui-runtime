@@ -2,7 +2,7 @@
 
 One real task, followed from a Linear issue to a merged pull request. GAM-503 asked for a `--repo` filter on
 `srt tasks`, and ran on December 22, 2026, with the `software-change` playbook on the factory's own repo. Every
-screenshot below is from that run; its result is
+screenshot below is from that task; its result is
 [pull request #86](https://github.com/christianrichter/shibui-runtime/pull/86).
 
 From the delegation to a pull request ready for review took about 35 minutes, about 16 of them waiting for the two
@@ -112,8 +112,8 @@ b9c74c02-a4d8-468c-bbc6-2227ff34f9df-a1   new       Succeeded
 9276a66c-d8e8-4175-89af-65acb5460c3f-a1   new       Succeeded
 ```
 
-The five jobs are `shape`, `plan`, `implement`, `review` and `report`, in that order: `implement` resumed the plan's
-session, and the review started a new one.
+The five jobs are `shape`, `plan`, `implement`, `review` and `report`, in that order, and the `-a1` in each name is the
+job's first attempt: none had to be retried. `implement` resumed the plan's session, and the review started a new one.
 
 ## Every decision has a reason
 

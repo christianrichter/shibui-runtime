@@ -21,6 +21,10 @@ and is not on the site; the pages link it on GitHub.
 - **The pages describe; they never address the reader.** No "you" or "your", and no imperative outside a command
   example or a button. A sentence's subject is a part of the factory, a resource, or a role: a person, a client, a
   deployment.
+- **Task and job in prose, the resources in code.** "Task" and "job" are what a person starts, follows and approves, as
+  `srt`, Linear and the pull requests say. `PlaybookRun` and `FactoryJob`, always in backticks, appear only where the
+  text is about the Kubernetes objects: `kubectl`, the operator, a status, an owner. A task is never a "run". The two
+  pairs differ, as Concepts says: a task outlives its `PlaybookRun`, and a job can have several `FactoryJob` attempts.
 - **Links to `docs/` go to GitHub,** `https://github.com/christianrichter/shibui-runtime/blob/master/docs/...`, since
   `docs/` is not on the site. A link to a section of the landing page is a plain relative URL (`../#security`): its
   sections are in `home.html`, and the build checks the anchors of Markdown pages only.

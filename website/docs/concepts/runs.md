@@ -8,7 +8,7 @@ created: what a person says to a running task arrives as a message.
 
 A task starts in one of three ways, and all three take the same path from the `PlaybookRun` on.
 
-**From the command line,** with `srt`, which asks the factory's API to create the run:
+**From the command line,** with `srt`, which asks the factory's API to create the `PlaybookRun`:
 
 ```bash
 srt submit web-app "Add a --json flag to the export command" --playbook software-change
@@ -39,23 +39,26 @@ kubectl -n factory apply -f run.yaml
 kubectl -n factory get pbr
 ```
 
-The operator brings the run to the orchestrator, which checks it as the API does and records the task, or refuses
-it: a refused run shows the reason in its status.
+The operator brings the `PlaybookRun` to the orchestrator, which checks it as the API does and records the task, or
+refuses it: a refused `PlaybookRun` shows the reason in its status.
 
 ## A task's life
 
 A task is `running` while a job runs or a decision is due, `waiting` while a question for a person is open, and in the
 end `done`, `failed` or `cancelled`. Its phase is the playbook's name for the current step, such as `shape` or `review`.
-`kubectl get pbr` shows each run's playbook, repo, cost, phase and step; `srt show` shows its whole timeline: each job
+`kubectl get pbr` shows each task's playbook, repo, cost, phase and step; `srt show` shows its whole timeline: each job
 with its result and cost, each message, and each decision with its reason.
 
 After each event the router picks the next step ([Playbooks](playbooks.md#the-router-and-the-guards)): another job, a
 question, or the end of the task. A task stops and asks a person when a job has a question, a gate needs an approval, a
 limit is reached, or something fails.
 
+A while after a task ends, the operator deletes its `PlaybookRun` with its messages and `FactoryJob` resources. The task
+stays in the record, where `srt show` still finds it.
+
 ## Messages
 
-A message is a `RunMessage` resource that names its run. There are three types:
+A message is a `RunMessage` resource that names its task's `PlaybookRun`. There are three types:
 
 | Type | What it does | From |
 |---|---|---|
@@ -63,11 +66,11 @@ A message is a `RunMessage` resource that names its run. There are three types:
 | `approval` | Approves, or with `approved: false` rejects, the job the open question names; a rejection's text says why | `srt approve`, `srt reject`, the Approve and Reject buttons in Linear |
 | `cancel` | Ends the task; its running job is stopped | `srt cancel`, Stop in Linear |
 
-A message's spec can't be changed either, and its status says whether the orchestrator accepted or refused it.
-Approvals are taken only while the task waits. A reply also reaches a task that is done or failed, for a limited time
-after its end, and continues it on its branch and merge request.
+A message's spec can't be changed either, and its status says whether the orchestrator accepted or refused it. Approvals
+are taken only while the task waits. A reply also reaches a task that is done or failed, as long as its `PlaybookRun` is
+still on the cluster, and continues it on its branch and merge request.
 
-A message applied with `kubectl` names the run by its name:
+A message applied with `kubectl` names the task's `PlaybookRun` in `run`:
 
 ```yaml
 apiVersion: shibui-runtime.crichter.io/v1alpha1
@@ -83,5 +86,5 @@ spec:
 
 ## Cancelling
 
-A cancel deletes the run's `FactoryJob`s at once. Each running worker stops, uploads what it has and exits, and the
-orchestrator records the cancel. Deleting the `PlaybookRun` itself cancels a task that hasn't ended.
+A cancel deletes the task's `FactoryJob` resources at once. Each running worker stops, uploads what it has and exits,
+and the orchestrator records the cancel. Deleting the `PlaybookRun` itself cancels a task that hasn't ended.
