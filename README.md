@@ -145,9 +145,10 @@ made from `.env.linear`, and another install. The Linear app, its webhook, the h
 
 ## Support, security and license
 
-- **Support:** shibui-runtime is maintained as its author needs it. Issues are welcome; there are no promises, no
-  response times and no roadmap.
-- **Security:** a vulnerability is reported as [SECURITY.md](SECURITY.md) says, not in a public issue.
+- **Support:** issues, questions and ideas are welcome. shibui-runtime is maintained on a best-effort basis: every issue
+  gets read, and is answered and accommodated as well as time allows.
+- **Security:** vulnerabilities are best reported privately, as [SECURITY.md](SECURITY.md) describes, rather than in a
+  public issue.
 - **License:** Apache 2.0, in [LICENSE](LICENSE).
 
 ## Development
