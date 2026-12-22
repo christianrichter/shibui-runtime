@@ -13,14 +13,18 @@ flowchart LR
   JR -- router and guards --> PBR
 ```
 
-| Concept | What it is | Resource | Seen in |
+| Concept | What it is | With `srt` and Linear | With `kubectl` |
 |---|---|---|---|
-| [Workspace](workspaces.md) | The repos the factory works on, the repos its jobs only read, the MCP servers they may use, and rules for every job | `Workspace` (`ws`) | `kubectl get ws` |
-| [Playbook](playbooks.md) | A kind of work: its job templates, the rules for what comes next, limits and approvals | `Playbook` (`pb`) | `srt submit --playbook`, a `playbook:<name>` label in Linear |
-| [Task](runs.md) | One run of a playbook on one repo | `PlaybookRun` (`pbr`) | `srt tasks`, `srt show`, a Linear issue's agent session |
-| [Message](runs.md#messages) | A reply, an approval or a rejection, or a cancel, sent to a task | `RunMessage` (`rmsg`) | `srt reply`, `srt approve`, the agent chat in Linear |
-| [Job](jobs.md) | One step of a task: one pod, one headless Claude Code session | `FactoryJob` (`fj`) | `srt show`, a comment on the Linear issue |
-| [Result](jobs.md#outcome-and-result) | What a job hands back, in the shape its template defines | `JobResult` (`jr`) | `srt show` |
+| [Workspace](workspaces.md)<br>`Workspace` (`ws`) | The repos the factory works on, the repos its jobs only read, the MCP servers they may use, and rules for every job | `srt conf check`, to check the files before they are applied | `kubectl get ws`, `kubectl apply` |
+| [Playbook](playbooks.md)<br>`Playbook` (`pb`) | A kind of work: its job templates, the rules for what comes next, limits and approvals | `srt submit --playbook`, `srt playbook render`; a `playbook:<name>` label in Linear | `kubectl get pb`, `kubectl apply` |
+| [Task](runs.md)<br>`PlaybookRun` (`pbr`) | One run of a playbook on one repo | `srt submit`, `srt tasks`, `srt show`; a Linear issue delegated to the factory | `kubectl get pbr`, `kubectl apply` |
+| [Message](runs.md#messages)<br>`RunMessage` (`rmsg`) | A reply, an approval or a rejection, or a cancel, sent to a task | `srt reply`, `srt approve`, `srt reject`, `srt cancel`; the agent chat in Linear | `kubectl get rmsg`, `kubectl apply` |
+| [Job](jobs.md)<br>`FactoryJob` (`fj`) | One step of a task: one pod, one headless Claude Code session | `srt show`, `srt session pull`; a comment on the Linear issue | `kubectl get fj`, `kubectl logs` |
+| [Result](jobs.md#outcome-and-result)<br>`JobResult` (`jr`) | What a job hands back, in the shape its template defines | `srt show` | `kubectl get jr <name> -o yaml` |
+
+`srt` and Linear show the record, which keeps a task after it ends; `kubectl` shows what is on the cluster now, where a
+task's resources go a while after it ends. So `srt` and Linear are the way to work with tasks, and `kubectl` the way to
+run the factory: its playbooks and workspaces, and what its jobs are doing.
 
 Some concepts are not resources:
 
