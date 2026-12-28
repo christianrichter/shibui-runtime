@@ -515,12 +515,10 @@ Integration runs:
   refuse a URL whose database isn't `factory_test`, so the factory's own is never touched. Each test runs in a
   transaction that is rolled back, so no test sees another's rows; a test over a pool of its own (R5, R27) commits
   nothing.
-- **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
-  image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
-  reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
-- **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
-  image that carries it; the jobs of [playbooks](playbooks.md) I2 get the own costs D8's rule gives from their recorded
-  totals, and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again.
+- **I3** (M3) Done: it needed the factory's record of M2's tasks before `0002`, which is gone; its result is in the
+  description of GitLab merge request !70, merged as `1cb7c52`.
+- **I4** Done: it needed the factory's record before `0003`, which is gone; its result is in the description of GitLab
+  merge request !74, merged as `ffa1e3e`.
 
 ## Stops
 
