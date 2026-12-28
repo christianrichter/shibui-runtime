@@ -2,16 +2,15 @@
 
 - **Milestone:** M2; M3 (a task's playbook, the decisions). M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
-  (the token, k8s). M7 (a job spec's limit, the queued jobs from Postgres). M8 (a job's lease and `factory.results` go
-  at M8's cleanup, [contracts](contracts.md) D20). M9 (a task as a `PlaybookRun` and each reply, approval or cancel a
-  `RunMessage`, which the API creates; the status stream from Postgres; the workers' broker account; a Kubernetes token
-  of its own). M10 (a workspace's playbooks read from the record). M11 (no broker: the stream holds the status events
-  alone, no `GET /queues`, no workers' broker account; [contracts](contracts.md) D33, D34). M12 (a task's repo checked
-  against the record's workspaces, `GET /repos`).
+  (the token, k8s). M7 (a job spec's limit). M9 (a task as a `PlaybookRun` and each reply, approval or cancel a
+  `RunMessage`, which the API creates; the status stream from Postgres; a Kubernetes token of its own). M10 (a
+  workspace's playbooks read from the record). M11 (no broker: the stream holds the status events alone, no `GET
+  /queues`, no workers' broker account; [contracts](contracts.md) D33, D34). M12 (a task's repo checked against the
+  record's workspaces, `GET /repos`).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter reads
-  the API's answers with them); from M9 its Kubernetes client in `api/` (R32), and its checks of R5 and R9 to R11's
+  the API's answers with them); its Kubernetes client in `api/` (R32), and its checks of R5 and R9 to R11's
   422s in `src/shibui_runtime/factory/checks.py`, which the orchestrator's run call runs too
   ([orchestrator](orchestrator.md) D46). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md);
   its clients: [clients.md](clients.md).
@@ -21,13 +20,12 @@
 The API is the clients' only way into the factory (DESIGN.md, principle 5). It checks what comes in and creates it as a
 resource, serves the tasks and their timelines from Postgres, and streams each task's status events over server-sent
 events (SSE). It runs on a k8s cluster, reachable on the tailnet ([k8s](k8s.md)), and asks every client for its
-token. From M9 a new task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, which the API creates
-and the [operator](operator.md) brings to the orchestrator, the record's only writer; the API then only reads Postgres,
-the status stream included (D24, D27). From M10 a workspace's playbooks are `Playbook` resources, which the orchestrator
-checks and records; the API reads them from the record when a task names one (D31). From M11 it reaches no broker: a
-job's live output is its worker's log, which the API doesn't read (D33). From M12 a workspace is a `Workspace`
-resource, which the orchestrator checks and records; the API checks a task's repo against the record's workspaces and
-lists their repos (D37).
+token. A new task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, which the API creates and the
+[operator](operator.md) brings to the orchestrator, the record's only writer; the API only reads Postgres, the status
+stream included (D24, D27). A workspace's playbooks are `Playbook` resources, which the orchestrator checks and
+records; the API reads them from the record when a task names one (D31). It reaches no broker: a job's live output is
+its worker's log, which the API doesn't read (D33). A workspace is a `Workspace` resource, which the orchestrator
+checks and records; the API checks a task's repo against the record's workspaces and lists their repos (D37).
 
 ## Decisions
 
@@ -37,16 +35,14 @@ lists their repos (D37).
 - **D2** Removed (Nov 15 2026); the API's reach is [k8s](k8s.md) R7's, its token D16's.
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
-  the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
+  the job from it (Christian, Nov 2 2026). Only a task whose playbook has `task_template` carries one (D14).
 - **D4** Removed (M9's cleanup, [contracts](contracts.md) D29): the API publishes no command; a task and its inputs
   are resources (D24).
 - **D5** The API refuses a job spec above 1 MiB instead of storing its prompt in S3 (Christian, Nov 2 2026); the limit
-  is 256 KiB since M7 (D22). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's inputs, which
+  is 256 KiB (D22). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's inputs, which
   the API puts into S3 with the workers' identity, and by D21 for sessions, which it reads with the same identity.
-- **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
-  state; no replay (proposed with this spec; Christian, Nov 2 2026). From M9 the binding carries the job events
-  alone, and the status events come from the record (D27). From M11 there is no queue and no binding: a stream opens
-  with the task's state, then sends its status events from the record (D33).
+- **D6** SSE: a stream opens with the task's state, then sends its status events from the record (D27), with no queue
+  and no binding (D33); no replay (proposed with this spec; Christian, Nov 2 2026).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
   `default`, a time limit above 3 hours (a worker's deadline is 4.5, [operator](operator.md) D9), a job spec above
   its limit (D5, D22) (proposed with this spec; Christian, Nov 2 2026).
@@ -59,8 +55,7 @@ lists their repos (D37).
 - **D10** Removed (Nov 15 2026).
 - **D11** Replaced by D35 (Dec 18 2026).
 - **D12** FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
-  2026). The API's queue for events, `factory.api.<8 random hex digits>`, went with the broker (M11,
-  [contracts](contracts.md) D33).
+  2026).
 - **D13** Removed (Nov 15 2026); the names on k8s are [k8s](k8s.md) D12's and R3's.
 - **D14** (M3) A new task names a playbook ([playbooks](playbooks.md) D7), or gets the default, `question`; a playbook
   with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026).
@@ -70,7 +65,7 @@ lists their repos (D37).
 - **D16** (M5) A bearer token, one for all clients: the API is on the tailnet, and every pod of the
   cluster reaches it, a job's included, on a cluster that enforces no NetworkPolicy and whose configuration stays as
   it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt` and
-  the Linear adapter send it, until M11 the TUI too (Christian, Nov 9 2026). The token is `docker/.env`'s, made as
+  the Linear adapter send it (Christian, Nov 9 2026). The token is `docker/.env`'s, made as
   Postgres's password is (RUNTIME.md), and never `.env.docker`'s, which every job gets.
 - **D17** (M5) R24's header is read as HTTP reads credentials, `auth-scheme 1*SP token68` (RFC 9110 11.4, which
   replaced RFC 7235 with the same grammar). First the spaces and tabs at the start and the end of the field's value are
@@ -116,8 +111,7 @@ lists their repos (D37).
   call brings them ([orchestrator](orchestrator.md) D45), so the API writes no row ([store](store.md) R36). Its checks
   (R5, R9 to R11) stay, and are advisory: they read the record, which may not hold an input just created, and the
   orchestrator checks every input again, its verdict the one that counts ([orchestrator](orchestrator.md) D46). A task
-  without a run, one made before the switch, takes no input: it gets a 409 (R28) (Christian, Dec 10 2026; from M9's
-  cleanup, [contracts](contracts.md) D29, before which such a task took its input through the outbox). Why: a task
+  without a run, one made before runs, takes no input: it gets a 409 (R28) (Christian, Dec 10 2026). Why: a task
   made through the API and one made with `kubectl apply` take one path, the orchestrator is the record's only writer,
   and the checks still answer `srt` and the Linear adapter at once. It replaces D4's outbox and
   [store](store.md) D4's writes.
@@ -137,12 +131,11 @@ lists their repos (D37).
   (R29), and `srt` R30's close.
 - **D27** (M9) The status stream comes from Postgres: the API sends a followed task's rows of `status_events`
   ([store](store.md) R34), which the orchestrator writes in the transaction of the change each reports
-  ([orchestrator](orchestrator.md) D47), read at least once a second; until M11 the job events came from RabbitMQ
-  beside them (D33) (Christian, Dec 10 2026). It replaces D6's binding of `task.<id>.#` for
-  the status events. Why: the orchestrator has no broker connection ([orchestrator](orchestrator.md) D49); the events,
-  their `seq` and every client stay as they are, and a stream can't miss a status event between its `state` and the rows
-  after it. A watch on the runs was not taken: one status write can stand for several changes, so it can't give each
-  event its `seq`.
+  ([orchestrator](orchestrator.md) D47), read at least once a second (Christian, Dec 10 2026). It replaces D6's
+  binding of `task.<id>.#` for the status events. Why: the orchestrator has no broker connection
+  ([orchestrator](orchestrator.md) D49); the events, their `seq` and every client stay as they are, and a stream can't
+  miss a status event between its `state` and the rows after it. A watch on the runs was not taken: one status write
+  can stand for several changes, so it can't give each event its `seq`.
 - **D28** Removed (M11, [contracts](contracts.md) D33): no broker, so no workers' broker account.
 - **D29** (M9) The API reaches the Kubernetes API with httpx and the token of its own ServiceAccount, `factory-api`
   ([k8s](k8s.md) D43), read from its file for each call, since the kubelet rotates it; its Role allows
@@ -169,12 +162,12 @@ lists their repos (D37).
   job's live output is its worker's log lines ([worker](worker.md) D52), which the API doesn't read, and for which it
   gets no Kubernetes right. The API reaches no broker: its start, `/health` and its streams depend on Postgres alone
   (R2, R3), and it makes no workers' broker account ([contracts](contracts.md) D33) (Christian, Dec 17 2026). Why:
-  since M9's cleanup the broker carried only the live output, best effort, while the API's start depended on it; and
+  the broker had come to carry only the live output, best effort, while the API's start depended on it; and
   streaming a pod's log would take a new right, parsing the worker's lines, and a fallback to S3 once the pod is gone.
   It replaces D6's queue and binding, D8, D12's queue, D20, D27's job events, D28, R17, R19 and R31.
 - **D34** (M11) `GET /queues` goes, and `srt queues` with it ([clients](clients.md) R2) (Christian, Dec 17 2026). Why:
-  without the broker it would hold one count, `jobs.default`, the jobs recorded `queued`, named after a queue gone
-  since M7 (D23); the waiting jobs are `FactoryJob`s, which `kubectl get fj` shows. It replaces D23 and R14.
+  without the broker it would hold one count, `jobs.default`, the jobs recorded `queued`, named after a queue that is
+  gone (D23); the waiting jobs are `FactoryJob`s, which `kubectl get fj` shows. It replaces D23 and R14.
 - **D35** A new task's field that nobody knows gets a 422 that names it: at the top of `POST /tasks`, whatever the
   playbook, from the request's model (R4); inside a job template's `tools` and `limits`, named with its path (for
   example `tools.disallowed`), from R5's check against the contracts' `ToolPolicy` and `Limits`; `result_schema`, a
@@ -206,9 +199,9 @@ lists their repos (D37).
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `FACTORY_API_PORT` (default 8000)
-  and, from M5, `FACTORY_API_TOKEN` (R24); for a task's inputs and the sessions (R26), `FACTORY_S3_BUCKET`,
+  and `FACTORY_API_TOKEN` (R24); for a task's inputs and the sessions (R26), `FACTORY_S3_BUCKET`,
   `AWS_REGION` and the AWS credentials ([inputs](inputs.md) R2). It listens on all interfaces of its container; from
-  outside the cluster only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8). From M9 also its pod's
+  outside the cluster only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8). Also its pod's
   ServiceAccount token, CA and namespace, read as R32 says; `FACTORY_API_RUNS`, which an older chart set, isn't read,
   and any value of it is ignored ([contracts](contracts.md) D29). (M11) `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and
   `FACTORY_WORKER_AMQP_URL` aren't read either, and a value still set is ignored (D33); nor, from Dec 18 2026, are
@@ -223,8 +216,8 @@ lists their repos (D37).
 ### Tasks
 
 - **R4** (M3) `POST /tasks` takes `playbook` (D14; default `question`, also for an empty name, D36) and
-  `source` (`tui`, `web`, `linear`, `api` or `kubectl`, the contracts' values; default `api`; `linear` from M4,
-  [linear](linear.md) R40; `kubectl` from M9, [contracts](contracts.md) D26). M4: an optional `linear_issue`, for every
+  `source` (`tui`, `web`, `linear`, `api` or `kubectl`, the contracts' values; default `api`; `linear`:
+  [linear](linear.md) R40; `kubectl`: [contracts](contracts.md) D26). M4: an optional `linear_issue`, for every
   playbook, `job` included ([linear](linear.md) D13, R40): the task's Linear issue, stored on the task and never
   changed afterwards ([store](store.md) R21), and not a field of a job template. For a playbook with `task_template`
   ([playbooks](playbooks.md) R2), the rest is a template (D3): `repo`, `ref` (default `master`), `prompt`,
@@ -235,8 +228,8 @@ lists their repos (D37).
   template. Optional `files`, for every playbook, and not a field of a job template either ([inputs](inputs.md) R1,
   R4). Any other field is refused by the request's model, with FastAPI's 422 naming it, before R25's lookup: nothing
   is uploaded or created (D35). (M9) The task is a `PlaybookRun` (R27).
-- **R5** The checks of D7, each a 422 with its reason: the playbook is, from M10, one the record holds with a current
-  version (R33; the reason names them; until Dec 18 2026 a built-in one too, D36); the repo is, from M12, a target of a
+- **R5** The checks of D7, each a 422 with its reason: the playbook is one the record holds with a current
+  version (R33; the reason names them; until Dec 18 2026 a built-in one too, D36); the repo is a target of a
   workspace the record holds with a current version (R34; the reason names them). For a playbook with `task_template`:
   `tools` and `limits` hold no field that `ToolPolicy` and `Limits` don't know, the reason naming each such field with
   its path (D35); the pool is `default`, the only one; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from
@@ -260,11 +253,7 @@ lists their repos (D37).
   each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each
   with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost, duration and
   time, without its input and output (R23). An unknown task: 404. The task and its timeline are read in one read-only
-  transaction, one snapshot ([store](store.md) R27), here and for R15's `state`. Accepted (Christian, Dec 9 2026), as
-  [store](store.md) R30 recorded the same window for 0009: until the same rollout replaces it, a `linear` pod of the
-  image before M8's cleanup, whose job model requires `lease_until`, `last_heartbeat_at` and `heartbeat_s`, can't read
-  a new `api` pod's timeline, which no longer carries them ([store](store.md) R33): its reads of a timeline fail for
-  now, and its prompts wait for its next sweep ([linear](linear.md) R8, R10). Accepted the same way (Christian, Dec 18
+  transaction, one snapshot ([store](store.md) R27), here and for R15's `state`. Accepted (Christian, Dec 18
   2026): R7's tasks and this timeline no longer carry the task's latest job, which no client read, with no field kept
   in its place; until the same rollout replaces it, a `linear` pod of the image before, whose `TaskSummary` and
   `TaskDetail` require it, can't read a new `api` pod's task list or timeline: its reads fail for now and are tried
@@ -294,8 +283,8 @@ lists their repos (D37).
   ([orchestrator](orchestrator.md) R9).
 - **R11** `POST /tasks/{id}/cancel` (`reason`, `source`): 409 for a cancelled task, 422 for a reason above 64 KiB of
   UTF-8; otherwise R28's `RunMessage`, the reason as its text; 202 (R25).
-- **R12** R9 to R11 answer 404 for an unknown task, from M9 one Postgres doesn't hold and no run has (R29). Their
-  checks read the task's committed state, or R29's for a task not yet recorded, and from M9 they are advisory (D24);
+- **R12** R9 to R11 answer 404 for an unknown task, one Postgres doesn't hold and no run has (R29). Their
+  checks read the task's committed state, or R29's for a task not yet recorded, and they are advisory (D24);
   the orchestrator checks again when the operator's call brings the message, since the state can change meanwhile
   ([orchestrator](orchestrator.md) R8 to R10, R50). R28 makes their writes, and gives a task without a run its 409.
 - **R13** Removed (M9's cleanup, [contracts](contracts.md) D29): no outbox; the API publishes no command.
@@ -522,8 +511,8 @@ R28's 409, one request after another) also over a `PgStore` on Postgres in CI, a
 - **A11** `tests/test_factory_api_sessions.py`, `tests/test_factory_api.py`: R26 and D21, R24 on R26's routes included,
   offline.
 - **A12** (M9) `tests/test_factory_api.py`: R1, R2, R4, R5, R7 to R12, R15, R20, R25, R27 to R30 and R32, D24 to D27
-  and D29, and from M9's cleanup R28's 409 and `FACTORY_API_RUNS` ignored, from M11 the broker's variables ignored
-  (R1), with a fake of the Kubernetes client, offline; R30's read of `status_events` also on Postgres in CI.
+  and D29, R28's 409, and `FACTORY_API_RUNS` and the broker's variables ignored (R1), with a fake of the Kubernetes
+  client, offline; R30's read of `status_events` also on Postgres in CI.
 - **A13** (M10) `tests/test_factory_api.py`: R2's and R5's M10 parts, R33, D31 and D36, with the record's playbooks in
   the in-memory store, offline; R33's reads of `playbooks` and `playbook_versions` also on Postgres in CI.
 - **A14** (M12) `tests/test_factory_api.py`: R2's and R5's M12 parts, R34, R35 and D37, with the record's workspaces in
@@ -537,9 +526,7 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
   `GET /tasks/{id}` shows the timeline, the job with its result and cost, and the messages.
 - **I3** Removed (Nov 15 2026).
 - **I4** Removed (M11, D33): no binding.
-- **I5** (M11) On a deployment after M11's step 3 ([contracts](contracts.md) D34), with RabbitMQ still up: `srt follow`
-  of a running task shows its `state` and its status events, nothing of its job's live output, and ends at the task's
-  end; `GET /health` answers 200 with nothing down.
+- **I5** (M11) Done: it needed RabbitMQ beside the new API, which is gone; its result is in its MR's description.
 
 ## Stops
 
