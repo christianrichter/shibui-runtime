@@ -918,7 +918,8 @@ Christian's, Dec 21 2026:
 - High availability: one replica of each; a node that fails takes what runs on it along until it is back, Postgres
   included (D13).
 - Terraform for the AWS resources ([worker](worker.md) D17).
-- Pools other than `default`, `command` jobs, a node outside the cluster (M6).
+- Pools other than `default` and `command` jobs (later); a node outside the cluster, which a job reaches over SSH
+  (DESIGN.md "Milestones", M6).
 - TLS between the factory's pods.
 - `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
   remove them from the file, since nothing in the factory reads them.

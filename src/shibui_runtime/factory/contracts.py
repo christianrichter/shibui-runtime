@@ -232,7 +232,7 @@ class ClaudeJob(_Message):
         return self
 
 
-# One variant until command jobs come (a pool on a node outside the cluster, M6); adding a variant is an additive
+# One variant: command jobs come later, if a step doesn't fit a job (contracts D5); adding a variant is an additive
 # change.
 JobSpec = ClaudeJob
 

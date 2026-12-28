@@ -191,7 +191,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   minutes; each context repo's setup commands ([worker](worker.md) R33) add to that sum.
 - **D10** At most `operator.maxRunning` `FactoryJob`s of a pool are `Starting` or `Running`, 4 by default, the
   starter's limit before it ([k8s](k8s.md) D35); the oldest `Pending` one takes the next slot (Christian, Dec 6 2026).
-  Only the pool `default` exists until M6.
+  Only the pool `default` exists.
 - **D11** The limit holds when JOSDK reconciles several `FactoryJob`s at the same time (Christian, Dec 7 2026). Why:
   two reconciles that each count the pool's `FactoryJob`s from the cache could both take the last slot.
 - **D12** The workers run the chart's image, `<image.repository>:<image.tag>`, given to the operator as a setting
@@ -862,7 +862,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   compatibility holds only between one release's consecutive deploys.
 - A test of D15's compatibility against the previous deploy's `FactoryJob`.
 - An end-to-end test on a kind cluster (D17); a definition that Helm upgrades (D15); pools other than `default`
-  (M6); a NetworkPolicy for the sync call; rotating the sync call's token without restarting the operator and the
+  (later); a NetworkPolicy for the sync call; rotating the sync call's token without restarting the operator and the
   orchestrator.
 - (M8b) A ServiceAccount, Role or admission policy per job that limits a sidecar to its own `JobResult`
   ([k8s](k8s.md) D42); checking a `JobResult`'s text, which the orchestrator does

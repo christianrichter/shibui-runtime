@@ -1117,7 +1117,7 @@ matter's (D46).
 
 ## Not in scope
 
-- `.factory/` (D11; M6), command jobs (contracts D5; M6), the Linear adapter and asking in Linear (M4).
+- `.factory/` (D11; M6), command jobs (contracts D5; later), the Linear adapter and asking in Linear (M4).
 - Other playbooks (a backfill, a QA run): each is a new folder later, with no code change (DESIGN.md "Goal").
 - Relaxing the plan approval per repo (DESIGN.md "Guards": once the factory has earned it).
 - (M10) Pinning a task to its playbook's version: a task's next decision uses the version current then
