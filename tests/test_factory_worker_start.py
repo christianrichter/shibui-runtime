@@ -1,7 +1,8 @@
 """Worker A7: the configuration check exits with 3 before the job is read (R1, R2), `FACTORY_RESULT_DIR` among the
 required variables, and the variables that went ignored; R3's environment. A23: the job file's variable, and a job file
 that can't be read (R5, D42). A13 and R23: the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby
-3.4 (D39), the JDK 25 (D44). A24: the alive file from the start (R37, D46). A27: no broker (R1, R2, D52)."""
+3.4 (D39), the JDK 25 (D44). A24: the alive file from the start (R37, D46). A27: no broker (R1, R2, D52). A12: R32's
+environment, without credentials and with them."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import ConfigError
 from shibui_runtime.factory.worker.config import claude_env
+from shibui_runtime.factory.worker.config import job_env
 from shibui_runtime.factory.worker.job import EXIT_CONFIG
 from shibui_runtime.factory.worker.job import EXIT_INVALID
 from shibui_runtime.factory.worker.job import Worker
@@ -451,6 +453,43 @@ def test_claude_env_with_the_api_key() -> None:
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
         'DISABLE_AUTOUPDATER': '1',
     }
+
+
+# R32: a variable for each of SECRET_SUFFIXES' endings, two of them shorter than R19's shortest secret, and variables
+# with none of the endings
+CREDENTIAL_NAMED = {
+    'EXAMPLE_TOKEN': 'example-token-value',
+    'EXAMPLE_KEY': 'k',
+    'EXAMPLE_SECRET': 's',
+    'EXAMPLE_PASSWORD': 'example-password-value',
+}
+NOT_CREDENTIAL_NAMED = {'EXAMPLE_URL': 'https://example.com/', 'HOME': '/home/factory', 'PATH': '/usr/bin'}
+CLAUDE_CODE_VARIABLES = {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1', 'DISABLE_AUTOUPDATER': '1'}  # R15
+
+
+@pytest.mark.parametrize(
+    'credential',
+    [('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret'), ('ANTHROPIC_API_KEY', KEY)],
+    ids=['oauth-token', 'api-key'],
+)
+def test_without_credentials_every_credential_named_variable_is_dropped(credential: tuple[str, str]) -> None:
+    """R32, D22; R3, R15: Claude Code still gets the credential given."""
+    name, value = credential
+    env = {**WITHOUT_CREDENTIAL, name: value, **CREDENTIAL_NAMED, **NOT_CREDENTIAL_NAMED}
+    assert job_env(env, credentials=False) == NOT_CREDENTIAL_NAMED
+    assert claude_env(Config.from_env(env), env, credentials=False) == {
+        **NOT_CREDENTIAL_NAMED,
+        name: value,
+        **CLAUDE_CODE_VARIABLES,
+    }
+
+
+def test_with_credentials_the_credential_named_variables_stay() -> None:
+    """R32, D22."""
+    env = {**ENV, **CREDENTIAL_NAMED, **NOT_CREDENTIAL_NAMED}
+    kept = {'GITHUB_TOKEN': 'gh-secret', 'GITLAB_TOKEN': 'gl-secret', **CREDENTIAL_NAMED, **NOT_CREDENTIAL_NAMED}
+    assert job_env(env) == kept
+    assert claude_env(config(), env) == {**kept, 'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret', **CLAUDE_CODE_VARIABLES}
 
 
 async def test_claude_version() -> None:

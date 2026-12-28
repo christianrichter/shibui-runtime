@@ -115,7 +115,7 @@ job that ended without an outcome is retried as `retry` says.
 | `limits` | Yes | `timeout_s`, required, and optionally `max_turns` and `max_budget_usd` |
 | `ref` | No | The ref the job starts from, a Jinja2 template like the prompt; the task's ref by default |
 | `model`, `effort` | No | The job's model and effort; the image's defaults without them |
-| `tools` | No | `permission_mode`, `allowed_tools` and `disallowed_tools`; `mcp_servers`, from the workspace's catalog; `credentials: false` for a job without the forge's token |
+| `tools` | No | `permission_mode`, `allowed_tools` and `disallowed_tools`; `mcp_servers`, from the workspace's catalog; `credentials: false` for a job without the forge's tokens and the deployment's other credentials |
 | `params` | No | The JSON Schema of what the router fills in when it starts this template |
 | `router_fields` | No | The result's fields the router keeps seeing once a later job exists |
 | `user_field` | No | The result's field shown as it is with the question, when the task waits after this job |

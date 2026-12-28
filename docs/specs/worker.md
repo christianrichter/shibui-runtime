@@ -97,10 +97,17 @@ and the rules (D54).
   gets neither in its environment, and git finds no token: the global config holds none (D32), and the environment lacks
   both (R32). A deny list holds against the commands it names, not against a job with Bash and a token (a `curl` to
   GitLab's API merges as well as `glab mr merge`), and the review job runs any Bash on untrusted diffs and needs no
-  token (Christian, Nov 3 2026; [contracts](contracts.md) D9). Accepted (Christian, Nov 3 2026): `.env.docker`'s other
-  secrets, its X API keys (`X_CONSUMER_KEY`, `X_CONSUMER_SECRET`, `X_BEARER_TOKEN`, `X_ACCESS_TOKEN`,
-  `X_ACCESS_TOKEN_SECRET`) and its email server's password (`MCP_EMAIL_SERVER_PASSWORD`), which nothing in the factory
-  reads, aren't dropped and reach every job, the review job included.
+  token (Christian, Nov 3 2026; [contracts](contracts.md) D9). From Dec 28 2026 such a job lacks every variable whose
+  name ends in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD`, R19's endings (`SECRET_SUFFIXES`), by the name alone,
+  whatever its value's length, the two tokens among them (R32) (Christian, Dec 28 2026): a deployment's other
+  credentials can reach beyond the factory, and the review job runs any Bash on untrusted diffs. Why the endings: a
+  name list per deployment would be a new setting with its own check; the endings are already the factory's rule for
+  what is a secret, and an MCP entry's variable must have one (D31). Accepted (Christian, Nov 3 2026; narrowed Dec 28
+  2026):
+  `.env.docker`'s other secrets, such as its X API keys (`X_CONSUMER_KEY`, `X_CONSUMER_SECRET`, `X_BEARER_TOKEN`,
+  `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`) and its email server's password (`MCP_EMAIL_SERVER_PASSWORD`), which
+  nothing in the factory reads, reach every job with credentials; a job without credentials doesn't get them. It is no
+  boundary: a job's tool can still read the worker's environment (D18).
 - **D23** Removed (M9's cleanup, D51): the worker declares no status queue.
 - **D24** The worker creates `local_state/` in every clone, as an empty directory, so a job's scratch files have their
   place ([playbooks](playbooks.md) D47) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`;
@@ -179,14 +186,16 @@ and the rules (D54).
     [store](store.md) R42). `NAME` is a variable of the workers' environment, a key of `factory-env-docker`
     ([k8s](k8s.md) R9), but not one starting with `AWS_` or `FACTORY_`, which D18 keeps from Claude Code, nor
     `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code's credential, which no server gets (the one given
-    reaches Claude Code, D18), nor `GITHUB_TOKEN` or `GITLAB_TOKEN`, which a job without credentials lacks (R32). Claude
-    Code fills it in from its environment when it reads `--mcp-config` (R14), and sends the text `${NAME}` as it is when
-    the variable is missing (Claude Code 2.1.353, checked Dec 20 2026: the job ran on, the server listed as `failed` in
-    its `init` event), so a server that asks for the secret refuses it, and the job runs without that server's tools. A
-    name ends in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD`, so that R19 keeps its value, of at least 8 characters, out
-    of what the worker writes. Every job gets the variable, as it gets D22's other secrets. Nothing checks an entry for
-    a secret written out (Christian, Dec 20 2026). Why: from M12 the catalog is the record's and every job's spec's, no
-    longer a file mounted into the workers alone.
+    reaches Claude Code, D18), nor `GITHUB_TOKEN` or `GITLAB_TOKEN`, the forge's tokens (R4). Claude Code fills it in
+    from its environment when it reads `--mcp-config` (R14), and sends the text `${NAME}` as it is when the variable is
+    missing (Claude Code 2.1.353, checked Dec 20 2026: the job ran on, the server listed as `failed` in its `init`
+    event), so a server that asks for the secret refuses it, and the job runs without that server's tools. A name ends
+    in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD`, so that R19 keeps its value, of at least 8 characters, out of what
+    the worker writes. Every job with credentials gets the variable, as it gets D22's other secrets. Nothing checks an
+    entry for a secret written out (Christian, Dec 20 2026). Why: from M12 the catalog is the record's and every job's
+    spec's, no longer a file mounted into the workers alone. A job without credentials lacks the variable, as it lacks
+    every credential-named one (R32, D22): its server refuses the text `${NAME}`, and the job runs without that
+    server's tools. Accepted (Christian, Dec 28 2026): no workspace's entry names a secret yet.
   - A server's tools work in a headless job only with the allow rule `mcp__<name>`, which allows every tool of the
     server; without it, every call is refused (Claude Code 2.1.316). So the render adds `mcp__<name>` for each of the
     repo's servers ([playbooks](playbooks.md) D43).
@@ -213,8 +222,9 @@ and the rules (D54).
   - Every artifact is redacted too (R20; Christian, Nov 15 2026). The structured output reaches Postgres from the
     redacted `result.json` (D48).
   - R19's list of secrets holds, besides the two tokens and Claude Code's credential, every credential-named variable
-    of the worker's environment (Christian, Dec 18 2026). Why: `.env.docker`'s other secrets reach every job (D22),
-    and went unmasked into the pod's log, the transcript and the artifacts, as when a job runs `env`.
+    of the worker's environment (Christian, Dec 18 2026). Why: `.env.docker`'s other secrets reach every job with
+    credentials (D22), and went unmasked into the pod's log, the transcript and the artifacts, as when a job runs
+    `env`.
 - **D34** Every live line is redacted before it is written (Christian, Nov 15 2026, for the job events; for the live
   lines, Christian, Dec 17 2026): a tool's output in a `tool_result`, from `env` or an error message, can hold a token,
   and the log is read by people and, in a failed worker's tail, by the record (D53).
@@ -731,10 +741,11 @@ and the rules (D54).
   naming the file), or a file that can't be written, fails the job with `setup`, before `make init`.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's steps 1
   to 5 with the credentials (R9's setup environment), then runs `make init` and the rest of the preparation, whose
-  environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`: the branch under review runs its
-  Makefile without them, and R4's helpers answer an empty password (D32). That environment also lacks
-  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`, as every job's setup does (D18), while Claude Code gets the one
-  given (R3, R15). `context.json` records `credentials: false`.
+  environment, like Claude Code's (R15, D18), lacks every variable whose name ends in `_TOKEN`, `_KEY`, `_SECRET` or
+  `_PASSWORD` (R19's endings), whatever its value's length, `GITLAB_TOKEN` and `GITHUB_TOKEN` among them: the branch
+  under review runs its Makefile without them, and R4's helpers answer an empty password (D32). That environment also
+  lacks `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`, as every job's setup does (D18), while Claude Code gets the
+  one given (R3, R15). `context.json` records `credentials: false`.
 
 ### The context repos
 
@@ -938,8 +949,8 @@ Offline, in CI:
 - **A9** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R9 and D24, offline.
 - **A10** Removed (M9's cleanup): R30 and D23 went.
 - **A11** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R10 and R31, offline.
-- **A12** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_context.py`,
-  `tests/test_factory_worker_repo.py`: R9, R32, R33 and D18, offline.
+- **A12** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_start.py`,
+  `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R9, R32, R33 and D18, offline.
 - **A13** `tests/test_factory_worker_start.py`: R23, D26, D28 and D44, offline.
 - **A14** `test_factory_worker_context.py`, `test_factory_worker_command.py`, `test_factory_worker_repo.py` and
   `test_factory_worker_start.py` in `tests/`: R9, R13, R14, R31, R33 and D30, offline.

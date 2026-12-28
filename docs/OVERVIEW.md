@@ -281,12 +281,12 @@ A new kind of work (a backfill, a QA run) is a new folder, not new code.
   (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (its workspace's, such as
   `docs-search` for `shared-lib`, worker D31), never a repo's `.mcp.json`. What a
   task's text has to carry: "Writing a task", above.
-- **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
-  (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
-  the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's
-  token, Postgres's password, Linear's signature, and no ServiceAccount token in its container (its pod's sidecar holds
-  one, out of its reach, which may only patch `JobResult`s; k8s R17, D42). These are deferred with the other security
-  items.
+- **Jobs are not sandboxed.** A job gets git's tokens and `.env.docker`'s other secrets (shape, plan and review get
+  neither, worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and
+  Service of the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the
+  API's token, Postgres's password, Linear's signature, and no ServiceAccount token in its container (its pod's sidecar
+  holds one, out of its reach, which may only patch `JobResult`s; k8s R17, D42). These are deferred with the other
+  security items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker
