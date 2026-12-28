@@ -1,15 +1,13 @@
 # Clients
 
 - **Milestone:** M2; M3 (playbooks, decisions, `srt replay`); M4 (a task's Linear issue in `srt show`,
-  [linear](linear.md) R40); M5 (the API's token); M8 (a job's lease times go at M8's cleanup,
-  [contracts](contracts.md) D20); M10 (`srt playbook render`; `srt conf check --values` without `workspace.playbooks`);
-  M11 (no TUI, D21; `srt follow`'s status lines, D22); M12 (`srt conf check` of a deployment's `Workspace` files, D23;
-  from its cleanup no `--values` and no check of the three files).
+  [linear](linear.md) R40); M5 (the API's token); M10 (`srt playbook render`); M11 (no TUI, D21; `srt follow`'s status
+  lines, D22); M12 (`srt conf check` of a deployment's `Workspace` files, D23).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `follow.py`
   (a task's stream), `show.py` (`srt show`'s timeline and the helpers `short`, `clock` and the age),
-  `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`, from M12 with the orchestrator's check of a
-  `Workspace`, `src/shibui_runtime/factory/workspaces.py`), from M10 `playbook.py` (`srt playbook render`) and
+  `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`, with the orchestrator's check of a
+  `Workspace`, `src/shibui_runtime/factory/workspaces.py`), `playbook.py` (`srt playbook render`) and
   `checkout.py` (the checkout, M5's API token and `srt session pull`'s setting, D14); and
   `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear adapter). The API they use:
   [api.md](api.md).
@@ -17,7 +15,7 @@
 ## The task
 
 Clients talk only to the API (DESIGN.md, principle 5). `srt` is the command line, an HTTP and SSE client of the API
-that runs on the host; from M11 there is no TUI (D21).
+that runs on the host; there is no TUI (D21).
 
 ## Decisions
 
@@ -26,8 +24,7 @@ that runs on the host; from M11 there is no TUI (D21).
 - **D3** Removed (M11, D21): no TUI.
 - **D4** Removed (M11, D21): no TUI.
 - **D5** Replaced by the `question` playbook (Nov 3 2026; [playbooks](playbooks.md) D7, R11).
-- **D6** httpx for HTTP and SSE, and until M11 Textual for the TUI (D21) (proposed with this spec; Christian, Nov 2
-  2026).
+- **D6** httpx for HTTP and SSE (proposed with this spec; Christian, Nov 2 2026).
 - **D7** A command that follows a task ends with an exit code per final state, so that a script can tell them apart: 0
   done, 5 failed, 6 cancelled, 7 waiting (after the spec check; Christian, Nov 2 2026).
 - **D8** `submit --follow` also ends at a `state` that shows the task ended: the API creates a task `running`, so such
@@ -38,7 +35,7 @@ that runs on the host; from M11 there is no TUI (D21).
   live) (proposed with this spec; Christian, Nov 3 2026).
 - **D10** (M3) `srt submit --playbook` names a playbook, and `--template` means `job`; without `--playbook` it names
   none, so the API's default applies ([api](api.md) R4); `srt show` lists the decisions (proposed with this spec;
-  Christian, Nov 3 2026). The TUI's part went at M11 (D21).
+  Christian, Nov 3 2026).
 - **D11** `srt session pull`'s failures end with one line `srt: <what>` on stderr and nothing on stdout, with R4's
   code: 9 when the API answers 404, to the listing or to a file (D19: a session without a transcript in the bucket,
   or a file whose object went between the listing and the read, to the bucket's 90-day lifecycle rule for example),
@@ -97,15 +94,15 @@ that runs on the host; from M11 there is no TUI (D21).
 - **D21** (M11) The TUI goes, `srt tui` with it, and Textual leaves the dependencies (Christian, Dec 17 2026). Nothing
   takes the place of what only the TUI showed: a task's live stream beside the task table, the playbook and the phase
   in the task list, and a result's fields rendered as Markdown. The contracts' `Source` value `tui` stays, for the
-  record's tasks and messages that the TUI sent. Why: the stream pane showed the jobs' live output, which from M11
-  no longer reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which
+  record's tasks and messages that the TUI sent. Why: the stream pane showed the jobs' live output, which no longer
+  reaches the API ([api](api.md) D33); every task is a `PlaybookRun` and each job a `FactoryJob`, which
   `kubectl` and k9s show, a job's live output is its worker's log ([worker](worker.md) D52), and `srt show` prints the
   record; plans and questions are read where the task came from, its Linear issue for one from Linear. It replaces D3,
   D4, D12, D13, D17, D6's Textual and the TUI's parts of D10, D14 and D15.
 - **D22** (M11) `srt follow` prints a task's phase and a job's template on their status lines:
   `[task_status #<seq>] <state> (<phase>)[: <question>]`, the `(<phase>)` only with a phase, and
   `[job_status #<seq>] job <8 hex> <template> attempt <n>: <state>`, the template only when set (Christian, Dec 17
-  2026). Why: from M11 the status events are all a follow prints between its `state`s ([api](api.md) D33), and the
+  2026). Why: the status events are all a follow prints between its `state`s ([api](api.md) D33), and the
   phase and the template are what they tell of a task's progress; `follow.py`'s `event_line` printed neither before.
 - **D23** (M12) `srt conf check <dir>` checks a deployment's `Workspace` files, `<dir>/workspaces/*.yaml`, each a
   `Workspace` manifest ([operator](operator.md) R37), with the orchestrator's own check of a workspace
@@ -120,7 +117,7 @@ that runs on the host; from M11 there is no TUI (D21).
 ### srt
 
 - **R1** The console script `srt` (`[project.scripts]` in `pyproject.toml`), installed on the host with `uv tool
-  install` from the checkout; from M5 an editable install (`uv tool install --editable .`, as the repo's root README
+  install` from the checkout, as an editable install (`uv tool install --editable .`, as the repo's root README
   has it), since `srt` finds the checkout's `docker/.env` (D14), as `srt replay` finds its `.env.docker` (R12), by the
   package's own path, which is the checkout's only in an editable install. It talks to the global `--api-url`, or else
   `FACTORY_API_URL` (default `http://127.0.0.1:8000`), and sends `source` `api`.
@@ -204,10 +201,10 @@ that runs on the host; from M11 there is no TUI (D21).
     folder with the loader's first failure; a pass prints `<dir>: every check passed`. A `<dir>` that isn't a directory
     is a usage error. It doesn't call the API (R13).
 
-    From M12's cleanup `<dir>` holds `workspaces/` and `playbooks/` alone: the three files aren't read, whether or not
-    `<dir>` holds them, and passing `--values` is argparse's usage error (R4: 2) (D23). runtime's tests run it on the
-    fixture workspace `tests/fixtures/factory/conf/` and on `examples/`, whose `workspaces/example.yaml` is the example
-    deployment's `Workspace`.
+    `<dir>` holds `workspaces/` and `playbooks/` alone: `repos.toml`, `mcp-servers.json` and `workspace.md` aren't
+    read, whether or not `<dir>` holds them, and passing `--values` is argparse's usage error (R4: 2) (D23).
+    runtime's tests run it on the fixture workspace `tests/fixtures/factory/conf/` and on `examples/`, whose
+    `workspaces/example.yaml` is the example deployment's `Workspace`.
   - (M10) `srt playbook render <dir>...`: R14.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
@@ -220,7 +217,7 @@ that runs on the host; from M11 there is no TUI (D21).
   listing or a file, 10 `srt session pull` failed to write under `~/.claude/projects/` (D11); 11 `srt conf check`
   found a failing check (R2); 130 a command stopped with Ctrl-C.
 
-### The TUI (until M11)
+### The TUI
 
 - **R5** Removed (M11, D21): no `srt tui`.
 - **R6** Removed (M11, D21): no TUI.
@@ -267,7 +264,7 @@ that runs on the host; from M11 there is no TUI (D21).
 - **R13** Every request of `srt` to the API, `srt replay`'s and the event streams included, carries
   `Authorization: Bearer <the token>`, the token as D14 finds it. Without one, a command that calls the API stops before
   it does, with "FACTORY_API_TOKEN is neither set nor in docker/.env" and exit code 2 (R4: a usage error), `srt session
-  pull` included (D19); `srt conf check` and, from M10, `srt playbook render` (R14), which don't call the API, don't
+  pull` included (D19); `srt conf check` and `srt playbook render` (R14), which don't call the API, don't
   need it. A 401 is reported as "the API refused the token (FACTORY_API_TOKEN)", exit code 1 (R4). The token is never
   printed or logged.
 
@@ -313,7 +310,7 @@ that parses every write's body with the API's own request model (`api_models`), 
 
 - **A1** `tests/test_factory_srt.py`, `tests/test_factory_worker_job.py`: R1, R3, R4, D7, D11 and D19, offline.
 - **A2** `tests/test_factory_srt.py`: R2, D22, D21 (`srt tui` is a usage error, R4's 2), and the age `srt tasks` prints
-  (`show.py`'s `age_str`, its tests moved from the TUI's file at M11), offline.
+  (`show.py`'s `age_str`), offline.
 - **A3** Removed (M11, D21): `tests/test_factory_tui.py` went with the TUI.
 - **A4** `tests/test_factory_playbooks.py`: D5 and [playbooks](playbooks.md) A1, offline.
 - **A5** `tests/test_factory_srt.py`: R12 and [orchestrator](orchestrator.md) R31, D31 and D33, offline.
@@ -327,8 +324,7 @@ that parses every write's body with the API's own request model (`api_models`), 
 - **A11** (M12) `tests/test_factory_conf_check.py`: R2's `workspaces/` part and D23: a manifest that isn't one, each of
   [orchestrator](orchestrator.md) R65's checks through a manifest, every failure printed, a target in two files
   failing in the later one, a `<dir>` with `workspaces/` and without the three files passing, and `examples/` with
-  `examples/workspaces/example.yaml` passing; from M12's cleanup, `--values` a usage error and the three files not
-  read, offline.
+  `examples/workspaces/example.yaml` passing; `--values` a usage error and the three files not read, offline.
 
 Integration runs with Haiku:
 
