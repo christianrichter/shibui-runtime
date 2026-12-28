@@ -7,8 +7,8 @@
   and its call to the orchestrator, the run's workspace label).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `operator/` (a Gradle project in Java, `./gradlew check`), its image `operator/Dockerfile`, and the
-  definitions of `FactoryJob`, from M8b `JobResult`, from M9 `PlaybookRun` and `RunMessage`, from M10 `Playbook` and
-  from M12 `Workspace`, which fabric8's generator writes from their Java classes into `charts/factory/crds/` (R22). The
+  definitions of `FactoryJob`, `JobResult`, `PlaybookRun`, `RunMessage`, `Playbook` and `Workspace`, which fabric8's
+  generator writes from their Java classes into `charts/factory/crds/` (R22). The
   chart's objects for it, its Deployment, ServiceAccount and Role, are [k8s](k8s.md)'s (R2, R3); the worker's Job
   template it fills is [k8s](k8s.md) R4's. The small sync call's other side is [orchestrator](orchestrator.md)'s (D36,
   R43, R44), its shapes are [contracts](contracts.md) R19's; the run call's (M9) is [orchestrator](orchestrator.md)'s
@@ -20,8 +20,7 @@
 ## The task
 
 The operator starts the factory's workers. Each job attempt is a custom resource, a `FactoryJob`, which the operator
-creates for a task's `PlaybookRun`, from the orchestrator's answer (M9, D26); from M7 until M9's cleanup the
-orchestrator created it after it recorded the job. The operator reconciles each one:
+creates for a task's `PlaybookRun`, from the orchestrator's answer (M9, D26). The operator reconciles each one:
 it starts a worker's Job for it within a limit per pool, delivers the job to the worker as a file, makes a new pod for
 a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its start and its end to the
 orchestrator, the end with the worker's outcome (M8) and the result its worker's sidecar wrote into the job's
@@ -30,7 +29,7 @@ reported (M8); it then stays as long as its run (D36). The `FactoryJob`s waiting
 (`kubectl get fj`).
 It replaces the starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 
-From M9 a task is a `PlaybookRun`, and each reply, approval or cancel a `RunMessage`, which the API or `kubectl`
+A task is a `PlaybookRun`, and each reply, approval or cancel a `RunMessage`, which the API or `kubectl`
 creates. The operator reconciles each run: it sends the run's spec and its messages not yet recorded to the
 orchestrator through the run call, whose answer says what should exist; it creates the run's `FactoryJob`s, owned by
 the run, writes the run's and its messages' status, deletes a cancelled run's `FactoryJob`s at once, holds each run
@@ -38,14 +37,14 @@ with a finalizer until its deletion is recorded, and deletes each run 7 days aft
 (D36). The orchestrator stays the only writer of the record, and the operator the only writer of the resources'
 status.
 
-From M10 a workspace's playbook is a `Playbook`, which a deployment applies with `kubectl` or GitOps. The operator
+A workspace's playbook is a `Playbook`, which a deployment applies with `kubectl` or GitOps. The operator
 reconciles each one: it sends its files to the orchestrator through the playbook call, whose answer says whether they
 pass the playbook checks and which version is in use; it writes that into the `Playbook`'s `Ready` condition and
 status, and holds each `Playbook` with a finalizer until the orchestrator has recorded its deletion. The checks and
 the record stay the orchestrator's ([orchestrator](orchestrator.md) D51); the image holds no playbooks, and the chart
 installs the built-in `question`, `job`, `software-change` and `small-change` as `Playbook`s ([k8s](k8s.md) D51).
 
-From M12 a workspace is a `Workspace`: its target repos, its context repos, its MCP catalog and its rules, which a
+A workspace is a `Workspace`: its target repos, its context repos, its MCP catalog and its rules, which a
 deployment applies with `kubectl` or GitOps. The operator reconciles each one as it reconciles a `Playbook`: it sends
 its spec to the orchestrator through the workspace call, whose answer says whether it passes the orchestrator's check
 and which version is in use, with that version's counts; it writes that into the `Workspace`'s `Ready` condition and
@@ -73,7 +72,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   container runtime lost or reports as unknown after it ran. A container it stopped after a start keeps its own
   terminated state and its `startedAt` (`TerminatePod` in `pkg/kubelet/status/status_manager.go` and
   `convertToAPIContainerStatuses` in `pkg/kubelet/kubelet_pods.go`, release 1.36). In a pod with init containers, as
-  the worker's is from M8b (its sidecar), it does so for a regular container only once the pod has initialized, the
+  the worker's is (its sidecar), it does so for a regular container only once the pod has initialized, the
   worker's once its sidecar runs with `started` true (`hasPodInitialized`); before that the worker container keeps
   its waiting state (below), and the sidecar is the one reported `ContainerStatusUnknown`, exit 137.
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
@@ -151,14 +150,12 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **D2** A `FactoryJob` per job attempt replaces the starter, and the pending ones are the job queue (Christian, Dec 5
   2026). Why: one resource per job counts nothing twice, which the starter's count of a queue's depth had to guard
   against (the starter's D3, before M7), and the queue is visible where the rest of the cluster is.
-- **D3** The operator reads and writes Kubernetes objects and calls the orchestrator's small sync call, and from M9
-  its run call (D28), and nothing else: no RabbitMQ, Postgres or S3. The operator creates the `FactoryJob`s, a run's
-  from the orchestrator's answer (D26); before M9's cleanup the orchestrator created those of a task without a run
-  (Christian, Dec 6 2026; replaces Dec 5 2026's operator that read the jobs queue). Why: one job per component, and
-  the operator keeps no credential of the factory's but the sync call's token.
+- **D3** The operator reads and writes Kubernetes objects and calls the orchestrator's small sync call, and its run
+  call (D28), and nothing else: no RabbitMQ, Postgres or S3. The operator creates the `FactoryJob`s of a run, from the
+  orchestrator's answer (D26) (Christian, Dec 6 2026; replaces Dec 5 2026's operator that read the jobs queue). Why:
+  one job per component, and the operator keeps no credential of the factory's but the sync call's token.
 - **D4** The kind is `FactoryJob`, namespaced, short name `fj`, in the group and version
-  `shibui-runtime.crichter.io/v1alpha1` (Christian, Dec 6 2026). Why: a domain he owns; `v1alpha1` until its shape has
-  run through M9.
+  `shibui-runtime.crichter.io/v1alpha1` (Christian, Dec 6 2026). Why: a domain he owns.
 - **D5** `spec.job` holds the job as the orchestrator rendered it, the contracts' `ClaudeJob`, as JSON the operator
   doesn't interpret (`x-kubernetes-preserve-unknown-fields`); the fields the operator needs are copied beside it (R4)
   (Christian, Dec 6 2026). Why: the job's fields keep their one home, `contracts.py`, with no second copy in Java. A
@@ -221,8 +218,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: a change
   to the Python parts then doesn't build the Java, and the reverse; a job that changes `operator/` runs
   `./gradlew check` itself, with the image's JDK ([worker](worker.md) D44).
-- **D17** Unit tests of the reconciler against fabric8's mock server, in its CRUD mode, in M7; an end-to-end test on a
-  kind cluster later (Christian, Dec 6 2026). Why: the mock server runs in CI's job without a cluster, as the Python
+- **D17** Unit tests of the reconciler against fabric8's mock server, in its CRUD mode; an end-to-end test on a kind
+  cluster later (Christian, Dec 6 2026). Why: the mock server runs in CI's job without a cluster, as the Python
   suite runs offline; a kind cluster in CI is more than M7 needs.
 - **D18** Replaced by D36 (Dec 20 2026).
 - **D19** `./gradlew check` runs the operator's static checks beside its tests, each tool at a fixed version: Spotless
@@ -265,13 +262,11 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **D22** (M8) The operator reports a job's start once its worker container is ready, which the worker's ready file
   and the template's readiness probe give ([worker](worker.md) D46), not once the container has started
   (Christian, Dec 8 2026). Why: a ready container has passed the worker's configuration check, so no pre-start end
-  follows it (R11). Until M9 the orchestrator also repeated a cancelled task's `cancelled` at the start, which the
-  worker heard only once it had subscribed; a cancel deletes a run's `FactoryJob`s instead (D29), and the repeat and
-  the subscription went at M9's cleanup ([worker](worker.md) D51).
+  follows it (R11).
 - **D23** (M8) A finalizer holds each `FactoryJob` until its end is reported; a `FactoryJob` deleted before its end has
   its Job deleted and is reported `Deleted`, and its job fails without a retry ([orchestrator](orchestrator.md) R44). No
-  finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand or, from M9, with its
-  run, still reaches the record; a finalizer on the pod would keep the message a worker writes at its
+  finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand or with its run still
+  reaches the record; a finalizer on the pod would keep the message a worker writes at its
   deadline (as found), at the price of a second finalizer to remove on every path, and the Job's `DeadlineExceeded` says
   enough. From Dec 18 2026 the finalizer holds each `FactoryJob` the operator creates (R28), and the operator no longer
   adds it to one without it (Christian): one made by hand without it isn't held (R17b).
@@ -287,13 +282,13 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   and nothing else ([k8s](k8s.md) D42).
 - **D25** (M8b) The operator starts only on a cluster whose authorization limits what a token may do: it refuses to
   start when it may read the Secrets of its namespace, which its Role doesn't grant (R2a) (Christian, Dec 10 2026). It
-  reverses [k8s](k8s.md) D1's "nor its authorization" for the factory. Why: from M8b each worker's pod holds a token
+  reverses [k8s](k8s.md) D1's "nor its authorization" for the factory. Why: each worker's pod holds a token
   in its sidecar, beside job code ([k8s](k8s.md) D42), and where authorization allows everything that token can do
   anything; with RBAC on the check costs one call at the start.
 - **D26** (M9) A second controller reconciles each `PlaybookRun` (R23), with its `RunMessage`s (R24) and its
   `FactoryJob`s as secondary resources (R25), and the operator creates a run's `FactoryJob`s from the orchestrator's
   answer, owned by the run (R28); the `FactoryJob` controller (R4 to R19) stays as it is (Christian, Dec 10 2026). It
-  replaces D3's "the orchestrator creates the `FactoryJob`s"; since M9's cleanup the orchestrator creates none
+  replaces D3's "the orchestrator creates the `FactoryJob`s"; the orchestrator creates none
   ([orchestrator](orchestrator.md) D49). Why: a
   task from the API and one from `kubectl apply` take one path, the orchestrator becomes a decision service without
   Kubernetes access ([orchestrator](orchestrator.md) D45), and deleting a run deletes what it owns.
@@ -417,7 +412,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   or a non-ASCII one (Christian, Dec 18 2026); a bearer token (RFC 6750) never holds a space.
 - **R2** At start it reads the template once: a file that is missing, isn't one Job, or doesn't set
   `automountServiceAccountToken: false` in its pod's spec ([k8s](k8s.md) D8) fails the start with a non-zero exit;
-  from M8b so does one in which a container other than the init container `result-sidecar` mounts a volume whose
+  so does one in which a container other than the init container `result-sidecar` mounts a volume whose
   `projected` sources include a `serviceAccountToken` ([k8s](k8s.md) D42). A template without the sidecar is valid. A
   change to the template takes effect when the operator restarts, which the chart's checksum annotation brings
   ([k8s](k8s.md) D35).
@@ -426,7 +421,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   message saying that the cluster lets the operator read Secrets its Role doesn't grant, so a worker's sidecar token
   would reach beyond its Role ([k8s](k8s.md) D1, D42); a review that fails (no answer within 30 seconds, a refusal)
   fails the start too, and k8s restarts the pod.
-- **R3** Once its start has succeeded (R1, R2, from M8b R2a), it answers `GET /ready` on port 8080 with 200, the
+- **R3** Once its start has succeeded (R1, R2, R2a), it answers `GET /ready` on port 8080 with 200, the
   chart's readiness probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready too.
 
 ### The resource
@@ -440,10 +435,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   `startedAt` and `finishedAt`, when its worker container started and when the `FactoryJob` ended; `exitCode` and
   `reason`, one word, and `message`, the text (R10 to R15b): the worker container's terminated `message`, which the
   template's `FallbackToLogsOnError` fills with the end of its log when it fails ([k8s](k8s.md) R4), or the
-  operator's own where these requirements give one, and from M8 only when it isn't the worker's outcome (D21);
-  `restarts`, the pods made again (R11, R12) and the refused starts (R10); from M8 `outcome`, the worker's
+  operator's own where these requirements give one, and only when it isn't the worker's outcome (D21);
+  `restarts`, the pods made again (R11, R12) and the refused starts (R10); `outcome`, the worker's
   `JobOutcome` (D21), an object the definition keeps under `x-kubernetes-preserve-unknown-fields`;
-  `observedGeneration`; and `conditions`, among them `Reported` (R17) and from M8 `StartReported` (R17a). The phases:
+  `observedGeneration`; and `conditions`, among them `Reported` (R17) and `StartReported` (R17a). The phases:
   - `Pending`: no Job of its current pod exists, while it waits for a slot (R6) or for the pause (R7);
   - `Starting`: its Job exists and the worker container hasn't started;
   - `Running`: the worker container has started;
@@ -464,7 +459,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   more `Starting` and `Running` `FactoryJob`s than the limit, also when more `Pending` ones than it allows are created
   at once. A slot that frees is taken within 5 seconds, and a new `FactoryJob` that finds a slot free is started
   within 5 seconds.
-- **R7** The pause: after a pre-start end (R11, R12), a refused start (R10) of the ConfigMap's create, from M8b the
+- **R7** The pause: after a pre-start end (R11, R12), a refused start (R10) of the ConfigMap's create, the
   `JobResult`'s, or the Job's among them (Christian, Dec 18 2026),
   the operator creates no Job, for any `FactoryJob`, for 60 seconds, logged and with an event naming the cause and the
   pause. The pause is held in the operator's memory, so a restart ends it: a restarted operator may start Jobs before
@@ -474,7 +469,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 
 - **R8** Before its first Job, the operator creates a ConfigMap named after the `FactoryJob`, owned by it, with one key,
   `job.json`: `spec.job` as JSON. A ConfigMap that exists already, its own from an earlier reconcile, is used as it is.
-  From M8b (D24), after the ConfigMap and before its first Job, it creates the `JobResult` named after the
+  After the ConfigMap and before its first Job, it creates the `JobResult` (D24) named after the
   `FactoryJob`, owned by it, without a `result`; one that exists already is used as it is, whatever it holds.
 - **R9** Each pod's Job is the template (R2) with:
   - the name `factory-worker-<FactoryJob name>-<restarts>`, so a create the operator repeats gets "already exists"
@@ -483,16 +478,16 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   - the labels `shibui-runtime.crichter.io/factoryjob`, `shibui-runtime.crichter.io/task` and
     `shibui-runtime.crichter.io/job`, the `FactoryJob`'s name and its `taskId` and `jobId`, on the Job and its pod,
     beside the template's ([k8s](k8s.md) R4);
-  - the image `FACTORY_WORKER_IMAGE` (D12), on the worker's container and, from M8b, on every init container of the
+  - the image `FACTORY_WORKER_IMAGE` (D12), on the worker's container and on every init container of the
     template (the sidecar, [k8s](k8s.md) R4);
   - `activeDeadlineSeconds` of `FACTORY_OPERATOR_DEADLINE_S` (D9);
   - the ConfigMap (R8) as a volume, mounted read-only at `/opt/factory/job/`, and the variable
     `FACTORY_JOB_FILE=/opt/factory/job/job.json` ([worker](worker.md) R5).
 
-  It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message`, `exitCode` and, from
-  M8, `outcome`, so that a new pod's status never carries an earlier pod's outcome (R13 takes the last end's `reason`
+  It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message`, `exitCode` and
+  `outcome`, so that a new pod's status never carries an earlier pod's outcome (R13 takes the last end's `reason`
   and `message` at that end), and moves the `FactoryJob` to `Starting`.
-- **R10** A refused start: the cluster answers the ConfigMap's create (R8), from M8b the `JobResult`'s (R8), or the
+- **R10** A refused start: the cluster answers the ConfigMap's create (R8), the `JobResult`'s (R8), or the
   Job's (R9) with a 4xx status other than 409 (R8's or R9's "already exists") and 429. It is a pre-start end (D7;
   Christian, Dec 18 2026): the `FactoryJob` goes back to `Pending` with `restarts` one up, `reason` `Refused` and as
   `message` what was refused and why, the object, the HTTP code and the API server's message (such as
@@ -536,7 +531,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   - a Job whose `Failed` condition is `DeadlineExceeded`: `Failed`, `reason` `DeadlineExceeded`, whatever its container
     left (its exit code kept when there is one);
   - otherwise an exit with 0: `Succeeded`, `reason` `Completed`;
-  - otherwise, from M8, a terminated `message` that is the liveness probe's marker (D21): `Failed`, `reason` `Hung`,
+  - otherwise a terminated `message` that is the liveness probe's marker (D21): `Failed`, `reason` `Hung`,
     with the exit code;
   - otherwise `Failed`, with the exit code when there is one, and `reason` `OOMKilled` when the container's terminated
     reason is that, else `Error`; a reason Kubernetes gives other than these (the container's, or the Job's `Failed`
@@ -549,7 +544,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   for a Job the operator has just created. An end that a Job being deleted still shows is taken as R11 to R15 say. R12's
   own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
   aside: it ends as R12 says, whatever its Job shows meanwhile, unless its worker container has started (R5): the
-  `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above). From M8, a `FactoryJob`
+  `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above). A `FactoryJob`
   that is being deleted itself is set aside too: its Job's delete is its own, and it ends as R15b says.
 - **R15b** (M8, D23) A `FactoryJob` with the finalizer (R17b) being deleted (its `deletionTimestamp` set) before it
   ended is never started (R6): the operator deletes its current Job, when there is one, in the foreground, and once
@@ -568,8 +563,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R17** Once a `FactoryJob` has `Succeeded` or `Failed`, the operator sends its end to the orchestrator,
   `POST <FACTORY_ORCHESTRATOR_URL>/jobs/<name>/observed` with the header `Authorization: Bearer <token>` and the
   contracts' `JobObserved` ([contracts](contracts.md) R19): its phase, exit code, `reason` (R13 to R15b), `message`
-  and `restarts`, and from M8, each when there is one, `outcome` (D21), `pod`, its last pod's name, and `started_at`,
-  that pod's worker container's `startedAt`; and from M8b `result` ([contracts](contracts.md) D23): for an end whose
+  and `restarts`, and, each when there is one, `outcome` (D21), `pod`, its last pod's name, and `started_at`,
+  that pod's worker container's `startedAt`; and `result` ([contracts](contracts.md) D23): for an end whose
   `outcome` is a `finished` with `result_sha256`, the operator gets the `FactoryJob`'s `JobResult` (D24) from the API
   server, not from a cache, before each try of the report, and sends its `spec.result` when that is a string that
   isn't empty. A `JobResult` that is missing (404) or holds no `result` sends none; a get that fails otherwise (no
@@ -602,7 +597,7 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 
 - **R18** The operator deletes no `FactoryJob` for its age (D36): a `Reported` one (R17) loses its finalizer (R17b) and
   is otherwise left alone. A run's `FactoryJob` goes with its run, by its owner reference, and with it, by their owner
-  references, its ConfigMap, from M8b its `JobResult`, and the Jobs still left; a cancelled run's go at the cancel
+  references, its ConfigMap, its `JobResult`, and the Jobs still left; a cancelled run's go at the cancel
   (R30).
 
 ### Leader election
@@ -610,16 +605,15 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **R19** Only the holder of the Lease `factory-operator` in its namespace reconciles; another pod waits as a standby
   and takes the Lease when its holder stops renewing it (D13). A holder that stops doesn't release the Lease, so the
   next pod, a rollout's or a standby, takes it once it expires: 15 to 18 seconds later in five handovers. Meanwhile no
-  `FactoryJob`, from M9 no run, from M10 no `Playbook` and from M12 no `Workspace`, is reconciled, and a running worker
-  goes on. Both controllers (D26), from M10 all three (D33) and from M12 all four (D38), run only in the Lease's
-  holder.
+  `FactoryJob`, run, `Playbook` or `Workspace` is reconciled, and a running worker goes on. All four controllers (D26,
+  D33, D38) run only in the Lease's holder.
 
 ### Boundaries
 
 - **R20** The operator's environment holds none of `AMQP_URL`, `DATABASE_URL`, `FACTORY_S3_BUCKET` or an AWS
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the orchestrator's
-  calls, the sync call, from M9 the run call, from M10 the playbook call and from M12 the workspace call, with the one
-  token (D3, D28, D33, D38).
+  calls, the sync call, the run call, the playbook call and the workspace call, with the one token (D3, D28, D33,
+  D38).
   No error, log line or event of the operator holds that token (the user's decision, Dec 16 2026), whatever makes a
   call fail: an exception raised while a call's request is built or sent is named by its class alone, never by its
   message, which may quote a header's value; an answer by its status and the start of its body, which the
@@ -627,8 +621,8 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   2026).
   The start of its leader election (R19) creates a `SelfSubjectRulesReview`, JOSDK's check of its rights on the Lease,
   which reads no object and which Kubernetes' default ClusterRole `system:basic-user` allows every authenticated
-  identity, outside that Role (the user's decision, Dec 7 2026); from M8b, R2a's `SelfSubjectAccessReview` is allowed
-  the same way.
+  identity, outside that Role (the user's decision, Dec 7 2026); R2a's `SelfSubjectAccessReview` is allowed the same
+  way.
 
 ### Build and image
 
@@ -643,14 +637,14 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   image runs as a non-root user whose uid and gid, 10001, its `USER` gives as numbers, so that a cluster that requires
   `runAsNonRoot` (Pod Security's restricted level) runs it without a change to the chart (the user's decision, Dec 7
   2026).
-- **R22** fabric8's CRD generator writes the definition of `FactoryJob`, from M8b `JobResult`'s (D24), from M9
-  `PlaybookRun`'s and `RunMessage`'s with their rules (D27, R23, R24), from M10 `Playbook`'s (D32, R32) and from M12
-  `Workspace`'s with its required fields (D37, R37), from their Java classes to `charts/factory/crds/` (D15) when
+- **R22** fabric8's CRD generator writes the definition of `FactoryJob`, `JobResult`'s (D24), `PlaybookRun`'s and
+  `RunMessage`'s with their rules (D27, R23, R24), `Playbook`'s (D32, R32) and `Workspace`'s with its required fields
+  (D37, R37), from their Java classes to `charts/factory/crds/` (D15) when
   `make operator-crd` runs, and the files are committed; `./gradlew check` fails, naming `make operator-crd`, when a
-  generated file differs from the committed one. The classes of the sync call's shapes, from M8 `JobOutcome`'s
-  ([contracts](contracts.md) D19), from M9 the run call's, `RunObserved` and `RunAnswer` ([contracts](contracts.md)
-  R22), from M10 the playbook call's, `PlaybookObserved` and `PlaybookAnswer` ([contracts](contracts.md) R23), and from
-  M12 the workspace call's, `WorkspaceObserved` and `WorkspaceAnswer` ([contracts](contracts.md) R24), are generated
+  generated file differs from the committed one. The classes of the sync call's shapes, `JobOutcome`'s
+  ([contracts](contracts.md) D19), the run call's, `RunObserved` and `RunAnswer` ([contracts](contracts.md)
+  R22), the playbook call's, `PlaybookObserved` and `PlaybookAnswer` ([contracts](contracts.md) R23), and
+  the workspace call's, `WorkspaceObserved` and `WorkspaceAnswer` ([contracts](contracts.md) R24), are generated
   from their JSON Schemas in [schemas/](schemas/) ([contracts](contracts.md) R19), so those shapes keep one home.
 
 ### Runs and messages (M9)
@@ -846,11 +840,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
   patch that fails fails the reconcile (R26), which JOSDK retries. A run that ends with that answer and gets no later
   call (R26) then keeps no label: accepted, since only k9s and `kubectl get -l` read the label, nothing of the factory.
   Not for R31's calls, of a run being deleted. The orchestrator's check keeps a workspace's name to a label's value (at
-  most 63 characters, [orchestrator](orchestrator.md) R65). An answer without a `workspace` (a refused run's, a task
-  without a workspace's, or one from an orchestrator before M12's second step, [contracts](contracts.md) D36) changes no
-  label, and the operator never removes one: a run keeps the workspace its task was recorded with
-  ([orchestrator](orchestrator.md) R71), also once its repo has moved to another. Neither a `FactoryJob` nor a
-  `RunMessage` gets the label.
+  most 63 characters, [orchestrator](orchestrator.md) R65). An answer without a `workspace` (a refused run's, or a
+  task without a workspace's) changes no label, and the operator never removes one: a run keeps the workspace its task
+  was recorded with ([orchestrator](orchestrator.md) R71), also once its repo has moved to another. Neither a
+  `FactoryJob` nor a `RunMessage` gets the label.
 
 ## Not in scope
 
@@ -919,10 +912,7 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
 
 Integration runs on a deployment, by hand:
 
-- **I1** A `FactoryJob` made by hand with `kubectl apply` beside the starter (the switch's first step, the
-  orchestrator still with `queue` and its token set, [orchestrator](orchestrator.md) D40), its `job` a `job`-playbook
-  spec with a made-up job ID: the operator starts its worker, the `FactoryJob` goes `Pending`, `Starting`, `Running`,
-  `Succeeded`, and is `Reported`; the orchestrator records the job's messages as `unknown`.
+- **I1** Done: it needed the starter and the orchestrator's `queue`, which are gone.
 - **I2** M7's first acceptance line: a `software-change` task delegated in Linear runs end to end with every job
   started by the operator: one `FactoryJob` per attempt in the record, each `Reported`; never two runs of one attempt;
   no job with a second `started`, which would show a start not confirmed ([contracts](contracts.md) R15). O1
@@ -944,8 +934,7 @@ Integration runs on a deployment, by hand:
   ([orchestrator](orchestrator.md) R16, R19); the variable removed afterwards.
 - **I7** A `FactoryJob` made by hand whose `job` doesn't validate: `Failed`, `InvalidJobFile`, no new pod.
 
-M8's, after its cleanup ([contracts](contracts.md) D20), when a job's start and end come from the reports alone;
-I11 can run after its third step:
+M8's ([contracts](contracts.md) D20):
 
 - **I8** A `job` task: its `FactoryJob` gets `StartReported`, then `Reported`, with `status.outcome` the worker's
   `JobOutcome`; the job's result in the record is its `result.json`'s `structured_output`, and the orchestrator logs
@@ -960,24 +949,19 @@ I11 can run after its third step:
 - **I12** A cancel before the start: a `job` task cancelled while its `FactoryJob` is `Pending` or `Starting`: its
   `FactoryJob` is deleted at once (R30), a `Starting` one's worker stops on the SIGTERM ([worker](worker.md) R41), and
   the job ends `failed` with `cancelled`.
-- **I13** After the cleanup: neither `factory.results` nor `factory.results-in` is on the broker once they were
-  deleted by hand, a `job` task's job goes `running` at its start report and ends from its outcome, and its pod
-  published no `started`.
+- **I13** Done: it needed the broker, which is gone; its result is in its MR's description.
 
 M8b's ([contracts](contracts.md) D24):
 
-- **I14** After step 1, the definition of `JobResult` applied by hand before it: the operator starts (R2a passes), and
-  a `job` task's `FactoryJob` has a `JobResult` of its name (`kubectl get jr`), owned by it and without a `result`; the
-  job ends as before.
-- **I15** After step 2: a `job` task's `JobResult` holds a text whose SHA-256 is its `FactoryJob`'s
+- **I14** Done: it needed workers without the result sidecar, which are gone; its result is in its MR's description.
+- **I15** A `job` task's `JobResult` holds a text whose SHA-256 is its `FactoryJob`'s
   `status.outcome.result_sha256`, the worker's pod ended `Succeeded` with its sidecar's container `Completed`, and the
   `JobResult` goes with its `FactoryJob`, from Dec 20 2026 with its run (R18, D36). And O4: I3a again.
 
-M9's ([contracts](contracts.md) D28), I16 after its second step, the rest after the switch:
+M9's ([contracts](contracts.md) D28):
 
-- **I16** O5, with the definitions of `PlaybookRun` and `RunMessage` applied by hand before the first step: a run
-  applied with a name that isn't a UUID is refused, and so is a change of a message's spec with `kubectl edit`, and a
-  change of a run's `template` is refused or taken as O5 found; a
+- **I16** O5: a run applied with a name that isn't a UUID is refused, and so is a change of a message's spec with
+  `kubectl edit`, and a change of a run's `template` is refused or taken as O5 found; a
   `job` run applied with `kubectl apply` gets the finalizer, goes `Running`, then `Done`, its `FactoryJob` owned by
   it.
 - **I17** M9's first acceptance line: a `software-change` task delegated in Linear runs end to end as a run: each
@@ -997,7 +981,7 @@ M9's ([contracts](contracts.md) D28), I16 after its second step, the rest after 
 - **I23** A run deleted, then applied again under the same name: `Refused`, its `message` saying that the task belongs
   to another run ([orchestrator](orchestrator.md) R49).
 
-M10's ([contracts](contracts.md) D31), after its third step:
+M10's ([contracts](contracts.md) D31):
 
 - **I24** A copy of the example playbook `summarize` (`examples/playbooks/summarize/`), rendered with
   `srt playbook render` ([clients](clients.md) R14) and applied with `kubectl apply`: it gets the finalizer and goes
@@ -1016,8 +1000,8 @@ M10's ([contracts](contracts.md) D31), after its third step:
   growing intervals of at most a minute, each failure an event, its status as it was; the orchestrator back, the
   change's answer makes it `Ready` with the new version.
 
-M12's ([contracts](contracts.md) D36), I29 to I31 after its second step, I32 after the switch. The `Workspace` of I29
-to I31 targets a repo that no other `Workspace` targets, so no task of the deployment changes its workspace:
+M12's ([contracts](contracts.md) D36). The `Workspace` of I29 to I31 targets a repo that no other `Workspace` targets,
+so no task of the deployment changes its workspace:
 
 - **I29** (M12) A `Workspace` applied with `kubectl apply`, with one target, one context repo, one MCP server and a
   rule: it gets the finalizer and goes `Ready` `True` `Checked`, `kubectl get ws` showing its version and the counts 1,
@@ -1028,16 +1012,16 @@ to I31 targets a repo that no other `Workspace` targets, so no task of the deplo
 - **I31** (M12) A second `Workspace` that names the first one's target: `Ready` `False` `Invalid`, its message naming
   the first workspace. The first deleted: its finalizer holds it until its call with `deleted` is answered, then it
   goes, and the second is `Ready` `True` within 10 minutes, without a change to it (D38). Then the second deleted.
-- **I32** (M12) After the switch, a task on a repo of the deployment's `Workspace`: its run carries the label
+- **I32** (M12) A task on a repo of the deployment's `Workspace`: its run carries the label
   `shibui-runtime.crichter.io/workspace` with the workspace's name,
   `kubectl get pbr -l shibui-runtime.crichter.io/workspace=<name>` lists it, and k9s's Enter on the `Workspace` lists
   its runs, with [OVERVIEW.md](../OVERVIEW.md)'s `jumps.yaml`.
 
 ## Stops
 
-- An operator that would need RabbitMQ, Postgres, S3 or a contract other than the sync call's shapes, from M9 the run
-  call's too ([contracts](contracts.md) R22), from M10 the playbook call's ([contracts](contracts.md) R23) and from
-  M12 the workspace call's ([contracts](contracts.md) R24), and, from M8, the worker's outcome.
+- An operator that would need RabbitMQ, Postgres, S3 or a contract other than the sync call's shapes, the run call's
+  ([contracts](contracts.md) R22), the playbook call's ([contracts](contracts.md) R23), the workspace call's
+  ([contracts](contracts.md) R24) and the worker's outcome.
 - (M9) A run's or a message's spec written by the operator.
 - (M10) A `Playbook`'s spec written by the operator.
 - (M12) A `Workspace`'s spec written by the operator.
