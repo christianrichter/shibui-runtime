@@ -150,10 +150,10 @@ annotations read in their jar on Dec 10 2026, and the definitions it wrote from 
 - **D2** A `FactoryJob` per job attempt replaces the starter, and the pending ones are the job queue (Christian, Dec 5
   2026). Why: one resource per job counts nothing twice, which the starter's count of a queue's depth had to guard
   against (the starter's D3, before M7), and the queue is visible where the rest of the cluster is.
-- **D3** The operator reads and writes Kubernetes objects and calls the orchestrator's small sync call, and its run
-  call (D28), and nothing else: no RabbitMQ, Postgres or S3 (Christian, Dec 6 2026; replaces Dec 5 2026's operator that
-  read the jobs queue). Why: one job per component, and the operator keeps no credential of the factory's but the sync
-  call's token.
+- **D3** The operator reads and writes Kubernetes objects and calls the orchestrator's small sync call and, by D28, D33
+  and D38, its run, playbook and workspace calls (R20), and nothing else: no RabbitMQ, Postgres or S3 (Christian, Dec 6
+  2026; replaces Dec 5 2026's operator that read the jobs queue). Why: one job per component, and the operator keeps no
+  credential of the factory's but the sync call's token.
 - **D4** The kind is `FactoryJob`, namespaced, short name `fj`, in the group and version
   `shibui-runtime.crichter.io/v1alpha1` (Christian, Dec 6 2026). Why: a domain he owns.
 - **D5** `spec.job` holds the job as the orchestrator rendered it, the contracts' `ClaudeJob`, as JSON the operator
