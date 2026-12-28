@@ -150,8 +150,8 @@ M3's decisions:
 - **D29** The decisions due at start are taken once the sync calls' server listens (R1, R38), so a call waiting
   meanwhile goes in between, as in a sweep (taken while implementing, Nov 3 2026). A task's first job renders from its
   prompt alone (R7), in the unit that records the task and its prompt (R48), so the task holds no other message then
-  (taken while implementing, Nov 3 2026, for the replies to a failed workspace pin, which went with the pin; kept while
-  implementing, Nov 18 2026).
+  (taken while implementing, Nov 3 2026, for the replies to a failed workspace pin, which went with the pin; kept for
+  the cancels while implementing, Nov 18 2026, which went with the commands).
 - **D30** A job's cost is its own cost, which the worker reads from Claude Code's stream ([worker](worker.md) R19,
   [contracts](contracts.md) D14): the `costUSD` of each model in each `result` event's `model_usage_since_last_result`,
   summed over every `result` event of the run, since a run can have more than one (a background command that ends after
@@ -210,7 +210,7 @@ M7's decisions:
 
 - **D35** Removed (M9's cleanup, [contracts](contracts.md) D29): the orchestrator creates no `FactoryJob`; the
   operator creates a run's from R53's answer ([operator](operator.md) D26, R56).
-- **D36** The small sync call: the operator reports each `FactoryJob`'s start and end (R44), over HTTP, and
+- **D36** The small sync call: the operator reports each `FactoryJob`'s end and, by D42, its start (R44), over HTTP, and
   the orchestrator answers whether it has recorded it (R43, R44). The orchestrator serves it with FastAPI, behind a
   bearer token no worker gets ([k8s](k8s.md) R9, R10), its shapes the contracts' ([contracts](contracts.md) R19)
   (Christian, Dec 6 2026). A call is a unit under the orchestrator's lock (D1), so it can wait for a decision, about two
@@ -717,8 +717,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 
 ### Readiness
 
-- **R42** Once its start has succeeded (R1: the playbooks, the credential, the migrations, R62's playbooks of
-  the record, R69's workspaces of the record, and the sync calls' server),
+- **R42** Once its start has succeeded (R1: the credential, the migrations, R62's playbooks of the record, R69's
+  workspaces of the record, and the sync calls' server),
   and before the decisions due (R38), the orchestrator writes `/tmp/ready`, an empty file, which k8s's readiness probe
   looks for ([k8s](k8s.md) D29). A start that fails writes none. Not after the decisions due: they catch their own
   errors and can take minutes in router calls, which would eat into a deploy's rollout wait ([k8s](k8s.md) R11). The
@@ -945,8 +945,9 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
 - **R63** (D53) The versions: R48's unit records on the task the version of its playbook that the orchestrator decides
   with then (`tasks.playbook_version`, [store](store.md) R39); R7's first job and R34's `start_job` record on the job,
   in the unit that stores its spec, the version of the playbook that spec was rendered from (`jobs.playbook_version`);
-  R29's retry keeps attempt 1's, since it copies attempt 1's spec. A task or a job recorded before `0014_playbooks.sql`
-  has none ([store](store.md) R39). R26's version on each decision stays as it is.
+  R29's retry keeps attempt 1's, since it copies attempt 1's spec. A task or a job recorded before `0014_playbooks.sql`,
+  or during its rollout by an orchestrator of the image before it, has none ([store](store.md) R39). R26's version on
+  each decision stays as it is.
 
 ### M12: workspaces
 
@@ -1054,8 +1055,8 @@ A run call's inputs are R47 to R53's, which take R7 to R10's rules for a run's t
   workspace R70 gives its repo then (`tasks.workspace`, `tasks.workspace_version`, [store](store.md) R44); R7's first
   job and R34's `start_job` record on the job, in the unit that stores its spec, the name and version of its spec's
   `workspace` (`jobs.workspace`, `jobs.workspace_version`), none for a job without one; R29's retry keeps attempt 1's,
-  since it copies attempt 1's spec. A task or a job recorded before `0016_workspaces.sql` has none ([store](store.md)
-  R44), and a task keeps its own when its repo
+  since it copies attempt 1's spec. A task or a job recorded before `0016_workspaces.sql`, or during its rollout by an
+  orchestrator of the image before it, has none ([store](store.md) R44), and a task keeps its own when its repo
   later moves to another workspace. R53's answer carries the task's `workspace`.
 
 ## Not in scope

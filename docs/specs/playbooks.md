@@ -836,7 +836,8 @@ Christian's, Dec 21 2026:
 - **R6** A playbook's version is the SHA-256 of its files, taken in the order of their names, each name and its bytes
   (the name, a NUL, the length in bytes of its text in UTF-8, a NUL, those bytes), without a name starting with a dot
   (D60); a folder's version is that of its files as R1 reads them. Every decision records it
-  ([orchestrator](orchestrator.md) R26), and so do every task and job ([orchestrator](orchestrator.md) R63). (M10)
+  ([orchestrator](orchestrator.md) R26), and so does every task and job, as [orchestrator](orchestrator.md) R63 gives
+  it. (M10)
   A `Playbook`'s version is its files', taken as a folder's (D61). The loader parses a text with each `\r\n` and each
   lone `\r` read as `\n`, as a file read in text mode gives it, and takes the version of the text as it is.
 
