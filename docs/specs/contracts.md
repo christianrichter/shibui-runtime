@@ -41,8 +41,9 @@ code can't express: how messages move, when they are acknowledged, how they may 
   before any worker sends it: both change in the same MR and run on the same image (Christian, Nov 3 2026).
 - **D8** Removed (Nov 18 2026): `ClaudeJob`'s `workspace` went (D15).
 - **D9** (M3) `ToolPolicy` gains `credentials`, optional, default `true`: `false` runs the job without the GitLab and
-  GitHub tokens ([worker](worker.md) D22, R32). An added optional field: `version` 1, nothing else (R9) (Christian, Nov
-  3 2026, for the review job, after the spec check: a job with Bash and the tokens gets past any deny list).
+  GitHub tokens, and from Dec 28 2026 without every other credential-named variable ([worker](worker.md) D22, R32). An
+  added optional field: `version` 1, nothing else (R9) (Christian, Nov 3 2026, for the review job, after the spec
+  check: a job with Bash and the tokens gets past any deny list).
 - **D10** `JobFinished`'s `cost_usd` becomes optional, default none, as `JobFailed`'s is: a `success` result event
   without `total_cost_usd` gave a `finished` with 0.0, which the orchestrator recorded as the session's total. A field
   made optional is more than an added one, so, as D7 asks, its consumer, the orchestrator, takes it before any worker

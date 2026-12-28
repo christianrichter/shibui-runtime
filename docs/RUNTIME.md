@@ -42,10 +42,11 @@ offer Claude Code in their products?", that "Each end user must authenticate wit
 subscription plan credentials, or 3P inference provider credential" and that customers "may not remove, disable, or
 restrict any authentication method built into it": the image's Claude Code takes either credential.
 
-A deployment's `.env.docker` may hold other credentials of its own, which reach every job too (worker D22); nothing in
-this repo reads them. The worker keeps its own credentials (the AWS keys and the `FACTORY_*` variables) out of the
-environment of a job's commands; that is no boundary, since a job's tool can read them from the worker's process
-(worker D18, an accepted risk).
+A deployment's `.env.docker` may hold other credentials of its own, which nothing in this repo reads; they reach every
+job with credentials too, while a job without credentials lacks every variable whose name ends in `_TOKEN`, `_KEY`,
+`_SECRET` or `_PASSWORD` (worker D22, R32). The worker keeps its own credentials (the AWS keys and the `FACTORY_*`
+variables) out of the environment of a job's commands; that is no boundary, since a job's tool can read them from the
+worker's process (worker D18, an accepted risk).
 
 `docker/.env` (not committed, mode 600) holds three variables. The deployment makes the Secret `factory-env` from
 them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)
@@ -281,10 +282,11 @@ workspace's catalog, its `spec.mcpServers`, whose entries the job's spec carries
   `_SECRET` or `_PASSWORD`, so that its value, of at least 8 characters, is masked in the job's artifacts and log
   (worker R19), and none of these: a name starting with `AWS_` or `FACTORY_`, which the worker keeps from Claude Code;
   `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code's own credential, which no server gets; `GITHUB_TOKEN`
-  or `GITLAB_TOKEN`, which a job without credentials lacks (worker D18, R32, D31). A variable that isn't set is sent as
-  the text `${DOCS_SEARCH_TOKEN}`: the server refuses it, and the job runs without that server's tools (Claude Code
-  2.1.353, Dec 20 2026). Every job of the deployment can read the variable, as it can `.env.docker`'s other secrets
-  (worker D22).
+  or `GITLAB_TOKEN`, the forge's tokens (worker D18, D31). A variable that isn't set is sent as the text
+  `${DOCS_SEARCH_TOKEN}`: the server refuses it, and the job runs without that server's tools (Claude Code 2.1.353, Dec
+  20 2026). Every job with credentials can read the variable, as it can `.env.docker`'s other secrets; a job without
+  credentials lacks every such variable, not only `GITHUB_TOKEN` and `GITLAB_TOKEN`, so its server refuses it (worker
+  D22, R32, D31).
 - Adding a server is a change to the workspace: its entry in `spec.mcpServers`, then the `mcpServers` lists of the
   repos whose jobs get it, checked with `srt conf check`, which checks every name against the catalog
   ([specs/clients.md](specs/clients.md) R2); `examples/workspaces/example.yaml`'s `docs-search` is an example. Jobs get

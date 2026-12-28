@@ -921,8 +921,8 @@ Christian's, Dec 21 2026:
 - Pools other than `default` and `command` jobs (later); a node outside the cluster, which a job reaches over SSH
   (DESIGN.md "Milestones", M6).
 - TLS between the factory's pods.
-- `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
-  remove them from the file, since nothing in the factory reads them.
+- `.env.docker`'s X API keys and email password, which reach every job with credentials ([worker](worker.md) D22):
+  Christian may remove them from the file, since nothing in the factory reads them.
 - (M12) A `Workspace` the chart renders from its values: a deployment writes and applies its own (D52, D54); a Secret
   per workspace; a `Repo` kind; the git identity and the Linear keys per workspace: they stay the chart's values
   `git.name`, `git.email` and `orchestrator.linearKeys` (D35), for every workspace of the release.

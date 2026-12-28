@@ -149,8 +149,8 @@ class ToolPolicy(_Model):
     )
     credentials: bool = Field(
         default=True,
-        description='false: the run gets neither the GitLab nor the GitHub token, and git loses its credentials before '
-        "the setup runs the repo's code (contracts D9, worker R32).",
+        description='false: the run gets neither the GitLab nor the GitHub token, nor any other credential-named '
+        "variable, and git loses its credentials before the setup runs the repo's code (contracts D9, worker R32).",
     )
 
 

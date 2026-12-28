@@ -24,9 +24,9 @@ REQUIRED = ('FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOK
 # credentials, and out of Claude Code's environment; claude_env gives the one given back to Claude Code alone (R3, R15).
 WORKER_ONLY = ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
-# What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
-GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
-# R19: the environment's variables whose values the worker redacts, by their names' ending, and their shortest value
+# R19: the environment's variables whose values the worker redacts, by their names' ending, and their shortest value;
+# by the ending alone, also what a job without credentials (R32, D22) doesn't get: its setup after the clone, and
+# Claude Code (GITHUB_TOKEN and GITLAB_TOKEN among them)
 SECRET_SUFFIXES = ('_TOKEN', '_KEY', '_SECRET', '_PASSWORD')
 MIN_SECRET_CHARS = 8
 
@@ -107,16 +107,22 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
 def job_env(env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
     """The worker's environment without its own credentials (D18), both of Claude Code's among them: what the setup
     commands run in (`make init` runs the repo's code at the job's ref), and the base of Claude Code's (`claude_env`).
-    Without `credentials` (R32), without the GitLab and GitHub tokens too."""
+    Without `credentials` (R32), without every variable whose name ends in one of SECRET_SUFFIXES too, the GitLab and
+    GitHub tokens among them."""
     env = os.environ if env is None else env
-    drop = WORKER_ONLY if credentials else (*WORKER_ONLY, *GIT_TOKENS)
-    return {k: v for k, v in env.items() if k not in drop and not k.startswith(WORKER_ONLY_PREFIXES)}
+    return {
+        k: v
+        for k, v in env.items()
+        if k not in WORKER_ONLY
+        and not k.startswith(WORKER_ONLY_PREFIXES)
+        and (credentials or not k.endswith(SECRET_SUFFIXES))
+    }
 
 
 def claude_env(config: Config, env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
     """The environment of `claude -p`: the worker's, without its own credentials (R3, D18), plus R15's variables, the
     credential given among them (never the other one, which `job_env` drops with it); without `credentials`, without
-    the GitLab and GitHub tokens (R32)."""
+    every credential-named variable but that one (R32)."""
     name, value = config.credential
     result = job_env(env, credentials=credentials)
     result |= {

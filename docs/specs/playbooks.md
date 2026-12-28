@@ -930,8 +930,8 @@ matter's (D46).
   | `report` | report | new | fresh | yes | `posted` | | |
 
   - `spec_field`: shape's `spec`. `params`: research's and ask's `{"question": string}`, the others none.
-  - Credentials "no" is `credentials: false` ([worker](worker.md) R32: no GitLab or GitHub token, D27); "yes" is the
-    default.
+  - Credentials "no" is `credentials: false` ([worker](worker.md) R32: no GitLab or GitHub token, nor any other
+    credential-named variable, D27); "yes" is the default.
   - What the tools let a job do (D10, D24, D28, D30, D32):
     - shape and plan edit nothing; they read with Read, Grep and Glob, search and fetch the web (D66), and run in Bash
       only the read-only commands their prompts name (D24, D28). An allowed `git grep` can still run any program,
