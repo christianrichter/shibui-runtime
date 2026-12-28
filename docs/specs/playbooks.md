@@ -89,7 +89,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   project's). Why: a job without credentials, the reviewer, holds no key for the node outside the cluster
   ([worker](worker.md) R32), so no repo needs one now.
 - **D12** software-change ends with a `report` job that posts one note on the MR, and marks the MR ready (D54), then
-  `complete`. Nothing goes to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
+  `complete` (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change caps each template's jobs and its jobs in all, per stint since D42; the values are its
   front matter's (D46). A `fix` result names the round's outcome (`nothing_to_fix`, `prose_only`, `fixed`, `ask`;
   `wording_only` until D36), from which the playbook's prose takes the stop rule; review's limit is a guard (proposed
@@ -245,8 +245,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   github.com failed at the MR step. D32 extends D19 to D30 to GitHub; they stay as written. The commands' flags were
   checked in the image's gh 2.103.3 on Nov 6 2026, and the draft and ready rows in glab 1.128.0 and gh 2.104.0 on Nov 23
   2026 (D54).
-  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL (`github.com`, `gitlab.com`; `FORGES`
-    in `repos.py`, `forge()`), from M12 the URL in the task's repo's `Workspace` (D65). An unknown host raises, and
+  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in its `Workspace` (D65; `github.com`,
+    `gitlab.com`; `FORGES` in `repos.py`, `forge()`). An unknown host raises, and
     never defaults to GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no
     setting, no `.factory/`, no task field and nothing in the contracts: a new repo needs only its entry in a
     `Workspace`'s `repos` ([operator](operator.md) D37).
@@ -434,8 +434,8 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   - The task's cost stays the total across its stints. The done rule's `complete` summary names it, `task.cost_usd`,
     across all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line sums
     every job of the task, the earlier stints' included (R17).
-- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34), from M12 its `mcpServers` in
-  its `Workspace` (D65) (Christian, Nov 13 2026).
+- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34), its `mcpServers` in its
+  `Workspace` (D65) (Christian, Nov 13 2026).
   The choice is the repo's, not the playbooks': a repo such as `shared-lib` needs `docs-search` in every kind of job,
   and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
   into the job spec's `tools` after both of its sources, a template's front matter (R8) and the task's job template
@@ -479,7 +479,7 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
   and the tests that pinned its sentences.
 
-- **D47** `docker/workspace.md` and the workspace's rules (from M12 its `Workspace`'s `rules`, [worker](worker.md) D35,
+- **D47** `docker/workspace.md` and the workspace's rules (its `Workspace`'s `rules`, [worker](worker.md) D35,
   D54) are the only home of the rules about a job's environment, which [worker](worker.md) R31 lists (Christian, Nov 15
   2026; split into the factory's file and the workspace's rules by [worker](worker.md) D35, Christian, Nov 24 2026). A
   prompt names its own files where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`),
@@ -836,7 +836,7 @@ Christian's, Dec 21 2026:
 - **R6** A playbook's version is the SHA-256 of its files, taken in the order of their names, each name and its bytes
   (the name, a NUL, the length in bytes of its text in UTF-8, a NUL, those bytes), without a name starting with a dot
   (D60); a folder's version is that of its files as R1 reads them. Every decision records it
-  ([orchestrator](orchestrator.md) R26), and from M10 every task and job ([orchestrator](orchestrator.md) R63). (M10)
+  ([orchestrator](orchestrator.md) R26), and so do every task and job ([orchestrator](orchestrator.md) R63). (M10)
   A `Playbook`'s version is its files', taken as a folder's (D61). The loader parses a text with each `\r\n` and each
   lone `\r` read as `\n`, as a file read in text mode gives it, and takes the version of the text as it is.
 
@@ -1051,8 +1051,8 @@ matter's (D46).
   deny rules and the prose's sections (`flat`, `steps_of`, `rule_globs`, `refuses`, `allows`, `section`); and
   `RESTATED`, the phrases of the factory's workspace file, `docker/workspace.md`, that no prompt restates (D47), to
   which a workspace's tests add its own rules' phrases. `Story` knows no playbook: a finished job's default result comes
-  from its caller (`results`). The module imports only `contracts`, `playbooks` and `store` of the package, from M12
-  `workspaces` too, and nothing outside the package's runtime dependencies (no pytest), so a repo that only installs
+  from its caller (`results`). The module imports only `contracts`, `playbooks`, `store` and `workspaces` of the
+  package, and nothing outside the package's runtime dependencies (no pytest), so a repo that only installs
   the package can import it, and no module of the package imports it (`tests/test_factory_imports.py`). runtime's own
   suites use it too. (M12) `Story` takes `workspace`, a workspace's name and its `WorkspaceSpec`
   ([contracts](contracts.md) R24), a keyword-only argument it requires, with no default, and renders with it as the
@@ -1149,7 +1149,7 @@ Offline, in CI:
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
-- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19 (from M12 its `workspace`: a `Story`
+- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19 (its `workspace` too: a `Story`
   without it refused, one with it rendering as the orchestrator renders), offline.
 - **A10** (M10) `tests/test_factory_playbooks.py`: D61 (a folder's names and texts, through the loader and through
   [orchestrator](orchestrator.md) R58's check, give the folder's playbook and version; the fixture workspace's
