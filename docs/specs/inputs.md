@@ -6,7 +6,7 @@
   [contracts](contracts.md) (`InputFile`, `ClaudeJob.inputs`, `input_key`), the render and the router's input
   ([playbooks](playbooks.md), [orchestrator](orchestrator.md)), software-change's `playbook.md`, the
   [worker](worker.md) (`worker/job.py`, `storage.py`), `srt` ([clients](clients.md)), the [Linear adapter](linear.md)
-  (`linear/`), `docker/workspace.md` and the chart's `charts/factory/templates/api.yaml`; from M9 the orchestrator's
+  (`linear/`), `docker/workspace.md` and the chart's `charts/factory/templates/api.yaml`; the orchestrator's
   record of a run's and a message's files (R23), checked by `checks.py`, which also holds R5's checks. This
   spec is the one home of the inputs' rules (D13): the docs of those parts point here where they would otherwise say
   something else, as found when it was agreed:
@@ -211,7 +211,7 @@ R18, R20 and R22 rest on, which a job can't look up.
 
 - **R8** `0010_inputs.sql` creates `inputs`: its task and its message (foreign keys), name, S3 key, SHA-256, bytes and
   when it was written; unique on the task and the name. It changes no row. The orchestrator writes it, in the
-  transaction that records its message (R23, [store](store.md) R36); the rows the API wrote before M9's cleanup stay;
+  transaction that records its message (R23, [store](store.md) R36); the rows the API wrote before Dec 15 2026 stay;
   no component updates or deletes a row ([store](store.md) R12). The
   memory store behaves as Postgres does ([store](store.md) D11): it refuses a name twice in a task, and checks a row's
   task and message on insert, as [store](store.md) R26 checks the other tables' foreign keys.

@@ -2,12 +2,11 @@
 
 - **Milestone:** M2; M3 (migration 0002: the router's table, a task's playbook); M4 (a task's Linear issue, migration
   0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005, [linear](linear.md) R38); M5 (Postgres's
-  password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease); M8 (migration
-  0012, the lease's columns go at M8's cleanup); M9 (migration 0013: the status events and a task's run; the API writes
-  no row of a task with a run, D16); M10 (migration 0014: the playbooks' versions and a workspace's current ones, the
-  version on each task and job, D17); M9's follow-up (migration 0015: the Linear adapter's foreign keys to `tasks`
-  dropped, D18); M12 (migration 0016: the workspaces' versions and the current ones, the workspace on each task and
-  job, D20).
+  password, k8s); M7 (a job's publication is its `FactoryJob`'s creation); M8 (migration 0012); M9 (migration 0013:
+  the status events and a task's run; the API writes no row of a task with a run, D16); M10 (migration 0014: the
+  playbooks' versions and a workspace's current ones, the version on each task and job, D17); a follow-up of M9
+  (migration 0015: the Linear adapter's foreign keys to `tasks` dropped, D18); M12 (migration 0016: the workspaces'
+  versions and the current ones, the workspace on each task and job, D20).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -35,8 +34,8 @@ express.
   router's `decisions` comes with M3's migration (proposed with this spec; Christian, Nov 2 2026).
 - **D4** The API inserts a new task, a message and the command that goes with it, in one transaction; every later
   change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
-  with this spec; Christian, Nov 2 2026). The one exception, the Linear adapter's tables, is R14's. From M9 the API
-  writes no row of a task with a run, and since M9's cleanup none at all (R36).
+  with this spec; Christian, Nov 2 2026). The one exception, the Linear adapter's tables, is R14's. The API writes no
+  row of a task (R36).
 - **D5** The factory's Postgres has the database and user `factory` (Christian, Nov 2 2026; the names proposed with this
   spec).
 - **D6** Removed (Nov 16 2026): `jobs.second_final_at` went with the second run's tracking (R29; orchestrator R13).
@@ -77,17 +76,17 @@ express.
   `tasks.decision_trigger` alike: its kind and the IDs it names (R18) (Christian, Nov 16 2026: the review of Nov 15
   found three trigger vocabularies, two mappers between them and an untyped dict built in four places). Migration
   0008 rewrites the kinds stored before it (R29).
-- **D16** (M9) Migration `0013_runs.sql` adds `status_events` (R34) and `tasks.run_uid` (R35). From M9 the
-  orchestrator writes a task that has a run, its messages and their inputs, and every status event; the API writes no
-  row (R36). `outbox` and `received` stay, unused since M9's cleanup ([contracts](contracts.md) D29), the record of the
-  commands before it (Christian, Dec 10 2026). It amends D4 for a task with a run. Why: the
+- **D16** (M9) Migration `0013_runs.sql` adds `status_events` (R34) and `tasks.run_uid` (R35). The orchestrator
+  writes a task that has a run, its messages and their inputs, and every status event; the API writes no row (R36).
+  `outbox` and `received` stay, unused ([contracts](contracts.md) D29), the record of the commands before Dec 15 2026
+  (Christian, Dec 10 2026). It amends D4 for a task with a run. Why: the
   orchestrator is the record's only writer once a task is a resource ([orchestrator](orchestrator.md) D45), the status
   stream reads Postgres ([api](api.md) D27), and no component deletes a row (R12), so the two tables keep what they
   hold.
 - **D17** (M10) Migration `0014_playbooks.sql` creates `playbook_versions` (R37), every version of a playbook the
   orchestrator loaded, with its files, and `playbooks` (R38), each workspace playbook's current version, and adds
-  `tasks.playbook_version` and `jobs.playbook_version` (R39) (Christian, Dec 15 2026). Why: from M10 every version a
-  task, a job or a decision names keeps its files in the record, whole, since no row is deleted (R12); a workspace
+  `tasks.playbook_version` and `jobs.playbook_version` (R39) (Christian, Dec 15 2026). Why: every version a task, a
+  job or a decision names keeps its files in the record, whole, since no row is deleted (R12); a workspace
   playbook's current version is the record's, which the orchestrator loads at its start ([orchestrator](orchestrator.md)
   R62) and the API reads ([api](api.md) D31), so neither needs a ConfigMap. Not taken: one table of the current versions
   alone, updated in place, which leaves an older version's files to Git.
@@ -153,13 +152,13 @@ M2's first migration creates them. Each holds at least:
   [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`), its current
   attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose session it
   resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker sends only
-  when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
+  when the transcript exists), when it was published (when its `FactoryJob` was created,
   [orchestrator](orchestrator.md) R20; nothing writes it from Dec 18 2026, [orchestrator](orchestrator.md) R51),
   started and ended, the worker, its Claude Code version, its result (JSON), its
   failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
   `session_cost_usd`, the running total it reported (D8), its turns and duration, its artifact keys (`[]`, the
   column's default, for a job that ends from Dec 18 2026, whose outcome no longer carries them,
-  [contracts](contracts.md) D19) and warnings, and the second worker of a job started twice before M8's cleanup (R33),
+  [contracts](contracts.md) D19) and warnings, and the second worker of a job started twice before Dec 9 2026 (R33),
   which nothing reads from Dec 18 2026 and the API no longer shows ([api](api.md) R8); from 0014 the version of the
   playbook its spec was rendered from (R39); from 0016 the workspace and the version its spec's `workspace` holds
   (R44).
@@ -167,17 +166,17 @@ M2's first migration creates them. Each holds at least:
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (its `source`, or `factory` for a question), the job it started, whether the orchestrator refused it
   ([orchestrator](orchestrator.md) R6a), and when it was written.
-- **R9** `received`: every command the orchestrator took, keyed by its ID (`command_id`; before M8's cleanup also
+- **R9** `received`: every command the orchestrator took, keyed by its ID (`command_id`; before Dec 9 2026 also
   every result message, by its `message_id`): the queue, the type, the task, job and attempt it names, its body
   (JSON), its effect, and when it arrived. The effect is `applied`, or why it changed nothing: `stale_attempt`
   (contracts R14), `after_end`, `unknown` (no such task or job) or `refused` (a command the task's state doesn't
-  allow). Nothing writes it since M9's cleanup ([contracts](contracts.md) D29); its rows stay (R12, R36).
+  allow). Nothing writes it ([contracts](contracts.md) D29); its rows stay (R12, R36).
 - **R10** `outbox`: each command the API accepted: its `command_id`, task and type, its body (the command's JSON), when
-  it was written and when the broker confirmed it. Nothing writes it since M9's cleanup ([contracts](contracts.md) D29);
-  its rows stay (R12, R36).
+  it was written and when the broker confirmed it. Nothing writes it ([contracts](contracts.md) D29); its rows stay
+  (R12, R36).
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
   ([inputs](inputs.md) R8). Indexes serve the queries the specs name: tasks by creation, jobs by task, queued jobs not
-  yet published (from M7, without a `FactoryJob`), and outbox rows not yet published.
+  yet published (without a `FactoryJob`), and outbox rows not yet published.
 - **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
   text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr
@@ -192,16 +191,15 @@ M2's first migration creates them. Each holds at least:
 ### Who writes what
 
 - **R13** The API writes no row ([api](api.md) D24, R36): it creates a task and its inputs as resources, which the
-  orchestrator records. Before M9's cleanup it wrote a task without a run, its messages with their commands in
-  `outbox`, and their `inputs` rows; those rows stay (R12). R14's exception holds here too.
-- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, and from M9 a task
-  with a run, its messages and their inputs, and `status_events` (R36), from M10 `playbook_versions`, `playbooks`
-  and the versions on tasks and jobs (R40), and from M12 `workspace_versions`, `workspaces` and the workspace on tasks
-  and jobs (R45); `received`, which it wrote before M9's cleanup, nothing writes any more
-  (R9). The one exception is the Linear adapter's tables, the `linear_*` ones (R22): only the
+  orchestrator records. The rows it wrote before Dec 15 2026 stay (R12): a task without a run, its messages with
+  their commands in `outbox`, and their `inputs` rows. R14's exception holds here too.
+- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions; a task itself, its
+  messages and their inputs, and `status_events` (R36); `playbook_versions`, `playbooks` and the versions on tasks and
+  jobs (R40); and `workspace_versions`, `workspaces` and the workspace on tasks and jobs (R45). Nothing writes
+  `received` any more (R9). The one exception is the Linear adapter's tables, the `linear_*` ones (R22): only the
   adapter reads or writes them, and it touches no other ([linear](linear.md) D14).
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
-  transaction of the change the event reports ([orchestrator](orchestrator.md) R22); from M9 it writes the event into
+  transaction of the change the event reports ([orchestrator](orchestrator.md) R22); it writes the event into
   `status_events` in that transaction (R34).
 
 ### Deployment
@@ -225,7 +223,7 @@ M2's first migration creates them. Each holds at least:
   object with its `kind` and, as text, the IDs it names, and no key for one it doesn't name: `reply` (R8 of the
   orchestrator), `approval` or `rejection` (orchestrator R9, by the message's `approved`), each with `message_id`
   (orchestrator R50); `result` (orchestrator R15, R16) with `job_id` and `attempt` (orchestrator R44); `lost`
-  (orchestrator R44) with `job_id` and `attempt`. A trigger stored before M9's cleanup may also carry `received_id`,
+  (orchestrator R44) with `job_id` and `attempt`. A trigger stored before Dec 15 2026 may also carry `received_id`,
   the command or result message that brought it, which nothing writes any more ([contracts](contracts.md) D29); from
   Dec 18 2026 the trigger's model has no such field, so such a trigger loads without it, and the API's answer about
   its decision no longer shows it.
@@ -384,11 +382,11 @@ M2's first migration creates them. Each holds at least:
   checks the row's task on insert, as R26 checks the other foreign keys.
 - **R35** (D16) `0013_runs.sql` adds `tasks.run_uid`: the `metadata.uid` of the task's `PlaybookRun`
   ([operator](operator.md) R23), a UUID, empty for a task without a run (every task before it, and one that came as a
-  command before M9's cleanup). The orchestrator writes it with the task ([orchestrator](orchestrator.md) R48), and
+  command before Dec 15 2026). The orchestrator writes it with the task ([orchestrator](orchestrator.md) R48), and
   nothing changes it afterwards: neither store's update of a task takes it. 0013 changes no row: every task before it
   reads empty. Pods of the image before it are unaffected: their rows ignore a column they don't know (`extra='ignore'`
   in `base.py`), and their inserts leave it empty.
-- **R36** (D16) Who writes from M9: the orchestrator writes a task (with a run, its `run_uid` set), its prompt and its
+- **R36** (D16) Who writes: the orchestrator writes a task (with a run, its `run_uid` set), its prompt and its
   later messages, with their `inputs` rows ([orchestrator](orchestrator.md) R48, R50; [inputs](inputs.md) R8), and
   every row of `status_events` (R34). The API writes no row ([api](api.md) D24, R13), and nothing writes `outbox` or
   `received`, whose rows stay (R12) ([contracts](contracts.md) D29).
@@ -420,7 +418,7 @@ M2's first migration creates them. Each holds at least:
   is in `playbook_versions` (R37). 0014 changes no row. Pods of the image before it are unaffected: their rows ignore a
   column they don't know (`extra='ignore'` in `base.py`), and their inserts leave it empty, so a task or a job an
   orchestrator of that image records during the rollout has no version.
-- **R40** (D17) Who writes from M10: the orchestrator writes `playbook_versions`, `playbooks` and the two columns
+- **R40** (D17) Who writes: the orchestrator writes `playbook_versions`, `playbooks` and the two columns
   (R37 to R39); the API reads `playbooks` and `playbook_versions` ([api](api.md) R33) and writes no row (R13).
 
 ### Migration 0015: the Linear adapter's keys to `tasks` dropped
@@ -461,7 +459,7 @@ M2's first migration creates them. Each holds at least:
   has none. 0016 changes no row. Running pods of the image before it are unaffected: their rows ignore a column they
   don't know (`extra='ignore'` in `base.py`), and their inserts leave it empty; one of them that starts again on the
   migrated database doesn't start, as with every migration (R3, [k8s](k8s.md) D9).
-- **R45** (M12, D20) Who writes from M12: the orchestrator writes `workspace_versions`, `workspaces` and the four
+- **R45** (M12, D20) Who writes: the orchestrator writes `workspace_versions`, `workspaces` and the four
   columns (R42 to R44); the API reads `workspaces` and `workspace_versions` ([api](api.md) R34, R35) and writes no row
   (R13).
 
