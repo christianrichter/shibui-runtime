@@ -374,20 +374,19 @@ job's spec carries its part of its workspace: the repo's URL, the context repos,
     ([operator](operator.md) R21).
   - Not from apt: no apt repository and no signing key.
 - **D45** (M8) The worker writes its outcome, a `JobOutcome` ([contracts](contracts.md) D18, D19), as its container's
-  termination message, after its uploads, and the structured result stays only in its `result.json` in S3 (R36;
-  Christian, Dec 8 2026) and in its `JobResult` (D48). Why: the operator reads it from the pod's
-  status, which no other job can write, and a message keeps 4,096 bytes, less than a result needs (`result.json` had a
-  median of 18 KB and a maximum of 84 KB in a deployment's bucket, Dec 6 2026). A job runs as the worker's user and can
-  write the file too; the worker's write at its end replaces what the file holds, so only a worker that dies before it
-  leaves a job's own text there. Accepted: such a text, when it is an outcome ([contracts](contracts.md) D19), is the
-  job's own outcome, made up by the job.
+  termination message, after its uploads, and the structured result stays in its `result.json` in S3 (R36; Christian,
+  Dec 8 2026) and in its `JobResult` (D48), not in the message. Why: the operator reads it from the pod's status, which
+  no other job can write, and a message keeps 4,096 bytes, less than a result needs (`result.json` had a median of 18 KB
+  and a maximum of 84 KB in a deployment's bucket, Dec 6 2026). A job runs as the worker's user and can write the file
+  too; the worker's write at its end replaces what the file holds, so only a worker that dies before it leaves a job's
+  own text there. Accepted: such a text, when it is an outcome ([contracts](contracts.md) D19), is the job's own
+  outcome, made up by the job.
 - **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
   file, which the worker touches from its start every 60 seconds from a task of its event loop, so that a
-  worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written
-  once the worker has read and validated its job, the job's start for the operator (R38) (Christian, Dec 8 2026;
-  D51). Why: the probe replaces the heartbeats and the
-  lease; the ready file keeps what `started` meant, a worker past its configuration check (R2), which a start at the
-  container's start wouldn't be.
+  worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written once
+  the worker has read and validated its job, the job's start for the operator (R38) (Christian, Dec 8 2026; D51 dropped
+  its wait for a status subscription). Why: the probe replaces the heartbeats and the lease; the ready file keeps what
+  `started` meant, a worker past its configuration check (R2), which a start at the container's start wouldn't be.
 - **D47** Replaced by D48 (M8b's cleanup, Dec 10 2026).
 - **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the

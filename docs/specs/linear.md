@@ -75,7 +75,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   sessions (D6), and a session can wait for a repo with no task yet, so columns on `tasks` wouldn't do. So DESIGN.md's
   principle 5 gets one exception. The connection uses the shared `factory` login, so that the adapter keeps to its
   tables is a rule, not a permission: an accepted risk, since the service is reachable from the internet only through
-  R4's signature check, and whoever passes it could call the API anyway, with the token the adapter holds (D23).
+  R4's signature check, and whoever took over the adapter past it would hold its API token anyway (D23).
 - **D15 Following a task.** The adapter polls, and doesn't hold streams open. Events are never replayed (contracts R17),
   so a restart has to read the timeline anyway; reading the timeline is then the one path, live and after a restart,
   with no stream to reconnect and no event to miss. What gets posted follows from the timeline and the record (R28), and

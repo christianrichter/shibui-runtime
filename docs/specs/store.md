@@ -32,10 +32,9 @@ express.
 - **D3** The tables in M2: `tasks`, `jobs` (one row per job, `attempt` its current attempt), `messages`, `received`
   (every command and result message, by its ID) and `outbox` (the API's commands until the broker has them). The
   router's `decisions` comes with M3's migration (proposed with this spec; Christian, Nov 2 2026).
-- **D4** The API inserts a new task, a message and the command that goes with it, in one transaction; every later
-  change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
-  with this spec; Christian, Nov 2 2026). The one exception, the Linear adapter's tables, is R14's. The API writes no
-  row of a task (R36).
+- **D4** The orchestrator owns every state change (DESIGN.md "Orchestrator"): it writes every row of a task and a job,
+  and the API writes none (R36) (proposed with this spec; Christian, Nov 2 2026; replaces its first form, in which the
+  API inserted a new task with its message and command). The one exception, the Linear adapter's tables, is R14's.
 - **D5** The factory's Postgres has the database and user `factory` (Christian, Nov 2 2026; the names proposed with this
   spec).
 - **D6** Removed (Nov 16 2026): `jobs.second_final_at` went with the second run's tracking (R29; orchestrator R13).
