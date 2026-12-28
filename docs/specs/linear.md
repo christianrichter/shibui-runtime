@@ -75,8 +75,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   sessions (D6), and a session can wait for a repo with no task yet, so columns on `tasks` wouldn't do. So DESIGN.md's
   principle 5 gets one exception. The connection uses the shared `factory` login, so that the adapter keeps to its
   tables is a rule, not a permission: an accepted risk, since the service is reachable from the internet only through
-  R4's signature check, and whoever passes it could call the unauthenticated API anyway (until M5; from then on the API
-  asks for the token, which the adapter holds, D23).
+  R4's signature check, and whoever took over the adapter past it would hold its API token anyway (D23).
 - **D15 Following a task.** The adapter polls, and doesn't hold streams open. Events are never replayed (contracts R17),
   so a restart has to read the timeline anyway; reading the timeline is then the one path, live and after a restart,
   with no stream to reconnect and no event to miss. What gets posted follows from the timeline and the record (R28), and
@@ -99,7 +98,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   `thought`s, which never become comments. Short notes that answer Christian (D5). Nothing after a task's end: Linear
   takes a session's state from its last activity, so a `thought` would reopen a session the end closed (O3). Nothing at
   tool level: the timeline doesn't hold it (D15), and a job's tool-level output is its worker's log
-  ([worker](worker.md) D52; until M11, `srt follow`'s).
+  ([worker](worker.md) D52).
 - **D18 One worker.** As in the orchestrator (D1 there): one loop does one thing at a time, so that a prompt and a pass
   never race for a session, and one replica only, on the cluster too. The webhook handler only stores and answers.
 - **D19 The cases D1 to D7 don't name.**
@@ -130,7 +129,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   on which sessions changed. A prompt older than the adapter's first start doesn't count, such as the spike's sessions.
   The record keeps that time, and the time the next sweep reads from.
 
-From M4's integration runs (Christian, Nov 9 2026, final):
+With M4's integration runs (Christian, Nov 9 2026, final):
 
 - **D21 A typed `/stop`, and a Stop option.** Linear shows "Stop session" only while a session is `active`, so a task
   waiting on a question (an `elicitation` leaves the session `awaitingInput`, with no Stop) couldn't be stopped from the
@@ -151,7 +150,7 @@ From M4's integration runs (Christian, Nov 9 2026, final):
   it cancels the task, so its release finds nothing left to stop). The IDs are kept in memory only, with no record
   change: after a restart between the delivery and the post the session stays `pending`, which is accepted.
 
-From M5's spec:
+With M5's spec:
 
 - **D23** The adapter sends the API's token ([api](api.md) D16) on every call to the API, as `srt` does (Christian, Nov
   9 2026, [k8s](k8s.md) D3, which says why). A 401 from the API is a call that fails for now (R8), not a refusal: a
@@ -243,7 +242,7 @@ Christian's, Nov 22 and 24 2026:
 
 Christian's, Dec 18 2026:
 
-- **D31 The gap until the task's record** (replaces D30). Since M9 the API answers `POST /tasks` (201), a reply, an
+- **D31 The gap until the task's record** (replaces D30). The API answers `POST /tasks` (201), a reply, an
   approval and a cancel (202) before the orchestrator has recorded them ([api](api.md) D26, R29): about a second
   before, and up to two minutes while the orchestrator waits for a router call. So:
   - migration 0015 drops the three foreign keys to `tasks` ([store](store.md) R41), and a task is linked once: at the
@@ -283,9 +282,9 @@ Christian's, Dec 20 2026, with M12's spec:
 - **D33** (M12) The repos' names come from the API's `GET /repos` ([api](api.md) R35), asked each time R17 or R22
   needs them (R49), with nothing kept between two asks, no longer from `repos.toml`: so a repo added to a `Workspace`
   ([operator](operator.md) D37), or taken out of one, is among the next question's buttons without a restart
-  (Christian, Dec 20 2026). Any answer but a 200 that reads as R35's fails for now (R8). From M12's step 3
-  ([contracts](contracts.md) D36) the adapter reads no `repos.toml`, and its start doesn't ask for it; the chart
-  mounts no file of a workspace into `linear` ([k8s](k8s.md) D54). Why: the adapter does everything about tasks
+  (Christian, Dec 20 2026). Any answer but a 200 that reads as R35's fails for now (R8). The adapter reads no
+  `repos.toml`, and its start doesn't ask for it; the chart mounts no file of a workspace into `linear`
+  ([k8s](k8s.md) D54). Why: the adapter does everything about tasks
   through the API already, so the one pod the internet reaches (D1) needs no Kubernetes token for the `Workspace`s and
   reads no table but its own (D14); while the API is away, the adapter waits, as it does for everything else. Not
   taken: the adapter reading the resources or the tables.
@@ -308,7 +307,7 @@ item 4's options post again, keyed `options-again:<activity id>` (R25), when the
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.linear`, configured by `DATABASE_URL`, `FACTORY_API_URL`, `LINEAR_CLIENT_ID`,
-  `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`, `LINEAR_OWNER_ID`, from M5 `FACTORY_API_TOKEN` (R48) (all
+  `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`, `LINEAR_OWNER_ID`, `FACTORY_API_TOKEN` (R48) (all
   required), `FACTORY_LINEAR_PORT` (default
   8010), `FACTORY_LINEAR_POLL_S` (default 5) and `FACTORY_LINEAR_SWEEP_S` (default 60, D5). A missing required variable
   exits non-zero and names it. No secret, token or request body is logged.
@@ -362,8 +361,8 @@ item 4's options post again, keyed `options-again:<activity id>` (R25), when the
   full ID of the task the request named ([api](api.md) R29): to a task's read, and to a stop's cancel (R16), it says
   that the task has ended, its run refused or gone; any other 404 there fails for now. A prompt that can't go on because
   the API doesn't answer, answers 5xx or refuses the token (R48), met directly, in a read of a task or in R49's read of
-  the repos, gets R21's notice once, whatever its rule (D31); a 404 that isn't the API's own (among them `GET /repos`'
-  from an API before M12's step 3), an answer that isn't a timeline or a list of repos, Linear, the database, R18b's
+  the repos, gets R21's notice once, whatever its rule (D31); a 404 that isn't the API's own, an answer that isn't a
+  timeline or a list of repos, Linear, the database, R18b's
   check, D26's setting aside and the pass get none. A prompt that fails holds back the later prompts of its session, to
   keep their order, and no other session's; a stop, the signal or a typed `/stop` (R16, D21), is never held back. A
   database failure is the same for every prompt and post: the loop waits 5 seconds and goes on, as the orchestrator's D9
@@ -859,8 +858,7 @@ against the in-memory record in CI and against Postgres in I1.
 Integration runs, on a test issue, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no
 Linear app. M4's three acceptance lines are I2, I3 and I4:
 
-- **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`) runs in CI, as [store](store.md) I2;
-  migrations 0004 and 0005 on the factory's own volume, after a `pg_dump`, stay with this interactive session.
+- **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`) runs in CI, as [store](store.md) I2.
 - **I2** One task, retries included: a delivery that fails (the service stopped for over a minute) and Linear's retry,
   with the sweep in between: exactly one task, one first `thought`.
 - **I3** A whole task: delegation, a `repo:` label and without one (the buttons), shape's questions answered in the
@@ -880,10 +878,9 @@ Linear app. M4's three acceptance lines are I2, I3 and I4:
 - **I8** The merge: the MR's description names the issue, the guard passes, the issue moved to the first started state
   when the task started, to In Review when the report marked the MR ready (D29), and to Done only by Christian's
   merge.
-- **I9** (M12) After M12's step 3 ([contracts](contracts.md) D36): a delegation on a test issue without a `repo:` label
-  gets "Which repo?" with one button per name `GET /repos` lists; after the switch, a repo added to a test `Workspace`
-  alone is among the buttons of the next delegation, and a `repo:` label naming it chooses it, with no pod restarted
-  (R22, R49).
+- **I9** (M12) A delegation on a test issue without a `repo:` label gets "Which repo?" with one button per name
+  `GET /repos` lists; a repo added to a test `Workspace` alone is among the buttons of the next delegation, and a
+  `repo:` label naming it chooses it, with no pod restarted (R22, R49).
 
 ## Stops
 
