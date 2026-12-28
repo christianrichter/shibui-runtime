@@ -580,7 +580,7 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
 - Data a job reads beyond its repo (a data project's dev database, its parsed Parquet, its archives on a node outside
   the cluster) is a network service or an S3 object, never a mounted directory. Jobs that write shared data run those
   steps (dbt builds, loads, re-parses) on the node outside the cluster, over SSH, through the data project's own tool,
-  which takes one lock there for each, a second step queued behind it.
+  which takes the node's one lock for each such step, a second step queued behind it.
 
 ## Security
 

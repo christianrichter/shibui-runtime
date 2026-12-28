@@ -31,7 +31,9 @@ code can't express: how messages move, when they are acknowledged, how they may 
   (Christian, Nov 1 2026, with the spec approach).
 - **D4** Removed (M11, D33): no broker, so no names on it.
 - **D5** One job kind for now, `claude`. `command` jobs come later, if a step doesn't fit a job, as an added variant
-  (proposed with this spec; Christian, Nov 2 2026; later in place of M6: Christian, Dec 23 2026).
+  (proposed with this spec; Christian, Nov 2 2026; Christian, Dec 23 2026: it replaces M6's `command` jobs on a pool
+  of a node outside the cluster). Why: a job runs a data project's steps on that node itself, over SSH, so it builds,
+  reads and fixes in one session (DESIGN.md "Milestones", M6).
 - **D6** Removed (M11, D33): no broker, so no queues.
 - **D7** (M3) `FailureReason` gains `cancelled`: a job its worker stopped because its task was cancelled
   ([worker](worker.md) D20, R30). A value added to a field is more than an added optional field, so it needed
