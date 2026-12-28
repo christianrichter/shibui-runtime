@@ -16,7 +16,7 @@ The status events the orchestrator records, the job spec, the shapes of the oper
 orchestrator (the per-job call's, M7; the run call's, M9; the playbook call's, M10; the workspace call's, M12), the
 worker's outcome, which the operator reads from its pod (M8), the result the operator sends in its end report (M8b),
 and the names they use in S3. There is no broker and no job event (D33): a task and its inputs come as resources,
-which the operator brings to the orchestrator in the run call (D28, D29).
+which the operator brings to the orchestrator in the run call (D25; [api](api.md) D24).
 Every component depends on them, so they come first, and their fields live in code. This document holds the rules the
 code can't express: how messages move, when they are acknowledged, how they may change.
 
@@ -148,6 +148,8 @@ code can't express: how messages move, when they are acknowledged, how they may 
   Why: the orchestrator holds no broker connection ([orchestrator](orchestrator.md) D49), and a resource's status can't
   give each event its `seq`, since one write of it can stand for several changes.
 - **D28** (M9) Done: M9 was deployed in six steps, built Dec 15 2026 (DESIGN.md, "Milestones"); the steps are in git.
+  Its cleanup, which removed the commands (D29), was merged only when no task without a run was `running` or `waiting`
+  and no job of such a task was `queued` or `running` (Christian, Dec 10 and 11 2026).
 - **D29** (M9) Done: M9's cleanup removed the commands, their queue and the status events on the broker; M9 was built
   Dec 15 2026 (DESIGN.md, "Milestones"); the list is in git.
 - **D30** (M10) The playbook call's shapes, `PlaybookObserved` and `PlaybookAnswer` (R23), are contracts as D17's and
@@ -177,9 +179,10 @@ code can't express: how messages move, when they are acknowledged, how they may 
   and reads `RunAnswer`'s `workspace`, and the orchestrator serves the call and fills both fields
   ([orchestrator](orchestrator.md) R64, R71). The name `workspace` was `ClaudeJob`'s until Nov 18 2026, with another
   shape (D15): a spec stored before then holds that field and doesn't validate as a `ClaudeJob`. Nothing validates
-  one: the orchestrator validates only a `queued` job's spec ([orchestrator](orchestrator.md) R53), no job of a task
-  without a run, as every task of that time is, is `queued` or `running` (D28), and R29's retry copies a spec without
-  validating it ([orchestrator](orchestrator.md) R29). Why: the shapes keep one home in two languages, as the other
+  one: the orchestrator validates only a `queued` job's spec ([orchestrator](orchestrator.md) R53); no job of a task
+  without a run, as every task of that time is, was `queued` or `running` when the commands went (D28), and such a
+  task takes no input ([api](api.md) D24); and R29's retry copies a spec without validating it
+  ([orchestrator](orchestrator.md) R29). Why: the shapes keep one home in two languages, as the other
   three calls' do; and a job carries what it needs of its workspace, so a worker reads no mounted file and a retry runs
   with what its attempt 1 had.
 - **D36** (M12) Done: M12 was deployed in five steps, built Dec 21 2026 (DESIGN.md, "Milestones"); the steps are in git.
@@ -357,7 +360,7 @@ code can't express: how messages move, when they are acknowledged, how they may 
   `name` and each context repo's `name` match `NAME_PATTERN`, as the job's `repo` does, since a context repo's name is
   a directory's ([worker](worker.md) R33); `version` is 64 lower-case hex digits. A spec without it is valid, but the
   worker refuses one ([worker](worker.md) D54); the field stays optional, so that a stored spec without it still
-  validates (R9; D37). Its JSON counts towards the spec's 256 KiB ([api](api.md) D22).
+  validates (R9). Its JSON counts towards the spec's 256 KiB ([api](api.md) D22).
 
 ## Not in scope
 
