@@ -896,7 +896,7 @@ and the rules (D54).
 
 ## Not in scope
 
-- `command` jobs and pools other than `default` (M6); KEDA ([k8s](k8s.md) D5).
+- `command` jobs and pools other than `default` (later); KEDA ([k8s](k8s.md) D5).
 - (M8b) The sidecar for anything but the result: the session, the artifacts and the outcome keep their ways; and
   root in the worker's container, which the image's `sudo` gives job code (a follow-up, not M8b's).
 - (M9) Telling a cancel's SIGTERM from a deadline's or a drain's: the worker can't, and the operator's report does

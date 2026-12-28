@@ -470,9 +470,8 @@ Two kinds, run by the same worker; only `claude` is built:
 
 - **`claude`:** a prompt from a template, a repo and ref, a tool policy, a JSON schema, and a session (new, resume or
   fork).
-- **`command`** (M6, [specs/contracts.md](specs/contracts.md) D5): a script on a pool, with a longer timeout (for
-  example a re-parse on a node outside the cluster, about two hours). Its result is the exit status, the log's S3
-  key and the declared outputs.
+- **`command`** (later, if a step doesn't fit a job; [specs/contracts.md](specs/contracts.md) D5): a script on a pool,
+  with a longer timeout. Its result is the exit status, the log's S3 key and the declared outputs.
 
 The `software-change` playbook's templates:
 
@@ -579,8 +578,9 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
   every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). The record's `worker`, the pod's name,
   says which job ran where (`srt show`).
 - Data a job reads beyond its repo (a data project's dev database, its parsed Parquet, its archives on a node outside
-  the cluster) is a network service or an S3 object, never a mounted directory. Jobs that write shared data (dbt
-  builds, loads, re-parses) take a Postgres advisory lock.
+  the cluster) is a network service or an S3 object, never a mounted directory. Jobs that write shared data run those
+  steps (dbt builds, loads, re-parses) on the node outside the cluster, over SSH, through the data project's own tool,
+  which takes the node's one lock for each such step, a second step queued behind it.
 
 ## Security
 
@@ -616,7 +616,7 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, Nov 9 2026 |
 | M5 | The factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
-| M6 | A data project: the data as services, the lock, a pool on a node outside the cluster, its `.factory/` | One MR of the data project goes through the factory with every approval step on; its pool is a `FactoryJob` pool | planned |
+| M6 | A data project: the data as services; its steps run on a node outside the cluster, by the job over SSH, behind the node's lock; its `.factory/` | One MR of the data project goes through the factory with every approval step on | planned |
 | M7 | Step 1: an operator in Java replaces the starter, with a `FactoryJob` per job ([specs/operator.md](specs/operator.md)) | A software-change task runs end to end on a deployment with every job started by the operator, a worker that fails before `started` gets a new pod, and the starter is gone | built, Dec 8 2026 |
 | M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | built, Dec 9 2026 |
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |

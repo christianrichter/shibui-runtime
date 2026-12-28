@@ -30,8 +30,10 @@ code can't express: how messages move, when they are acknowledged, how they may 
 - **D3** The fields are defined in code; the JSON Schemas are generated from it and a test keeps them current
   (Christian, Nov 1 2026, with the spec approach).
 - **D4** Removed (M11, D33): no broker, so no names on it.
-- **D5** One job kind for now, `claude`. `command` jobs come with a pool on a node outside the cluster (M6) as an added
-  variant (proposed with this spec; Christian, Nov 2 2026).
+- **D5** One job kind for now, `claude`. `command` jobs come later, if a step doesn't fit a job, as an added variant
+  (proposed with this spec; Christian, Nov 2 2026; Christian, Dec 23 2026: it replaces M6's `command` jobs on a pool
+  of a node outside the cluster). Why: a job runs a data project's steps on that node itself, over SSH, so it builds,
+  reads and fixes in one session (DESIGN.md "Milestones", M6).
 - **D6** Removed (M11, D33): no broker, so no queues.
 - **D7** (M3) `FailureReason` gains `cancelled`: a job its worker stopped because its task was cancelled
   ([worker](worker.md) D20, R30). A value added to a field is more than an added optional field, so it needed
@@ -602,7 +604,7 @@ code can't express: how messages move, when they are acknowledged, how they may 
 
 - The database tables and the API endpoints (M2's specs); the playbook and template format
   ([playbooks](playbooks.md)).
-- `command` jobs and their fields (M6).
+- `command` jobs and their fields (later, D5).
 - (M12) Secrets per workspace, and a field naming the variables a catalog entry needs: an entry names a secret as a
   variable of the workers' environment in its own text ([worker](worker.md) D31).
 
