@@ -425,8 +425,8 @@ doesn't change.
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
 A data project's would carry the data-quality bar and the comment rule from its `TASK_PROMPT.md` and
-`REVIEW_LOOP.md`. `.factory/` comes with the data project's in M6; until then `software-change` holds the defaults
-(decided Nov 3 2026).
+`REVIEW_LOOP.md`. `.factory/` comes later, with the first target repo that needs one; until then `software-change`
+holds the defaults (decided Nov 3 and Dec 28 2026, [specs/playbooks.md](specs/playbooks.md) D11).
 
 The workspace rules reach jobs as the factory's own workspace file, `docker/workspace.md`, which the worker writes above
 every job's repo, followed by the workspace's rules, which the job's spec carries ("Workspaces"), then lines naming the
@@ -488,7 +488,7 @@ The `software-change` playbook's templates:
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
   rounds the changes since the previous round's commit. The skill's level is `high` for a round over the whole MR and
-  `medium` for a round over fix commits (from M6 the repo's `.factory/` may set another), never `max` or `ultra`, which
+  `medium` for a round over fix commits (a repo's `.factory/` may later set another), never `max` or `ultra`, which
   start many reviewers. Given a commit, the skill reviews that commit itself, not the commits after it
   ([specs/worker.md](specs/worker.md) O4), so the job moves git's base to the round's start in its own clone
   (`git reset --soft <base>`) and the skill reviews "the current diff"; it runs the skill through the Skill tool, takes
@@ -616,7 +616,7 @@ path `/hooks/linear` only, to the service `linear`. The API stays off the intern
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, Nov 9 2026 |
 | M5 | The factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
-| M6 | A data project: the data as services; its steps run on a node outside the cluster, by the job over SSH, behind the node's lock; its `.factory/` | One MR of the data project goes through the factory with every approval step on | planned |
+| M6 | A data project: the data as services; its steps run on a node outside the cluster, by the job over SSH, behind the node's lock | A job runs a data project's heavy steps (a re-parse, the loads, a build, a check) on the node outside the cluster over SSH, behind the node's lock; a failing step's exit status and log reach the session; with the node unreachable the job stops and says so | built, Dec 28 2026 |
 | M7 | Step 1: an operator in Java replaces the starter, with a `FactoryJob` per job ([specs/operator.md](specs/operator.md)) | A software-change task runs end to end on a deployment with every job started by the operator, a worker that fails before `started` gets a new pod, and the starter is gone | built, Dec 8 2026 |
 | M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | built, Dec 9 2026 |
 | M8b | A job's structured result reaches the orchestrator in the operator's end report, from a `JobResult` the worker's sidecar writes, not from S3; RBAC required; deployed in three steps ([specs/contracts.md](specs/contracts.md) D23, D24) | A finished job's result reaches Postgres through the operator's report, the orchestrator reads nothing from S3 and uses no AWS identity, and every artifact still reaches S3 ([specs/operator.md](specs/operator.md) I14, I15; [specs/orchestrator.md](specs/orchestrator.md) I22) | built, Dec 11 2026 |

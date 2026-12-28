@@ -84,8 +84,10 @@ spec, as `Playbook` resources, whose files the orchestrator checks and records (
   result text (`extraction` `text`). It marks a minor finding "nit", and from 2.1.328 on it reports bugs and CLAUDE.md
   violations, not cleanups.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
-  skill's level by round (D31), review's limit of rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with
-  a data project's in M6 (Christian, Nov 3 2026).
+  skill's level by round (D31), review's limit of rounds, the checks the repo's CLAUDE.md names); `.factory/` comes
+  later, with the first target repo that needs one (Christian, Nov 3 2026; Christian, Dec 28 2026: not with a data
+  project's). Why: a job without credentials, the reviewer, holds no key for the node outside the cluster
+  ([worker](worker.md) R32), so no repo needs one now.
 - **D12** software-change ends with a `report` job that posts one note on the MR, and marks the MR ready (D54), then
   `complete`. Nothing goes to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change caps each template's jobs and its jobs in all, per stint since D42; the values are its
@@ -1117,7 +1119,7 @@ matter's (D46).
 
 ## Not in scope
 
-- `.factory/` (D11; M6), command jobs (contracts D5; later), the Linear adapter and asking in Linear (M4).
+- `.factory/` (D11; later), command jobs (contracts D5; later), the Linear adapter and asking in Linear (M4).
 - Other playbooks (a backfill, a QA run): each is a new folder later, with no code change (DESIGN.md "Goal").
 - Relaxing the plan approval per repo (DESIGN.md "Guards": once the factory has earned it).
 - (M10) Pinning a task to its playbook's version: a task's next decision uses the version current then
